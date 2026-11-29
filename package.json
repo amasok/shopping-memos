@@ -62,7 +62,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "fake-indexeddb": "^6.2.8",
-    "jsdom": "^27.4.0",
+    "jsdom": "^31.0.1",
     "serwist": "^9.5.14",
     "tailwindcss": "^4.3.5",
     "typescript": "^5",
