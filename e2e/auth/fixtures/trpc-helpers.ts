@@ -11,11 +11,12 @@ const HEADERS = { Origin: ORIGIN }
  * ログイン済み storageState を持つ APIRequestContext で呼ぶと、そのユーザーとして実行される
  */
 async function parse<T>(res: Awaited<ReturnType<APIRequestContext["get"]>>, path: string): Promise<T> {
-  const body = await res.json()
+  // Playwright 1.65 から res.json() は unknown を返すので、tRPC の応答の形を明示する
+  const body = (await res.json()) as { error?: unknown; result?: { data: { json: unknown } } } | null
   if (!res.ok() || body?.error) {
     throw new Error(`trpc ${path} failed: ${res.status()} ${JSON.stringify(body?.error ?? body)}`)
   }
-  return body.result.data.json as T
+  return body!.result!.data.json as T
 }
 
 export async function trpcQuery<T>(request: APIRequestContext, path: string, input: unknown): Promise<T> {
