@@ -16,6 +16,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # 実行環境（CI・Vercel・.tool-versions）が Node 22 なので、@types/node は 22 系に留める
+      # （#133 の 26 系は閉じた。Node を上げるときに、この設定を外して一緒に上げる）
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "github-actions"
     directory: "/"
