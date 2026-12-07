@@ -14,10 +14,10 @@ test.describe("CSP（ログイン済み）", () => {
     await page.goto("/")
     await skipDataMerge(page, userA.id)
 
-    // 開き直すと同期（sync.pull）が走る。応答が返ったことまで確かめる
-    const pull = page.waitForResponse((res) => res.url().includes("/api/trpc/sync.pull") && res.ok())
+    // ログイン中の画面は tRPC（connect-src 'self'）でサーバーのデータを読む。応答が返ったことまで確かめる
+    const trpc = page.waitForResponse((res) => res.url().includes("/api/trpc/") && res.ok())
     await page.reload()
-    await pull
+    await trpc
     await page.waitForLoadState("networkidle")
     expect(await getCspViolations(page), "/ の CSP 違反").toEqual([])
 
