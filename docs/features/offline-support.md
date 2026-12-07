@@ -660,7 +660,7 @@ develop に PR をマージ
 - **パフォーマンス**: 読み取りを Dexie に一本化することで、画面の表示はサーバーファーストより速くなる。pull はカーソルによる差分取得なので、通信量は小さい
 - **ADR の更新**: ADR-004 の「現在の実装状況：C: 現状維持」を「A: ローカルファースト移行」に、ADR-005 の `@serwist/next` を `@serwist/turbopack` に更新する（O10）
 - **本番で同期の不具合が出たとき**: (1) `NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイし、サーバーファーストに戻す（未送信のキューは drain される）。(2) サーバーが不正な操作を受けている場合は、`MIN_CLIENT_RELEASE` を上げて古いクライアントを強制更新する。(3) SW が原因なら kill switch。(4) `sync_operations` の `rejected` / `conflict` の件数をログで確認し、原因を調べる
-- **本番 DB の secret（#164）**: 残る危険: `NEON_DATABASE_URL` はリポジトリの secret にもあり（ci.yml の #139 のガードが、develop 用の URL が本番を指していないかを比べるのに使う）、environment を使わない job からはどのブランチでも読める。書き込みできるのは amasok だけなので受け入れる（2026-11-17）。消すなら、#139 のガードを本番の URL のハッシュとの比較などに変えてから消す
+- **本番 DB の secret（#164）**: `NEON_DATABASE_URL` は production 環境の secret にだけ置き、リポジトリの secret の `NEON_DATABASE_URL` は消す（environment を使わない job からどのブランチでも読めてしまうため）。ci.yml の #139 のガードは、本番の URL の代わりに、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。`pbpaste | bash scripts/db_fingerprint.sh` で求める。秘密ではない）と比べる（2026-12-08）
 - **本番の既存データ**: O3 のマイグレーションは列の追加だけにし、既存のデータを保持する。R3 のリリース直後は、既存のログインユーザーのユーザー DB が空なので、初回の全件 pull が走る（「## 本番環境への影響とリリース手順」参照）
 
 ## 決定事項（2026-11-16 ユーザー承認）
