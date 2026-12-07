@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test"
 import { createList, createListItem } from "../fixtures/test-data"
 import { seedTable } from "../fixtures/test-helpers"
+import { collectCspViolations, getCspViolations } from "../fixtures/csp"
 
 async function waitForControl(page: Page) {
   await page.goto("/")
@@ -34,6 +35,19 @@ test.describe("Service Worker (O1)", () => {
     await expect(page.getByText("オフラインです")).toHaveCount(0)
     // 空の白紙ではなく、ホームの実際の内容（アプリシェル）が描画されている
     await expect(page.getByText("買いたいもの").first()).toBeVisible()
+  })
+
+  test("SW の登録とオフラインの表示で CSP（#71。worker-src 'self'）に違反しない", async ({ page, context }) => {
+    await collectCspViolations(page)
+    await waitForControl(page)
+    expect(await getCspViolations(page), "SW の登録").toEqual([])
+    await context.setOffline(true)
+    await page.reload()
+    await expect(page.getByText("買いたいもの").first()).toBeVisible()
+    expect(await getCspViolations(page), "オフラインのリロード").toEqual([])
+    await page.goto("/lists/never-visited-id").catch(() => {})
+    await expect(page.getByText("オフラインです")).toBeVisible()
+    expect(await getCspViolations(page), "/~offline のフォールバック").toEqual([])
   })
 
   test("O-1: オフラインでも、プリキャッシュ済みのページ（タグ管理）に遷移できる", async ({ page, context }) => {

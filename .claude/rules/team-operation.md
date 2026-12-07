@@ -39,9 +39,9 @@
 - そのため、DB の変更を含む develop → main のリリースでは、**Vercel の本番デプロイより前（= main への PR をマージする前）に、本番 migrate を手動で流す**。develop への新しいマージを止めてから（migrate の後に develop に入った migration は main への push の migrate で当たり、Vercel とまた競合するため）、ユーザーの確認を取って `gh workflow run migrate-production.yml --ref develop -f confirm="migrate production"` を実行し、`Migrate Production DB` の成功を確かめてからマージする。失敗したらマージしない
 - 先に当てられるのは expand（足すだけ。古いコードがそのまま動く）だけ。`Check request` は main にない migration に典型的な contract（テーブル・列・型・制約・インデックスの削除、名前の変更、型の変更、データの削除（DELETE・TRUNCATE））があると止まるが、既存の列の DROP DEFAULT や SET NOT NULL、制約の追加（UNIQUE・CHECK・FK）などは見分けられないので、expand かどうかはレビューで確かめる。contract は別のリリースに分け、main への push の migrate で流す
 - main への push の migrate は残っている。適用済みの分は飛ばされるので二重に流れても問題ない。develop → main は merge commit でマージする（squash だと次の `Check request` が誤検出する）。手順は docs/features/offline-support.md の「各リリースの共通手順」
-- ref・入力のチェックは誤操作の防止で、守りの境界ではない。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches
-- 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers は付けない（ci.yml の main への push の migrate が毎回承認待ちで止まるため）
-- 残る危険: `NEON_DATABASE_URL` はリポジトリの secret にもあり（ci.yml の #139 のガードが、develop 用の URL が本番を指していないかを比べるのに使う）、environment を使わない job からはどのブランチでも読める。書き込みできるのは amasok だけなので受け入れる（2026-11-17）。消すなら、#139 のガードを本番の URL のハッシュとの比較などに変えてから消す
+- ref・入力のチェックは誤操作の防止で、守りの境界ではない。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches と Required reviewers
+- 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers に amasok を付け、管理者の迂回は切る（本番の DB に触る job は、main への push の migrate も手動の migrate も、承認してから動く。リリースのたびに Actions の画面で承認する。2026-12-08）
+- `NEON_DATABASE_URL` は production 環境の secret にだけ置き、リポジトリの secret の `NEON_DATABASE_URL` は消す（environment を使わない job からどのブランチでも読めてしまうため）。ci.yml の #139 のガードは、本番の URL の代わりに、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。`pbpaste | bash scripts/db_fingerprint.sh` で求める。秘密ではない）と比べる（2026-12-08）
 
 ## 報告
 - リーダーに報告するのは、(1) 作業が終わったとき（テストが全部通り、レビューが LGTM で、push・マージできる状態）と、(2) リーダーかユーザーの判断が必要なときだけ。途中経過や「待機します」の連絡はしない（トークン節約。2026-11-17 ユーザーの指示）
@@ -70,8 +70,9 @@
 - 月の上限を超えないよう、CI は PR で確認し、develop への push では migrate-develop だけを動かす（Test・Build・E2E は動かさない）。E2E は main への PR と main への push だけ（#142）
 - develop へのマージは関連 PR をまとめる（Vercel と同じ）。PR への push は最小限にする（push のたびに Test・Build・E2E が走る）。直しはまとめてから push する
 - リポジトリは public（2026-11-17）。標準のランナーは無料だが、無駄に回さない方針は続ける（E2E はローカルが基本）
-- ブランチ保護: develop は Test・Build、main は Test・Build・E2E Tests が通らないとマージできない（PR 必須、force push・削除は禁止）。必須チェックが必ず付くよう、CI は docs だけの変更でも動く。保護を迂回する `--admin` でのマージはしない
+- ブランチ保護: develop は Test・Build・Scripts and Specs、main は Test・Build・E2E Tests・Scripts and Specs が通らないとマージできない（PR 必須、force push・削除は禁止）。必須チェックが必ず付くよう、CI は docs だけの変更でも動く。保護を迂回する `--admin` でのマージはしない
 - fork からの PR のワークフローは、外部の人の分はすべて承認制
+- Actions の設定で、外の Action をコミットの SHA 全桁で固定することを必須にしている（2026-12-08）。`uses:` には `@<sha> # vX.Y.Z` の形で書く。タグや枝の名前で書くと、そのワークフローは動かない
 - 本番の migrate が失敗したら、Actions の画面か `gh run rerun <run id> --failed` で再実行する。やり直しを次の push に任せない
 - SW のライフサイクル E2E（sw-e2e.yml）は SW 関連のファイルの変更と手動実行だけ（package.json は devDependencies を足しただけでも動いてしまうため対象にしない。#143）
 - main へのリリースの PR では、`gh workflow run sw-e2e.yml --ref <branch>` で SW の E2E を手動で 1 回動かす（Dependabot で Next や Serwist を上げたものが含まれるとき）
