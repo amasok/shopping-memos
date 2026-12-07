@@ -1,7 +1,9 @@
 import { initTRPC, TRPCError } from "@trpc/server"
 import { formatErrorShape, toClientError } from "./error-format"
 import superjson from "superjson"
+import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { auth } from "@/infrastructure/auth"
+import { getClientIp } from "@/infrastructure/rate-limit/client-ip"
 
 /**
  * tRPCコンテキスト
@@ -15,16 +17,19 @@ export interface Context {
     email?: string | null
     image?: string | null
   }
+  /** 送信元 IP（回数の制限に使う。#239）。createCaller で作ったときは無い */
+  clientIp?: string
 }
 
 /**
  * コンテキスト作成関数
  * API Route から呼び出される
  */
-export async function createContext(): Promise<Context> {
+export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "req">): Promise<Context> {
   const session = await auth()
 
   return {
+    clientIp: opts?.req ? getClientIp(opts.req.headers) : undefined,
     userId: session?.user?.id,
     user: session?.user
       ? {

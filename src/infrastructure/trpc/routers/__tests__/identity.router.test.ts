@@ -12,6 +12,7 @@ vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository",
 
 import { identityRouter } from "../identity"
 import { INVITE_CODE_MAX_ATTEMPTS } from "@/modules/identity/domain/entities/InviteCode"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const G = "22222222-2222-4222-8222-222222222222"
 const U = "11111111-1111-4111-8111-111111111111"
@@ -21,6 +22,7 @@ const day = 24 * 60 * 60 * 1000
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetRateLimiters()
 })
 
 describe("identity: 認証", () => {
@@ -264,5 +266,49 @@ describe("identity.joinByInviteCode", () => {
     repo.isMember.mockResolvedValue(false)
     expect(await caller().joinByInviteCode({ inviteCode: "ABCDEFGH" })).toEqual(group)
     expect(repo.addMember).toHaveBeenCalledWith(expect.objectContaining({ groupId: G, userId: me, role: "member" }))
+  })
+})
+
+describe("identity.joinByInviteCode: 送信元 IP の回数の制限 (#239)", () => {
+  const join = (userId: string, clientIp: string) =>
+    identityRouter.createCaller({ userId, clientIp } as never).joinByInviteCode({ inviteCode: "ABCDEFGH" })
+
+  it("同じ IP から別々のユーザーで 1 時間に 30 回を超えると、コードを調べずユーザーの試行も記録せずに断る", async () => {
+    repo.recordInviteCodeAttempt.mockResolvedValue(1)
+    repo.findByInviteCode.mockResolvedValue(null)
+    for (let i = 0; i < 30; i++) {
+      await expect(join(`user-${i}`, "198.51.100.7")).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    }
+    expect(repo.recordInviteCodeAttempt).toHaveBeenCalledTimes(30)
+
+    const error = await join("user-30", "198.51.100.7").catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: "TOO_MANY_REQUESTS", message: "リクエストが多すぎます。しばらくしてからお試しください" })
+    expect(repo.recordInviteCodeAttempt).toHaveBeenCalledTimes(30)
+    expect(repo.findByInviteCode).toHaveBeenCalledTimes(30)
+    // 別の IP は断られない
+    await expect(join("user-31", "198.51.100.8")).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("同じ /64 の IPv6 アドレスは同じ回数として数える", async () => {
+    repo.recordInviteCodeAttempt.mockResolvedValue(1)
+    repo.findByInviteCode.mockResolvedValue(null)
+    for (let i = 0; i < 30; i++) await join(`user-${i}`, i % 2 ? "2001:db8:1:2::1" : "2001:db8:1:2:ffff::9").catch(() => {})
+
+    await expect(join("user-x", "2001:db8:1:2::5")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" })
+    await expect(join("user-y", "2001:db8:1:3::1")).rejects.toMatchObject({ code: "BAD_REQUEST" })
+  })
+
+  it("ユーザー単位の制限は今どおり残り、1 人で 11 回目は試行回数の上限で断る", async () => {
+    let attempts = 0
+    repo.recordInviteCodeAttempt.mockImplementation(async () => ++attempts)
+    repo.findByInviteCode.mockResolvedValue(null)
+    for (let i = 0; i < INVITE_CODE_MAX_ATTEMPTS; i++) {
+      await expect(join(me, "198.51.100.9")).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    }
+
+    const error = await join(me, "198.51.100.9").catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: "TOO_MANY_REQUESTS", message: "試行回数が上限に達しました。しばらくしてからお試しください" })
   })
 })
