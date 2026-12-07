@@ -41,7 +41,7 @@
 - main への push の migrate は残っている。適用済みの分は飛ばされるので二重に流れても問題ない。develop → main は merge commit でマージする（squash だと次の `Check request` が誤検出する）。手順は docs/features/offline-support.md の「各リリースの共通手順」
 - ref・入力のチェックは誤操作の防止で、守りの境界ではない。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches
 - 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers は付けない（ci.yml の main への push の migrate が毎回承認待ちで止まるため）
-- 残る危険: `NEON_DATABASE_URL` はリポジトリの secret にもあり（ci.yml の #139 のガードが、develop 用の URL が本番を指していないかを比べるのに使う）、environment を使わない job からはどのブランチでも読める。書き込みできるのは amasok だけなので受け入れる（2026-11-17）。消すなら、#139 のガードを本番の URL のハッシュとの比較などに変えてから消す
+- `NEON_DATABASE_URL` は production 環境の secret にだけ置き、リポジトリの secret の `NEON_DATABASE_URL` は消す（environment を使わない job からどのブランチでも読めてしまうため）。ci.yml の #139 のガードは、本番の URL の代わりに、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。`pbpaste | bash scripts/db_fingerprint.sh` で求める。秘密ではない）と比べる（2026-12-08）
 
 ## 報告
 - リーダーに報告するのは、(1) 作業が終わったとき（テストが全部通り、レビューが LGTM で、push・マージできる状態）と、(2) リーダーかユーザーの判断が必要なときだけ。途中経過や「待機します」の連絡はしない（トークン節約。2026-11-17 ユーザーの指示）
