@@ -22,7 +22,7 @@
 
 注意:
 
-- Rollback のあと、Vercel は新しい本番デプロイを本番のドメインに自動で割り当てなくなる。1.2 で直したコードが main に入ったら、Deployments の production のタイルの Manage から、そのデプロイを Promote する (これで自動の割り当ても戻る)
+- Rollback のあと、Vercel は新しい本番デプロイを本番のドメインに自動で割り当てなくなる。1.2 で直したコードが main に入ったら、プロジェクトの Overview の production のタイルの Manage から、そのデプロイを Promote する (これで自動の割り当ても戻る)
 - 戻した先のデプロイは、そのデプロイのときの環境変数で動く。環境変数を変えて効かせたいときは 3 の手順で再デプロイする。Rollback 中は、再デプロイでできたデプロイも本番に自動では出ないので、Promote する
 - 戻した先のコードは、今の DB で動く必要がある。migration は expand (足すだけ) なので、古いコードは新しい列・テーブルを無視してそのまま動く (`.claude/rules/team-operation.md` の「DB の変更を含むリリース」)
 
@@ -69,7 +69,7 @@ Neon の history window (この範囲の任意の時刻に戻せる):
 回数の制限 (`src/infrastructure/rate-limit/`) は、`UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の **両方** があるときだけ Redis で数え、どちらかが無ければ各サーバーのメモリで数える (`src/infrastructure/redis/client.ts` の `getRedis()` が null を返す)。
 
 1. Vercel Dashboard > Project > Settings > Environment Variables で、Production の `UPSTASH_REDIS_REST_URL`・`UPSTASH_REDIS_REST_TOKEN` を消す (値は Upstash の Console からいつでも取り直せる)
-2. Deployments で今の本番デプロイを **Redeploy** する (環境変数の変更は、新しいデプロイにしか効かない)
+2. Deployments で今の本番デプロイを **Redeploy** する (環境変数の変更は、新しいデプロイにしか効かない。1.1 の Rollback 中なら、できたデプロイを Promote する)
 3. メモリでの数え方に切り替わる。数はサーバーのインスタンスごとで、デプロイや再起動で消えるので、Redis より緩くなる
 4. 原因 (制限の値・キーの取り方) を直してリリースしたら、環境変数を戻して再デプロイする
 
