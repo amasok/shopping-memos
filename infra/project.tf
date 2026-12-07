@@ -16,6 +16,7 @@ resource "vercel_project" "this" {
     production_branch = "main"
   }
 
+  # Vercel の画面の値。ビルドでは package.json の engines.node が優先される。
   node_version                                      = "24.x"
   build_machine_type                                = "basic"
   automatically_expose_system_environment_variables = true
