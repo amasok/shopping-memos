@@ -11,7 +11,7 @@ vi.mock("dns/promises", () => ({ default: { lookup: mockLookup }, lookup: mockLo
 vi.mock("../http-client", () => ({ requestPinned: mockRequestPinned }))
 
 import { GET } from "../route"
-import { ogpRateLimiter } from "../rate-limit"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const PUBLIC_IP = "93.184.216.34"
 const HTML = `<meta property="og:title" content="タイトル">`
@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockLookup.mockReset()
   mockRequestPinned.mockReset()
-  ogpRateLimiter.reset()
+  resetRateLimiters()
   mockLookup.mockResolvedValue(resolvedTo(PUBLIC_IP))
 })
 
@@ -247,8 +247,59 @@ describe("GET /api/ogp: レート制限 (#66)", () => {
     const limited = await GET(makeRequest("https://example.com/", headers))
 
     expect(limited.status).toBe(429)
-    expect(limited.headers.get("Retry-After")).toBe("60")
+    expect(await limited.json()).toEqual({ error: "Too many requests" })
+    // 窓が明けるまでの秒数（1 以上 60 以下の整数）
+    const retryAfter = limited.headers.get("Retry-After") ?? ""
+    expect(retryAfter).toMatch(/^\d+$/)
+    expect(Number(retryAfter)).toBeGreaterThanOrEqual(1)
+    expect(Number(retryAfter)).toBeLessThanOrEqual(60)
     expect(mockRequestPinned.mock.calls.length).toBe(calls)
+  })
+
+  it("Retry-After は窓の残りの秒数になる (#239)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(new Date("2026-12-08T00:00:00Z"))
+      const headers = { "x-real-ip": "198.51.100.10" }
+      for (let i = 0; i < 60; i++) await GET(makeRequest("not-a-url", headers))
+      vi.setSystemTime(new Date("2026-12-08T00:00:45Z"))
+
+      const limited = await GET(makeRequest("not-a-url", headers))
+
+      expect(limited.status).toBe(429)
+      expect(limited.headers.get("Retry-After")).toBe("15")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("同じ /64 の IPv6 アドレスは同じ回数として数える (#239)", async () => {
+    for (let i = 0; i < 60; i++) await GET(makeRequest("not-a-url", { "x-real-ip": "2001:db8:1:2::1" }))
+
+    const same = await GET(makeRequest("not-a-url", { "x-real-ip": "2001:db8:1:2:ffff::9" }))
+    const other = await GET(makeRequest("not-a-url", { "x-real-ip": "2001:db8:1:3::1" }))
+
+    expect(same.status).toBe(429)
+    expect(other.status).toBe(400)
+  })
+
+  it("Upstash の環境変数があっても Redis に問い合わせず、メモリで数える (#239)", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://example.upstash.io")
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "token")
+    const fetchMock = vi.fn(async () => new Response("{}"))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const headers = { "x-real-ip": "198.51.100.11" }
+      for (let i = 0; i < 60; i++) await GET(makeRequest("not-a-url", headers))
+
+      const res = await GET(makeRequest("not-a-url", headers))
+
+      expect(res.status).toBe(429)
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
   })
 
   it("別のIPは影響を受けない", async () => {

@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
+import { rateLimit } from "../middleware/rateLimit"
+import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   createGroupSchema,
   updateGroupSchema,
@@ -264,6 +266,8 @@ export const identityRouter = router({
 
   /** 招待コードでグループに参加 */
   joinByInviteCode: protectedProcedure
+    // 送信元 IP ごとの回数（#239）。ユーザー単位の試行の記録より前に確かめる
+    .use(rateLimit(policies.joinByInviteCode, "ip"))
     .input(joinByInviteCodeSchema)
     .mutation(async ({ input, ctx }) => {
       // 総当たり対策: 成否にかかわらず試行を記録し、上限を超えたら拒否する
