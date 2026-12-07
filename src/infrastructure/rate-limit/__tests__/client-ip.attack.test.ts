@@ -18,6 +18,10 @@ describe("toRateLimitKey: 変な入力 (attack)", () => {
   it("256 以上のオクテットを持つ埋め込みは読めない値として小文字のまま返す", () => {
     expect(toRateLimitKey("::FFFF:999.1.1.1")).toBe("::ffff:999.1.1.1");
   });
+  it("オクテットが 256 の埋め込みも読めない値として返す (255 は読める)", () => {
+    expect(toRateLimitKey("::ffff:1.1.1.256")).toBe("::ffff:1.1.1.256");
+    expect(toRateLimitKey("::ffff:1.1.1.255")).toBe("1.1.1.255");
+  });
   it("空文字・空白だけは空のキーになる (例外を投げない)", () => {
     expect(toRateLimitKey("")).toBe("");
     expect(toRateLimitKey("   ")).toBe("");
