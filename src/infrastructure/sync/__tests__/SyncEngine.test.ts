@@ -301,6 +301,25 @@ describe("SyncEngine.push", () => {
     expect(timers.at(-1)?.ms).toBe(2000)
   })
 
+  it("push が回数の上限（TOO_MANY_REQUESTS・429）で断られても、キューの操作は残したまま送り直しを予約する (#239)", async () => {
+    await database.syncQueue.bulkAdd([op(1), op(2)])
+    const push = vi.fn().mockRejectedValue(
+      trpcError("TOO_MANY_REQUESTS", 429, "リクエストが多すぎます。しばらくしてからお試しください")
+    )
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
+
+    await instance.sync()
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect((await queue()).map((q) => q.status)).toEqual(["pending", "pending"])
+    expect(timers.map((t) => t.ms)).toEqual([2000])
+
+    push.mockImplementation(applyAll)
+    timers[0].callback()
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(2))
+    await vi.waitFor(async () => expect(await queue()).toEqual([]))
+  })
+
   it("再試行の間隔は 5 分で頭打ちにする", async () => {
     await database.syncQueue.add(op(1))
     const push = vi.fn().mockRejectedValue(trpcError("INTERNAL_SERVER_ERROR", 503))
