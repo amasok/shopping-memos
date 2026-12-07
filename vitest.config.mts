@@ -33,6 +33,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
+      // サーバー専用の印。テストはサーバーとして動かすので、空のモジュールにする（#239）
+      "server-only": path.resolve(import.meta.dirname, "./node_modules/server-only/empty.js"),
     },
   },
 })

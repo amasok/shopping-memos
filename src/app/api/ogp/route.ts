@@ -6,7 +6,8 @@ import zlib from "zlib"
 import { requestPinned } from "./http-client"
 import { decodeHtml } from "./charset"
 import { parseOGP } from "./parse-ogp"
-import { getClientIp, ogpRateLimiter } from "./rate-limit"
+import { getClientIp, toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   HostResolutionError,
   PrivateAddressError,
@@ -191,10 +192,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Cross-origin requests are not allowed" }, { status: 403 })
   }
 
-  if (!ogpRateLimiter.consume(getClientIp(request.headers))) {
+  // メモリで数える（ログインなしで呼べるので Redis を使わない。主な守りは WAF。#239）
+  const limited = await policies.ogp.check(toRateLimitKey(getClientIp(request.headers)))
+  if (!limited.ok) {
     return NextResponse.json(
       { error: "Too many requests" },
-      { status: 429, headers: { "Retry-After": "60" } }
+      { status: 429, headers: { "Retry-After": String(limited.retryAfterSec) } }
     )
   }
 
