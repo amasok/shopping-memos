@@ -541,8 +541,8 @@ develop に PR をマージ
    4. `Migrate Production DB` の成功を確かめてから、main への PR をマージする。失敗したらマージしない（`gh run rerun <run id> --failed` で再実行する）
    - main への push で動く CI の `migrate` ジョブはそのまま動く。適用済みの分は飛ばされるので、二重に流れても何も起きない。2 つは同じ concurrency group（`migrate-production`）で 1 本ずつ動く
    - develop → main の PR は merge commit でマージする（squash にすると develop と main の merge-base が古いまま残り、次のリリースで `Check request` が適用済みの migration を main にないものとして調べてしまう）
-   - ワークフローの ref・入力のチェックは誤操作を防ぐためのもので、守りの境界ではない（ブランチのワークフローのファイルを書き換えれば外せる）。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches
-   - 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers は付けない（ci.yml の main への push の migrate が毎回承認待ちで止まるため）。残る危険は「考慮事項」の「本番 DB の secret」
+   - ワークフローの ref・入力のチェックは誤操作を防ぐためのもので、守りの境界ではない（ブランチのワークフローのファイルを書き換えれば外せる）。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches と Required reviewers
+   - 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers に amasok を付け、管理者の迂回は切る（本番の DB に触る job は、main への push の migrate も手動の migrate も、承認してから動く。リリースのたびに Actions の画面で承認する。2026-12-08）。残る危険は「考慮事項」の「本番 DB の secret」
 6. CI の `migrate` ジョブの成功と、Vercel の本番デプロイの完了を確認する（DB の変更を含むリリースでは、5 の手動の migrate が先に成功していること）
 7. 本番で動作を確認し、家族に案内する（R1: 「圏外でも開けるようになりました」、R3: 「オフラインでも編集できるようになりました」）
 

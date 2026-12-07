@@ -710,7 +710,7 @@ describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () 
       expect(text).toContain("gh workflow run migrate-production.yml --ref develop")
       // 守りにしている environment の設定と、残る危険（リポジトリの secret）を書いている
       expect(text).toContain("Deployment branches を `main` と `develop` に絞る")
-      expect(text).toContain("Required reviewers は付けない")
+      expect(text).toContain("Required reviewers に amasok を付け")
       expect(text).toContain("リポジトリの secret の `NEON_DATABASE_URL` は消す")
       expect(text).toContain("`PRODUCTION_DB_FINGERPRINT`")
     }
