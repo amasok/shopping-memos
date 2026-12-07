@@ -1,6 +1,6 @@
 # AGENTS.md
 
-AI コーディングエージェント向けのプロジェクトガイド。`CLAUDE.md`（`!include AGENTS.md`）と `GEMINI.md`（`@AGENTS.md`）から読み込まれる。
+AI コーディングエージェント向けのプロジェクトガイド。`CLAUDE.md`（`@AGENTS.md`）と `GEMINI.md`（`@AGENTS.md`）から読み込まれる。
 
 ## プロジェクト概要
 
@@ -24,7 +24,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 - **スタイリング**: Tailwind CSS v4、lucide-react
 - **PWA**: `src/app/manifest.ts` + Serwist の Service Worker（`src/app/sw.ts` を `@serwist/turbopack` で `/serwist/sw.js` として配る。アプリシェルのプリキャッシュ、`/api/**` はキャッシュしない。kill switch あり）。`public/sw.js` は古いインストールを解除するためだけに残す（O11 で削除）
 - **テスト**: Vitest + Testing Library（jsdom）/ Playwright
-- **ランタイム**: Node.js 22.22.0（`.tool-versions`、asdf）※ CI は Node 20
+- **ランタイム**: Node.js 22.22.0（`.tool-versions`、asdf）。CI・Vercel も Node 22（`.nvmrc`・`engines`）
 - **ホスティング**: Vercel
 
 ## 開発コマンド
@@ -182,7 +182,11 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 - **タスク管理は GitHub Issues**（`gh issue ...`）。Claude Code の Task ツールやマークダウンでの管理はしない（`task-management.md`）
 - **振る舞いを変える実装の前に OpenSpec の change（proposal・specs）を作り、ユーザーの承認を得てから実装**する。Issue は何を・なぜ・優先度、change は振る舞いの仕様・設計・手順（`feature-design.md`）
 - **プロダクトコードの変更にはテストを付ける**。カバレッジ 80% 以上（`testing.md`）
-- ブランチは develop から `feature/` `fix/` `refactor/` `docs/` を切り、develop 向けに PR を作る。コミットは Conventional Commits（`git-workflow.md`）
+- ブランチは develop から `feature/` `fix/` `refactor/` `docs/` `chore/` を切り、develop 向けに PR を作る。コミットは Conventional Commits（`git-workflow.md`）
+- **develop 向けの PR を作る前に、必ずセキュリティレビューを通す**（文書だけの PR も。develop → main のリリースには要らない）。push と PR の作成は `scripts/pr.sh` だけで行う。手順は `CLAUDE.md` の「PR の前のセキュリティレビュー」
+- **承認済みの OpenSpec の change が無いと、`src/` の `.ts`・`.tsx`（テストを除く）は書き換えられない**（`scripts/hooks/openspec-guard.sh`。`feature-design.md` の「承認の置き方」）
+- 体制は、実装担当 `shopping-memos-coder` が、テスト担当 `shopping-memos-tester` とレビュー担当 `shopping-memos-reviewer` を名前なしのサブエージェントとして呼ぶ形（`.claude/agents/`、`team-operation.md`）。スキルは `/land`（PR と CI まで）・`/issue`・`/mutation`
+- 開発の仕組みのテストは `npm run test:scripts`、OpenSpec の書式の確認は `npm run spec:validate`（どちらも CI で動く）
 - E2E テストは IndexedDB を `page.evaluate()` で直接操作する。主要コンポーネントには `data-testid` を付ける
 
 ## Next.js ドキュメント

@@ -163,6 +163,22 @@ delete: protectedProcedure
 - [ ] レート制限の実装検討
 - [ ] 入力値のバリデーション
 
+### infra・CI・マイグレーション（公開リポジトリ）
+- [ ] `.github/workflows/`: Secrets をログに出さないか、`permissions` を絞っているか、`pull_request_target` で信用できない ref を checkout していないか、外の Action を commit の SHA で固定しているか、本番の DB に触る job の条件
+- [ ] `infra/`: 秘密の値・アカウントや DB の ID をコミットしていないか、権限を広げすぎていないか
+- [ ] DB のマイグレーション: 足すだけか、データを消さないか、取り込み済みの SQL を書き換えていないか
+- [ ] 信用できない入力（ユーザーの入力・外の URL・外のサービスの文字列）: XSS、SSRF、大きさの上限
+- [ ] 個人の情報（人の名前・メールアドレス・`/Users/` のようなローカルのパス・セッション URL）がコミットに入っていないか
+
+## PR の前のレビュー（CLAUDE.md の「PR の前のセキュリティレビュー」）
+
+`scripts/pr.sh security-ok` で記録するので、このときは下の形の代わりに、指摘を high / medium / low に分けて、次の 2 行を必ず入れる。
+
+```
+REVIEWED: <依頼で渡された HEAD の完全な sha>
+VERDICT: PASS   ← high・medium が無ければ PASS、あれば FAIL。必ず最後の行にする
+```
+
 ## セキュリティレポートフォーマット
 
 ```markdown

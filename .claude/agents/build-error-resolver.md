@@ -201,7 +201,7 @@ function processData(data: DataType[]) { // Line 45 - 型追加のみ
 - 型エラーで開発がブロック
 
 **使わない場面:**
-- リファクタリングが必要 → refactor-cleaner
+- リファクタリングが必要 → shopping-memos-coder
 - アーキテクチャ変更が必要 → architect
 - 新機能追加 → planner
 - テスト失敗 → tdd-guide

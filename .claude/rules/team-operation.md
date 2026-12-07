@@ -1,18 +1,20 @@
 # チーム運用
 
 ## 体制
-- チームメイト名は `<リポジトリのフォルダ名>-<役割>`（例: `shopping-memos-docs`）
-- レビュー担当・テスト担当は、実装・設計の担当とは別のチームメイトにする。自分の変更を自分でレビューして完了にしない
+- 1 つの作業 (1 Issue) につき、名前付きのチームメイトは実装担当の 1 人だけにする。チームメイト名は `<リポジトリのフォルダ名>-<役割>`（例: `shopping-memos-coder`）
+- 実装担当は `.claude/agents/shopping-memos-coder.md`。テストとレビューは、実装担当が名前を付けないサブエージェントとして自分で呼ぶ（`subagent_type: shopping-memos-tester` と `shopping-memos-reviewer`）。name を付けるとチームメイトになり、待つたびにリーダーへ待機の知らせが届くので付けない
+- 自分の変更を自分でレビューして完了にしない。レビュー担当には、要件と差分の場所（`origin/develop...<branch>`）だけを渡し、実装の経緯は渡さない
+- レビューは 1 回。直したあとの確認は、直した high・medium の箇所だけを同じレビュー担当に見てもらう
+- 小さな作業（1〜2 ファイルの修正や文言の追加）は、テストかレビューのどちらか一方だけ、または呼ばずに済ませる。両方を呼ぶのは、データの保存・同期・マイグレーション・認証・セキュリティ・複数の層にまたがる変更
 - 人手が欲しいときはリーダーに SendMessage で作成を依頼する（自分ではチームメイトを作れない）
 
 ## 作業
-- 並行して書き換えるときは必ず git worktree を使う。メインの作業フォルダは書き換えない
-  `git worktree add ../<repo>-wt-<役割> -b <branch> develop`
-- ちょっとした調査は名前なしのサブエージェントに任せる（Explore や quick-lookup / haiku）。返してほしい結論の形を指定する
-- tester は、実装者の worktree を使わず、テストするコミットに固定した自分専用の worktree で流す（`git worktree add --detach ../<repo>-wt-test <HEAD>`、次の HEAD は `git checkout --detach <HEAD>`、終わったら消す）。実装者はテスト中でも自分の worktree を書き換えてよい（同じ worktree を順番に使う方式では、テスト中に書き換える事故が 2 回あった。2026-11-17）
+- 並行して書き換えるときは必ず git worktree を使う。メインの作業フォルダは書き換えない。置き場所は `.worktrees/<branch>`（`.gitignore` 済み）
+  `git worktree add .worktrees/<branch> -b <branch> origin/develop`
+- ちょっとした調査（場所探し・仕様の確認）は名前なしのサブエージェントに任せる（`subagent_type: quick-lookup`。haiku で動く）。返してほしい結論の形（「ファイル:行 — 一言」など）を指定する
+- tester は実装担当の worktree で、テストのファイルだけを書いてコミットする。その間、実装担当はファイルを書き換えない。コードをわざと壊す確認（`/mutation` スキル）は、`mut-<branch>` のブランチの一時 worktree だけで行う
 - 依頼に書く HEAD は、コミットの後に `git log` で確かめた値にする
-- チームメイトどうしは名前を指定した SendMessage で直接やりとりする。指摘・修正・再確認の往復はチームメイトどうしで済ませ、リーダーを経由しない
-- レビュー担当も SendMessage を使える種類のエージェントで作る（code-reviewer・database-reviewer などの読み取り専用の種類は SendMessage が使えず、リーダーの中継が要るため。general-purpose などで作り、指示で「ファイルを書き換えない」と縛る）
+- 指摘・修正・再確認の往復は、実装担当とサブエージェントの間（返ってきた agentId 宛ての SendMessage）で済ませ、リーダーを経由しない
 
 ## 仕様から実装までの流れ（OpenSpec）
 - 振る舞いが変わる Issue は、仕様（OpenSpec の change の proposal・specs）→ ユーザーの承認 → 実装 → tester → reviewer の順に進める（`feature-design.md`）
@@ -22,12 +24,12 @@
 - archive は、tester の結果と reviewer の LGTM がそろった後、実装の担当が同じブランチで流してコミットする（未完了のタスクがあれば止める。手順は `feature-design.md` の「archive の手順」）。reviewer がその archive のコミット（specs/ への取り込み）を確かめてから、実装の担当がリーダーに報告する
 
 ## push・PR・マージ
-- チームメイトは push や PR 作成をしない。ローカルブランチにコミットしたら、tester → reviewer（ローカル差分でレビュー）の順に受け渡す
-- LGTM の後、リーダーが push・PR 作成・develop へのマージを行う
+- 実装担当は、リーダーに頼まれないかぎり push や PR 作成をしない。ローカルブランチにコミットしたら、tester・reviewer を呼ぶ
+- LGTM の後、push・PR 作成は `/land` スキルの手順で行う。develop 向けの PR は、セキュリティレビューを記録してから `scripts/pr.sh pr` で作る（CLAUDE.md の「PR の前のセキュリティレビュー」）。develop へのマージはユーザー（任されたときはリーダー）が行う
 - main（本番）へのリリースはユーザーの確認が必要
 
 ## E2E はローカルで全部流す（#142）
-- tester は、push の前に自分の worktree で `npm run test:e2e:local` を全部流し、報告に結果（プロジェクトごとの件数、失敗・スキップ）を書く。CI と同じ chromium・chromium-auth・Mobile Chrome・offline が、Docker の postgres の実行ごとの DB と、空いているポートで動く。ほかの人が使っている worktree では流さない（同じ worktree での同時実行はロックで止まる）
+- tester は、push の前に実装担当の worktree で `npm run test:e2e:local` を全部流し、報告に結果（プロジェクトごとの件数、失敗・スキップ）を書く。CI と同じ chromium・chromium-auth・Mobile Chrome・offline が、Docker の postgres の実行ごとの DB と、空いているポートで動く。ほかの人が使っている worktree では流さない（同じ worktree での同時実行はロックで止まる）
 - リーダーは、PR の本文にその結果を書く。develop への PR では CI の E2E は動かない
 - CI の E2E は、main へのリリース（main への PR と main への push）のときの最後の確認
 - `npx playwright test` を直接流すときは、`E2E_PORT` を指定する。既定の 3000 で別の worktree の dev サーバーが動いていると、そのサーバーのコードに当たる

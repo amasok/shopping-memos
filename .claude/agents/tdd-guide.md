@@ -151,7 +151,7 @@ afterAll(() => server.close())
 ## カバレッジ目標
 
 ```typescript
-// vitest.config.ts
+// vitest.config.mts
 export default defineConfig({
   test: {
     coverage: {
