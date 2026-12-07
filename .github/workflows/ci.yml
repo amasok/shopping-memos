@@ -85,6 +85,36 @@ jobs:
           # ビルド時にDB接続は不要（スキーマのみ使用）
           DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
 
+  # 開発の仕組み（scripts/ のシェルのスクリプトと、Claude Code のフック）のテストと、OpenSpec の書式の確認。
+  # Secrets は使わない。
+  scripts:
+    name: Scripts and Specs
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test shell scripts
+        run: npm run test:scripts
+
+      - name: Validate OpenSpec
+        run: npm run spec:validate
+
   migrate:
     name: Migrate Production DB
     runs-on: ubuntu-latest

@@ -19,6 +19,8 @@
     "test:e2e:sw-lifecycle": "bash scripts/e2e-sw-lifecycle.sh",
     "test:e2e:local": "bash scripts/e2e-local.sh",
     "test:db": "bash scripts/test-db.sh",
+    "test:scripts": "bash scripts/pr_test.sh && bash scripts/hooks/pr-guard_test.sh && bash scripts/hooks/openspec-guard_test.sh && bash scripts/check_design_size_test.sh",
+    "spec:validate": "OPENSPEC_TELEMETRY=0 openspec validate --all --strict --no-interactive && bash scripts/check_design_size.sh",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
@@ -46,6 +48,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fission-ai/openspec": "2.3.0",
     "@playwright/test": "1.61.1",
     "@serwist/turbopack": "^9.5.14",
     "@tailwindcss/postcss": "^4.3.5",
@@ -77,6 +80,7 @@
     "lodash": "^4.18.1",
     "deepmerge-ts": "^8.0.2",
     "effect": "^3.20.0",
-    "@hono/node-server": "^2.1.8"
+    "@hono/node-server": "^2.1.8",
+    "tar": "^8.1.4"
   }
 }
