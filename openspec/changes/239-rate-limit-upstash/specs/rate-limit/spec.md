@@ -4,14 +4,14 @@
 
 サーバーは次の呼び出しの回数を、決めた単位と窓（固定の時間の区切り）ごとに数え、上限を超えた呼び出しを断る SHALL。
 
-| 対象 | 単位 | 上限 |
-|------|------|------|
-| `GET /api/ogp` | 送信元 IP | 60 回 / 1 分 |
-| `identity.joinByInviteCode` | 送信元 IP | 30 回 / 1 時間 |
-| `sync.merge` | ユーザー | 20 回 / 1 時間 |
-| `sync.push` | ユーザー | 60 回 / 1 分 |
+| 対象 | 単位 | 上限 | 数える場所 |
+|------|------|------|-----------|
+| `GET /api/ogp` | 送信元 IP | 60 回 / 1 分 | いつもメモリ（インスタンスごと。今と同じ） |
+| `identity.joinByInviteCode` | 送信元 IP | 30 回 / 1 時間 | 下の「回数を数える場所」 |
+| `sync.merge` | ユーザー | 20 回 / 1 時間 | 同上 |
+| `sync.push` | ユーザー | 60 回 / 1 分 | 同上 |
 
-送信元 IP は、Vercel が設定する `x-real-ip`（無ければ `x-forwarded-for` の先頭）から取る（今の `/api/ogp` と同じ）。tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあるときは、呼び出しごとに 1 回と数える。
+tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあるときは、呼び出しごとに 1 回と数える。
 
 #### Scenario: OGP の取得は同じ IP から 1 分に 60 回まで通し、61 回目を 429 で断る
 - **WHEN** 同じ送信元 IP から 1 分の窓の中で `GET /api/ogp` を 61 回呼ぶ
@@ -52,17 +52,43 @@
 - **WHEN** tRPC の呼び出しが回数の上限で断られる
 - **THEN** エラーのコードは `TOO_MANY_REQUESTS`、メッセージは「リクエストが多すぎます。しばらくしてからお試しください」
 
+### Requirement: 送信元 IP の取り方
+
+送信元 IP は、Vercel が設定する `x-real-ip` から取り、無ければ `x-vercel-forwarded-for` の先頭、どちらも無ければ `unknown` とする SHALL。クライアントが送れる `x-forwarded-for` は使わない SHALL。回数のキーにするときは、IPv4 はそのまま、IPv6 は先頭の 64 ビット（/64）にそろえる SHALL。
+
+#### Scenario: x-forwarded-for を偽っても数え先は変わらない
+- **WHEN** `x-real-ip` が同じで、`x-forwarded-for` だけが違う 2 つのリクエストから IP を取る
+- **THEN** 2 つは同じ IP として数えられる
+
+#### Scenario: x-real-ip が無ければ x-vercel-forwarded-for の先頭を使う
+- **WHEN** `x-real-ip` が無く、`x-vercel-forwarded-for` が `203.0.113.5, 10.0.0.1` のリクエストから IP を取る
+- **THEN** IP は `203.0.113.5` になる
+
+#### Scenario: 同じ /64 の IPv6 アドレスは同じ回数として数える
+- **WHEN** `2001:db8:1:2::1` と `2001:db8:1:2:ffff::9` から、それぞれ `identity.joinByInviteCode` を呼ぶ
+- **THEN** 2 つは同じキーで数えられる
+- **AND** `2001:db8:1:3::1` は別のキーで数えられる
+
 ### Requirement: 回数を数える場所
 
-サーバーは、環境変数 `UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の両方があるときは Upstash Redis で回数を数え、どちらかが無いときはプロセスのメモリで数える SHALL。Redis のキーは、環境の前置き（`VERCEL_ENV` の値。無ければ `local`）と対象の名前を含み、本番と Preview の回数が混ざらない SHALL。
+`identity.joinByInviteCode`・`sync.merge`・`sync.push` の回数は、環境変数 `UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の両方があるときは Upstash Redis で数え、どちらかが無いときはプロセスのメモリで数える SHALL。`GET /api/ogp` は環境変数に関わらずメモリで数え、Redis を使わない SHALL。Redis のキーは、環境の前置き（`VERCEL_ENV` の値。無ければ `local`）と対象の名前を含み、本番と Preview の回数が混ざらない SHALL。
 
 #### Scenario: 環境変数が無いときはメモリで数える
 - **WHEN** `UPSTASH_REDIS_REST_URL` か `UPSTASH_REDIS_REST_TOKEN` が無い状態で、上限を超えて呼ぶ
 - **THEN** Redis に接続せず、メモリで数えて上限を超えた分を断る
 
-#### Scenario: 環境変数があるときは Redis で数える
-- **WHEN** 両方の環境変数がある状態で、対象の呼び出しをする
-- **THEN** Redis の回数が使われ、別のインスタンス（別のプロセス）からの呼び出しと合わせて上限が効く
+#### Scenario: 環境変数があるときは Redis の判定で応答が決まる
+- **WHEN** 両方の環境変数がある状態で、Redis の判定が「上限を超えた」を返す
+- **THEN** メモリの回数がまだ上限に届いていなくても、呼び出しは断られる
+- **AND** Redis の判定が「通す」なら、メモリの回数は増えない
+
+#### Scenario: 同じ Redis を使う 2 つのインスタンスは合わせて数える
+- **WHEN** 同じ Redis（テストでは同じ偽の Redis）を使う 2 つの limiter に、同じキーで合わせて上限を超えるまで呼ぶ
+- **THEN** 合わせた回数が上限を超えた呼び出しが断られる
+
+#### Scenario: OGP は環境変数があっても Redis を使わない
+- **WHEN** 両方の環境変数がある状態で `GET /api/ogp` を呼ぶ
+- **THEN** Redis に問い合わせず、メモリで数える
 
 #### Scenario: 本番と Preview のキーは分かれる
 - **WHEN** `VERCEL_ENV=production` と `VERCEL_ENV=preview` で同じユーザー・同じ対象のキーを作る
@@ -70,7 +96,7 @@
 
 ### Requirement: Redis が使えないとき
 
-Redis への問い合わせがエラーになったとき、または決めた時間（1 秒）までに答えが無いときは、そのリクエストをメモリで数えて判定する SHALL（4 つの対象すべて）。Redis が使えないことを理由に、呼び出しをすべて断ったり、制限なしで通したりしない SHALL。そのときはサーバーのログに警告を出す（応答には出さない）SHALL。
+Redis への問い合わせがエラーになったとき、または決めた時間（1 秒）までに答えが無いときは、そのリクエストをメモリで数えて判定する SHALL（Redis で数える 3 つすべて）。Redis が使えないことを理由に、呼び出しをすべて断ったり、制限なしで通したりしない SHALL。一度 Redis が使えなかったインスタンスは、そのあと 30 秒は Redis に問い合わせずにメモリで数える SHALL。そのときはサーバーのログに警告を出す（応答には出さない）SHALL。
 
 #### Scenario: Redis がエラーのときはメモリで数えて判定する
 - **WHEN** Redis への問い合わせが例外を投げる状態で、同じキーで上限を超えて呼ぶ
@@ -78,8 +104,12 @@ Redis への問い合わせがエラーになったとき、または決めた�
 - **AND** サーバーのログに警告が出る
 
 #### Scenario: Redis が時間内に答えないときはメモリで数えて判定する
-- **WHEN** Redis への問い合わせが 1 秒以内に答えない
-- **THEN** そのリクエストはメモリの数で判定される
+- **WHEN** Redis の判定が時間切れ（`@upstash/ratelimit` の `reason: "timeout"`。limiter には `timeout: 1000` を渡す）で返る
+- **THEN** そのリクエストはメモリの数で判定される（時間切れの「通す」をそのまま使わない）
+
+#### Scenario: Redis が使えなかったあと 30 秒は Redis に問い合わせない
+- **WHEN** Redis への問い合わせが失敗し、その 10 秒後と 31 秒後に同じ limiter を呼ぶ
+- **THEN** 10 秒後は Redis に問い合わせずにメモリで判定し、31 秒後は Redis に問い合わせる
 
 ### Requirement: 断られたときのクライアント
 
