@@ -1,0 +1,94 @@
+## ADDED Requirements
+
+### Requirement: 回数の制限の対象と上限
+
+サーバーは次の呼び出しの回数を、決めた単位と窓（固定の時間の区切り）ごとに数え、上限を超えた呼び出しを断る SHALL。
+
+| 対象 | 単位 | 上限 |
+|------|------|------|
+| `GET /api/ogp` | 送信元 IP | 60 回 / 1 分 |
+| `identity.joinByInviteCode` | 送信元 IP | 30 回 / 1 時間 |
+| `sync.merge` | ユーザー | 20 回 / 1 時間 |
+| `sync.push` | ユーザー | 60 回 / 1 分 |
+
+送信元 IP は、Vercel が設定する `x-real-ip`（無ければ `x-forwarded-for` の先頭）から取る（今の `/api/ogp` と同じ）。tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあるときは、呼び出しごとに 1 回と数える。
+
+#### Scenario: OGP の取得は同じ IP から 1 分に 60 回まで通し、61 回目を 429 で断る
+- **WHEN** 同じ送信元 IP から 1 分の窓の中で `GET /api/ogp` を 61 回呼ぶ
+- **THEN** 60 回目までは今どおりに処理される
+- **AND** 61 回目は外のサイトに接続せず、ステータス 429、本文 `{"error":"Too many requests"}`、`Retry-After` に窓が明けるまでの秒数（1 以上の整数）を返す
+
+#### Scenario: OGP の制限は IP ごとに別に数える
+- **WHEN** IP A が上限に達したあとで、IP B が `GET /api/ogp` を呼ぶ
+- **THEN** IP B の呼び出しは処理される
+
+#### Scenario: 招待コードでの参加は同じ IP から 1 時間に 30 回を超えると断る
+- **WHEN** 同じ送信元 IP から、別々のユーザーで 1 時間の窓の中に `identity.joinByInviteCode` を 31 回呼ぶ
+- **THEN** 31 回目は招待コードを調べずに `TOO_MANY_REQUESTS` で断られる
+- **AND** ユーザー単位の試行の記録（`recordInviteCodeAttempt`）は増えない
+
+#### Scenario: 招待コードのユーザー単位の制限は今どおり残る
+- **WHEN** 1 人のユーザーが 1 時間に `identity.joinByInviteCode` を 11 回呼ぶ（IP の上限には届かない）
+- **THEN** 11 回目は今どおり「試行回数が上限に達しました。しばらくしてからお試しください」の `TOO_MANY_REQUESTS` で断られる
+
+#### Scenario: マージはユーザーごとに 1 時間 20 回を超えると断る
+- **WHEN** 1 人のユーザーが 1 時間の窓の中で `sync.merge` を 21 回呼ぶ
+- **THEN** 21 回目は DB に書かずに `TOO_MANY_REQUESTS` で断られる
+- **AND** ほかのユーザーの `sync.merge` は断られない
+
+#### Scenario: push はユーザーごとに 1 分 60 回を超えると断る
+- **WHEN** 1 人のユーザーが 1 分の窓の中で `sync.push` を 61 回呼ぶ
+- **THEN** 61 回目は操作を適用せずに `TOO_MANY_REQUESTS` で断られる
+
+#### Scenario: バッチの中の呼び出しは 1 つずつ数える
+- **WHEN** 1 つの HTTP バッチに `sync.push` の呼び出しを 2 つ入れて送る
+- **THEN** `sync.push` の回数は 2 増える
+
+#### Scenario: ログインしていない呼び出しは数えない
+- **WHEN** ログインしていない状態で `sync.push` を呼ぶ
+- **THEN** 今どおり `UNAUTHORIZED` で断られ、回数の記録（Redis・メモリ）には触れない
+
+#### Scenario: 断る応答の文言
+- **WHEN** tRPC の呼び出しが回数の上限で断られる
+- **THEN** エラーのコードは `TOO_MANY_REQUESTS`、メッセージは「リクエストが多すぎます。しばらくしてからお試しください」
+
+### Requirement: 回数を数える場所
+
+サーバーは、環境変数 `UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の両方があるときは Upstash Redis で回数を数え、どちらかが無いときはプロセスのメモリで数える SHALL。Redis のキーは、環境の前置き（`VERCEL_ENV` の値。無ければ `local`）と対象の名前を含み、本番と Preview の回数が混ざらない SHALL。
+
+#### Scenario: 環境変数が無いときはメモリで数える
+- **WHEN** `UPSTASH_REDIS_REST_URL` か `UPSTASH_REDIS_REST_TOKEN` が無い状態で、上限を超えて呼ぶ
+- **THEN** Redis に接続せず、メモリで数えて上限を超えた分を断る
+
+#### Scenario: 環境変数があるときは Redis で数える
+- **WHEN** 両方の環境変数がある状態で、対象の呼び出しをする
+- **THEN** Redis の回数が使われ、別のインスタンス（別のプロセス）からの呼び出しと合わせて上限が効く
+
+#### Scenario: 本番と Preview のキーは分かれる
+- **WHEN** `VERCEL_ENV=production` と `VERCEL_ENV=preview` で同じユーザー・同じ対象のキーを作る
+- **THEN** 2 つのキーは違う文字列になり、どちらにも対象の名前が入る
+
+### Requirement: Redis が使えないとき
+
+Redis への問い合わせがエラーになったとき、または決めた時間（1 秒）までに答えが無いときは、そのリクエストをメモリで数えて判定する SHALL（4 つの対象すべて）。Redis が使えないことを理由に、呼び出しをすべて断ったり、制限なしで通したりしない SHALL。そのときはサーバーのログに警告を出す（応答には出さない）SHALL。
+
+#### Scenario: Redis がエラーのときはメモリで数えて判定する
+- **WHEN** Redis への問い合わせが例外を投げる状態で、同じキーで上限を超えて呼ぶ
+- **THEN** 上限まではメモリの数で通し、超えた分を断る
+- **AND** サーバーのログに警告が出る
+
+#### Scenario: Redis が時間内に答えないときはメモリで数えて判定する
+- **WHEN** Redis への問い合わせが 1 秒以内に答えない
+- **THEN** そのリクエストはメモリの数で判定される
+
+### Requirement: 断られたときのクライアント
+
+ローカルファーストとサーバーファーストの同期（`SyncEngine`）は、`sync.push` が `TOO_MANY_REQUESTS` で断られたとき、未送信の操作を残したまま、今の「あとで送り直す」（待ちを 2 秒から 5 分まで延ばす）に入る SHALL。ゲストのマージ（`DataMergeContext`）は、`sync.merge` が断られたとき、今の失敗と同じくエラーを出して「もう一度」で送り直せる状態にし、ゲストのデータを消さない SHALL。
+
+#### Scenario: push が回数の上限で断られても未送信の操作は消えず、あとで送り直す
+- **WHEN** `sync.push` が `TOO_MANY_REQUESTS`（HTTP 429）で断られる
+- **THEN** 同期は送り直しを予約し、キューの操作は残ったまま
+
+#### Scenario: マージが回数の上限で断られてもゲストのデータは残る
+- **WHEN** ログインしたあとの `sync.merge` が `TOO_MANY_REQUESTS` で断られる
+- **THEN** マージのエラーとして「リクエストが多すぎます。しばらくしてからお試しください」が出て、端末のゲストのデータは消えない
