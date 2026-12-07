@@ -29,10 +29,10 @@ OpenSpec の CLI は devDependency（`@fission-ai/openspec`、2.3 系、Node 22.
 準備（端末ごとに 1 回）: `npx openspec config set telemetry.enabled false`。テレメトリはプロジェクト単位では切れない（2.1 時点。環境変数 `OPENSPEC_TELEMETRY=0` でも切れる）。スキルを更新するときは `openspec update`（`.agents/skills/openspec-*` が書き換わり、`.claude/skills/openspec-*` はそこへのリンク）
 
 ```bash
-openspec new change <Issue番号>-<短い名前>   # 例: 62-o7-catalog-local-first
+npx openspec new change <Issue番号>-<短い名前>   # 例: 62-o7-catalog-local-first
 # または Claude Code で /openspec-propose（proposal・specs・design・tasks をまとめて作る）
-openspec validate <change> --strict           # 書式の確認（--strict は警告も失敗にする）
-openspec show <change>
+npx openspec validate <change> --strict           # 書式の確認（--strict は警告も失敗にする）
+npx openspec show <change>
 ```
 
 - change 名の先頭に Issue 番号を付け、`proposal.md` の冒頭に Issue へのリンクを書く

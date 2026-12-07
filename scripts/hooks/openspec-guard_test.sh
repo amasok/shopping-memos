@@ -197,6 +197,21 @@ printf 'x\n' >"$ap/c2/APPROVED.md"
 touch "$ap/c2/NOT_APPROVED" "$ap/c2/approved"
 atk_want deny "名前の似たファイル (APPROVED.md・NOT_APPROVED・approved)" "$arepo/src/app/x.ts"
 rm -rf "$ap/c2"
+# change のフォルダの直下でない APPROVED は数えない。
+touch "$ap/APPROVED"
+atk_want deny "changes の直下の APPROVED" "$arepo/src/app/x.ts"
+rm "$ap/APPROVED"
+mkdir -p "$ap/c3/specs"
+touch "$ap/c3/specs/APPROVED"
+atk_want deny "change の中の深いところの APPROVED" "$arepo/src/app/x.ts"
+rm -rf "$ap/c3"
+mkdir -p "$ap/archive"
+touch "$ap/archive/APPROVED"
+atk_want deny "archive の直下の APPROVED" "$arepo/src/app/x.ts"
+rm -rf "$ap/archive"
+touch "$arepo/openspec/APPROVED"
+atk_want deny "openspec の直下の APPROVED" "$arepo/src/app/x.ts"
+rm "$arepo/openspec/APPROVED"
 
 # develop に APPROVED があり、ブランチが古いだけ (消したものとして出る) では通さない。
 agit checkout -q develop
@@ -272,6 +287,8 @@ agit branch -q -m trunk develop
 # 大文字の拡張子も同じファイルとして止める。APPROVED は Edit / Write では置かせない (fix- のブランチでも)。
 atk_want deny "大文字の拡張子 (.TS)" "$arepo/src/app/x.TS"
 atk_want deny "APPROVED を置く" "$arepo/openspec/changes/c/APPROVED"
+atk_want deny "changes の直下に APPROVED を置く" "$arepo/openspec/changes/APPROVED"
+atk_want deny "archive の下に APPROVED を置く" "$arepo/openspec/changes/archive/2026-01-01-c/APPROVED"
 atk_want deny "大文字で APPROVED を置く" "$arepo/OpenSpec/changes/c/APPROVED"
 agit checkout -q -b fix-99 w0
 atk_want deny "fix- のブランチで APPROVED を置く" "$arepo/openspec/changes/c/APPROVED"

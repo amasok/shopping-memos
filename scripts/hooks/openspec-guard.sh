@@ -76,7 +76,8 @@ print(json.dumps({"hookSpecificOutput": {
 }
 
 # 承認の印は、ユーザーが確かめたあとにリーダーが置く。Edit / Write では置かせない (自分で承認しない)。
-if [[ "$rel" =~ ^openspec/changes/.*(^|/)APPROVED$ ]]; then
+# changes の直下 (openspec/changes/APPROVED) も含めて、どの深さでも置かせない。
+if [[ "$rel" =~ ^openspec/changes/(.*/)?APPROVED$ ]]; then
 	deny "openspec-guard: openspec/changes の APPROVED は、ユーザーが仕様を確かめたあとにリーダーが置きます。実装担当は置きません。"
 fi
 
@@ -100,12 +101,13 @@ for ref in origin/develop develop; do
 	base=""
 done
 
+# 数えるのは change のフォルダの直下 (archive の後は archive/<日付>-<change>/) の APPROVED だけ。
 approved=$(
 	{
 		# 足したものだけを見る (develop にあってこのブランチに無い APPROVED は、消したものとして出るので除く)。
 		[ -n "$base" ] && git -C "$top" diff --name-only --diff-filter=ACMR "$base" -- openspec/changes 2>/dev/null
 		git -C "$top" ls-files --others --exclude-standard -- openspec/changes 2>/dev/null
-	} | grep -E '(^|/)APPROVED$' | head -1
+	} | grep -E '^openspec/changes/(archive/)?[^/]+/APPROVED$' | grep -vx 'openspec/changes/archive/APPROVED' | head -1
 )
 [ -n "$approved" ] && exit 0
 

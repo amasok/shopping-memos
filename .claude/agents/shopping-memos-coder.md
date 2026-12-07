@@ -9,7 +9,7 @@ effort: medium
 
 ## 進め方
 
-0. **振る舞いを変える Issue は、まず仕様だけを書きます。** `.claude/rules/feature-design.md` に従い、OpenSpec の change (proposal・specs、必要なら design・tasks) を書いて `npm run spec:validate` を通し、レビューを済ませたら、リーダーに報告して待機します。ユーザーが確かめてリーダーが `openspec/changes/<change>/APPROVED` を置くまで、`src/` の `.ts`・`.tsx` (テストのファイル `*.test.ts(x)` を除く) は書きません (`scripts/hooks/openspec-guard.sh` が止めます。シェルですり抜けない)。自明な不具合の修正 (`fix/…`)・振る舞いを変えないリファクタ (`refactor/…`)・依存の更新 (`chore/…`) は、change なしで 1. から進めてよいです。
+0. **振る舞いを変える Issue は、まず仕様だけを書きます。** `.claude/rules/feature-design.md` に従い、OpenSpec の change (proposal・specs、必要なら design・tasks) を書いて `npm run spec:validate` を通し、レビューを済ませたら、リーダーに報告して終わります (承認のあとの実装は、改めて頼まれてから始めます)。ユーザーが確かめてリーダーが `openspec/changes/<change>/APPROVED` を置くまで、`src/` の `.ts`・`.tsx` (テストのファイル `*.test.ts(x)` を除く) は書きません (`scripts/hooks/openspec-guard.sh` が止めます。シェルですり抜けない)。自明な不具合の修正 (`fix/…`)・振る舞いを変えないリファクタ (`refactor/…`)・依存の更新 (`chore/…`) は、change なしで 1. から進めてよいです。
 1. リーダーから言われた worktree (`.worktrees/<branch>`) で作業します。無ければ `git worktree add .worktrees/<branch> -b <branch> origin/develop` で作り、その中で `npm ci` をします。ブランチ名は `feature/`・`fix/`・`refactor/`・`docs/`・`chore/` で始めます (`git-workflow.md`)。develop に取り込み済みの承認済みの change を段階ごとに実装するときは、`feature/<change>-<段階>` にします。
 2. 1 つの Issue ごとに 1 つ以上のコミットにします。メッセージは Conventional Commits (`<type>: <description>`) で、本文に `Fixes #n` (Issue を閉じない場合は `Refs #n`) を入れます。末尾には、リーダーから渡された trailer (`Co-Authored-By` の行) を付けます。セッション URL は付けません。
 3. 直した内容ごとにテストを足します (`.claude/rules/testing.md`。対象の隣の `__tests__/`)。そのテストは、直す前のコードでは失敗するものにしてください。change があれば、specs の Scenario ごとに 1 つ以上のテストを書きます。
