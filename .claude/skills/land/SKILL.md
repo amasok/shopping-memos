@@ -56,4 +56,5 @@ git fetch -q origin --prune
 ```
 
 - worktree に未コミットの変更があると `worktree remove` は止まります。`--force` で消す前に、それがだれの変更か確かめます。
+- Dependabot など pr.sh を通らない develop 向けの PR は、マージの前に CLAUDE.md の「pr.sh を通らずに develop に入る PR も、マージの前にセキュリティレビューを通す」に従う (リリースでレビューを省く前提のため)。
 - develop → main のリリースは、develop にいて HEAD を origin/develop にそろえ、`scripts/pr.sh pr --base main "<タイトル>" <本文のファイル>` で作ります (push はしない。レビューの記録は要りません)。DB の変更を含むリリースは `.claude/rules/team-operation.md` の「DB の変更を含むリリース」に従います。

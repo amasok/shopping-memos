@@ -21,6 +21,9 @@
 #
 # APPROVED は、ユーザーが仕様を確かめたあとにリーダーが置く。実装担当は自分で置かない。
 set -u
+# 編集するファイルのリポジトリが信用できないもの (展開した物など) でも、その .git/config の
+# core.fsmonitor でコマンドを動かさないよう、このフックの中の git ではすべて切る。
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
 
 input=$(cat)
 # パスを、実際に書かれる場所に直す。
