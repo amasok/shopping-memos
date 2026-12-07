@@ -118,7 +118,7 @@ Issue: #239。振る舞いは `specs/rate-limit/spec.md`。
 ## テストの方針
 
 - `limiter.ts` は、`Ratelimit` の偽物を渡して、判定が「通す」「上限」・例外・`reason: "timeout"` の 4 通り、30 秒 Redis を飛ばすこと、環境変数が無いとき、`store: "memory"` のときを確かめる。偽物に渡した設定で `timeout: 1000`・固定窓・`prefix` も確かめる。本物の Upstash にはつながない
-- 「2 つのインスタンスで合わせて数える」は、回数を持つ偽の Redis（`INCR` だけを持つ小さな偽物）を 2 つの limiter で共有して確かめる
+- 「2 つのインスタンスで合わせて数える」は、回数を持つ偽の Ratelimit（`limit()` だけを持ち、キーごとに数える小さな偽物）を 2 つの limiter で共有して確かめる（`@upstash/ratelimit` は中で `EVAL`・`EVALSHA` を使うので、Redis の偽物では本物の Ratelimit が動かない）
 - tRPC のミドルウェアは、`createCaller` で上限の数だけ呼んで次が `TOO_MANY_REQUESTS` になること、ログインしていないときに数えないことを確かめる
 - バッチで 2 つ数えるのは、`fetchRequestHandler` にバッチのリクエストを渡すテストで確かめる
 - `SyncEngine` は、429 / `TOO_MANY_REQUESTS` を `retry` に分け、キューを残すことを確かめる（今の分け方のテストに 1 件足す）
