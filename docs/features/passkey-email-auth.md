@@ -443,7 +443,7 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 | A6 | `chore: 旧認証テーブルを削除しGoogle関連を撤去（contract）` | contract のマイグレーション、`next.config.ts` の Google 画像ドメインの削除、移行の案内と告知バナーの削除、`docs/INFRASTRUCTURE.md` / `AGENTS.md`（Prisma → Drizzle の記述修正も含む）/ `.env.example` の更新、#49 の本文更新 | A5、R1b から 2 週間 | ~250 |
 
 - A3 が 500 行を超えそうなら、「A3a: サーバー側の切り替え（ログイン画面は最小限のフォーム）」と「A3b: OTP 乱用対策とログイン画面の仕上げ」に分ける。ただし、**A3b がマージされるまで develop から main へは出さない**（乱用対策なしで本番に出さない）
-- Turnstile は A3 に含める（ウィジェット、サーバー側の検証、チャレンジの段階の切り替え、CSP の調整）。Preview と E2E では Cloudflare のテスト用サイトキー（常に成功するもの）を使う
+- Turnstile は A3 に含める（ウィジェット、サーバー側の検証、チャレンジの段階の切り替え、CSP の調整）。CSP は強制している（#71）ので、Turnstile を入れるときは `script-src` と `frame-src` に `https://challenges.cloudflare.com` を足さないと動かない（今は `frame-src 'none'`）。Preview と E2E では Cloudflare のテスト用サイトキー（常に成功するもの）を使う
 - #62（オフライン）の「オフライン時のセッション保持」ステップ（O9）は、A3 に依存する
 
 ## テスト計画
@@ -504,7 +504,7 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 | #67 | 招待コードを総当たりで推測できる | メール認証でアカウントを量産しやすくなると悪化する。**切り替えより前（R0）に #67 を本番へ出す** |
 | #72 | レート制限がない | 認証系のエンドポイントは、Better Auth の rateLimit（IP 単位）と、`otp_events` による「メールアドレス × IP」単位の上限・累積ロックで、A3 から制限する。#72 で Upstash Redis などを導入する場合は、Better Auth の `secondaryStorage` を同じ Redis に向け、`storage: "secondary-storage"` に切り替える |
 | #73-8 | JWT セッションを個別に失効できない | **DB セッションに変えることで解消する**。設定画面に「すべての端末からログアウト」を置く（A4）。cookieCache により、他の端末への反映は最大 5 分遅れる |
-| #71 | セキュリティヘッダがない。tRPC で Origin を確認していない | A3 で tRPC mutation の `Origin` / `Sec-Fetch-Site` 確認を入れる。Better Auth の `trustedOrigins` には本番 URL だけを設定する（Preview は環境変数で追加する）。#71 で Permissions-Policy を入れる際、`publickey-credentials-get` / `publickey-credentials-create` を `self` で許可する（塞ぐとパスキーが動かない） |
+| #71 | セキュリティヘッダがない。tRPC で Origin を確認していない | A3 で tRPC mutation の `Origin` / `Sec-Fetch-Site` 確認を入れる。Better Auth の `trustedOrigins` には本番 URL だけを設定する（Preview は環境変数で追加する）。#71 で Permissions-Policy を入れる際、`publickey-credentials-get` / `publickey-credentials-create` を `self` で許可する（塞ぐとパスキーが動かない）。WebAuthn は CSP の指令の対象ではないので、強制の CSP（`src/lib/security/headers.ts`）はパスキーを塞がない |
 
 ## 考慮事項
 

@@ -637,7 +637,7 @@ develop に PR をマージ
 - SW がキャッシュするのは allowlist の対象だけで、`/api/**` は既定で NetworkOnly にする（`/api/auth`, `/api/trpc`, `/api/e2e`, `/api/ogp` を含む）
 - `sync.push` は通常のミューテーションと同じ認可・バリデーションを通す（同期 API を権限チェックの抜け道にしない）。1 リクエストの操作数とパッチのサイズに上限を設ける
 - クライアントから来る `clientTime` は、サーバー時刻より未来なら `serverTime` に丸める（未来の時刻で常に勝つ不正を防ぐ）
-- SW のスクリプト（`/serwist/sw.js`）は `Cache-Control: no-cache` で配信する。#71 の CSP では `worker-src 'self'` を許可する
+- SW のスクリプト（`/serwist/sw.js`）は `Cache-Control: no-cache` で配信する。#71 の CSP（強制。`src/lib/security/headers.ts`）では `worker-src 'self'` を許可する。SW の登録とオフラインの表示で違反が出ないことは E2E（`e2e/offline/service-worker.spec.ts`）で確かめる
 
 ### セキュリティ Issue との対応
 
