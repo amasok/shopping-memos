@@ -58,3 +58,6 @@ e2e/.auth/
 # next-agents-md
 .next-docs/
 
+
+# git worktree
+.worktrees/
