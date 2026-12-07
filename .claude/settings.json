@@ -20,9 +20,6 @@
       "Read(./.env)"
     ]
   },
-  "attribution": {
-    "commit": "Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>"
-  },
   "hooks": {
     "PostToolUse": [
       {
@@ -36,6 +33,16 @@
       }
     ],
     "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/hooks/openspec-guard.sh",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "Bash",
         "hooks": [

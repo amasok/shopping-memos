@@ -114,15 +114,22 @@ run pr "x" "$tmp/none.md" && fail "pr: 本文のファイルが無いのに通�
 git checkout -q develop
 dsha=$(git rev-parse HEAD)
 run pr "x" "$tmp/body.md" && fail "pr: develop から develop への PR を通した"
-report "$tmp/rel.md" "$dsha" PASS
-run security-ok "$tmp/rel.md" || fail "security-ok: develop を拒んだ"
+# リリースは、記録が無くても PR を作る (レビューの記録が要るのは develop 向けの PR だけ)。
+[ -e "$record_dir/$dsha" ] && fail "前提: develop の HEAD に記録がある"
 : >"$FAKE_GH_LOG"
-run pr --base main "release: x" "$tmp/body.md" || fail "pr: リリースの PR が失敗した: $(cat "$tmp/out")"
+run pr --base main "release: x" "$tmp/body.md" || fail "pr: 記録の無いリリースの PR が失敗した: $(cat "$tmp/out")"
 grep -q -- "pr create --base main --head develop" "$FAKE_GH_LOG" || fail "pr: main 向けの gh pr create を呼んでいない"
+[ -e "$record_dir/$dsha" ] && fail "pr: リリースで記録を作った"
+# 記録があっても、origin/develop と違う develop では止まる。
 echo d >d && git add d && git commit -qm d
 report "$tmp/rel2.md" "$(git rev-parse HEAD)" PASS
-run security-ok "$tmp/rel2.md" || fail "security-ok: develop の 2 回目を拒んだ"
+run security-ok "$tmp/rel2.md" || fail "security-ok: develop を拒んだ"
+: >"$FAKE_GH_LOG"
 run pr --base main "release: x" "$tmp/body.md" && fail "pr: origin/develop と違う develop でリリースの PR を通した"
+[ -s "$FAKE_GH_LOG" ] && fail "pr: origin/develop と違う develop で gh を呼んだ"
+# 記録が無く、origin/develop と違う develop でも止まる。
+echo e >e && git add e && git commit -qm e
+run pr --base main "release: x" "$tmp/body.md" && fail "pr: 記録が無く origin/develop と違う develop でリリースの PR を通した"
 [ "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$dsha" ] || fail "pr: リリースで develop を push した"
 
 [ "$fails" -eq 0 ] || { echo "pr_test: $fails failed" >&2; exit 1; }
