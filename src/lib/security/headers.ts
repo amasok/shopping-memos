@@ -1,19 +1,22 @@
 /**
  * 全ルートに付けるセキュリティヘッダ（#71）
  *
- * CSP は 2 本立てにする。
- * - 強制（Content-Security-Policy）: 通常の画面を壊さない指令だけ
- *   （クリックジャッキング対策の frame-ancestors、object-src、base-uri）
- * - 報告のみ（Content-Security-Policy-Report-Only）: 目標とする全体のポリシー。
- *   違反はブラウザのコンソールに出るだけで、動作は止めない。E2E で違反が出ないことを確認してから強制に切り替える
+ * CSP は強制（Content-Security-Policy）の 1 本にする。
+ * 以前は目標のポリシーを報告のみ（Content-Security-Policy-Report-Only）で出し、E2E（ログイン・同期・
+ * オフライン・OGP 画像の画面）で違反が出ないことを確かめてから強制に切り替えた。
+ * 報告のみのヘッダーは残さない。報告先（report-uri / report-to）を持たないので違反は利用者のコンソールに出るだけで
+ * 誰も見られず、さらに厳しい次の目標（nonce・'unsafe-inline' を外す）は下の理由で採れないため。
+ * 報告先のエンドポイントは、誰でも書き込める入口になり回数の制限もまだ無いので作らない
  *
  * Next.js のインラインスクリプトがあるため script-src は 'unsafe-inline' を許可する。
  * nonce 方式は middleware と動的レンダリングが必要で、静的化したページ（#62 O2）や SW のプリキャッシュと両立しない。
  *
  * 守ること（設計書）:
  * - Service Worker（Serwist）: worker-src 'self'（offline-support.md「#71」）
- * - パスキー: Permissions-Policy で publickey-credentials-get / create を self で許可（passkey-email-auth.md「#71」）
+ * - パスキー: Permissions-Policy で publickey-credentials-get / create を self で許可（passkey-email-auth.md「#71」）。
+ *   WebAuthn は CSP の指令の対象ではない
  * - OGP 画像: 他サイトの画像を <img> で直接読むため img-src に https: を許可
+ * - zod: JIT（new Function）を止めているので 'unsafe-eval' は要らない（src/shared/schemas/z.ts）
  */
 
 export type Header = { key: string; value: string }
@@ -28,17 +31,8 @@ function serialize(directives: Directives): string {
     .join("; ")
 }
 
-/** 強制する CSP。通常の画面の動作に影響しない指令だけ */
-export function buildEnforcedCsp(): string {
-  return serialize({
-    "frame-ancestors": ["'none'"],
-    "object-src": ["'none'"],
-    "base-uri": ["'self'"],
-  })
-}
-
-/** 報告のみの CSP（将来強制にする目標のポリシー） */
-export function buildReportOnlyCsp({ isDev }: Options): string {
+/** 強制する CSP */
+export function buildCsp({ isDev }: Options): string {
   return serialize({
     "default-src": ["'self'"],
     // 開発時は React の開発ビルドが eval を使う
@@ -74,8 +68,7 @@ export const PERMISSIONS_POLICY = [
 
 export function buildSecurityHeaders({ isDev }: Options): Header[] {
   return [
-    { key: "Content-Security-Policy", value: buildEnforcedCsp() },
-    { key: "Content-Security-Policy-Report-Only", value: buildReportOnlyCsp({ isDev }) },
+    { key: "Content-Security-Policy", value: buildCsp({ isDev }) },
     { key: "X-Frame-Options", value: "DENY" },
     { key: "X-Content-Type-Options", value: "nosniff" },
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
