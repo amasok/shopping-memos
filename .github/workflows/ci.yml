@@ -188,7 +188,8 @@ jobs:
       # 本番の接続文字列は production 環境（承認つき）の外のジョブに渡さない。代わりに、本番の「host/DB 名」の SHA-256 を
       # リポジトリの変数 PRODUCTION_DB_FINGERPRINT（秘密ではない値）に置き、DEVELOP_DATABASE_URL から同じ形で求めた値と比べる。
       # 値は手元で `bash scripts/db_fingerprint.sh` に本番の URL を標準入力から渡して求める。
-      # host（Neon の -pooler は除く）と DB 名で比べ、認証情報・ポート・クエリ文字列の違いは無視する。URL も fingerprint もログに出さない。
+      # host（Neon の -pooler は除く）と DB 名で比べ、認証情報・ポート・クエリ文字列の違いは無視する。URL はログに出さない。
+      # 変数の値は伏せられず、ステップの env として公開のログに出る。変数には URL ではなく、スクリプトが出した 64 文字だけを入れる。
       # Neon はブランチごとに host（ep-xxx）が違うので、host で本番と develop ブランチを見分けられる。
       - name: Check DEVELOP_DATABASE_URL is not production
         env:
@@ -199,6 +200,11 @@ jobs:
           if [ -z "$want" ]; then
             echo "::warning title=PRODUCTION_DB_FINGERPRINT is not set::本番の DB の fingerprint（リポジトリの変数 PRODUCTION_DB_FINGERPRINT）がないため、DEVELOP_DATABASE_URL と比べられませんでした。scripts/db_fingerprint.sh で求めて登録してください（#139）"
             exit 0
+          fi
+          # 形が違う値（sha256sum の出力の「  -」付き、URL など）だと、本番を指していても黙って通ってしまう。値は出さずに止める
+          if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=PRODUCTION_DB_FINGERPRINT is malformed::リポジトリの変数 PRODUCTION_DB_FINGERPRINT が SHA-256（64 文字の 16 進）の形ではありません。scripts/db_fingerprint.sh が出した値だけを登録してください（#139）"
+            exit 1
           fi
           got="$(printf '%s' "$DEVELOP_URL" | bash scripts/db_fingerprint.sh)"
           if [ "$got" = "$want" ]; then

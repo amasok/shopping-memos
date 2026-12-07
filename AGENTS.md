@@ -83,7 +83,7 @@ CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typec
 - Preview（develop のデプロイ）は、Neon の develop ブランチにつながっている（実測。develop ブランチに migrate すると Preview のエラーが消えた）
 - Vercel の画面の `DATABASE_URL` は Production と Preview で共通の 1 つで、値は本番なので、`DEVELOP_DATABASE_URL` には使わない（コピーすると、develop の migration が本番に当たる）
 - Preview が develop ブランチにつながる仕組みは未確認。Neon の Vercel 連携が、git ブランチ develop 向けの値を別に入れていると推測している
-- `migrate-develop` は、`DEVELOP_DATABASE_URL` が本番と同じ DB（host と DB 名）を指していたら止まる（#139）。本番の URL は読まず、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。秘密ではない）と比べる。値は `pbpaste | bash scripts/db_fingerprint.sh` で求め、Settings → Secrets and variables → Actions → Variables に登録する。未登録なら警告だけ出して先に進む
+- `migrate-develop` は、`DEVELOP_DATABASE_URL` が本番と同じ DB（host と DB 名）を指していたら止まる（#139）。本番の URL は読まず、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。秘密ではない）と比べる。値は `pbpaste | bash scripts/db_fingerprint.sh` で求め、Settings → Secrets and variables → Actions → Variables に登録する（変数の値は公開のログに出るので、URL ではなくスクリプトが出した 64 文字だけを入れる）。未登録なら警告だけ出して先に進み、形が違えば止まる
 
 ## アーキテクチャ
 

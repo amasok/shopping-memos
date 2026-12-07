@@ -331,6 +331,19 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
       expect(exec(PROD.replace("/neondb?", "/develop?"), PROD_FP).status).toBe(0)
     })
 
+    it.each([
+      ["sha256sum の出力そのまま", `${PROD_FP}  -`],
+      ["本番の URL", PROD],
+      ["短すぎる", PROD_FP.slice(0, 63)],
+    ])("本番の fingerprint の変数の形が違う（%s）なら、値を出さずに ::error で止まる", (_label, fp) => {
+      const result = exec(PROD, fp)
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("::error title=PRODUCTION_DB_FINGERPRINT is malformed::")
+      for (const secret of ["secret-prod", "ep-cool-name", PROD_FP.slice(0, 16)]) {
+        expect(result.stdout + result.stderr).not.toContain(secret)
+      }
+    })
+
     it.each([["空", ""], ["空白だけ", "  \n"]])("本番の fingerprint の変数が%sなら、警告を出して先に進む（migrate 自体は止めない）", (_label, fp) => {
       const result = exec(DEV, fp)
       expect(result.status).toBe(0)
