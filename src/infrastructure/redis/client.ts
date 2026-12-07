@@ -17,7 +17,8 @@ export function getRedis(): Redis | null {
   if (!url || !token) return null
   if (!cached || cached.url !== url || cached.token !== token) {
     // 送り直しは 1 回まで（既定の 5 回だと、障害のあいだ応答が遅れる。design の D5）
-    cached = { url, token, client: new Redis({ url, token, retry: { retries: 1 } }) }
+    // テレメトリ（実行環境・SDK の版）は送らない
+    cached = { url, token, client: new Redis({ url, token, retry: { retries: 1 }, enableTelemetry: false }) }
   }
   return cached.client
 }

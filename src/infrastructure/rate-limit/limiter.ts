@@ -57,9 +57,16 @@ function toRetryAfterSec(resetAt: number, now: number): number {
   return Math.max(1, Math.ceil((resetAt - now) / 1000))
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof Error) return `${error.name}: ${error.message}`
-  return "unknown error"
+/**
+ * ログに出すエラーの説明。名前とメッセージだけにし、さらに秘密や個人の値が入りうる部分を落とす。
+ * - UrlError（URL の形の誤り）はメッセージに URL（パスワードを含みうる）がそのまま入るので、名前だけにする
+ * - Upstash の API のエラーは `, command was: [...]` にキー（ユーザー ID・IP）が入るので、そこから後ろを切る
+ */
+export function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error"
+  if (error.name === "UrlError") return error.name
+  const message = error.message.split(", command was:")[0]
+  return `${error.name}: ${message}`
 }
 
 export function createLimiter(options: LimiterOptions): Limiter {
@@ -100,12 +107,20 @@ export function createLimiter(options: LimiterOptions): Limiter {
     }
   }
 
+  function checkInMemory(id: string): LimitCheck {
+    const now = Date.now()
+    const { ok, resetAt } = memory.consume(id, now)
+    return { ok, retryAfterSec: toRetryAfterSec(resetAt, now) }
+  }
+
   return {
     name,
     async check(id) {
-      const ratelimit = Date.now() >= skipRedisUntil ? getRatelimit() : null
-      if (ratelimit) {
+      if (store !== "memory" && Date.now() >= skipRedisUntil) {
         try {
+          // クライアントを作るところ（URL の形の誤りなど）で投げても、メモリに戻す
+          const ratelimit = getRatelimit()
+          if (!ratelimit) return checkInMemory(id)
           const result = await ratelimit.limit(id)
           if (result.reason !== "timeout") {
             return { ok: result.success, retryAfterSec: toRetryAfterSec(result.reset, Date.now()) }
@@ -115,9 +130,7 @@ export function createLimiter(options: LimiterOptions): Limiter {
           markRedisUnavailable(describeError(error))
         }
       }
-      const now = Date.now()
-      const { ok, resetAt } = memory.consume(id, now)
-      return { ok, retryAfterSec: toRetryAfterSec(resetAt, now) }
+      return checkInMemory(id)
     },
     reset() {
       memory.reset()

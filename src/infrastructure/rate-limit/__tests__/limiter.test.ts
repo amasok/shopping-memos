@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Ratelimit } from "@upstash/ratelimit"
 import type { RatelimitConfig } from "@upstash/ratelimit"
-import { createLimiter, type RatelimitLike, type RatelimitResult } from "../limiter"
+import { createLimiter, describeError, type RatelimitLike, type RatelimitResult } from "../limiter"
 
 const WINDOW_MS = 60_000
 
@@ -251,6 +251,35 @@ describe("createLimiter: Redis が使えないとき", () => {
     await limiter.check("u1")
 
     expect(fake.limit).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("createLimiter: 設定の誤り (#239 のレビュー)", () => {
+  it("URL の形が誤っていても（rediss://）、例外にせずメモリで判定し、URL をログに出さない", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "rediss://default:secret-password@example.upstash.io:6379")
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "token")
+    const limiter = createLimiter({ ...base, limit: 1 })
+
+    expect(await limiter.check("u1")).toEqual({ ok: true, retryAfterSec: 60 })
+    expect((await limiter.check("u1")).ok).toBe(false)
+    expect(warn).toHaveBeenCalledTimes(1)
+    const logged = warn.mock.calls[0].map(String).join(" ")
+    expect(logged).toContain("UrlError")
+    expect(logged).not.toContain("secret-password")
+    expect(logged).not.toContain("example.upstash.io")
+  })
+})
+
+describe("describeError", () => {
+  it("Upstash のコマンドの部分（キーにユーザー ID や IP が入る）を落とす", () => {
+    const error = new Error('ERR max requests limit exceeded, command was: ["EVALSHA","abc","1","sm:production:rl:syncPush:user-1:123"]')
+    error.name = "UpstashError"
+
+    expect(describeError(error)).toBe("UpstashError: ERR max requests limit exceeded")
+  })
+
+  it("Error でなければ中身を出さない", () => {
+    expect(describeError("https://secret@example")).toBe("unknown error")
   })
 })
 
