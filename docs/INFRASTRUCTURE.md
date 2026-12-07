@@ -126,11 +126,13 @@ Neon Project (1つ)
 | `POSTGRES_URL_NON_POOLING` | 直接接続 (マイグレーション用) | 全環境 | Neon連携で自動設定 |
 | `DATABASE_URL` | アプリ用DB接続文字列 | 全環境 | Vercelダッシュボード |
 | `NEXTAUTH_URL` | 認証コールバックURL | 環境別 | Vercelダッシュボード |
-| `NEXTAUTH_SECRET` | セッション暗号化キー | 全環境 | Vercelダッシュボード |
+| `AUTH_SECRET` | セッション暗号化キー（Auth.js v5 の正式な名前。`NEXTAUTH_SECRET` も互換で読まれる） | 全環境 | Vercelダッシュボード |
 | `GOOGLE_CLIENT_ID` | OAuth クライアントID | 全環境 | Vercelダッシュボード |
 | `GOOGLE_CLIENT_SECRET` | OAuth シークレット | 全環境 | Vercelダッシュボード |
 
 **設定場所:** Vercel Dashboard > Project > Settings > Environment Variables
+
+**`AUTH_SECRET` の今の設定:** 本番は `AUTH_SECRET`、Preview は今は `NEXTAUTH_SECRET` が入っている。Auth.js v5 は `AUTH_SECRET` を先に、無ければ `NEXTAUTH_SECRET` を読むので、どちらでも動く。新しく入れるときは `AUTH_SECRET` にする。
 
 ---
 
@@ -170,7 +172,7 @@ Vercel Dashboard > Project > Settings > Environment Variables で設定：
 
 | 変数名 | 値 | Target |
 |--------|-----|--------|
-| `NEXTAUTH_SECRET` | `openssl rand -base64 32` で生成 | Production, Preview |
+| `AUTH_SECRET` | `openssl rand -base64 32` で生成 | Production, Preview |
 | `GOOGLE_CLIENT_ID` | Google Cloud Console から取得 | Production, Preview |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud Console から取得 | Production, Preview |
 | `NEXTAUTH_URL` | `https://shopping-memos.vercel.app` | Production |
@@ -199,7 +201,7 @@ npx drizzle-kit push
 | 情報 | 保管場所 |
 |------|---------|
 | Google OAuth認証情報 | Vercelダッシュボード |
-| NEXTAUTH_SECRET | Vercelダッシュボード |
+| AUTH_SECRET | Vercelダッシュボード |
 | DATABASE_URL | Vercelダッシュボード（Neon連携で自動） |
 
 **原則:** シークレットはGitにコミットしない。すべてVercelダッシュボードで管理。
