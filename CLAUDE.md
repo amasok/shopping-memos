@@ -1,13 +1,13 @@
-!include AGENTS.md
+@AGENTS.md
 
 ## PR の前のセキュリティレビュー
 
-**PR を作る前に、必ずセキュリティレビューを通す。** このリポジトリは公開されていて、infra/・CI (`.github/workflows/`)・DB のマイグレーションも入っているため。文書だけの PR も、develop → main のリリースの PR も同じ。
+**develop 向けの PR を作る前に、必ずセキュリティレビューを通す。** このリポジトリは公開されていて、infra/・CI (`.github/workflows/`)・DB のマイグレーションも入っているため。文書だけの PR も同じ。**レビューの記録が要るのは develop 向けの PR だけ。** develop → main のリリースの PR には、別のセキュリティレビューを求めない (develop に入る PR ごとにレビューを通しているため)。
 
-1. コミットを済ませ、`git rev-parse HEAD` で今の HEAD の完全な sha を取る。名前を付けないレビューのサブエージェント 1 人 (`.claude/agents/security-reviewer.md` の観点) に、`origin/<base>...HEAD` (base は develop、リリースは main) をセキュリティの観点だけで見てもらう。依頼には要件と差分の場所と sha だけを渡す。結果は high/medium/low に分け、`REVIEWED: <sha>` の行を入れ、最後の行を `VERDICT: PASS` か `VERDICT: FAIL` にしてもらう。
+1. コミットを済ませ、`git rev-parse HEAD` で今の HEAD の完全な sha を取る。名前を付けないレビューのサブエージェント 1 人 (`.claude/agents/security-reviewer.md` の観点) に、`origin/develop...HEAD` をセキュリティの観点だけで見てもらう。依頼には要件と差分の場所と sha だけを渡す。結果は high/medium/low に分け、`REVIEWED: <sha>` の行を入れ、最後の行を `VERDICT: PASS` か `VERDICT: FAIL` にしてもらう。
 2. high・medium があれば直してコミットし、直したところだけを同じレビュー担当に確かめてもらう (新しい HEAD の sha を渡す)。
 3. 結果をファイルにして `scripts/pr.sh security-ok <report-file>` で記録する。記録は git の common dir の下に置かれ、コミットしない。記録は今の HEAD の commit に結び付くので、**記録のあとにコミットしたら、レビューからやり直す**。
-4. `scripts/pr.sh pr <title> <body-file>` で、作業ブランチを push して develop 向けの PR を作る (既に PR があれば push だけ)。リリースは develop にいて HEAD を origin/develop に揃え、`scripts/pr.sh pr --base main <title> <body-file>` (push はしない)。記録の無い HEAD では止まる。リリースの PR を開いたあとに develop が進んだら、レビューからやり直す。
+4. `scripts/pr.sh pr <title> <body-file>` で、作業ブランチを push して develop 向けの PR を作る (既に PR があれば push だけ)。記録の無い HEAD では止まる。リリースは develop にいて HEAD を origin/develop に揃え、`scripts/pr.sh pr --base main <title> <body-file>` で作る (push はしない。記録は確かめない)。
 
 特に見る観点:
 

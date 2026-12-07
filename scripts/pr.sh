@@ -9,11 +9,13 @@
 #       `REVIEWED: <HEAD の完全な sha>` の行があり、最後の行が `VERDICT: PASS` でなければならない。
 #       記録は git の common dir の下 (pr/security-review/<sha>) に置き、コミットしない。
 #   scripts/pr.sh pr [--base develop|main] <title> <body-file>
-#       今の HEAD にレビューの記録があるときだけ、PR を作る。
-#       - base が develop (既定): 作業ブランチを origin に push し、develop 向けの PR を作る。
-#         そのブランチの PR が既に開いていれば、push だけをして、その PR の URL を出す (レビュー後の修正を載せるとき)。
+#       PR を作る。レビューの記録が要るのは develop 向けの PR だけ。
+#       - base が develop (既定): 今の HEAD にレビューの記録があるときだけ、作業ブランチを origin に push し、
+#         develop 向けの PR を作る。そのブランチの PR が既に開いていれば、push だけをして、
+#         その PR の URL を出す (レビュー後の修正を載せるとき)。
 #       - base が main (リリース): develop にいて、HEAD が origin/develop と同じときだけ、develop → main の PR を作る。
-#         push はしない (レビューした commit が、そのまま PR の中身になるようにする)。
+#         記録は確かめない (develop に入る PR ごとにレビューを通しているため)。
+#         push はしない (develop に入った commit が、そのまま PR の中身になるようにする)。
 #
 # このスクリプトの中の push と gh pr create は、scripts/hooks/pr-guard.sh には見えない。
 set -euo pipefail
@@ -79,13 +81,15 @@ pr)
 	[ -z "$(git status --porcelain --untracked-files=no)" ] || die "未コミットの変更があります。コミットしてからレビューを受けてください"
 
 	sha=$(git rev-parse HEAD)
-	if ! report_ok "$(security_record "$sha")" "$sha"; then
+	# レビューの記録が要るのは develop 向けの PR だけ。develop → main のリリースは、
+	# develop に入る PR ごとにレビューを通しているので、記録を確かめない。
+	if [ "$base" = develop ] && ! report_ok "$(security_record "$sha")" "$sha"; then
 		die "HEAD ${sha:0:12} のセキュリティレビューが済んでいません。origin/$base...HEAD を、名前を付けないレビューのサブエージェントにセキュリティの観点で見てもらい、結果を scripts/pr.sh security-ok <report-file> で記録してから、もう一度 pr を実行してください (記録のあとにコミットしたら、レビューからやり直し)"
 	fi
 
 	if [ "$base" = main ]; then
 		git fetch -q origin develop
-		[ "$sha" = "$(git rev-parse origin/develop)" ] || die "develop の HEAD (${sha:0:12}) が origin/develop と違います。origin/develop に揃えて、その commit をレビューしてください"
+		[ "$sha" = "$(git rev-parse origin/develop)" ] || die "develop の HEAD (${sha:0:12}) が origin/develop と違います。origin/develop に揃えてから、もう一度実行してください"
 	else
 		# 確かめた commit そのものを push する。force はしない (ほかの人の push を消さない)。
 		git push -q origin "$sha:refs/heads/$branch"

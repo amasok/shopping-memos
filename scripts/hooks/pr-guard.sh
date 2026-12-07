@@ -3,7 +3,8 @@
 #
 # shopping-memos は公開リポジトリで、infra/・CI・DB のマイグレーションも入っているので、
 # PR の前に必ずセキュリティレビューを通す (CLAUDE.md の「PR の前のセキュリティレビュー」)。
-# その確かめは scripts/pr.sh pr がする (HEAD の commit にレビューの記録が無ければ止まる)。
+# その確かめは scripts/pr.sh pr がする (develop 向けの PR で、HEAD の commit にレビューの記録が無ければ止まる。
+# レビューの記録が要るのは develop 向けの PR だけで、develop → main のリリースには要らない)。
 # pr.sh を通らずに push や PR を作ると確かめを飛ばせるので、Bash からの直の push と PR の作成を止め、
 # scripts/pr.sh を使うよう知らせる。pr.sh の中で動く push と gh pr create は、このフックには見えない。
 #
@@ -46,5 +47,5 @@ python3 -c 'import json,sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
-    "permissionDecisionReason": sys.argv[1]}}, ensure_ascii=False))' "pr-guard: shopping-memos では push と PR の作成は scripts/pr.sh pr だけで行います。PR の前に、origin/<base>...HEAD (base は develop、リリースは main) をセキュリティの観点でレビューしてもらい、scripts/pr.sh security-ok <report-file> で記録してください (CLAUDE.md の「PR の前のセキュリティレビュー」)。読むだけのコマンドで止まったときは、git と push を同じコマンドに並べない形に変えてください。"
+    "permissionDecisionReason": sys.argv[1]}}, ensure_ascii=False))' "pr-guard: shopping-memos では push と PR の作成は scripts/pr.sh pr だけで行います。develop 向けの PR の前に、origin/develop...HEAD をセキュリティの観点でレビューしてもらい、scripts/pr.sh security-ok <report-file> で記録してください (CLAUDE.md の「PR の前のセキュリティレビュー」)。レビューの記録が要るのは develop 向けの PR だけで、develop → main のリリースは scripts/pr.sh pr --base main で記録なしに作れます。読むだけのコマンドで止まったときは、git と push を同じコマンドに並べない形に変えてください。"
 exit 0
