@@ -16,8 +16,8 @@ resource "vercel_project" "this" {
     production_branch = "main"
   }
 
-  # Vercel の画面の値。ビルドでは package.json の engines.node が優先される。
-  node_version                                      = "24.x"
+  # package.json の engines.node (22.x) とそろえる。ビルドでは engines.node が優先される。
+  node_version                                      = "22.x"
   build_machine_type                                = "basic"
   automatically_expose_system_environment_variables = true
   auto_assign_custom_domains                        = true
