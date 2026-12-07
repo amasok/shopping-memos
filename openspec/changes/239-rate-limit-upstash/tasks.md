@@ -33,4 +33,4 @@
 ## 6. 確認
 
 - [x] 6.1 `docs/features/passkey-email-auth.md` の「#72」の行に、Redis の接続は `src/infrastructure/redis/client.ts`、前置きは `sm:<env>:ba:`、送信元 IP は `src/infrastructure/rate-limit/client-ip.ts` と 1 行足す
-- [ ] 6.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` を通す
+- [x] 6.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` を通す
