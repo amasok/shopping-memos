@@ -1,9 +1,12 @@
 import { test, expect } from "@playwright/test"
+import { collectCspViolations, getCspViolations } from "./fixtures/csp"
+import { seedTable, setupCleanPage } from "./fixtures/test-helpers"
+import { createItem, resetIdCounter } from "./fixtures/test-data"
 
 /**
  * セキュリティヘッダ（#71）
  * - 全ルートにヘッダが付く
- * - 報告のみの CSP（Content-Security-Policy-Report-Only）に違反しない。強制へ切り替えられることの確認
+ * - CSP は強制（Content-Security-Policy）で、主要な画面で違反しない。報告のみの CSP は出さない
  */
 
 const EXPECTED = {
@@ -21,8 +24,11 @@ test.describe("セキュリティヘッダ", () => {
       for (const [key, value] of Object.entries(EXPECTED)) {
         expect(headers[key]).toBe(value)
       }
-      expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'")
-      expect(headers["content-security-policy-report-only"]).toContain("worker-src 'self'")
+      const csp = headers["content-security-policy"]
+      for (const directive of ["default-src 'self'", "worker-src 'self'", "frame-ancestors 'none'", "object-src 'none'"]) {
+        expect(csp).toContain(directive)
+      }
+      expect(headers["content-security-policy-report-only"]).toBeUndefined()
       expect(headers["permissions-policy"]).toContain("publickey-credentials-get=(self)")
       expect(headers["strict-transport-security"]).toContain("max-age=")
     })
@@ -38,35 +44,57 @@ test.describe("セキュリティヘッダ", () => {
     expect(sw.headers()["service-worker-allowed"]).toBe("/")
   })
 
-  test("主要な画面で報告のみの CSP に違反しない", async ({ page }) => {
-    // 報告のみのポリシーでも securitypolicyviolation イベントは発火する
-    await page.addInitScript(() => {
-      const w = window as unknown as { __cspViolations: string[] }
-      w.__cspViolations = []
-      document.addEventListener("securitypolicyviolation", (e) => {
-        w.__cspViolations.push(`${e.effectiveDirective} ${e.blockedURI}`)
-      })
-    })
+  test("主要な画面で CSP に違反しない", async ({ page }) => {
+    await collectCspViolations(page)
 
-    for (const path of ["/", "/lists", "/lists/new", "/tags", "/history", "/settings", "/login"]) {
+    for (const path of ["/", "/lists", "/lists/new", "/tags", "/history", "/settings", "/login", "/groups", "/privacy", "/terms", "/~offline"]) {
       await page.goto(path)
       await page.waitForLoadState("networkidle")
-      const violations = await page.evaluate(
-        () => (window as unknown as { __cspViolations: string[] }).__cspViolations
-      )
-      expect(violations, `${path} の CSP 違反`).toEqual([])
+      expect(await getCspViolations(page), `${path} の CSP 違反`).toEqual([])
     }
 
-    // 検出のしくみ自体が動くことの確認: http の画像は img-src で許可していない
+    // 検出のしくみ自体が動くことの確認: http の画像は img-src で許可していないので、強制で拒否される
     await page.evaluate(() => {
       const img = document.createElement("img")
+      img.id = "csp-check"
       img.src = "http://example.invalid/csp-check.png"
       document.body.appendChild(img)
     })
-    await expect
-      .poll(() =>
-        page.evaluate(() => (window as unknown as { __cspViolations: string[] }).__cspViolations)
-      )
-      .toEqual([expect.stringContaining("img-src")])
+    await expect.poll(() => getCspViolations(page)).toEqual([expect.stringContaining("img-src")])
+  })
+
+  test("OGP の外部画像（https）は CSP に違反せず表示される", async ({ page }) => {
+    resetIdCounter()
+    await collectCspViolations(page)
+    await setupCleanPage(page, "/")
+    await page.route("**/api/ogp**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          url: "https://example.com",
+          title: "Example Domain",
+          description: "This is an example page.",
+          image: "https://example.com/og.png",
+          siteName: "Example",
+        }),
+      })
+    )
+    // 1x1 の PNG
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      "base64"
+    )
+    await page.route("https://example.com/og.png", (route) =>
+      route.fulfill({ status: 200, contentType: "image/png", body: png })
+    )
+
+    await seedTable(page, "items", [createItem({ name: "参考商品", memo: "https://example.com" })])
+    await page.reload()
+
+    const img = page.locator("[data-testid='ogp-preview'] img")
+    await expect(img).toBeVisible()
+    await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(1)
+    expect(await getCspViolations(page)).toEqual([])
   })
 })
