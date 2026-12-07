@@ -34,7 +34,7 @@ gh issue edit 1 --add-label "in-progress"
 PRの本文に `Closes #1` または `Fixes #1` を記載すると、マージ時に自動クローズされる。
 
 ```bash
-gh pr create --title "feat: Zod導入" --body "Closes #1"
+scripts/pr.sh pr "feat: Zod導入" body.md   # body.md に "Closes #1"。先にセキュリティレビューを記録する（CLAUDE.md）
 ```
 
 **注意**: Squashマージの場合、自動クローズが動作しないことがある。その場合はマージ後に手動で閉じる:

@@ -8,13 +8,18 @@ trap 'rm -rf "$tmp"' EXIT
 fails=0
 fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
 
-# 偽の gh: 引数を記録する。pr list は FAKE_GH_EXISTING を返す。
+command -v jq >/dev/null || { echo "pr_test: jq が要ります" >&2; exit 1; }
+# 偽の gh: 引数を記録する。pr list は FAKE_GH_PRS (JSON の配列) に --jq の式をかけて返す。
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_GH_LOG"
 case "$1 $2" in
-"pr list") printf '%s\n' "${FAKE_GH_EXISTING:-}" ;;
+"pr list")
+	q=.
+	while [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done
+	printf '%s' "${FAKE_GH_PRS:-[]}" | jq -r "$q"
+	;;
 "pr create") echo "https://github.com/example/repo/pull/1" ;;
 esac
 EOF
@@ -76,9 +81,24 @@ run pr "feat: x" "$tmp/body.md" && fail "pr: 記録のあとのコミットを�
 report "$tmp/ok2.md" "$sha2" PASS
 run security-ok "$tmp/ok2.md" || fail "security-ok: 2 回目を拒んだ"
 : >"$FAKE_GH_LOG"
-FAKE_GH_EXISTING="https://github.com/example/repo/pull/1" run pr "feat: x" "$tmp/body.md" || fail "pr: 既存の PR への push が失敗した: $(cat "$tmp/out")"
+FAKE_GH_PRS='[{"url":"https://github.com/example/repo/pull/1","isCrossRepository":false}]' run pr "feat: x" "$tmp/body.md" || fail "pr: 既存の PR への push が失敗した: $(cat "$tmp/out")"
 [ "$(git ls-remote origin refs/heads/feature/x | cut -f1)" = "$sha2" ] || fail "pr: 既存の PR に push していない"
 grep -q "pr create" "$FAKE_GH_LOG" && fail "pr: 既存の PR があるのに作った"
+
+# --- フォークの同じ名前のブランチの PR は、自分たちの PR として扱わない
+: >"$FAKE_GH_LOG"
+FAKE_GH_PRS='[{"url":"https://github.com/example/repo/pull/9","isCrossRepository":true}]' run pr "feat: x" "$tmp/body.md" || fail "pr: フォークの PR があるときに失敗した: $(cat "$tmp/out")"
+grep -q "pr create" "$FAKE_GH_LOG" || fail "pr: フォークの PR を自分たちの PR と取り違えた"
+grep -q "pull/9" "$tmp/out" && fail "pr: フォークの PR の URL を出した"
+
+# --- 引数のファイルは、呼び出したディレクトリからの相対で読む
+mkdir -p sub && cp "$tmp/body.md" sub/rel-body.md
+report sub/rel-report.md "$sha2" PASS
+(cd sub && bash ../scripts/pr.sh security-ok rel-report.md >"$tmp/out" 2>&1) || fail "security-ok: サブディレクトリからの相対パスを読めない: $(cat "$tmp/out")"
+: >"$FAKE_GH_LOG"
+(cd sub && bash ../scripts/pr.sh pr "feat: x" rel-body.md >"$tmp/out" 2>&1) || fail "pr: サブディレクトリからの相対パスを読めない: $(cat "$tmp/out")"
+grep -q -- "--body-file $repo/sub/rel-body.md" "$FAKE_GH_LOG" || fail "pr: 本文のファイルを絶対パスにしていない: $(cat "$FAKE_GH_LOG")"
+rm -r sub
 
 # --- 未コミットの変更があれば止める
 echo dirty >>b

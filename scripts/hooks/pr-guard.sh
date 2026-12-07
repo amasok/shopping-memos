@@ -8,11 +8,12 @@
 # scripts/pr.sh を使うよう知らせる。pr.sh の中で動く push と gh pr create は、このフックには見えない。
 #
 # これはうっかりを防ぐもので、すり抜けは止めきれない。変数で組み立てたコマンドや、
-# Bash の外 (GitHub の MCP ツールなど) で PR を作るのは見えない。すり抜けない。
+# Bash の外 (GitHub の MCP ツールなど) で PR を作るのは見えない。python3 が無いときも止めずに通す (fail-open)。
+# 止めきれないからといって、わざとすり抜けない。
 #
 # 見分け方はわざと広くしている: 引用符を外し、パス付きの git・gh も同じに扱ったうえで、
 #   - 「git」と「push」の両方の語がある (bash -c "git push"、git -c alias.p=push p、/usr/bin/git push なども)
-#   - 「gh」と「pr create」、または GitHub の PR を作る API (pulls への POST・createPullRequest) がある
+#   - 「gh」と「pr create」(別名の「pr new」も)、または GitHub の PR を作る API (pulls への POST・createPullRequest) がある
 # なら止める。そのため `grep "git push" file` のような読むだけのコマンドも止まる (その時は言い方を変える)。
 set -u
 
@@ -32,9 +33,9 @@ word = lambda w: re.search(r"(?<![\w.-])" + w + r"(?![\w-])", n)
 hit = False
 if word("git") and word("push"):
     hit = True
-if word("gh") and (re.search(r"(?<![\w-])pr\s+create(?![\w-])", n) or "createPullRequest" in n
+if word("gh") and (re.search(r"(?<![\w-])pr\s+(create|new)(?![\w-])", n) or "createPullRequest" in n
         or (re.search(r"repos/\S+/pulls/?(\s|\?|$)", n)
-            and re.search(r"(-X|--method)[\s=]*POST|(^|\s)(-f|-F|--field|--raw-field|--input)([\s=]|$)", n))):
+            and re.search(r"(?i:(-X|--method)[\s=]*POST)|(^|\s)(-f|-F|--field|--raw-field|--input)([\s=]|$)", n))):
     hit = True
 if hit:
     print("deny")

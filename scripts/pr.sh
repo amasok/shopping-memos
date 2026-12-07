@@ -18,10 +18,17 @@
 # このスクリプトの中の push と gh pr create は、scripts/hooks/pr-guard.sh には見えない。
 set -euo pipefail
 
+die() { echo "pr: $*" >&2; exit 1; }
+
+# 引数のファイルは、呼び出したディレクトリからの相対で読む (cd の前に絶対パスにする)。
+abspath() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
+case "${1:-}" in
+security-ok) [ $# -lt 2 ] || set -- "$1" "$(abspath "$2")" "${@:3}" ;;
+pr) [ $# -lt 2 ] || set -- "${@:1:$#-1}" "$(abspath "${!#}")" ;;
+esac
+
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-
-die() { echo "pr: $*" >&2; exit 1; }
 
 # security_record <sha>: その commit のセキュリティレビューの記録のパス。
 security_record() {
@@ -84,7 +91,9 @@ pr)
 		git push -q origin "$sha:refs/heads/$branch"
 	fi
 
-	existing=$(gh pr list --head "$branch" --base "$base" --state open --json url --jq '.[0].url // ""')
+	# --head はブランチ名だけで絞るので、フォークの同じ名前のブランチの PR を除く。
+	existing=$(gh pr list --head "$branch" --base "$base" --state open --json url,isCrossRepository \
+		--jq 'map(select(.isCrossRepository | not))[0].url // ""')
 	if [ -n "$existing" ]; then
 		echo "$existing"
 		echo "pr: 開いている PR があるので、push だけをしました"
