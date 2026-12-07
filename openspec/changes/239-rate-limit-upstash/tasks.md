@@ -1,6 +1,6 @@
 ## 1. 依存と土台
 
-- [ ] 1.1 `@upstash/ratelimit`（2.2 系）と `@upstash/redis`（1.41 系）を dependencies に足す。`.env.example` に `UPSTASH_REDIS_REST_URL=`・`UPSTASH_REDIS_REST_TOKEN=` を空で足す
+- [x] 1.1 `@upstash/ratelimit`（2.2 系）と `@upstash/redis`（1.41 系）を dependencies に足す。`.env.example` に `UPSTASH_REDIS_REST_URL=`・`UPSTASH_REDIS_REST_TOKEN=` を空で足す
 - [x] 1.2 RED: `src/infrastructure/redis/__tests__/client.test.ts` に、環境変数が片方でも無ければ `getRedis()` が `null`、`redisKeyPrefix()` が `VERCEL_ENV` ごとに違う（Scenario「本番と Preview のキーは分かれる」）テストを書く
 - [x] 1.3 GREEN: `src/infrastructure/redis/client.ts` を作る
 - [x] 1.4 `src/app/api/ogp/rate-limit.ts` の `createRateLimiter` を `src/infrastructure/rate-limit/memory.ts` に移し、`consume` が `{ ok, resetAt }` を返す形にする（今のテストも移して直す）
