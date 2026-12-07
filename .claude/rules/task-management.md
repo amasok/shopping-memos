@@ -110,7 +110,8 @@ Issue本文の先頭に依存関係セクションを追加:
 5. 実装 & コミット（change があれば tasks.md の順に）
 
 6. PR作成（Issueを紐付け。change があれば、LGTM の後に同じブランチで archive してから）
-   gh pr create --title "feat: ..." --body "Closes #<番号>"
+   # 先にセキュリティレビューを通して記録する（CLAUDE.md の「PR の前のセキュリティレビュー」）
+   scripts/pr.sh pr "feat: ..." <本文のファイル>   # 本文に "Closes #<番号>"
    # change があれば本文に change のパス（archive 後は openspec/changes/archive/YYYY-MM-DD-<番号>-<説明>/）も書く
 
 7. マージ

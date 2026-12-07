@@ -183,6 +183,7 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 - **振る舞いを変える実装の前に OpenSpec の change（proposal・specs）を作り、ユーザーの承認を得てから実装**する。Issue は何を・なぜ・優先度、change は振る舞いの仕様・設計・手順（`feature-design.md`）
 - **プロダクトコードの変更にはテストを付ける**。カバレッジ 80% 以上（`testing.md`）
 - ブランチは develop から `feature/` `fix/` `refactor/` `docs/` を切り、develop 向けに PR を作る。コミットは Conventional Commits（`git-workflow.md`）
+- **PR を作る前に、必ずセキュリティレビューを通す**（文書だけの PR も）。push と PR の作成は `scripts/pr.sh` だけで行う。手順は `CLAUDE.md` の「PR の前のセキュリティレビュー」
 - E2E テストは IndexedDB を `page.evaluate()` で直接操作する。主要コンポーネントには `data-testid` を付ける
 
 ## Next.js ドキュメント

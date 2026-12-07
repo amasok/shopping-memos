@@ -23,7 +23,7 @@
 
 ## push・PR・マージ
 - チームメイトは push や PR 作成をしない。ローカルブランチにコミットしたら、tester → reviewer（ローカル差分でレビュー）の順に受け渡す
-- LGTM の後、リーダーが push・PR 作成・develop へのマージを行う
+- LGTM の後、リーダーが push・PR 作成・develop へのマージを行う。push と PR の作成は、セキュリティレビューを記録してから `scripts/pr.sh` で行う（CLAUDE.md の「PR の前のセキュリティレビュー」）
 - main（本番）へのリリースはユーザーの確認が必要
 
 ## E2E はローカルで全部流す（#142）
