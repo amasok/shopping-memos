@@ -8,7 +8,7 @@ import { type ShoppingItem } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
 import { OGPPreview } from "./OGPPreview"
-import { Minus, Plus, Trash2, Users, X } from "lucide-react"
+import { Check, Minus, Plus, Trash2, Users, X } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
 
@@ -27,6 +27,9 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const fieldId = useId()
   const nameInputId = `${fieldId}-name`
   const memoInputId = `${fieldId}-memo`
+  // 数量・タグは入力が 1 つではないので、見出しを span にして group から指す（#284）
+  const quantityLabelId = `${fieldId}-quantity-label`
+  const tagsLabelId = `${fieldId}-tags-label`
   const [name, setName] = useState("")
   const [quantity, setQuantity] = useState(1)
   const [memo, setMemo] = useState("")
@@ -231,10 +234,14 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
       {/* 数量 */}
       <div>
-        <label className="mb-2 block text-base font-semibold text-gray-900">
+        <span id={quantityLabelId} className="mb-2 block text-base font-semibold text-gray-900">
           数量
-        </label>
-        <div className="flex items-center gap-4">
+        </span>
+        <div
+          role="group"
+          aria-labelledby={quantityLabelId}
+          className="flex items-center gap-4"
+        >
           <button
             type="button"
             onClick={() => handleQuantityChange(-1)}
@@ -250,7 +257,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           >
             <Minus className="h-5 w-5" strokeWidth={2.5} />
           </button>
-          <span className="min-w-[56px] text-center text-3xl font-bold text-gray-900" data-testid="quantity-display">
+          <span className="min-w-[56px] text-center text-3xl font-bold text-gray-900" aria-live="polite" data-testid="quantity-display">
             {quantity}
           </span>
           <button
@@ -350,10 +357,14 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
       {/* タグ選択 */}
       <div>
-        <label className="mb-2 block text-base font-semibold text-gray-900">
+        <span id={tagsLabelId} className="mb-2 block text-base font-semibold text-gray-900">
           タグ
-        </label>
-        <div className="flex flex-wrap gap-2">
+        </span>
+        <div
+          role="group"
+          aria-labelledby={tagsLabelId}
+          className="flex flex-wrap gap-2"
+        >
           {tags?.map((tag) => {
             const isSelected = selectedTagIds.includes(tag.id)
             return (
@@ -361,14 +372,17 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
                 key={tag.id}
                 type="button"
                 onClick={() => handleTagToggle(tag.id)}
+                aria-pressed={isSelected}
                 className={cn(
-                  "rounded-full px-4 py-2 text-sm font-medium transition-colors",
+                  "inline-flex items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                   "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
                   isSelected
                     ? "bg-blue-600 text-white"
                     : "bg-gray-100 text-gray-700 hover:bg-gray-200"
                 )}
               >
+                {/* 色だけに頼らず、選んでいる印を出す（#284） */}
+                {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
                 {tag.name}
               </button>
             )

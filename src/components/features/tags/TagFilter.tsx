@@ -1,6 +1,8 @@
 "use client"
 
 import { cn } from "@/lib/utils"
+import { Check } from "lucide-react"
+import { useId } from "react"
 
 interface Tag {
   id: string
@@ -31,6 +33,8 @@ export function TagFilter({
   size = "sm",
   showItemCount = true,
 }: TagFilterProps) {
+  const labelId = useId()
+
   if (!tags || tags.length === 0) {
     return null
   }
@@ -38,16 +42,22 @@ export function TagFilter({
   return (
     <div>
       {label && (
-        <label className="mb-2 block text-base font-semibold text-gray-900">
+        <span id={labelId} className="mb-2 block text-base font-semibold text-gray-900">
           {label}
-        </label>
+        </span>
       )}
-      <div className="flex flex-wrap gap-2" data-testid="tag-filter">
+      <div
+        role="group"
+        aria-labelledby={label ? labelId : undefined}
+        className="flex flex-wrap gap-2"
+        data-testid="tag-filter"
+      >
         <button
           type="button"
           onClick={() => onTagSelect(null)}
+          aria-pressed={selectedTagId === null}
           className={cn(
-            "rounded-full font-semibold transition-colors",
+            "inline-flex items-center gap-1 rounded-full font-semibold transition-colors",
             "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
             sizeClasses[size],
             selectedTagId === null
@@ -56,25 +66,29 @@ export function TagFilter({
           )}
           data-testid="tag-filter-all"
         >
+          {selectedTagId === null && <SelectedMark />}
           すべて
         </button>
         {tags.map((tag) => {
           const itemCount = tagItemCounts?.get(tag.id) ?? 0
+          const isSelected = selectedTagId === tag.id
           return (
             <button
               key={tag.id}
               type="button"
               onClick={() => onTagSelect(tag.id === selectedTagId ? null : tag.id)}
               data-testid={`tag-filter-${tag.id}`}
+              aria-pressed={isSelected}
               className={cn(
-                "rounded-full font-semibold transition-colors",
+                "inline-flex items-center gap-1 rounded-full font-semibold transition-colors",
                 "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
                 sizeClasses[size],
-                selectedTagId === tag.id
+                isSelected
                   ? "bg-blue-600 text-white"
                   : "bg-gray-100 text-gray-700 hover:bg-gray-200"
               )}
             >
+              {isSelected && <SelectedMark />}
               {tag.name}
               {showItemCount && (
                 <span className="ml-1 opacity-70">({itemCount})</span>
@@ -87,3 +101,8 @@ export function TagFilter({
   )
 }
 
+
+// 選択状態を色だけに頼らず伝える印。名前は aria-pressed で伝わるので読み上げない（#284）
+function SelectedMark() {
+  return <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />
+}
