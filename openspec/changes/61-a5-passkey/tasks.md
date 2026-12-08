@@ -49,4 +49,4 @@
 ### 7. E2E と確認
 
 - [x] 7.1 E2E を書く（「パスキーでログインできる」「パスキーでログインするとログインの前にいた画面に戻る」「パスキーでログインするとゲストのデータが取り込まれる」「削除したパスキーではログインできない」UV なしの認証器ではブラウザがログインを断ること、ボトムシートからの登録と「あとで」）
-- [ ] 7.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local` が通る
+- [x] 7.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local` が通る
