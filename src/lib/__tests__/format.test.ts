@@ -2,8 +2,9 @@ import { describe, it, expect } from "vitest"
 import { formatQuantity, withQuantity } from "../format"
 
 describe("数量の表示 (#264)", () => {
-  it("formatQuantity は全角の乗算記号で数量を出す", () => {
+  it("formatQuantity は乗算記号（U+00D7）で数量を出す", () => {
     expect(formatQuantity(2)).toBe("×2")
+    expect(formatQuantity(2).codePointAt(0)).toBe(0xd7)
     expect(formatQuantity(12)).toBe("×12")
     expect(formatQuantity(3)).not.toContain("x")
   })

@@ -1,5 +1,5 @@
 /**
- * 画面での数量の表し方（#264）。数量は全角の乗算記号（U+00D7）で「×2」と出す。
+ * 画面での数量の表し方（#264）。数量は乗算記号（U+00D7）で「×2」と出す。
  */
 export function formatQuantity(quantity: number): string {
   return `×${quantity}`

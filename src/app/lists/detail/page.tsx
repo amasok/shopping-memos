@@ -54,7 +54,7 @@ function ShoppingListContent() {
   const [editName, setEditName] = useState("")
   const [showMenu, setShowMenu] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ消す」に戻す
+  // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
   const [isDeletingList, setIsDeletingList] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -266,7 +266,7 @@ function ShoppingListContent() {
     setShowDeleteConfirm(true)
   }
 
-  // メニューからの削除: 「リストの商品ごと消す」ならリストと同じ名前の未購入の商品も消す（#191）
+  // メニューからの削除: 「リストの商品ごと削除」ならリストと同じ名前の未購入の商品も消す（#191）
   const handleDeleteList = async () => {
     setIsDeletingList(true)
     setDeleteError(null)
@@ -491,15 +491,17 @@ function ShoppingListContent() {
               {checkedItems.length}/{visibleItems.length}
             </span>
           </div>
-          {/* 色と長さだけでなく、支援技術にも件数を伝える（#264） */}
+          {/* 色と長さだけでなく、支援技術にも件数を伝える（#264）。0 件では max が min と同じになるので役割を付けない */}
           <div
             className="h-2 overflow-hidden rounded-full bg-gray-200"
-            role="progressbar"
-            aria-label="カゴに入れた"
-            aria-valuemin={0}
-            aria-valuemax={visibleItems.length}
-            aria-valuenow={checkedItems.length}
-            aria-valuetext={`${visibleItems.length} 件中 ${checkedItems.length} 件`}
+            {...(visibleItems.length > 0 && {
+              role: "progressbar",
+              "aria-label": "カゴに入れた",
+              "aria-valuemin": 0,
+              "aria-valuemax": visibleItems.length,
+              "aria-valuenow": checkedItems.length,
+              "aria-valuetext": `${visibleItems.length} 件中 ${checkedItems.length} 件`,
+            })}
           >
             <div
               className="h-full bg-blue-600 transition-all duration-300"

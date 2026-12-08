@@ -728,6 +728,14 @@ describe("進み具合・チェックボックス・用語（#264）", () => {
     expect(progress).not.toHaveTextContent("進捗")
   })
 
+  it("商品がないリストでは進み具合のバーに progressbar の役割を付けない", async () => {
+    state.items = []
+    render(<ShoppingListPage />)
+    await screen.findByText("商品がありません")
+    expect(screen.queryByRole("progressbar")).toBeNull()
+    expect(screen.getByTestId("progress-bar")).toHaveTextContent("0/0")
+  })
+
   it("リストの詳細の商品のチェックボックスは商品名で見つかる", async () => {
     state.items = [{ ...entry("a", "牛乳", false), quantity: 2 }, entry("b", "卵", true)]
     render(<ShoppingListPage />)
