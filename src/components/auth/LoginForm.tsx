@@ -1,13 +1,17 @@
 "use client"
 
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
+import { KeyRound } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
+import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineStatus } from "@/hooks/useOnlineStatus"
 import { authClient } from "@/infrastructure/auth/client"
 import { safeCallbackPath } from "@/lib/auth/callbackUrl"
+import { supportsConditionalUI, supportsWebAuthn } from "@/lib/auth/webauthnSupport"
+import { isPasskeyEnabled } from "@/lib/featureFlags"
 import { normalizeEmail } from "@/shared/schemas/email"
-import { LOGIN_MESSAGES, otpErrorMessage } from "./otpMessages"
+import { LOGIN_MESSAGES, otpErrorMessage, passkeyLoginErrorMessage } from "./otpMessages"
 import { TurnstileChallenge } from "./TurnstileChallenge"
 import { useTurnstile } from "./useTurnstile"
 
@@ -16,15 +20,35 @@ export const RESEND_COOLDOWN_SECONDS = 60
 const TURNSTILE_TOKEN_HEADER = "x-turnstile-token"
 
 type Step = { kind: "email" } | { kind: "code"; email: string }
+type PasskeyResult = { error?: { status?: number; code?: string } | null } | null | undefined
+
+/** WebAuthn の対応は途中で変わらないので、購読するものはない */
+function subscribeNothing(): () => void {
+  return () => {}
+}
 
 /**
  * メールアドレスとワンタイムコードでのログイン（#61 A3a 4.3）
  *
  * メールアドレス → コードの 2 段階。コードの送信には非表示の Turnstile のトークンを付ける。
  * ログインに成功したら、戻り先（同じオリジンのパスだけ）を読み込み直す（ゲストのデータの取り込みは DataMergeContext が行う）
+ *
+ * パスキー（#61 A5b。design の D7）: 有効で WebAuthn に対応していれば「パスキーでログイン」を出し、
+ * Conditional UI に対応していればメールアドレスの入力欄で候補を出す（自動の要求の失敗では何も出さない）。
+ * ログインし直すモード（reauth。設定画面から）でログイン中なら、アドレスを今のユーザーのものに固定し、
+ * パスキーは使わない（共有の端末で別のユーザーに切り替わらないように。design の D6）
  */
-export function LoginForm({ callbackUrl }: { callbackUrl: string | null }) {
+export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string | null; reauth?: boolean }) {
   const online = useOnlineStatus()
+  const { user, status } = useAuth()
+  // ログインし直すモードでは、ログインしていないと分かるまでパスキーを出さない
+  const reauthLocked = reauth && status !== "unauthenticated"
+  const fixedEmail = reauth && status === "authenticated" && user?.email ? user.email : null
+  const passkeyEnabled = isPasskeyEnabled() && !reauthLocked
+  // サーバーの描画と食い違わないよう、サーバーでは false（出さない）にする
+  const webauthn = useSyncExternalStore(subscribeNothing, supportsWebAuthn, () => false)
+  const passkeyAvailable = passkeyEnabled && webauthn
+  const autoFillStarted = useRef(false)
   const { containerRef, getToken } = useTurnstile()
   const [step, setStep] = useState<Step>({ kind: "email" })
   const [email, setEmail] = useState("")
@@ -40,6 +64,37 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string | null }) {
     const timer = setTimeout(() => setCooldown((s) => s - 1), 1000)
     return () => clearTimeout(timer)
   }, [cooldown])
+
+  // Conditional UI: マウントの後に 1 回だけ、メールアドレスの入力欄の候補の要求を始める
+  useEffect(() => {
+    if (!passkeyAvailable || autoFillStarted.current) return
+    autoFillStarted.current = true
+    void (async () => {
+      if (!(await supportsConditionalUI())) return
+      const result = (await authClient.signIn.passkey({ autoFill: true })) as PasskeyResult
+      // 候補を選ばずにメールで進めた・取り消した・ボタンで中止された・断られたときは、何も出さない
+      if (result?.error) return
+      window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
+    })().catch(() => {})
+  }, [passkeyAvailable, callbackUrl])
+
+  async function handlePasskeySignIn() {
+    setBusy(true)
+    setError(null)
+    try {
+      // 進んでいる自動の候補の要求は、@simplewebauthn/browser が中止してから始める
+      const result = (await authClient.signIn.passkey()) as PasskeyResult
+      if (result?.error) {
+        setError(passkeyLoginErrorMessage(result.error))
+        return
+      }
+      window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
+    } catch {
+      setError(LOGIN_MESSAGES.passkeyCancelled)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   /** challengeToken があれば（対話型のチャレンジを終えた）そのトークンで、なければ非表示のウィジェットのトークンで送る */
   async function sendCode(target: string, challengeToken?: string) {
@@ -74,7 +129,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string | null }) {
 
   async function handleEmailSubmit(event: FormEvent) {
     event.preventDefault()
-    const normalized = normalizeEmail(email)
+    const normalized = normalizeEmail(fixedEmail ?? email)
     if (!normalized) {
       setError(LOGIN_MESSAGES.invalidEmail)
       return
@@ -115,6 +170,21 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string | null }) {
         </p>
       )}
 
+      {step.kind === "email" && passkeyAvailable && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="w-full"
+          disabled={disabled}
+          onClick={() => void handlePasskeySignIn()}
+          data-testid="passkey-login"
+        >
+          <KeyRound className="mr-2 h-5 w-5" />
+          {LOGIN_MESSAGES.passkeyLogin}
+        </Button>
+      )}
+
       {step.kind === "email" ? (
         <form onSubmit={handleEmailSubmit} className="space-y-4" noValidate>
           <Input
@@ -122,8 +192,9 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string | null }) {
             name="email"
             type="email"
             inputMode="email"
-            autoComplete="username"
-            value={email}
+            autoComplete={passkeyEnabled ? "username webauthn" : "username"}
+            value={fixedEmail ?? email}
+            readOnly={fixedEmail !== null}
             onChange={(e) => setEmail(e.target.value)}
             data-testid="login-email"
             required

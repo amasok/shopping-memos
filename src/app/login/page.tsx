@@ -7,7 +7,7 @@ import { LoginForm } from "@/components/auth/LoginForm"
 
 function LoginWithParams() {
   const params = useSearchParams()
-  return <LoginForm callbackUrl={params.get("callbackUrl")} />
+  return <LoginForm callbackUrl={params.get("callbackUrl")} reauth={params.get("reauth") === "1"} />
 }
 
 /** ログイン画面（#61 A3a 4.3）。メールアドレスとワンタイムコードでログインする */
