@@ -1,4 +1,4 @@
-import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor, DbTransaction } from "@/infrastructure/db/ownership"
 import type { SyncEntity, SyncOperationType } from "@/modules/sync/domain/entities/SyncOperation"
 import { writeWithSyncLog } from "@/modules/sync/application/services/writeWithSyncLog"
 import type {
@@ -42,7 +42,7 @@ export class CatalogSyncService {
     operation: SyncOperationType,
     write: (tx: DbExecutor) => Promise<T>,
     log: (result: T) => { entityId: string; payload: Record<string, unknown> },
-    executor?: DbExecutor
+    executor?: DbTransaction
   ): Promise<T> {
     return writeWithSyncLog(executor, write, (result) => ({ userId, entity, operation, ...log(result) }))
   }
@@ -52,7 +52,7 @@ export class CatalogSyncService {
   /**
    * @param executor 渡すと、呼び出し元のトランザクションの中で作る（リストへの追加とまとめるため。#289）
    */
-  async createItem(input: CreateItemInput, userId: string, executor?: DbExecutor): Promise<Item> {
+  async createItem(input: CreateItemInput, userId: string, executor?: DbTransaction): Promise<Item> {
     return this.writeWithLog(
       userId,
       "item",

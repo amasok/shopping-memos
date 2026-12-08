@@ -19,7 +19,9 @@ import type { OwnerScope } from "@/shared/domain/ownerScope"
  */
 
 /** DB の実行コンテキスト（db 本体またはトランザクション） */
-export type DbExecutor = DrizzleDB | Parameters<Parameters<DrizzleDB["transaction"]>[0]>[0]
+/** db.transaction のコールバックが受け取るトランザクション */
+export type DbTransaction = Parameters<Parameters<DrizzleDB["transaction"]>[0]>[0]
+export type DbExecutor = DrizzleDB | DbTransaction
 
 /** userId と groupId の列を持つテーブル（items / tags / shopping_lists） */
 export interface ScopedTable {

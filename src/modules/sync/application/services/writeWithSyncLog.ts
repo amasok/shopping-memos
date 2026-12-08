@@ -1,5 +1,5 @@
 import { db } from "@/infrastructure/db/drizzle/client"
-import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor, DbTransaction } from "@/infrastructure/db/ownership"
 import type { CreateSyncOperationInput } from "../../domain/entities/SyncOperation"
 import { syncRepository } from "../../infrastructure/repositories/DrizzleSyncRepository"
 
@@ -18,11 +18,11 @@ export async function logSyncOperations(executor: DbExecutor, entries: SyncLogEn
 
 /**
  * write と、その結果から作る同期ログを、1 つのトランザクションで書く。
- * executor を渡すと、そのトランザクションの中で行う（呼び出し元が、ほかの書き込みとまとめるため）。
- * 渡さなければ、新しいトランザクションを始める
+ * tx を渡すと、そのトランザクションの中で行う（呼び出し元が、ほかの書き込みとまとめるため）。
+ * 渡さなければ、新しいトランザクションを始める（db そのものは受け取らない。書き込みと同期ログが別々に確定するため）
  */
 export function writeWithSyncLog<T>(
-  executor: DbExecutor | undefined,
+  tx: DbTransaction | undefined,
   write: (tx: DbExecutor) => Promise<T>,
   log: (result: T) => SyncLogEntry | SyncLogEntry[]
 ): Promise<T> {
@@ -32,5 +32,5 @@ export function writeWithSyncLog<T>(
     await logSyncOperations(tx, Array.isArray(entries) ? entries : [entries])
     return result
   }
-  return executor ? run(executor) : db.transaction(run)
+  return tx ? run(tx) : db.transaction(run)
 }

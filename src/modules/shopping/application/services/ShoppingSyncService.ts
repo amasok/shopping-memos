@@ -1,4 +1,4 @@
-import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor, DbTransaction } from "@/infrastructure/db/ownership"
 import { writeWithSyncLog, type SyncLogEntry } from "@/modules/sync/application/services/writeWithSyncLog"
 import { deleteCatalogItemsWithList } from "./shoppingCompletion"
 import type { ShoppingListRepository } from "../../domain/repositories/ShoppingListRepository"
@@ -34,7 +34,7 @@ export class ShoppingSyncService {
   async createList(
     input: Omit<CreateShoppingListInput, "userId">,
     userId: string,
-    executor?: DbExecutor
+    executor?: DbTransaction
   ): Promise<ShoppingList> {
     return writeWithSyncLog(
       executor,
@@ -83,7 +83,7 @@ export class ShoppingSyncService {
 
   // === リストアイテム操作 ===
 
-  async addItem(input: CreateListItemInput, userId: string, executor?: DbExecutor): Promise<ListItem> {
+  async addItem(input: CreateListItemInput, userId: string, executor?: DbTransaction): Promise<ListItem> {
     return writeWithSyncLog(
       executor,
       (tx) => this.shoppingListRepository.addItem(input, tx),
@@ -133,7 +133,8 @@ export class ShoppingSyncService {
   /**
    * 履歴を削除する（リスト削除。list_items もまとめて論理削除される）
    * @param deleteCatalogItems 同じトランザクションで行う、カタログのアイテムの削除（削除したアイテムの ID を返す）。
-   *   リストの削除か同期ログの書き込みが失敗したら、カタログのアイテムの削除も戻す（#289）
+   *   リストの削除か同期ログの書き込みが失敗したら、カタログのアイテムの削除も戻す。
+   *   削除したカタログのアイテムの同期ログも、同じトランザクションで書く（#289）
    * @returns deleteCatalogItems が削除したカタログのアイテムの ID
    */
   async deleteHistory(
