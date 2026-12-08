@@ -20,6 +20,7 @@ vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => (
 }))
 
 import { syncRouter } from "../sync"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const OP = "11111111-1111-4111-8111-111111111111"
 const ENT = "33333333-3333-4333-8333-333333333333"
@@ -28,6 +29,7 @@ const caller = () => syncRouter.createCaller({ userId: "user-1" } as never)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetRateLimiters()
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
@@ -140,5 +142,48 @@ describe("sync.merge", () => {
       { entity: "tags", requestIndex: 0 },
       { entity: "tags", requestIndex: 1 },
     ])
+  })
+})
+
+describe("sync: 回数の制限 (#239)", () => {
+  const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
+  const pushInput = {
+    protocolVersion: 1,
+    operations: [{ opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z" }],
+  }
+  const as = (userId: string) => syncRouter.createCaller({ userId } as never)
+
+  it("merge はユーザーごとに 1 時間 20 回を超えると、DB に書かずに断る", async () => {
+    merge.mockResolvedValue({ success: false, fatal: true, errors: ["tx"] })
+    for (let i = 0; i < 20; i++) {
+      await expect(as("user-1").merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    }
+    expect(merge).toHaveBeenCalledTimes(20)
+
+    const error = await as("user-1").merge({ data: empty }).catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: "TOO_MANY_REQUESTS", message: "リクエストが多すぎます。しばらくしてからお試しください" })
+    expect(merge).toHaveBeenCalledTimes(20)
+    // ほかのユーザーは断られない
+    await expect(as("user-2").merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    expect(merge).toHaveBeenCalledTimes(21)
+  })
+
+  it("push はユーザーごとに 1 分 60 回を超えると、操作を適用せずに断る", async () => {
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    for (let i = 0; i < 60; i++) await as("user-1").push(pushInput)
+    expect(pushService).toHaveBeenCalledTimes(60)
+
+    await expect(as("user-1").push(pushInput)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" })
+    expect(pushService).toHaveBeenCalledTimes(60)
+    expect(await as("user-2").push(pushInput)).toEqual({ serverTime: "t", results: [] })
+  })
+
+  it("ログインしていない push は UNAUTHORIZED で、回数に数えない", async () => {
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    for (let i = 0; i < 70; i++) {
+      await expect(syncRouter.createCaller({} as never).push(pushInput)).rejects.toMatchObject({ code: "UNAUTHORIZED" })
+    }
+    expect(await as("user-1").push(pushInput)).toEqual({ serverTime: "t", results: [] })
   })
 })

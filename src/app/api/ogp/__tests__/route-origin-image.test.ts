@@ -11,7 +11,7 @@ vi.mock("dns/promises", () => ({ default: { lookup: mockLookup }, lookup: mockLo
 vi.mock("../http-client", () => ({ requestPinned: mockRequestPinned }))
 
 import { GET } from "../route"
-import { ogpRateLimiter } from "../rate-limit"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const html = (image: string) =>
   `<meta property="og:title" content="タイトル"><meta property="og:image" content="${image}">`
@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockLookup.mockReset()
   mockRequestPinned.mockReset()
-  ogpRateLimiter.reset()
+  resetRateLimiters()
   mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }])
 })
 

@@ -315,7 +315,7 @@ Resend の無料枠（100 通/日）を使い切られると、パスキー未�
 
 | 削除 | 追加 |
 |------|------|
-| `NEXTAUTH_URL`, `NEXTAUTH_SECRET`（`AUTH_SECRET`）, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`（**A6 の contract まで残す**。それまでは旧デプロイへの Promote で Google ログインが動く必要があるため） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `PASSKEY_RP_ID`, `NEXT_PUBLIC_PASSKEY_ENABLED`, `OTP_ALERT_EMAIL`、`OTP_EVENT_HMAC_KEY`、`EMAIL_RECIPIENT_ALLOWLIST`（Preview のみ）、`TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY`。E2E 用の `E2E_BUILD` / `E2E_TEST` / `E2E_SEED_TOKEN` は CI とローカルだけで使い、Vercel には**設定しない** |
+| `NEXTAUTH_URL`, `AUTH_SECRET`（Preview は今は互換の名前の `NEXTAUTH_SECRET`）, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`（**A6 の contract まで残す**。それまでは旧デプロイへの Promote で Google ログインが動く必要があるため） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `PASSKEY_RP_ID`, `NEXT_PUBLIC_PASSKEY_ENABLED`, `OTP_ALERT_EMAIL`、`OTP_EVENT_HMAC_KEY`、`EMAIL_RECIPIENT_ALLOWLIST`（Preview のみ）、`TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY`。E2E 用の `E2E_BUILD` / `E2E_TEST` / `E2E_SEED_TOKEN` は CI とローカルだけで使い、Vercel には**設定しない** |
 
 ## 既存ユーザーの移行
 
@@ -443,7 +443,7 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 | A6 | `chore: 旧認証テーブルを削除しGoogle関連を撤去（contract）` | contract のマイグレーション、`next.config.ts` の Google 画像ドメインの削除、移行の案内と告知バナーの削除、`docs/INFRASTRUCTURE.md` / `AGENTS.md`（Prisma → Drizzle の記述修正も含む）/ `.env.example` の更新、#49 の本文更新 | A5、R1b から 2 週間 | ~250 |
 
 - A3 が 500 行を超えそうなら、「A3a: サーバー側の切り替え（ログイン画面は最小限のフォーム）」と「A3b: OTP 乱用対策とログイン画面の仕上げ」に分ける。ただし、**A3b がマージされるまで develop から main へは出さない**（乱用対策なしで本番に出さない）
-- Turnstile は A3 に含める（ウィジェット、サーバー側の検証、チャレンジの段階の切り替え、CSP の調整）。Preview と E2E では Cloudflare のテスト用サイトキー（常に成功するもの）を使う
+- Turnstile は A3 に含める（ウィジェット、サーバー側の検証、チャレンジの段階の切り替え、CSP の調整）。CSP は強制している（#71）ので、Turnstile を入れるときは `script-src` と `frame-src` に `https://challenges.cloudflare.com` を足さないと動かない（今は `frame-src 'none'`）。Preview と E2E では Cloudflare のテスト用サイトキー（常に成功するもの）を使う
 - #62（オフライン）の「オフライン時のセッション保持」ステップ（O9）は、A3 に依存する
 
 ## テスト計画
@@ -502,9 +502,9 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 | #65 | next-auth / @auth/core / Next.js の既知脆弱性 | **A3 で next-auth を削除するため、Auth.js 側は解消する**。ただし、それまでに時間がかかるのと、ロールバック先（R1a のデプロイ）も Auth.js なので、#65 の依存更新（next-auth beta.32 以上、Next.js 16.4.x 以上）は**本 Issue より先に**行う（R0）。メール正規化は上記で対応 |
 | #70 | `E2E_TEST` の環境変数 1 つでパスワードなしログインが有効になる | **A3 で Credentials プロバイダを削除する**。代わりの `/api/test/otp` は、`E2E_BUILD` のときだけビルドに含め、実行時も `E2E_TEST`・`VERCEL_ENV`・`E2E_SEED_TOKEN` ヘッダで守る（`NODE_ENV` には頼らない。#62 のオフライン E2E を本番ビルドで動かすため）。`/api/e2e/seed` の修正は #70 側で行う |
 | #67 | 招待コードを総当たりで推測できる | メール認証でアカウントを量産しやすくなると悪化する。**切り替えより前（R0）に #67 を本番へ出す** |
-| #72 | レート制限がない | 認証系のエンドポイントは、Better Auth の rateLimit（IP 単位）と、`otp_events` による「メールアドレス × IP」単位の上限・累積ロックで、A3 から制限する。#72 で Upstash Redis などを導入する場合は、Better Auth の `secondaryStorage` を同じ Redis に向け、`storage: "secondary-storage"` に切り替える |
+| #72 | レート制限がない | 認証系のエンドポイントは、Better Auth の rateLimit（IP 単位）と、`otp_events` による「メールアドレス × IP」単位の上限・累積ロックで、A3 から制限する。#72 で Upstash Redis などを導入する場合は、Better Auth の `secondaryStorage` を同じ Redis に向け、`storage: "secondary-storage"` に切り替える。#239 で入れた Redis の接続は `src/infrastructure/redis/client.ts`（`getRedis()`・`redisKeyPrefix()`）、Better Auth のキーの前置きは `sm:<env>:ba:`、送信元 IP は `src/infrastructure/rate-limit/client-ip.ts`（`getClientIp`） |
 | #73-8 | JWT セッションを個別に失効できない | **DB セッションに変えることで解消する**。設定画面に「すべての端末からログアウト」を置く（A4）。cookieCache により、他の端末への反映は最大 5 分遅れる |
-| #71 | セキュリティヘッダがない。tRPC で Origin を確認していない | A3 で tRPC mutation の `Origin` / `Sec-Fetch-Site` 確認を入れる。Better Auth の `trustedOrigins` には本番 URL だけを設定する（Preview は環境変数で追加する）。#71 で Permissions-Policy を入れる際、`publickey-credentials-get` / `publickey-credentials-create` を `self` で許可する（塞ぐとパスキーが動かない） |
+| #71 | セキュリティヘッダがない。tRPC で Origin を確認していない | A3 で tRPC mutation の `Origin` / `Sec-Fetch-Site` 確認を入れる。Better Auth の `trustedOrigins` には本番 URL だけを設定する（Preview は環境変数で追加する）。#71 で Permissions-Policy を入れる際、`publickey-credentials-get` / `publickey-credentials-create` を `self` で許可する（塞ぐとパスキーが動かない）。WebAuthn は CSP の指令の対象ではないので、強制の CSP（`src/lib/security/headers.ts`）はパスキーを塞がない |
 
 ## 考慮事項
 
@@ -524,8 +524,8 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 |---|------|------|
 | 1 | 認証ライブラリ | Auth.js から **Better Auth** に移行する |
 | 2 | メール認証方式 | **6 桁のワンタイムコード（OTP）**。マジックリンクは使わない |
-| 3 | メール送信サービス | **Resend**（承認済み）。送信元は `noreply@mail.counoco.net`（下記「決定事項 8」） |
-| 8 | 独自ドメイン | ユーザー所有の **`counoco.net`（Cloudflare DNS）** を使う。本番アプリは **`shopping.counoco.net`**（Vercel のカスタムドメイン、Cloudflare は DNS only の CNAME）。パスキーの RP ID も `shopping.counoco.net`。メール送信は **`mail.counoco.net`** サブドメインを Resend で検証（SPF / DKIM / DMARC を Cloudflare に登録）し、ルートドメインの評判と分離する。`shopping-memos.vercel.app` は `shopping.counoco.net` へリダイレクトする（A5 より前に切り替え、既存の Google ログインのリダイレクト URI にも新ドメインを追加） |
+| 3 | メール送信サービス | **Resend**（承認済み）。送信元は `noreply@mail.kounoco.net`（下記「決定事項 8」） |
+| 8 | 独自ドメイン | ユーザー所有の **`kounoco.net`（Cloudflare DNS）** を使う。本番アプリは **`list.kounoco.net`**（Vercel のカスタムドメイン、Cloudflare は DNS only の CNAME）。パスキーの RP ID も `list.kounoco.net`。メール送信は **`mail.kounoco.net`** サブドメインを Resend で検証（SPF / DKIM / DMARC を Cloudflare に登録）し、ルートドメインの評判と分離する。`shopping-memos.vercel.app` は `list.kounoco.net` へリダイレクトする（A5 より前に切り替え、既存の Google ログインのリダイレクト URI にも新ドメインを追加） |
 | 7 | ボット対策 | **Cloudflare Turnstile を採用**する（A3 に含める）。OTP の送信上限に達しても止めずに、対話型のチャレンジ必須に切り替える |
 | 4 | パスキーの位置づけ・復旧 | パスキーは**任意**（ログイン後に登録を提案）。復旧手段はメールのコード。Vercel のプレビュー環境ではパスキーを無効にする |
 | 5 | 表示名 | 初回ログイン時に**表示名の入力を必須**にする |
@@ -535,7 +535,7 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 
 設計レビューで新たに出た項目。上の決定事項とは別に、該当する PR の着手前に決める。
 
-1. **【解決済み】独自ドメイン**: `counoco.net` を使う（決定事項 8）。R1a より前に、ユーザー作業として次を行う
-   - Vercel に `shopping.counoco.net` を追加し、Cloudflare に CNAME（`cname.vercel-dns.com`、プロキシ OFF）を登録
-   - Resend に `mail.counoco.net` を追加し、表示される SPF / DKIM レコードと DMARC（`p=none` から開始）を Cloudflare に登録
-   - Turnstile のウィジェットを `shopping.counoco.net` と Preview 用ホストで作成
+1. **【解決済み】独自ドメイン**: `kounoco.net` を使う（決定事項 8）。R1a より前に、ユーザー作業として次を行う
+   - Vercel に `list.kounoco.net` を追加し、Cloudflare に CNAME（`cname.vercel-dns.com`、プロキシ OFF）を登録
+   - Resend に `mail.kounoco.net` を追加し、表示される SPF / DKIM レコードと DMARC（`p=none` から開始）を Cloudflare に登録
+   - Turnstile のウィジェットを `list.kounoco.net` と Preview 用ホストで作成

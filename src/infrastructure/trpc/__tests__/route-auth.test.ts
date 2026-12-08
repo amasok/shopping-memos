@@ -77,15 +77,16 @@ describe("createContext（#61 A3a 3.3）", () => {
     getSession.mockResolvedValue({ user: { id: "u1", name: "花子", email: "h@example.com", image: null } })
     const req = new Request(`${APP_ORIGIN}/api/trpc/x`, { headers: { cookie: "better-auth.session_token=tok" } })
     await expect(createContext({ req })).resolves.toEqual({
+      clientIp: "unknown",
       userId: "u1",
       user: { id: "u1", name: "花子", email: "h@example.com", image: null },
     })
     expect(getSession.mock.calls[0][0].headers).toBe(req.headers)
   })
 
-  it("セッションがなければ空", async () => {
+  it("セッションがなければ、ユーザーは空で clientIp だけを入れる", async () => {
     getSession.mockResolvedValue(null)
-    await expect(createContext({ req: new Request(`${APP_ORIGIN}/api/trpc/x`) })).resolves.toEqual({})
+    await expect(createContext({ req: new Request(`${APP_ORIGIN}/api/trpc/x`) })).resolves.toEqual({ clientIp: "unknown" })
   })
 
   it("リクエストがなければ空（セッションを読まない）", async () => {
