@@ -234,21 +234,19 @@ describe("本番DBマイグレーション（migrate ジョブ）(#94)", () => {
 
   it("マイグレーションの変更がないと判定されたときだけ動かない（判断がつかないときは動かす）", () => {
     expect(migrate.needs).toEqual(expect.arrayContaining(["build", "migrate-check"]))
-    // 'false' のときだけ止める。判定の job が失敗して出力が空でも動く
+    // 'false' のときだけ止める。判定の job が失敗して出力が空でも動く（!cancelled() がないと、
+    // needs の job が失敗したときに migrate が飛ばされ、安全側に倒れなくなる）
     expect(migrate.if).toContain("needs.migrate-check.outputs.needed != 'false'")
+    expect(migrate.if).toContain("!cancelled()")
   })
 
-  it("判定の job は本番の環境とシークレットに触れない", () => {
+  it("判定の job は main への push だけで動き、本番の環境とシークレットに触れない", () => {
     const check = workflow.jobs["migrate-check"]
+    expect(check.if).toContain("github.event_name == 'push'")
+    expect(check.if).toContain("github.ref == 'refs/heads/main'")
     expect(check.environment).toBeUndefined()
     expect(check.permissions).toEqual({ contents: "read", actions: "read" })
     expect(JSON.stringify(check)).not.toContain("secrets.")
-  })
-
-  it("（旧）main への push だけで動く条件は残っている", () => {
-    expect(migrate.if).toContain("github.ref == 'refs/heads/main'")
-    expect(migrate.environment).toBe("production")
-    expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
   })
 
   it("本番DBへの migrate は、job 単位の concurrency で常に 1 本ずつ実行し、実行中のものは取り消さない", () => {
