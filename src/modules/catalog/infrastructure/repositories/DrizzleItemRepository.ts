@@ -40,32 +40,36 @@ function writableItem(id: string, actorUserId: string) {
  */
 export class DrizzleItemRepository implements ItemRepository {
   async create(input: CreateItemInput): Promise<Item> {
-    // created_at / updated_at は DB の既定値（now()）にする
-    const [item] = await db
-      .insert(items)
-      .values({
-        id: input.id,
-        name: input.name,
-        quantity: input.quantity,
-        memo: input.memo ?? null,
-        userId: input.userId,
-        groupId: input.groupId ?? null,
-        fieldModifiedAt: createdFieldTimes(ITEM_FIELDS),
-      })
-      .returning()
-      .catch((error: unknown) => rethrowDuplicateId(error, "items", "アイテム"))
+    // 行の INSERT とタグの関連付けを 1 つのトランザクションにする。
+    // 関連付けだけが失敗したとき、タグのない商品を残さない（#279）
+    return db.transaction(async (tx) => {
+      // created_at / updated_at は DB の既定値（now()）にする
+      const [item] = await tx
+        .insert(items)
+        .values({
+          id: input.id,
+          name: input.name,
+          quantity: input.quantity,
+          memo: input.memo ?? null,
+          userId: input.userId,
+          groupId: input.groupId ?? null,
+          fieldModifiedAt: createdFieldTimes(ITEM_FIELDS),
+        })
+        .returning()
+        .catch((error: unknown) => rethrowDuplicateId(error, "items", "アイテム"))
 
-    // タグを関連付け
-    if (input.tagIds && input.tagIds.length > 0) {
-      await db.insert(itemTags).values(
-        input.tagIds.map((tagId) => ({
-          itemId: input.id,
-          tagId,
-        }))
-      )
-    }
+      // タグを関連付け
+      if (input.tagIds && input.tagIds.length > 0) {
+        await tx.insert(itemTags).values(
+          input.tagIds.map((tagId) => ({
+            itemId: input.id,
+            tagId,
+          }))
+        )
+      }
 
-    return item
+      return item
+    })
   }
 
   async findById(id: string): Promise<ItemWithTags | null> {
