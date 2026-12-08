@@ -88,8 +88,11 @@ describe("ToastProvider", () => {
     const onClick = vi.fn()
     show({ message: "削除しました", action: { label: "元に戻す", onClick } })
     const button = screen.getByRole("button", { name: "元に戻す" })
-    fireEvent.click(button)
-    fireEvent.click(button)
+    // 描き直す前に 2 回押される（素早い二度押し）ときも 1 回だけ
+    act(() => {
+      button.click()
+      button.click()
+    })
     expect(onClick).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId("toast")).toBeNull()
   })

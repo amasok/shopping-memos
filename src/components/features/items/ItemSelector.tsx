@@ -6,6 +6,7 @@ import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
 import { useToast } from "@/contexts/ToastContext"
+import { PartialSubmitError } from "./partialSubmit"
 import { Minus, Package, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
@@ -151,7 +152,15 @@ export function ItemSelector({
       }
     } else {
       const groupIdAtCreate = groupId
-      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      let newTag: Awaited<ReturnType<typeof createTag>>
+      try {
+        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする (#259)
+        console.error("Failed to create tag:", error)
+        showError("タグを追加できませんでした")
+        return
+      }
       // 作っている間にグループが変わったら、前のグループのタグは選ばない (#263)
       if (newTag && groupIdRef.current === groupIdAtCreate) {
         setSelectedTagIds((prev) => [...prev, newTag.id])
@@ -199,6 +208,12 @@ export function ItemSelector({
       })
     } catch (error) {
       console.error("Submit failed:", error)
+      // 途中まで済んだ分は選択から外す。押し直しで二重に送らないため
+      if (error instanceof PartialSubmitError) {
+        const done = new Set(error.doneItemIds)
+        setSelectedIds((prev) => prev.filter((id) => !done.has(id)))
+        setNewItems((prev) => prev.slice(error.doneNewItemCount))
+      }
       showError(failurePhrase)
       setIsSubmitting(false)
     }

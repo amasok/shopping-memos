@@ -17,6 +17,9 @@ const state = vi.hoisted(() => ({
   deleteList: vi.fn(),
   finishShopping: vi.fn(),
   checkItem: vi.fn(),
+  addItemToList: vi.fn(),
+  addNewItemToList: vi.fn(),
+  selectorOnSubmit: null as null | ((data: { selectedItemIds: string[]; newItems: Array<{ name: string; quantity: number; tagIds: string[] }> }) => Promise<void>),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -25,7 +28,12 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
-vi.mock("@/components/features/items/ItemSelector", () => ({ ItemSelector: () => null }))
+vi.mock("@/components/features/items/ItemSelector", () => ({
+  ItemSelector: (props: { onSubmit: NonNullable<typeof state.selectorOnSubmit> }) => {
+    state.selectorOnSubmit = props.onSubmit
+    return null
+  },
+}))
 vi.mock("@/hooks/data", () => ({
   useList: () => ({
     list: { id: "list-1", name: "買い物", status: "in_progress", groupId: null },
@@ -38,8 +46,8 @@ vi.mock("@/hooks/data", () => ({
   useListMutations: () => ({
     checkItem: state.checkItem,
     removeItemFromList: vi.fn(),
-    addItemToList: vi.fn(),
-    addNewItemToList: vi.fn(),
+    addItemToList: state.addItemToList,
+    addNewItemToList: state.addNewItemToList,
     updateList: vi.fn(),
     deleteList: state.deleteList,
     finishShopping: state.finishShopping,
@@ -48,6 +56,7 @@ vi.mock("@/hooks/data", () => ({
 
 import ShoppingListPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { PartialSubmitError } from "@/components/features/items/partialSubmit"
 
 const entry = (id: string, name: string, checked: boolean) => ({ id, name, checked, quantity: 1 })
 
@@ -64,6 +73,9 @@ beforeEach(() => {
   state.deleteList.mockReset().mockResolvedValue({ success: true })
   state.finishShopping.mockReset().mockResolvedValue({ historyId: "list-1" })
   state.checkItem.mockReset().mockResolvedValue(undefined)
+  state.addItemToList.mockReset().mockResolvedValue(undefined)
+  state.addNewItemToList.mockReset().mockResolvedValue(undefined)
+  state.selectorOnSubmit = null
 })
 
 afterEach(() => {
@@ -307,5 +319,44 @@ describe("チェックの切り替えの失敗（#259）", () => {
 
     await waitFor(() => expect(state.refetch).toHaveBeenCalled())
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+})
+
+describe("リストへの追加の途中の失敗（#259）", () => {
+  it("途中で失敗すると、済んだ分を持たせた失敗を返し、リストを読み直す", async () => {
+    state.addItemToList.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("internal detail"))
+    render(<ShoppingListPage />)
+    fireEvent.click(await screen.findByTestId("fab-add-item"))
+    await waitFor(() => expect(state.selectorOnSubmit).not.toBeNull())
+
+    const error = await state.selectorOnSubmit!({
+      selectedItemIds: ["i1", "i2", "i3"],
+      newItems: [{ name: "パン", quantity: 1, tagIds: [] }],
+    }).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(PartialSubmitError)
+    expect((error as PartialSubmitError).doneItemIds).toEqual(["i1"])
+    expect((error as PartialSubmitError).doneNewItemCount).toBe(0)
+    expect(state.addItemToList).toHaveBeenCalledTimes(2)
+    expect(state.addNewItemToList).not.toHaveBeenCalled()
+    expect(state.refetch).toHaveBeenCalled()
+  })
+
+  it("新しい商品の途中で失敗すると、済んだ新しい商品の数を返す", async () => {
+    state.addNewItemToList.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("internal detail"))
+    render(<ShoppingListPage />)
+    fireEvent.click(await screen.findByTestId("fab-add-item"))
+    await waitFor(() => expect(state.selectorOnSubmit).not.toBeNull())
+
+    const error = await state.selectorOnSubmit!({
+      selectedItemIds: ["i1"],
+      newItems: [
+        { name: "パン", quantity: 1, tagIds: [] },
+        { name: "バター", quantity: 1, tagIds: [] },
+      ],
+    }).catch((e: unknown) => e)
+
+    expect((error as PartialSubmitError).doneItemIds).toEqual(["i1"])
+    expect((error as PartialSubmitError).doneNewItemCount).toBe(1)
   })
 })

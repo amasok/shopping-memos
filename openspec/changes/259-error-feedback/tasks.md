@@ -10,8 +10,8 @@
 
 ## 2. 商品・リスト
 
-- [x] 2.1 `src/components/features/items/__tests__/ItemForm.test.tsx` に失敗のテストを先に書き、`ItemForm.tsx` の `handleSubmit`・`handleDelete` から知らせを出す（「商品の追加に失敗するとシートは開いたままで入力が残る」「続けて追加するときに失敗すると入力が消えない」「商品の更新に失敗するとシートは開いたまま」「商品の削除に失敗するとシートは開いたまま」「エラーの中身は画面に出さない」）
-- [x] 2.2 `src/components/features/items/__tests__/ItemSelector.test.tsx` に失敗のテストを先に書き、`ItemSelector.tsx` に失敗の句の props を足して知らせを出し、`/lists/new` とリストの詳細から句を渡す（「リストの作成に失敗すると選んだ商品が残る」「リストへの追加に失敗すると選んだ商品が残る」）
+- [x] 2.1 `src/components/features/items/__tests__/ItemForm.failure.test.tsx` に失敗のテストを先に書き、`ItemForm.tsx` の `handleSubmit`・`handleDelete` から知らせを出す（「商品の追加に失敗するとシートは開いたままで入力が残る」「続けて追加するときに失敗すると入力が消えない」「商品の更新に失敗するとシートは開いたまま」「商品の削除に失敗するとシートは開いたまま」「エラーの中身は画面に出さない」「商品のシートでのタグの作成に失敗すると入力欄が残る」）
+- [x] 2.2 `src/components/features/items/__tests__/ItemSelector.failure.test.tsx` に失敗のテストを先に書き、`ItemSelector.tsx` に失敗の句の props を足して知らせを出し、`/lists/new` とリストの詳細から句を渡す（「リストの作成に失敗すると選んだ商品が残る」「リストへの追加に失敗すると選んだ商品が残る」「リストへの追加が途中で失敗すると追加できた商品は選択から外れる」。途中まで済んだ分は `PartialSubmitError` で返す）
 - [x] 2.3 `src/app/lists/detail/__tests__/page.test.tsx` に失敗のテストを先に書き、`handleToggle` に `try/catch` を足して知らせを出す（「チェックの切り替えに失敗するとチェックは元のまま」）
 
 ## 3. タグ・履歴

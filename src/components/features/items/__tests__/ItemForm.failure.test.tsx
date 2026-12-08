@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   createItem: vi.fn(),
   updateItem: vi.fn(),
   deleteItem: vi.fn(),
+  createTag: vi.fn(),
 }))
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null }) }))
@@ -20,7 +21,7 @@ vi.mock("@/hooks/data", () => ({
     isUpdating: false,
     isDeleting: false,
   }),
-  useTagMutations: () => ({ createTag: vi.fn() }),
+  useTagMutations: () => ({ createTag: h.createTag }),
 }))
 vi.mock("../OGPPreview", () => ({ OGPPreview: () => null }))
 
@@ -42,6 +43,7 @@ beforeEach(() => {
   h.createItem.mockRejectedValue(new Error("internal detail"))
   h.updateItem.mockRejectedValue(new Error("internal detail"))
   h.deleteItem.mockRejectedValue(new Error("internal detail"))
+  h.createTag.mockRejectedValue(new Error("internal detail"))
 })
 
 describe("ItemForm: 失敗の知らせ (#259)", () => {
@@ -119,5 +121,21 @@ describe("ItemForm: 失敗の知らせ (#259)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "オフラインのため保存できませんでした。通信できるところでもう一度お試しください"
     )
+  })
+})
+
+describe("ItemForm: タグの作成の失敗 (#259)", () => {
+  it("商品のシートでのタグの作成に失敗すると入力欄が残る", async () => {
+    const onClose = vi.fn()
+    renderWithToast(<ItemForm onClose={onClose} />)
+    // 「追加」はタグの追加と商品の追加の 2 つ。先にあるのがタグの追加
+    fireEvent.click(screen.getAllByRole("button", { name: "追加" })[0])
+    const input = screen.getByPlaceholderText("新しいタグ名")
+    fireEvent.change(input, { target: { value: "日用品" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("タグを追加できませんでした。もう一度お試しください")
+    expect(screen.getByPlaceholderText("新しいタグ名")).toHaveValue("日用品")
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -107,7 +107,15 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     } else {
       // 新しいタグを作成（同じグループに紐付け）
       const groupIdAtCreate = selectedGroupId
-      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      let newTag: Awaited<ReturnType<typeof createTag>>
+      try {
+        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする (#259)
+        console.error("Failed to create tag:", error)
+        showError("タグを追加できませんでした")
+        return
+      }
       // 作っている間に共有先を切り替えたら、前のグループのタグは選ばない (#263)
       if (selectedGroupIdRef.current !== groupIdAtCreate) return
       setSelectedTagIds((prev) => [...prev, newTag.id])
