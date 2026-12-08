@@ -69,6 +69,18 @@ describe("E2E 用のテスト用のルート", () => {
     expect(JSON.stringify(await res.json())).not.toContain("123456")
   })
 
+  it("送った通知（パスキーの追加・削除など）の種類と名前も返す（#61 A5 の E2E 用）", async () => {
+    enable()
+    const sender = new TestMailboxEmailSender()
+    await sender.sendNotice({ to: "taro@e2e-test.local", notice: { kind: "passkey-added", passkeyName: "iPhone" } })
+    await sender.sendNotice({ to: "taro@e2e-test.local", notice: { kind: "passkey-removed" } })
+    const res = await GET(request("taro@e2e-test.local"))
+    expect((await res.json()).notices).toEqual([
+      { kind: "passkey-added", passkeyName: "iPhone" },
+      { kind: "passkey-removed" },
+    ])
+  })
+
   it("本番のビルドの NODE_ENV でも条件がそろえばテスト用のルートが動く", async () => {
     enable({ NODE_ENV: "production" })
     await new TestMailboxEmailSender().sendOtp({ to: "taro@e2e-test.local", otp: "654321", type: "sign-in" })
