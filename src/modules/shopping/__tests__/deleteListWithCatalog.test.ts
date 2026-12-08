@@ -140,7 +140,8 @@ describe("ShoppingSyncService.deleteList（商品も消す指定。179b）", () 
     await service().deleteList("list-1", "user-A")
 
     expect(state.fake.queries).toHaveLength(0)
-    expect(repoDelete).toHaveBeenCalledWith("list-1", "user-A")
+    // リストの削除と同期ログは、同じトランザクションで書く（#289）
+    expect(repoDelete).toHaveBeenCalledWith("list-1", "user-A", expect.anything())
     expect(ops()).toEqual([["list", "delete", "list-1"]])
   })
 

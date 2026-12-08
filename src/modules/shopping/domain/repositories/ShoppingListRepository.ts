@@ -17,8 +17,9 @@ export interface ShoppingListRepository {
 
   /**
    * 買い物リストを作成
+   * 書き込み系の executor を渡すと、そのトランザクションの中で書く（書き込みと同期ログを一緒に戻すため。#289）
    */
-  create(input: CreateShoppingListInput): Promise<ShoppingList>
+  create(input: CreateShoppingListInput, executor?: DbExecutor): Promise<ShoppingList>
 
   /**
    * 買い物リストをIDで取得
@@ -33,7 +34,7 @@ export interface ShoppingListRepository {
   /**
    * 買い物リストを更新
    */
-  update(input: UpdateShoppingListInput, actorUserId: string): Promise<ShoppingList>
+  update(input: UpdateShoppingListInput, actorUserId: string, executor?: DbExecutor): Promise<ShoppingList>
 
   /**
    * 買い物リストを削除
@@ -45,12 +46,12 @@ export interface ShoppingListRepository {
   /**
    * リストにアイテムを追加
    */
-  addItem(input: CreateListItemInput): Promise<ListItem>
+  addItem(input: CreateListItemInput, executor?: DbExecutor): Promise<ListItem>
 
   /**
    * リストアイテムを更新（チェック状態変更）
    */
-  updateItem(input: UpdateListItemInput, actorUserId: string): Promise<ListItem>
+  updateItem(input: UpdateListItemInput, actorUserId: string, executor?: DbExecutor): Promise<ListItem>
 
   /**
    * リストアイテムを削除

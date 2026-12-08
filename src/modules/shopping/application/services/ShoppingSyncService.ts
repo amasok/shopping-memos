@@ -1,6 +1,5 @@
-import { db } from "@/infrastructure/db/drizzle/client"
 import type { DbExecutor } from "@/infrastructure/db/ownership"
-import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
+import { writeWithSyncLog, type SyncLogEntry } from "@/modules/sync/application/services/writeWithSyncLog"
 import { deleteCatalogItemsWithList } from "./shoppingCompletion"
 import type { ShoppingListRepository } from "../../domain/repositories/ShoppingListRepository"
 import type {
@@ -20,6 +19,10 @@ import type {
 /**
  * Shopping同期サービス
  * CRUD操作と同期ログ記録を統合
+ *
+ * 書き込みと同期ログ（sync_operations）は 1 つのトランザクションに入れる。
+ * 同期ログだけが失敗したとき、書き込みも戻して、利用者に「失敗」と返した操作が残らないようにする（#289）。
+ * executor を受け取るメソッドは、呼び出し元のトランザクションの中で書く（ほかの書き込みとまとめるため）
  */
 export class ShoppingSyncService {
   constructor(
@@ -28,74 +31,41 @@ export class ShoppingSyncService {
 
   // === リスト操作 ===
 
-  async createList(input: Omit<CreateShoppingListInput, "userId">, userId: string): Promise<ShoppingList> {
-    const list = await this.shoppingListRepository.create({ ...input, userId })
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: list.id,
-      operation: "create",
-      payload: { ...list },
-    })
-
-    return list
+  async createList(
+    input: Omit<CreateShoppingListInput, "userId">,
+    userId: string,
+    executor?: DbExecutor
+  ): Promise<ShoppingList> {
+    return writeWithSyncLog(
+      executor,
+      (tx) => this.shoppingListRepository.create({ ...input, userId }, tx),
+      (list) => ({ userId, entity: "list", entityId: list.id, operation: "create", payload: { ...list } })
+    )
   }
 
   async updateList(input: UpdateShoppingListInput, userId: string): Promise<ShoppingList> {
-    const list = await this.shoppingListRepository.update(input, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: list.id,
-      operation: "update",
-      payload: { ...list },
-    })
-
-    return list
+    return writeWithSyncLog(
+      undefined,
+      (tx) => this.shoppingListRepository.update(input, userId, tx),
+      (list) => ({ userId, entity: "list", entityId: list.id, operation: "update", payload: { ...list } })
+    )
   }
 
   /**
    * リストを削除する（リストの商品もまとめて論理削除される）
    * @param options.deleteCatalogItems true なら、同じトランザクションで、リストの商品と同じ名前・同じスコープの
-   *   未購入のカタログの商品も論理削除する（179b）。同期の記録はコミットの後に書く
+   *   未購入のカタログの商品も論理削除する（179b）。同期ログも同じトランザクションで書く（#289）
    */
   async deleteList(id: string, userId: string, options: { deleteCatalogItems?: boolean } = {}): Promise<void> {
-    let deletedCatalogItemIds: string[] = []
-    if (options.deleteCatalogItems) {
-      deletedCatalogItemIds = await db.transaction(async (tx) => {
-        const ids = await deleteCatalogItemsWithList(tx, id, userId)
+    await writeWithSyncLog(
+      undefined,
+      async (tx) => {
+        const ids = options.deleteCatalogItems ? await deleteCatalogItemsWithList(tx, id, userId) : []
         await this.shoppingListRepository.delete(id, userId, tx)
         return ids
-      })
-    } else {
-      await this.shoppingListRepository.delete(id, userId)
-    }
-
-    // 同期ログを記録（コミットの後）
-    for (const itemId of deletedCatalogItemIds) {
-      await syncRepository.createOperation({
-        id: crypto.randomUUID(),
-        userId,
-        entity: "item",
-        entityId: itemId,
-        operation: "delete",
-        payload: { id: itemId },
-      })
-    }
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: id,
-      operation: "delete",
-      payload: { id },
-    })
+      },
+      (deletedCatalogItemIds) => deleteLogs(userId, id, deletedCatalogItemIds)
+    )
   }
 
   // 読み取り操作は同期ログ不要
@@ -113,50 +83,28 @@ export class ShoppingSyncService {
 
   // === リストアイテム操作 ===
 
-  async addItem(input: CreateListItemInput, userId: string): Promise<ListItem> {
-    const item = await this.shoppingListRepository.addItem(input)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "listItem",
-      entityId: item.id,
-      operation: "create",
-      payload: { ...item },
-    })
-
-    return item
+  async addItem(input: CreateListItemInput, userId: string, executor?: DbExecutor): Promise<ListItem> {
+    return writeWithSyncLog(
+      executor,
+      (tx) => this.shoppingListRepository.addItem(input, tx),
+      (item) => ({ userId, entity: "listItem", entityId: item.id, operation: "create", payload: { ...item } })
+    )
   }
 
   async updateItem(input: UpdateListItemInput, userId: string): Promise<ListItem> {
-    const item = await this.shoppingListRepository.updateItem(input, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "listItem",
-      entityId: item.id,
-      operation: "update",
-      payload: { ...item },
-    })
-
-    return item
+    return writeWithSyncLog(
+      undefined,
+      (tx) => this.shoppingListRepository.updateItem(input, userId, tx),
+      (item) => ({ userId, entity: "listItem", entityId: item.id, operation: "update", payload: { ...item } })
+    )
   }
 
   async removeItem(id: string, userId: string): Promise<void> {
-    await this.shoppingListRepository.removeItem(id, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "listItem",
-      entityId: id,
-      operation: "delete",
-      payload: { id },
-    })
+    await writeWithSyncLog(
+      undefined,
+      (tx) => this.shoppingListRepository.removeItem(id, userId, tx),
+      () => ({ userId, entity: "listItem", entityId: id, operation: "delete", payload: { id } })
+    )
   }
 
   async getItem(id: string): Promise<ListItem | null> {
@@ -185,7 +133,7 @@ export class ShoppingSyncService {
   /**
    * 履歴を削除する（リスト削除。list_items もまとめて論理削除される）
    * @param deleteCatalogItems 同じトランザクションで行う、カタログのアイテムの削除（削除したアイテムの ID を返す）。
-   *   リストの削除が失敗したら、カタログのアイテムの削除も戻す
+   *   リストの削除か同期ログの書き込みが失敗したら、カタログのアイテムの削除も戻す（#289）
    * @returns deleteCatalogItems が削除したカタログのアイテムの ID
    */
   async deleteHistory(
@@ -193,26 +141,28 @@ export class ShoppingSyncService {
     userId: string,
     deleteCatalogItems?: (executor: DbExecutor) => Promise<string[]>
   ): Promise<string[]> {
-    const deletedCatalogItemIds = await db.transaction(async (tx) => {
-      const ids = deleteCatalogItems ? await deleteCatalogItems(tx) : []
-      await this.shoppingListRepository.delete(id, userId, tx)
-      return ids
-    })
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: id,
-      operation: "delete",
-      payload: { id },
-    })
-
-    return deletedCatalogItemIds
+    return writeWithSyncLog(
+      undefined,
+      async (tx) => {
+        const ids = deleteCatalogItems ? await deleteCatalogItems(tx) : []
+        await this.shoppingListRepository.delete(id, userId, tx)
+        return ids
+      },
+      (deletedCatalogItemIds) => deleteLogs(userId, id, deletedCatalogItemIds)
+    )
   }
 
   async canAccessHistory(listId: string, userId: string): Promise<boolean> {
     return this.shoppingListRepository.canAccess(listId, userId)
   }
+}
+
+/** リストの削除の同期ログ: 一緒に削除したカタログのアイテム、リストの順 */
+function deleteLogs(userId: string, listId: string, deletedCatalogItemIds: string[]): SyncLogEntry[] {
+  return [
+    ...deletedCatalogItemIds.map(
+      (itemId): SyncLogEntry => ({ userId, entity: "item", entityId: itemId, operation: "delete", payload: { id: itemId } })
+    ),
+    { userId, entity: "list", entityId: listId, operation: "delete", payload: { id: listId } },
+  ]
 }

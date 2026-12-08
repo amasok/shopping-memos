@@ -68,9 +68,9 @@ function writableListItem(id: string, actorUserId: string) {
 export class DrizzleShoppingListRepository implements ShoppingListRepository {
   // === リスト操作 ===
 
-  async create(input: CreateShoppingListInput): Promise<ShoppingList> {
+  async create(input: CreateShoppingListInput, executor: DbExecutor = db): Promise<ShoppingList> {
     // created_at / updated_at は DB の既定値（now()）にする
-    const [list] = await db
+    const [list] = await executor
       .insert(shoppingLists)
       .values({
         id: input.id,
@@ -174,7 +174,7 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
     return result
   }
 
-  async update(input: UpdateShoppingListInput, actorUserId: string): Promise<ShoppingList> {
+  async update(input: UpdateShoppingListInput, actorUserId: string, executor: DbExecutor = db): Promise<ShoppingList> {
     const updateData: PgUpdateSetSource<typeof shoppingLists> = {
       ...touchFields(shoppingLists, definedFields(input, [...LIST_FIELDS])),
     }
@@ -195,7 +195,7 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
       updateData.location = input.location
     }
 
-    const [updated] = await db
+    const [updated] = await executor
       .update(shoppingLists)
       .set(updateData)
       .where(writableList(input.id, actorUserId))
@@ -236,9 +236,9 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
 
   // === リストアイテム操作 ===
 
-  async addItem(input: CreateListItemInput): Promise<ListItem> {
+  async addItem(input: CreateListItemInput, executor: DbExecutor = db): Promise<ListItem> {
     // created_at / updated_at は DB の既定値（now()）にする
-    const [item] = await db
+    const [item] = await executor
       .insert(listItems)
       .values({
         id: input.id,
@@ -257,7 +257,7 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
     return item
   }
 
-  async updateItem(input: UpdateListItemInput, actorUserId: string): Promise<ListItem> {
+  async updateItem(input: UpdateListItemInput, actorUserId: string, executor: DbExecutor = db): Promise<ListItem> {
     const updateData: PgUpdateSetSource<typeof listItems> = {
       ...touchFields(listItems, definedFields(input, ["checked"])),
     }
@@ -266,7 +266,7 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
       updateData.checked = input.checked
     }
 
-    const [updated] = await db
+    const [updated] = await executor
       .update(listItems)
       .set(updateData)
       .where(writableListItem(input.id, actorUserId))

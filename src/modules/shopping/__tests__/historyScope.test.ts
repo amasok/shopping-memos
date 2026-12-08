@@ -4,6 +4,8 @@ import { createFakeDb } from "./helpers/fakeDb"
 const state = vi.hoisted(() => ({
   fake: null as unknown as ReturnType<typeof import("./helpers/fakeDb").createFakeDb>,
   syncOps: [] as Array<Record<string, unknown>>,
+  /** deleteHistory のコールバックが返した、削除したカタログのアイテムの ID（同期ログはサービスが書く。#289） */
+  deletedCatalogItemIds: [] as string[],
   canAccess: true,
   history: null as null | { id: string; items: Array<{ name: string }> },
   deleteHistory: vi.fn(),
@@ -31,7 +33,9 @@ vi.mock("@/modules/shopping/application/services/ShoppingSyncService", () => ({
       deleteCatalogItems?: (tx: unknown) => Promise<string[]>
     ) => {
       await state.deleteHistory(id, userId)
-      return deleteCatalogItems ? deleteCatalogItems(state.fake.db) : []
+      const ids = deleteCatalogItems ? await deleteCatalogItems(state.fake.db) : []
+      state.deletedCatalogItemIds.push(...ids)
+      return ids
     }
   },
 }))
@@ -45,6 +49,7 @@ const itemQueries = () => state.fake.queries.filter((q) => q.table === "items")
 describe("履歴の差し戻し・削除のカタログアイテム更新範囲 (#64)", () => {
   beforeEach(() => {
     state.syncOps = []
+    state.deletedCatalogItemIds = []
     state.canAccess = true
     state.history = { id: LIST_ID, items: [{ name: "牛乳" }, { name: "パン" }] }
     state.deleteHistory.mockReset().mockResolvedValue(undefined)
@@ -184,7 +189,7 @@ describe("履歴の差し戻し・削除のカタログアイテム更新範囲 
   })
 
   describe("deleteHistory", () => {
-    it("個人リストでは、作成者のgroupIdなしアイテムだけを削除し同期ログに残す", async () => {
+    it("個人リストでは、作成者のgroupIdなしアイテムだけを削除する", async () => {
       state.fake = createFakeDb({
         listScope: { userId: "user-A", groupId: null },
         itemIdsByName: { 牛乳: ["mine-milk"] },
@@ -200,7 +205,9 @@ describe("履歴の差し戻し・削除のカタログアイテム更新範囲 
         expect(q.sql).toContain('"items"."group_id" is null')
         expect(q.params[1]).toBe("user-A")
       }
-      expect(state.syncOps.map((o) => [o.operation, o.entityId])).toEqual([["delete", "mine-milk"]])
+      expect(state.deletedCatalogItemIds).toEqual(["mine-milk"])
+      // 同期ログは deleteHistory がトランザクションの中で書く。router はコミットの後に書かない（#289）
+      expect(state.syncOps).toHaveLength(0)
       expect(state.deleteHistory).toHaveBeenCalledWith(LIST_ID, "user-A")
     })
 
@@ -217,7 +224,7 @@ describe("履歴の差し戻し・削除のカタログアイテム更新範囲 
         expect(q.sql).not.toContain("user_id")
         expect(q.params[1]).toBe("group-1")
       }
-      expect(state.syncOps.map((o) => o.entityId)).toEqual(["g-bread"])
+      expect(state.deletedCatalogItemIds).toEqual(["g-bread"])
     })
 
     it("スコープ不明のリストではカタログアイテムを削除しない", async () => {
