@@ -2,7 +2,7 @@
 
 承認待ち。各タスクは RED → GREEN → REFACTOR の順に進める。かっこ内は、そのタスクでテストを書く specs の Scenario。実 DB が要るテストは `*.db.test.ts`（`npm run test:db`）、E2E は `e2e/auth/passkey.spec.ts`（chromium-auth、CDP の仮想の認証器。design の D9）。
 
-段階ごとに PR を出す。**A5a**（1〜4）→ **A5b**（5〜7）。A5b が develop に入るまで develop から main へは出さない（design の D9）。
+段階ごとに PR を出す。**A5a**（1〜4）→ **A5b**（5〜7）。本番の `NEXT_PUBLIC_PASSKEY_ENABLED` は A5b が main に出るまで入れない。A5a だけを含む develop も main へ出してよい（design の D9）。
 
 ## A5a: サーバー・設定画面・通知
 
