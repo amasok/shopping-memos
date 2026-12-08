@@ -33,5 +33,5 @@
 
 ## 7. 確認
 
-- [ ] 7.1 `npm run lint`・`npm run typecheck`・`npm run build`・`npm run test:coverage`（lines・statements 85%、functions 81%）・`npm run spec:validate`
-- [ ] 7.2 `npm run test:e2e:local` を全部流す
+- [x] 7.1 `npm run lint`・`npm run typecheck`・`npm run build`・`npm run test:coverage`（lines・statements 85%、functions 81%）・`npm run spec:validate`
+- [x] 7.2 `npm run test:e2e:local` を全部流す
