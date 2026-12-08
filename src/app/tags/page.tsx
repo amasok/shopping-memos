@@ -26,7 +26,8 @@ export default function TagsPage() {
   // サーバーファースト対応のhooksを使用
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags()
-  const { items, isLoading: isItemsLoading } = useItems({ includePurchased: false })
+  // 削除の確認で出す件数は、紐付く商品をすべて数える (購入済み・進行中のリストに入っているものも含む。#263)
+  const { items, isLoading: isItemsLoading } = useItems({ includePurchased: true, includeInActiveLists: true })
   const { createTag, updateTag, deleteTag, isCreating, isUpdating, isDeleting } = useTagMutations()
   const { showError } = useToast()
 
@@ -46,8 +47,8 @@ export default function TagsPage() {
     const trimmed = newTagName.trim()
     if (!trimmed) return
 
-    // 重複チェック（同じグループ内で）
-    const existing = tags?.find((t) => t.name === trimmed)
+    // 重複チェック（同じグループ内で）。グループの切り替えの直後は前のグループのタグが残ることがあるので、groupId も見る (#263)
+    const existing = tags?.find((t) => t.name === trimmed && t.groupId === selectedGroupId)
     if (existing) {
       setNewTagName("")
       setIsAdding(false)

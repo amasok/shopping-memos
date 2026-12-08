@@ -40,15 +40,19 @@ function subscribeNothing(): () => void {
  */
 export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string | null; reauth?: boolean }) {
   const online = useOnlineStatus()
-  const { user, status } = useAuth()
+  const { user, status, sessionKnown } = useAuth()
+  // ログインし直すモードでは、ログインの状態が分かるまで（取得のエラーを含む）アドレスを固定できないので、送信もさせない（#266）
+  const reauthUnknown = reauth && !sessionKnown
   // ログインし直すモードでは、ログインしていないと分かるまでパスキーを出さない
-  const reauthLocked = reauth && status !== "unauthenticated"
+  const reauthLocked = reauth && (status !== "unauthenticated" || !sessionKnown)
   const fixedEmail = reauth && status === "authenticated" && user?.email ? user.email : null
   const passkeyEnabled = isPasskeyEnabled() && !reauthLocked
   // サーバーの描画と食い違わないよう、サーバーでは false（出さない）にする
   const webauthn = useSyncExternalStore(subscribeNothing, supportsWebAuthn, () => false)
   const passkeyAvailable = passkeyEnabled && webauthn
-  const autoFillStarted = useRef(false)
+  /** 候補の要求を始めた回。ボタンでの認証が終わったら回を進めて、要求を始め直す（#266） */
+  const autoFillStartedRound = useRef(-1)
+  const [autoFillRound, setAutoFillRound] = useState(0)
   const { containerRef, getToken } = useTurnstile()
   const [step, setStep] = useState<Step>({ kind: "email" })
   const [email, setEmail] = useState("")
@@ -65,10 +69,11 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     return () => clearTimeout(timer)
   }, [cooldown])
 
-  // Conditional UI: マウントの後に 1 回だけ、メールアドレスの入力欄の候補の要求を始める
+  // Conditional UI: マウントの後に 1 回だけ、メールアドレスの入力欄の候補の要求を始める。
+  // 「パスキーでログイン」は進んでいる要求を中止するので、ボタンでの認証が終わったら（autoFillRound が進んだら）始め直す
   useEffect(() => {
-    if (!passkeyAvailable || autoFillStarted.current) return
-    autoFillStarted.current = true
+    if (!passkeyAvailable || autoFillStartedRound.current === autoFillRound) return
+    autoFillStartedRound.current = autoFillRound
     void (async () => {
       if (!(await supportsConditionalUI())) return
       const result = (await authClient.signIn.passkey({ autoFill: true })) as PasskeyResult
@@ -80,7 +85,7 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
       }
       window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
     })().catch(() => {})
-  }, [passkeyAvailable, callbackUrl])
+  }, [passkeyAvailable, callbackUrl, autoFillRound])
 
   async function handlePasskeySignIn() {
     setBusy(true)
@@ -90,11 +95,13 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
       const result = (await authClient.signIn.passkey()) as PasskeyResult
       if (result?.error) {
         setError(passkeyLoginErrorMessage(result.error))
+        setAutoFillRound((r) => r + 1)
         return
       }
       window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
     } catch {
       setError(LOGIN_MESSAGES.passkeyCancelled)
+      setAutoFillRound((r) => r + 1)
     } finally {
       setBusy(false)
     }
@@ -133,6 +140,7 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
 
   async function handleEmailSubmit(event: FormEvent) {
     event.preventDefault()
+    if (reauthUnknown) return
     const normalized = normalizeEmail(fixedEmail ?? email)
     if (!normalized) {
       setError(LOGIN_MESSAGES.invalidEmail)
@@ -160,7 +168,7 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     }
   }
 
-  const disabled = !online || busy
+  const disabled = !online || busy || reauthUnknown
 
   return (
     <div className="space-y-4">
@@ -171,6 +179,12 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
       {!online && (
         <p role="alert" className="text-sm font-semibold text-red-600" data-testid="login-offline">
           {LOGIN_MESSAGES.offline}
+        </p>
+      )}
+
+      {reauth && status !== "loading" && !sessionKnown && (
+        <p role="alert" className="text-sm font-semibold text-red-600" data-testid="login-session-unknown">
+          {LOGIN_MESSAGES.sessionUnknown}
         </p>
       )}
 

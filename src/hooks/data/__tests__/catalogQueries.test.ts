@@ -72,6 +72,16 @@ describe("queryItems（端末の DB の商品の一覧）", () => {
     expect((await queryItems(db, { groupId: GROUP })).map((i) => i.id)).toEqual([egg, bread])
   })
 
+  it("includeInActiveLists なら、進行中のリストにある商品も除かずに出す (タグに紐付く商品の数え上げ。#263)", async () => {
+    const milk = await item("牛乳", { groupId: GROUP, tagIds: ["tag-x"] })
+    const egg = await item("卵", { groupId: GROUP, tagIds: ["tag-x"], purchasedAt: new Date() })
+    await list("in_progress", ["牛乳"], GROUP)
+
+    expect(
+      (await queryItems(db, { groupId: GROUP, includePurchased: true, includeInActiveLists: true })).map((i) => i.id)
+    ).toEqual([milk, egg])
+  })
+
   it("ローカルファーストの並びはサーバーと同じ作成日時の古い順", async () => {
     const first = await item("牛乳")
     const second = await item("卵")

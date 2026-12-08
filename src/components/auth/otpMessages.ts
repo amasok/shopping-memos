@@ -18,6 +18,8 @@ export const LOGIN_MESSAGES = {
   passkeyLogin: "パスキーでログイン",
   passkeyCancelled: "パスキーでのログインを中止しました。メールでログインできます",
   passkeyNotFound: "このパスキーは使えません。メールのコードでログインしてください",
+  /** ログインし直すモードで、ログインの状態を取得できなかった（アドレスを固定できないので送らせない。#266） */
+  sessionUnknown: "ログインの状態を確認できませんでした。通信の状態を確かめて、ページを読み込み直してください",
 } as const
 
 /** パスキーの登録の文言（#61 A5。設定画面とボトムシートで使う。design の D6・D8） */
@@ -26,6 +28,8 @@ export const PASSKEY_MESSAGES = {
   alreadyRegistered: "この端末のパスキーはもう登録されています",
   limit: "パスキーの登録の上限に達しました。しばらく時間をおいてください",
   addCancelled: "パスキーの登録を中止しました",
+  /** ボトムシートからの登録で、ログインから 10 分を過ぎていた（SESSION_NOT_FRESH。#266） */
+  promptSessionNotFresh: "ログインから時間がたったため、ここでは登録できません。ログインし直してから、設定画面で追加できます",
 } as const
 
 export interface AuthErrorLike {

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
 import { OGPPreview } from "./OGPPreview"
 import { Minus, Plus, Trash2, Users, X } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
 
 export interface ItemFormProps {
@@ -28,6 +28,11 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const [memo, setMemo] = useState("")
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(defaultGroupId)
+  // タグの作成を待つ間に共有先が変わったかを見るため、今の共有先を控える (#263)
+  const selectedGroupIdRef = useRef(selectedGroupId)
+  useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId
+  }, [selectedGroupId])
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -71,6 +76,18 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     setQuantity((prev) => Math.min(TEXT_LIMITS.quantityMax, Math.max(1, prev + delta)))
   }
 
+  // 共有先のグループを変えたら、前のグループのタグを外す。
+  // タグはグループ (または個人) ごとのもので、選んでいたタグは前のグループのものだけ。
+  // 残すと、画面に出ない別のグループのタグを付けたまま保存してしまう (#263)
+  // 編集では共有先を変えられない (サーバー・ローカルファーストの更新は groupId を受け取らない) ので、切り替えさせない
+  const handleGroupChange = (groupId: string | undefined) => {
+    if (isEditing || groupId === selectedGroupId) return
+    setSelectedGroupId(groupId)
+    setSelectedTagIds([])
+    setIsAddingTag(false)
+    setNewTagName("")
+  }
+
   const handleTagToggle = (tagId: string) => {
     setSelectedTagIds((prev) =>
       prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
@@ -89,7 +106,10 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       }
     } else {
       // 新しいタグを作成（同じグループに紐付け）
-      const newTag = await createTag({ name: trimmed, groupId: selectedGroupId })
+      const groupIdAtCreate = selectedGroupId
+      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      // 作っている間に共有先を切り替えたら、前のグループのタグは選ばない (#263)
+      if (selectedGroupIdRef.current !== groupIdAtCreate) return
       setSelectedTagIds((prev) => [...prev, newTag.id])
     }
 
@@ -272,13 +292,20 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           <label className="mb-2 block text-base font-semibold text-gray-900">
             共有先グループ
           </label>
+          {isEditing && (
+            <p className="mb-2 text-sm text-gray-500" data-testid="item-group-locked-note">
+              共有先は追加するときだけ選べます
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setSelectedGroupId(undefined)}
+              onClick={() => handleGroupChange(undefined)}
+              disabled={isEditing && selectedGroupId !== undefined}
               className={cn(
                 "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                 "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
+                "disabled:cursor-not-allowed disabled:opacity-50",
                 selectedGroupId === undefined
                   ? "bg-gray-900 text-white"
                   : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -290,10 +317,12 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
               <button
                 key={group.id}
                 type="button"
-                onClick={() => setSelectedGroupId(group.id)}
+                onClick={() => handleGroupChange(group.id)}
+                disabled={isEditing && selectedGroupId !== group.id}
                 className={cn(
                   "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                   "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
+                  "disabled:cursor-not-allowed disabled:opacity-50",
                   selectedGroupId === group.id
                     ? "bg-purple-600 text-white"
                     : "bg-gray-100 text-gray-700 hover:bg-gray-200"

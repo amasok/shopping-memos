@@ -14,9 +14,10 @@ const state = vi.hoisted(() => ({
   passkeyEnabled: false,
   webauthn: true,
   conditional: true,
-  auth: {
-    user: null as null | { id: string; name: string; email: string },
-    status: "unauthenticated" as "authenticated" | "unauthenticated" | "loading",
+  auth: { user: null, status: "unauthenticated" } as {
+    user: null | { id: string; name: string; email: string }
+    status: "authenticated" | "unauthenticated" | "loading"
+    sessionKnown?: boolean
   },
 }))
 
@@ -31,7 +32,10 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({
   supportsWebAuthn: () => state.webauthn,
   supportsConditionalUI: async () => state.conditional,
 }))
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
+// sessionKnown を指定しなければ、loading のほかは状態が分かっている（取得のエラーがない）ことにする
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({ ...state.auth, sessionKnown: state.auth.sessionKnown ?? state.auth.status !== "loading" }),
+}))
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({ containerRef: { current: null }, getToken: state.getToken }),
 }))
@@ -491,6 +495,72 @@ describe("ログイン画面のパスキー（#61 A5b 5.1。design の D7）", (
     await renderForm({ reauth: true })
     expect(screen.queryByTestId("passkey-login")).toBeNull()
     expect(state.signInPasskey).not.toHaveBeenCalled()
+  })
+
+  it("ログインし直すモードで、ログインの状態の取得がエラーになったら、固定が外れたまま送らずにエラーを出す（#266）", async () => {
+    // 通信やサーバーのエラー: AuthContext は user なし・unauthenticated・sessionKnown false を返す
+    state.auth = { user: null, status: "unauthenticated", sessionKnown: false }
+    await renderForm({ reauth: true, callbackUrl: "/settings" })
+    expect(screen.getByTestId("login-session-unknown")).toHaveTextContent("ログインの状態を確認できませんでした")
+    expect(screen.queryByTestId("passkey-login")).toBeNull()
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+    expect(screen.getByTestId("login-send-code")).toBeDisabled()
+    fireEvent.change(screen.getByTestId("login-email"), { target: { value: "other@example.com" } })
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId("login-email").closest("form")!)
+    })
+    expect(state.send).not.toHaveBeenCalled()
+  })
+
+  it("ログインし直すモードで、ログインの状態を確かめている間はコードを送れない（エラーは出さない）", async () => {
+    state.auth = { user: null, status: "loading", sessionKnown: false }
+    await renderForm({ reauth: true })
+    expect(screen.getByTestId("login-send-code")).toBeDisabled()
+    expect(screen.queryByTestId("login-session-unknown")).toBeNull()
+  })
+
+  it("通常のモードでは、ログインの状態の取得がエラーでもコードを送れる", async () => {
+    state.auth = { user: null, status: "unauthenticated", sessionKnown: false }
+    await renderForm()
+    expect(screen.queryByTestId("login-session-unknown")).toBeNull()
+    expect(screen.getByTestId("login-send-code")).toBeEnabled()
+    expect(screen.getByTestId("passkey-login")).toBeInTheDocument()
+  })
+
+  it("「パスキーでログイン」を取り消したら、入力欄の候補の要求を始め直す（#266）", async () => {
+    await renderForm()
+    expect(autoFillCalls()).toHaveLength(1)
+    state.signInPasskey.mockImplementation(async (opts) =>
+      opts?.autoFill ? new Promise<PasskeyResult>(() => {}) : { data: null, error: { status: 400, code: "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY" } }
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(autoFillCalls()).toHaveLength(2)
+  })
+
+  it("「パスキーでログイン」が例外を投げたときも、入力欄の候補の要求を始め直す", async () => {
+    await renderForm()
+    state.signInPasskey.mockImplementation(async (opts) => {
+      if (opts?.autoFill) return new Promise<PasskeyResult>(() => {})
+      throw new Error("NotAllowedError")
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(autoFillCalls()).toHaveLength(2)
+  })
+
+  it("「パスキーでログイン」でログインできたら、候補の要求は始め直さない", async () => {
+    await renderForm()
+    state.signInPasskey.mockImplementation(async (opts) =>
+      opts?.autoFill ? new Promise<PasskeyResult>(() => {}) : { data: { session: {} }, error: null }
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(assign).toHaveBeenCalled()
+    expect(autoFillCalls()).toHaveLength(1)
   })
 
   it("ログインし直すモードでも、ログインしていなければ通常のモードと同じ", async () => {

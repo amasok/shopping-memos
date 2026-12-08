@@ -15,6 +15,8 @@ export interface ItemQueryOptions {
   tagIds?: string[]
   includePurchased?: boolean
   purchasedOnly?: boolean
+  /** true なら、進行中のリストに入っている商品も除かない (#263) */
+  includeInActiveLists?: boolean
 }
 
 /** 同じグループの、進行中のリストに残っている商品の名前 */
@@ -28,7 +30,7 @@ async function namesInActiveLists(db: ShoppingMemosDB, groupId: string | undefin
 }
 
 export async function queryItems(db: ShoppingMemosDB, options: ItemQueryOptions): Promise<ShoppingItem[]> {
-  const { groupId, tagIds, includePurchased, purchasedOnly } = options
+  const { groupId, tagIds, includePurchased, purchasedOnly, includeInActiveLists } = options
   const items = await db.items
     .orderBy("createdAt")
     .filter((item) => {
@@ -39,6 +41,7 @@ export async function queryItems(db: ShoppingMemosDB, options: ItemQueryOptions)
       return true
     })
     .toArray()
+  if (includeInActiveLists) return items
   return excludeItemsInActiveLists(items, await namesInActiveLists(db, groupId))
 }
 
