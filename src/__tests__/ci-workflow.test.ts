@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { readFileSync } from "fs"
 import { spawnSync } from "child_process"
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "fs"
+import { createHash } from "crypto"
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, readdirSync } from "fs"
 import { tmpdir } from "os"
 import path from "path"
 import { parse } from "yaml"
@@ -257,36 +258,39 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
     expect(job.if).toContain("github.event_name == 'push'")
   })
 
-  it("DEVELOP_DATABASE_URL を使い、本番の secret は比べるためだけに読む（migrate には使わない）", () => {
+  it("DEVELOP_DATABASE_URL を使い、本番の接続文字列（NEON_DATABASE_URL）は読まない", () => {
     expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.DEVELOP_DATABASE_URL }}")
-    const usesProduction = job.steps.filter((s) => JSON.stringify(s).includes("NEON_DATABASE_URL"))
-    expect(usesProduction.map((s) => s.name)).toEqual(["Check DEVELOP_DATABASE_URL is not production"])
+    expect(JSON.stringify(job)).not.toContain("NEON_DATABASE_URL")
     expect(job.environment).toBeUndefined()
   })
 
   describe("DEVELOP_DATABASE_URL が本番を指していないかの確認 (#139)", () => {
     const step = () => job.steps.find((s) => s.name === "Check DEVELOP_DATABASE_URL is not production")
-    const exec = (develop: string, production: string) =>
+    const repoRoot = path.resolve(__dirname, "../..")
+    const exec = (develop: string, fingerprint: string) =>
       spawnSync("bash", ["-e", "-c", step()?.run ?? ""], {
-        env: { ...process.env, DEVELOP_URL: develop, PRODUCTION_URL: production },
+        cwd: repoRoot,
+        env: { ...process.env, DEVELOP_URL: develop, PRODUCTION_FINGERPRINT: fingerprint },
         encoding: "utf-8",
       })
     const PROD = "postgresql://owner:secret-prod@ep-cool-name-123.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
     const DEV = "postgresql://owner:secret-dev@ep-other-name-456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+    // 本番の「host/DB 名」の SHA-256（scripts/db_fingerprint.sh が出す値）
+    const PROD_FP = createHash("sha256").update("ep-cool-name-123.ap-southeast-1.aws.neon.tech/neondb").digest("hex")
 
-    it("migrate の前に、secret を env で受け取って確かめる（式を run に埋め込まない）", () => {
+    it("checkout のあと migrate の前に、secret と変数を env で受け取って確かめる（式を run に埋め込まない）", () => {
       const index = job.steps.findIndex((s) => s.name === "Check DEVELOP_DATABASE_URL is not production")
-      expect(index).toBeGreaterThanOrEqual(0)
+      expect(index).toBeGreaterThan(job.steps.findIndex((s) => s.uses?.startsWith("actions/checkout@")))
       expect(index).toBeLessThan(job.steps.findIndex((s) => s.run?.includes("db:migrate")))
       expect(step()?.env).toEqual({
         DEVELOP_URL: "${{ secrets.DEVELOP_DATABASE_URL }}",
-        PRODUCTION_URL: "${{ secrets.NEON_DATABASE_URL }}",
+        PRODUCTION_FINGERPRINT: "${{ vars.PRODUCTION_DB_FINGERPRINT }}",
       })
       expect(step()?.run ?? "").not.toContain("${{")
     })
 
     it("別の DB（Neon の別ブランチ）なら通る", () => {
-      expect(exec(DEV, PROD).status).toBe(0)
+      expect(exec(DEV, PROD_FP).status).toBe(0)
     })
 
     it.each([
@@ -296,42 +300,59 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
       ["接続プール（-pooler）の host", PROD.replace("ep-cool-name-123.", "ep-cool-name-123-pooler.")],
       ["大文字小文字とポートだけ違う", PROD.replace("ep-cool-name-123.ap-southeast-1.aws.neon.tech", "EP-COOL-NAME-123.ap-southeast-1.aws.neon.tech:5432")],
     ])("本番と同じ DB（%s）なら、値を出さずに ::error で止まる", (_label, develop) => {
-      const result = exec(develop, PROD)
+      const result = exec(develop, PROD_FP)
       expect(result.status).toBe(1)
       expect(result.stdout).toContain("::error title=DEVELOP_DATABASE_URL points to production::")
-      // 接続文字列（ホスト名やパスワード）をログに出さない
-      for (const secret of ["secret-prod", "another-password", "ep-cool-name", "EP-COOL-NAME", "neondb"]) {
+      // 接続文字列（ホスト名やパスワード）も fingerprint もログに出さない
+      for (const secret of ["secret-prod", "another-password", "ep-cool-name", "EP-COOL-NAME", "neondb", PROD_FP]) {
         expect(result.stdout + result.stderr).not.toContain(secret)
       }
     })
 
+    it("変数に紛れた空白や大文字は無視する（本番を指していれば止まる）", () => {
+      expect(exec(PROD, ` ${PROD_FP.toUpperCase()}\n`).status).toBe(1)
+    })
+
     it("クエリの値に @ が入っていても、host を取り違えない（本番を指していれば止まる）", () => {
-      expect(exec(`${PROD}&options=@ep-other-name-456.ap-southeast-1.aws.neon.tech/neondb`, PROD).status).toBe(1)
+      expect(exec(`${PROD}&options=@ep-other-name-456.ap-southeast-1.aws.neon.tech/neondb`, PROD_FP).status).toBe(1)
     })
 
     it("クエリの値に @ と本番の host が入っていても、別の DB なら通る", () => {
-      expect(exec(`${DEV}&options=@ep-cool-name-123.ap-southeast-1.aws.neon.tech/neondb`, PROD).status).toBe(0)
+      expect(exec(`${DEV}&options=@ep-cool-name-123.ap-southeast-1.aws.neon.tech/neondb`, PROD_FP).status).toBe(0)
     })
 
     it.each([["末尾の改行", `${PROD.replace("?sslmode=require", "")}\n`], ["前後の空白", `  ${PROD.replace("?sslmode=require", "")}  `]])(
       "secret に紛れた空白（%s）は無視する（本番を指していれば止まる）",
       (_label, develop) => {
-        expect(exec(develop, PROD).status).toBe(1)
+        expect(exec(develop, PROD_FP).status).toBe(1)
       }
     )
 
     it("DB 名の末尾の / は無視する（本番を指していれば止まる）", () => {
-      expect(exec(PROD.replace("/neondb?", "/neondb/?"), PROD).status).toBe(1)
+      expect(exec(PROD.replace("/neondb?", "/neondb/?"), PROD_FP).status).toBe(1)
     })
 
     it("同じ host でも DB 名が違えば通る", () => {
-      expect(exec(PROD.replace("/neondb?", "/develop?"), PROD).status).toBe(0)
+      expect(exec(PROD.replace("/neondb?", "/develop?"), PROD_FP).status).toBe(0)
     })
 
-    it("本番の secret が読めないときは、警告を出して先に進む（migrate 自体は止めない）", () => {
-      const result = exec(DEV, "")
+    it.each([
+      ["sha256sum の出力そのまま", `${PROD_FP}  -`],
+      ["本番の URL", PROD],
+      ["短すぎる", PROD_FP.slice(0, 63)],
+    ])("本番の fingerprint の変数の形が違う（%s）なら、値を出さずに ::error で止まる", (_label, fp) => {
+      const result = exec(PROD, fp)
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("::error title=PRODUCTION_DB_FINGERPRINT is malformed::")
+      for (const secret of ["secret-prod", "ep-cool-name", PROD_FP.slice(0, 16)]) {
+        expect(result.stdout + result.stderr).not.toContain(secret)
+      }
+    })
+
+    it.each([["空", ""], ["空白だけ", "  \n"]])("本番の fingerprint の変数が%sなら、警告を出して先に進む（migrate 自体は止めない）", (_label, fp) => {
+      const result = exec(DEV, fp)
       expect(result.status).toBe(0)
-      expect(result.stdout).toContain("::warning title=NEON_DATABASE_URL is not set::")
+      expect(result.stdout).toContain("::warning title=PRODUCTION_DB_FINGERPRINT is not set::")
     })
   })
 
@@ -694,8 +715,32 @@ describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () 
       expect(text).toContain("gh workflow run migrate-production.yml --ref develop")
       // 守りにしている environment の設定と、残る危険（リポジトリの secret）を書いている
       expect(text).toContain("Deployment branches を `main` と `develop` に絞る")
-      expect(text).toContain("Required reviewers は付けない")
-      expect(text).toContain("#139 のガードを本番の URL のハッシュとの比較などに変えてから消す")
+      expect(text).toContain("Required reviewers に amasok を付け")
+      expect(text).toContain("リポジトリの secret の `NEON_DATABASE_URL` は消す")
+      expect(text).toContain("`PRODUCTION_DB_FINGERPRINT`")
     }
+  })
+})
+
+describe("本番の接続文字列を読めるジョブ（#139 #164）", () => {
+  const dir = path.resolve(__dirname, "../../.github/workflows")
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))
+
+  it("secrets.NEON_DATABASE_URL を読むのは、承認つきの production 環境のジョブだけ", () => {
+    const readers: string[] = []
+    for (const file of files) {
+      const text = readFileSync(path.join(dir, file), "utf-8")
+      // ジョブの外（ワークフローの env など）からは読まない
+      const wf = parse(text) as Workflow & { env?: unknown }
+      expect(JSON.stringify(wf.env ?? {})).not.toContain("NEON_DATABASE_URL")
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        if (!/secrets\.NEON_DATABASE_URL/.test(JSON.stringify(job))) continue
+        readers.push(`${file}:${name}`)
+        expect(job.environment, `${file}:${name}`).toBe("production")
+      }
+      // secrets: inherit で、呼び出す先のワークフローに丸ごと渡さない
+      expect(text).not.toMatch(/secrets:\s*inherit/)
+    }
+    expect(readers.sort()).toEqual(["ci.yml:migrate", "migrate-production.yml:migrate"])
   })
 })

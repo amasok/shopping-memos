@@ -21,13 +21,13 @@ import { Readable } from "stream"
 import zlib from "zlib"
 import { randomBytes } from "crypto"
 import { GET } from "../route"
-import { ogpRateLimiter } from "../rate-limit"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const mockFetch = mockRequestPinned
 
 beforeEach(() => {
   vi.clearAllMocks()
-  ogpRateLimiter.reset()
+  resetRateLimiters()
 })
 
 /** dns.lookup(host, { all: true }) の戻り値を組み立てるヘルパー */

@@ -4,8 +4,7 @@ import path from "path"
 import { describe, it, expect } from "vitest"
 import {
   PERMISSIONS_POLICY,
-  buildEnforcedCsp,
-  buildReportOnlyCsp,
+  buildCsp,
   buildSecurityHeaders,
 } from "../headers"
 
@@ -30,8 +29,7 @@ describe("buildSecurityHeaders", () => {
     expect(h["Referrer-Policy"]).toBe("strict-origin-when-cross-origin")
     expect(h["Strict-Transport-Security"]).toMatch(/^max-age=63072000; includeSubDomains$/)
     expect(h["Permissions-Policy"]).toBe(PERMISSIONS_POLICY)
-    expect(h["Content-Security-Policy"]).toBe(buildEnforcedCsp())
-    expect(h["Content-Security-Policy-Report-Only"]).toBe(buildReportOnlyCsp({ isDev: false }))
+    expect(h["Content-Security-Policy"]).toBe(buildCsp({ isDev: false }))
   })
 
   it("同じヘッダを重複して付けない", () => {
@@ -41,27 +39,37 @@ describe("buildSecurityHeaders", () => {
 })
 
 describe("強制する CSP", () => {
-  const csp = parseCsp(buildEnforcedCsp())
+  const prod = parseCsp(buildCsp({ isDev: false }))
+  const dev = parseCsp(buildCsp({ isDev: true }))
 
-  it("iframe への埋め込み（クリックジャッキング）を禁止する", () => {
-    expect(csp["frame-ancestors"]).toEqual(["'none'"])
+  it("報告のみの CSP は出さない（目標のポリシーを強制に切り替えた）", () => {
+    const keys = buildSecurityHeaders({ isDev: false }).map((h) => h.key)
+    expect(keys).not.toContain("Content-Security-Policy-Report-Only")
+    expect(keys.filter((k) => k === "Content-Security-Policy")).toHaveLength(1)
   })
 
-  it("object と base 要素の悪用を防ぐ", () => {
-    expect(csp["object-src"]).toEqual(["'none'"])
-    expect(csp["base-uri"]).toEqual(["'self'"])
+  it("目標のポリシーの指令をすべて強制する", () => {
+    expect(prod).toEqual({
+      "default-src": ["'self'"],
+      "script-src": ["'self'", "'unsafe-inline'", "https://challenges.cloudflare.com"],
+      "style-src": ["'self'", "'unsafe-inline'"],
+      "img-src": ["'self'", "data:", "blob:", "https:"],
+      "font-src": ["'self'", "data:"],
+      "connect-src": ["'self'"],
+      "worker-src": ["'self'"],
+      "manifest-src": ["'self'"],
+      "frame-src": ["https://challenges.cloudflare.com"],
+      "frame-ancestors": ["'none'"],
+      "object-src": ["'none'"],
+      "base-uri": ["'self'"],
+      "form-action": ["'self'"],
+    })
   })
 
-  it("画面の読み込みに影響する指令（default-src・script-src 等）は強制しない", () => {
-    for (const name of ["default-src", "script-src", "style-src", "img-src", "connect-src", "worker-src"]) {
-      expect(csp[name]).toBeUndefined()
-    }
+  it("違反の報告先（report-uri / report-to）を持たない", () => {
+    expect(prod["report-uri"]).toBeUndefined()
+    expect(prod["report-to"]).toBeUndefined()
   })
-})
-
-describe("報告のみの CSP", () => {
-  const prod = parseCsp(buildReportOnlyCsp({ isDev: false }))
-  const dev = parseCsp(buildReportOnlyCsp({ isDev: true }))
 
   it("既定は self だけ", () => {
     expect(prod["default-src"]).toEqual(["'self'"])

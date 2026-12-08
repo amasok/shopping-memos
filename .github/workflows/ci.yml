@@ -28,12 +28,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -54,7 +56,7 @@ jobs:
         run: npm run test:coverage
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: coverage/
@@ -68,12 +70,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -86,6 +90,36 @@ jobs:
           DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
           # クライアントに埋め込まれる Turnstile のサイトキー。Cloudflare のテスト用のキー（#61 A3a）
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
+
+  # 開発の仕組み（scripts/ のシェルのスクリプトと、Claude Code のフック）のテストと、OpenSpec の書式の確認。
+  # Secrets は使わない。
+  scripts:
+    name: Scripts and Specs
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test shell scripts
+        run: npm run test:scripts
+
+      - name: Validate OpenSpec
+        run: npm run spec:validate
 
   migrate:
     name: Migrate Production DB
@@ -102,12 +136,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -145,47 +181,43 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # 本番の DB を develop 用として登録していないかを確かめる（#139）。
-      # 値はログに出さない。host（Neon の -pooler は除く）と DB 名で比べ、認証情報・ポート・クエリ文字列の違いは無視する。
+      # 本番の接続文字列は production 環境（承認つき）の外のジョブに渡さない。代わりに、本番の「host/DB 名」の SHA-256 を
+      # リポジトリの変数 PRODUCTION_DB_FINGERPRINT（秘密ではない値）に置き、DEVELOP_DATABASE_URL から同じ形で求めた値と比べる。
+      # 値は手元で `bash scripts/db_fingerprint.sh` に本番の URL を標準入力から渡して求める。
+      # host（Neon の -pooler は除く）と DB 名で比べ、認証情報・ポート・クエリ文字列の違いは無視する。URL はログに出さない。
+      # 変数の値は伏せられず、ステップの env として公開のログに出る。変数には URL ではなく、スクリプトが出した 64 文字だけを入れる。
       # Neon はブランチごとに host（ep-xxx）が違うので、host で本番と develop ブランチを見分けられる。
-      # 限界: 比べるのはリポジトリの secret の NEON_DATABASE_URL。migrate（本番）が使う production 環境の同名の secret と同じ値かは、ここでは確かめられない
       - name: Check DEVELOP_DATABASE_URL is not production
         env:
           DEVELOP_URL: ${{ secrets.DEVELOP_DATABASE_URL }}
-          PRODUCTION_URL: ${{ secrets.NEON_DATABASE_URL }}
+          PRODUCTION_FINGERPRINT: ${{ vars.PRODUCTION_DB_FINGERPRINT }}
         run: |
-          db_target() {
-            # コピペで紛れた改行や空白は除く（残ると一致せず、本番を指していても通ってしまう）
-            local u="${1//[[:space:]]/}"
-            u="${u#*://}"
-            # クエリ・フラグメントを先に落とす（値の中の @ で host を取り違えない）。認証情報は最後の @ まで
-            u="${u%%\?*}"
-            u="${u%%#*}"
-            u="${u##*@}"
-            u="$(printf '%s' "$u" | tr '[:upper:]' '[:lower:]')"
-            local host="${u%%/*}" db=""
-            [ "$host" != "$u" ] && db="${u#*/}"
-            db="${db%/}"
-            host="${host%%:*}"
-            host="${host/-pooler./.}"
-            printf '%s/%s' "$host" "$db"
-          }
-          if [ -z "$PRODUCTION_URL" ]; then
-            echo "::warning title=NEON_DATABASE_URL is not set::本番の接続文字列がないため、DEVELOP_DATABASE_URL と比べられませんでした（#139）"
+          want="$(printf '%s' "$PRODUCTION_FINGERPRINT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$want" ]; then
+            echo "::warning title=PRODUCTION_DB_FINGERPRINT is not set::本番の DB の fingerprint（リポジトリの変数 PRODUCTION_DB_FINGERPRINT）がないため、DEVELOP_DATABASE_URL と比べられませんでした。scripts/db_fingerprint.sh で求めて登録してください（#139）"
             exit 0
           fi
-          if [ "$DEVELOP_URL" = "$PRODUCTION_URL" ] || [ "$(db_target "$DEVELOP_URL")" = "$(db_target "$PRODUCTION_URL")" ]; then
-            echo "::error title=DEVELOP_DATABASE_URL points to production::DEVELOP_DATABASE_URL が本番の DB（NEON_DATABASE_URL と同じ host と DB 名）を指しています。Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ）に直してください（#139）"
+          # 形が違う値（sha256sum の出力の「  -」付き、URL など）だと、本番を指していても黙って通ってしまう。値は出さずに止める
+          if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=PRODUCTION_DB_FINGERPRINT is malformed::リポジトリの変数 PRODUCTION_DB_FINGERPRINT が SHA-256（64 文字の 16 進）の形ではありません。scripts/db_fingerprint.sh が出した値だけを登録してください（#139）"
+            exit 1
+          fi
+          got="$(printf '%s' "$DEVELOP_URL" | bash scripts/db_fingerprint.sh)"
+          if [ "$got" = "$want" ]; then
+            echo "::error title=DEVELOP_DATABASE_URL points to production::DEVELOP_DATABASE_URL が本番の DB（PRODUCTION_DB_FINGERPRINT と同じ host と DB 名）を指しています。Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ）に直してください（#139）"
             exit 1
           fi
 
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -235,12 +267,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -273,7 +307,7 @@ jobs:
         run: E2E_OFFLINE=true npx playwright test --project=offline
 
       - name: Upload E2E report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: playwright-report

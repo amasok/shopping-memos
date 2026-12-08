@@ -68,8 +68,14 @@ const result = (notImportedCount: number) => ({
 })
 
 function Probe() {
-  const { isMergeCompleted } = useDataMerge()
-  return <span data-testid="completed">{String(isMergeCompleted)}</span>
+  const { isMergeCompleted, error, retryMerge } = useDataMerge()
+  return (
+    <>
+      <span data-testid="completed">{String(isMergeCompleted)}</span>
+      <span data-testid="error">{error ?? ""}</span>
+      <button onClick={retryMerge}>retry</button>
+    </>
+  )
 }
 const renderProvider = () =>
   render(
@@ -173,6 +179,28 @@ describe("ログインしたときの merge", () => {
     await waitFor(() => expect(screen.getByTestId("completed")).toHaveTextContent("false"))
     expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
     expect(localStorage.getItem(MERGE_KEY)).toBeNull()
+  })
+})
+
+describe("merge が回数の上限で断られたとき (#239)", () => {
+  it("エラーの文言を出し、ゲストのデータを消さず、もう一度で送り直せる", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    state.items = [guestItem()]
+    const message = "リクエストが多すぎます。しばらくしてからお試しください"
+    state.mutateAsync.mockRejectedValueOnce(
+      Object.assign(new Error(message), { data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } })
+    )
+    renderProvider()
+
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(message))
+    expect(screen.getByTestId("completed")).toHaveTextContent("false")
+    expect(guestData.clearGuestData).not.toHaveBeenCalled()
+    expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MERGE_KEY)).toBeNull()
+
+    screen.getByText("retry").click()
+    await waitFor(() => expect(state.mutateAsync).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(reload).toHaveBeenCalled())
   })
 })
 

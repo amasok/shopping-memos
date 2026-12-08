@@ -1,0 +1,118 @@
+name: Trivy
+
+# 依存パッケージ (package-lock.json) の既知の脆弱性と、infra/ (Terraform) の設定ミスを trivy fs で調べ、
+# 結果を SARIF で Code scanning (Security タブ) に載せる (#218)。
+# 最初は報告だけ (exit-code 0)。指摘を片付けてから、失敗させるかを決める。
+#
+# Trivy の取り込み方:
+#   2026-03-19 に aquasecurity/trivy-action (0.0.1〜0.34.2 のタグ) と setup-trivy (v0.2.0〜v0.2.6 のタグ) が
+#   書き換えられ、Trivy 本体も v0.69.4 (と Docker Hub の v0.69.5・v0.69.6) に情報を盗むコードが入った
+#   (GHSA-69fq-xp46-6x23 / CVE-2026-33634)。Action の中で別の Action やバイナリを取ってくる経路が多いため、
+#   Action は使わず、リリースのバイナリを版とハッシュで固定して取ってくる。
+#   - 版は v0.76.2 (2026-11-05 公開。攻撃を受けた v0.69.4〜v0.69.6 ではない)。出たばかりの版はすぐ使わない
+#   - 下のハッシュは、リリースの checksums.txt の値を手元で cosign verify-blob し、署名が
+#     aquasecurity/trivy の .github/workflows/reusable-release.yaml@refs/tags/v0.76.2 のものと確かめてから書いた
+#   - 版を上げるときも、同じように署名を確かめてからハッシュを書き換える
+#
+# 安全のため:
+#   - Secrets は一切使わない。pull_request_target は使わない (フォークのコードに書き込みの権限を渡さないため)
+#   - Trivy を動かすジョブは contents: read だけ。security-events: write はアップロードのジョブだけに付ける
+#   - フォークからの PR では GITHUB_TOKEN が読み取りだけになり、アップロードが失敗するので、アップロードを飛ばす
+#     (スキャンの結果はジョブのログと artifact で見られる)
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # 毎週月曜 03:17 (UTC)。新しく公開された脆弱性を、コードが変わらなくても拾うため
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: trivy-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TRIVY_VERSION: "0.76.2"
+  TRIVY_SHA256: "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+
+jobs:
+  scan:
+    name: Trivy scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/trivy"
+          mkdir -p "$dir"
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$dir/$tarball" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+          echo "${TRIVY_SHA256}  $dir/$tarball" | sha256sum -c -
+          tar -xzf "$dir/$tarball" -C "$dir" trivy
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # 対象は package-lock.json と infra/ の Terraform。checkout だけなので node_modules やビルドの成果物はないが、
+      # 念のため除く。開発用の依存は Trivy の既定で除かれる
+      # 1 回だけ調べて JSON に書き、SARIF (アップロード用) と表 (ログ用) に変換する
+      - name: Run Trivy
+        run: |
+          set -euo pipefail
+          trivy --version
+          trivy fs . \
+            --scanners vuln,misconfig \
+            --skip-dirs node_modules,.next,coverage,.worktrees \
+            --skip-version-check \
+            --exit-code 0 \
+            --format json \
+            --output trivy-results.json
+          trivy convert --format sarif --output trivy-results.sarif trivy-results.json
+          trivy convert --format table trivy-results.json
+
+      - name: Upload SARIF as artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-sarif
+          path: trivy-results.sarif
+          retention-days: 7
+
+  upload:
+    name: Upload to Code scanning
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # フォークからの PR では書き込みの権限がもらえないので飛ばす
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download SARIF
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-sarif
+
+      - name: Upload SARIF to Code scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy

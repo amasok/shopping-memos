@@ -14,7 +14,7 @@ const TIMEOUT_MS = 10_000
 
 export interface ResendEmailSenderOptions {
   apiKey: string
-  /** 送信元（例: `買い物メモ <noreply@mail.counoco.net>`）。Resend で検証したドメインにする */
+  /** 送信元（例: `買い物メモ <noreply@mail.kounoco.net>`）。Resend で検証したドメインにする */
   from: string
   /** テストで差し替える */
   fetch?: typeof fetch

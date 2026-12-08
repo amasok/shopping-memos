@@ -34,7 +34,7 @@ gh issue edit 1 --add-label "in-progress"
 PRの本文に `Closes #1` または `Fixes #1` を記載すると、マージ時に自動クローズされる。
 
 ```bash
-gh pr create --title "feat: Zod導入" --body "Closes #1"
+scripts/pr.sh pr "feat: Zod導入" body.md   # body.md に "Closes #1"。先にセキュリティレビューを記録する（CLAUDE.md）
 ```
 
 **注意**: Squashマージの場合、自動クローズが動作しないことがある。その場合はマージ後に手動で閉じる:
@@ -110,7 +110,8 @@ Issue本文の先頭に依存関係セクションを追加:
 5. 実装 & コミット（change があれば tasks.md の順に）
 
 6. PR作成（Issueを紐付け。change があれば、LGTM の後に同じブランチで archive してから）
-   gh pr create --title "feat: ..." --body "Closes #<番号>"
+   # 先にセキュリティレビューを通して記録する（CLAUDE.md の「PR の前のセキュリティレビュー」）
+   scripts/pr.sh pr "feat: ..." <本文のファイル>   # 本文に "Closes #<番号>"
    # change があれば本文に change のパス（archive 後は openspec/changes/archive/YYYY-MM-DD-<番号>-<説明>/）も書く
 
 7. マージ

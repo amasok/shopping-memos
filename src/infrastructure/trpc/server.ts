@@ -1,7 +1,9 @@
 import { initTRPC, TRPCError } from "@trpc/server"
 import { formatErrorShape, toClientError } from "./error-format"
 import superjson from "superjson"
+import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { getAuth } from "@/infrastructure/auth/server"
+import { getClientIp } from "@/infrastructure/rate-limit/client-ip"
 
 /**
  * tRPCコンテキスト
@@ -15,6 +17,8 @@ export interface Context {
     email?: string | null
     image?: string | null
   }
+  /** 送信元 IP（回数の制限に使う。#239）。createCaller で作ったときは無い */
+  clientIp?: string
 }
 
 /**
@@ -24,11 +28,13 @@ export interface Context {
  * リクエストのたびに DB のセッションを確かめるので、ログアウトや失効はすぐ効く。
  * Auth.js の Cookie は読まない（切り替えの前のセッションはログインしていない扱い）
  */
-export async function createContext(opts?: { req?: Request }): Promise<Context> {
+export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "req">): Promise<Context> {
   if (!opts?.req) return {}
+  const clientIp = getClientIp(opts.req.headers)
   const session = await (await getAuth()).api.getSession({ headers: opts.req.headers })
-  if (!session) return {}
+  if (!session) return { clientIp }
   return {
+    clientIp,
     userId: session.user.id,
     user: {
       id: session.user.id,
