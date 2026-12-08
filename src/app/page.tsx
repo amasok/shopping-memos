@@ -7,37 +7,85 @@ import { MemoText } from "@/components/features/items/MemoText"
 import { TagFilter } from "@/components/features/tags/TagFilter"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
-import { Badge, BottomSheet, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
+import { Badge, BottomSheet, ConfirmDialog, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
+import { BulkTagSheet } from "@/components/features/items/BulkTagSheet"
+import { LongPressHint } from "@/components/features/items/LongPressHint"
+import { MoveGroupSheet, moveTargets } from "@/components/features/items/MoveGroupSheet"
+import { SelectionActionBar } from "@/components/features/items/SelectionActionBar"
+import { useItemSelection } from "@/components/features/items/useItemSelection"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
+import { useToast } from "@/contexts/ToastContext"
 import { type ShoppingItem } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { LoginPromotionBanner } from "@/components/features/auth/LoginPromotionBanner"
-import { ClipboardList, Plus, Search, ShoppingCart, X } from "lucide-react"
+import { useLongPress } from "@/hooks/useLongPress"
+import { useLongPressHint } from "@/hooks/useLongPressHint"
+import { Check, ClipboardList, Plus, Search, ShoppingCart, X } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useRef, useState } from "react"
-import { useItems, useTags, useListsWithItems, useGroups } from "@/hooks/data"
+import { useEffect, useState, type ReactNode } from "react"
+import { useItems, useTags, useListsWithItems, useGroups, useBulkItemActions, type BulkItem } from "@/hooks/data"
+
+/** 「買いたいもの」の商品のカード。タップと長押し（#256） */
+function ItemCardButton({
+  selected,
+  isSelecting,
+  longPressEnabled,
+  onClick,
+  onLongPress,
+  children,
+}: {
+  selected: boolean
+  isSelecting: boolean
+  longPressEnabled: boolean
+  onClick: () => void
+  onLongPress: () => void
+  children: ReactNode
+}) {
+  const longPress = useLongPress(onLongPress, { enabled: longPressEnabled })
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      {...longPress}
+      aria-pressed={isSelecting ? selected : undefined}
+      className={cn(
+        "w-full rounded-xl bg-white p-4 shadow-sm text-left",
+        "transition-colors hover:bg-gray-50",
+        "select-none [-webkit-touch-callout:none]",
+        selected && "ring-2 ring-blue-500 bg-blue-50"
+      )}
+    >
+      {children}
+    </button>
+  )
+}
 
 export default function HomePage() {
   const router = useRouter()
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
+  const { showError, showToast } = useToast()
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
   const [showListItems, setShowListItems] = useState(false)
-  const longPressTimer = useRef<NodeJS.Timeout | null>(null)
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false)
+  const [isMoveOpen, setIsMoveOpen] = useState(false)
+  const [isTagOpen, setIsTagOpen] = useState(false)
 
   // サーバーファースト対応のhooksを使用
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
   const { lists, listItems, isLoading: isListsLoading } = useListsWithItems({ status: "in_progress" })
+  const { deleteItems, addTags, moveItems, canMove, isRunning } = useBulkItemActions()
+  const { isDismissed: isHintDismissed, dismiss: dismissHint } = useLongPressHint()
 
   const isLoading = isItemsLoading || isTagsLoading || isListsLoading || (user && isGroupsLoading)
 
-  // グループ変更時にタグ選択をリセット
+  // グループ変更時にタグ選択をリセット（選んだ商品は useItemSelection がスコープの変化で外す）
   const handleGroupChange = (groupId: string | undefined) => {
     setSelectedGroupId(groupId)
     setSelectedTagId(null)
@@ -104,6 +152,83 @@ export default function HomePage() {
   const handleCloseSheet = () => {
     setIsSheetOpen(false)
     setEditingItem(null)
+  }
+
+  // === 選ぶモード（#256。catalog「商品を選ぶモード」） ===
+  const selection = useItemSelection({
+    visibleIds: filteredItems.map((item) => item.id),
+    scopeKey: selectedGroupId ?? "",
+    frozen: isRunning,
+  })
+  const { isSelecting, clear: clearSelection } = selection
+  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isMoveOpen || isTagOpen
+  const targets = moveTargets(selectedGroupId, groups ?? [])
+  const itemById = new Map(filteredItems.map((item) => [item.id, item]))
+  const selectedItems: BulkItem[] = selection.selectedIds.flatMap((id) => {
+    const item = itemById.get(id)
+    return item ? [item] : []
+  })
+
+  // Esc で抜ける。シートやダイアログが開いているときは、それを閉じるだけ（それぞれが Esc を聞く）
+  useEffect(() => {
+    if (!isSelecting || isOverlayOpen || isRunning) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearSelection()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [isSelecting, isOverlayOpen, isRunning, clearSelection])
+
+  const handleItemClick = (item: ShoppingItem) => {
+    if (isRunning) return
+    if (isSelecting) selection.toggle(item.id)
+    else handleOpenEdit(item)
+  }
+
+  // 長押しで選ぶモードに入る。選ぶモードではタップと同じく切り替える
+  const handleItemLongPress = (item: ShoppingItem) => {
+    if (isRunning) return
+    dismissHint()
+    selection.toggle(item.id)
+  }
+
+  const handleConfirmDelete = async () => {
+    const result = await deleteItems(selection.selectedIds)
+    if (!result) return
+    if (result.failed > 0) showError(`${result.failed} 件の商品を削除できませんでした`)
+    clearSelection()
+  }
+
+  const handleCreateList = () => {
+    // カンマはそのまま（itemIds=<A>,<B>）。ID は念のため符号化する
+    let query = `itemIds=${selection.selectedIds.map(encodeURIComponent).join(",")}`
+    if (selectedGroupId) query += `&groupId=${encodeURIComponent(selectedGroupId)}`
+    clearSelection()
+    router.push(`/lists/new?${query}`)
+  }
+
+  const handleMove = async (targetGroupId: string | undefined) => {
+    setIsMoveOpen(false)
+    const result = await moveItems(selectedItems, { sourceTags: tags ?? [], targetGroupId })
+    if (!result) return
+    const failedPhrase = result.failed > 0 ? `${result.failed} 件の商品を移動できませんでした` : null
+    // 元を消せなかったものは、やり直すと移動先に 2 つできるので「もう一度」を勧めない
+    const leftPhrase =
+      result.leftBehind > 0 ? `${result.leftBehind} 件の商品は移動先にできましたが、元の商品を消せませんでした` : null
+    if (leftPhrase) {
+      showToast({ tone: "error", message: failedPhrase ? `${failedPhrase}。${leftPhrase}` : leftPhrase })
+    } else if (failedPhrase) {
+      showError(failedPhrase)
+    }
+    clearSelection()
+  }
+
+  const handleApplyTags = async (tagIds: string[]) => {
+    setIsTagOpen(false)
+    const result = await addTags(selectedItems, tagIds)
+    if (!result) return
+    if (result.failed > 0) showError(`${result.failed} 件の商品にタグをつけられませんでした`)
+    clearSelection()
   }
 
   if (isLoading) {
@@ -191,6 +316,9 @@ export default function HomePage() {
               </label>
             )}
 
+            {/* 長押しのヒント（#256） */}
+            {hasItems && !isHintDismissed && <LongPressHint onDismiss={dismissHint} />}
+
             {/* アイテム一覧 */}
             {!hasFilteredItems ? (
               <div className="py-8 text-center">
@@ -202,38 +330,25 @@ export default function HomePage() {
               <ul className="space-y-3" data-testid="item-list">
                 {filteredItems.map((item) => (
                   <li key={item.id} data-testid={`item-card-${item.id}`}>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEdit(item)}
-                      onTouchStart={() => {
-                        longPressTimer.current = setTimeout(() => {
-                          const params = new URLSearchParams()
-                          params.set("itemId", item.id)
-                          if (item.groupId) {
-                            params.set("groupId", item.groupId)
-                          }
-                          router.push(`/lists/new?${params.toString()}`)
-                        }, 500)
-                      }}
-                      onTouchEnd={() => {
-                        if (longPressTimer.current) {
-                          clearTimeout(longPressTimer.current)
-                          longPressTimer.current = null
-                        }
-                      }}
-                      onTouchCancel={() => {
-                        if (longPressTimer.current) {
-                          clearTimeout(longPressTimer.current)
-                          longPressTimer.current = null
-                        }
-                      }}
-                      className={cn(
-                        "w-full rounded-xl bg-white p-4 shadow-sm text-left",
-                        "transition-colors hover:bg-gray-50",
-                        "select-none"
-                      )}
+                    <ItemCardButton
+                      selected={selection.isSelected(item.id)}
+                      isSelecting={isSelecting}
+                      longPressEnabled={!isRunning}
+                      onClick={() => handleItemClick(item)}
+                      onLongPress={() => handleItemLongPress(item)}
                     >
                       <div className="flex items-start justify-between gap-3">
+                        {isSelecting && (
+                          <span
+                            className={cn(
+                              "mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
+                              selection.isSelected(item.id) ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300"
+                            )}
+                            aria-hidden="true"
+                          >
+                            {selection.isSelected(item.id) && <Check className="h-3 w-3" strokeWidth={3} />}
+                          </span>
+                        )}
                         <div className="flex-1">
                           <p className="text-lg font-semibold text-gray-900">
                             {item.name}
@@ -263,7 +378,7 @@ export default function HomePage() {
                           </span>
                         )}
                       </div>
-                    </button>
+                    </ItemCardButton>
                   </li>
                 ))}
               </ul>
@@ -328,27 +443,70 @@ export default function HomePage() {
             )}
           </div>
         )}
+        {/* 選ぶモードのバーで最後の商品が隠れないようにする */}
+        {isSelecting && <div className="h-16" aria-hidden="true" />}
       </PageContainer>
 
       {/* ログイン促進バナー（未ログイン時のみ） */}
       <LoginPromotionBanner />
 
-      {/* FAB（追加ボタン） */}
-      <button
-        type="button"
-        onClick={handleOpenAdd}
-        className={cn(
-          "fixed bottom-20 right-4 z-20",
-          "flex h-14 w-14 items-center justify-center",
-          "rounded-full bg-blue-600 text-white shadow-lg",
-          "transition-transform hover:scale-105 active:scale-95",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-        )}
-        aria-label="アイテムを追加"
-        data-testid="fab-add-item"
-      >
-        <Plus className="h-6 w-6" strokeWidth={2.5} />
-      </button>
+      {/* FAB（追加ボタン）。選ぶモードでは出さない */}
+      {!isSelecting && (
+        <button
+          type="button"
+          onClick={handleOpenAdd}
+          className={cn(
+            "fixed bottom-20 right-4 z-20",
+            "flex h-14 w-14 items-center justify-center",
+            "rounded-full bg-blue-600 text-white shadow-lg",
+            "transition-transform hover:scale-105 active:scale-95",
+            "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+          )}
+          aria-label="アイテムを追加"
+          data-testid="fab-add-item"
+        >
+          <Plus className="h-6 w-6" strokeWidth={2.5} />
+        </button>
+      )}
+
+      {/* 選ぶモードの操作（#256） */}
+      {isSelecting && (
+        <SelectionActionBar
+          count={selection.selectedIds.length}
+          canMove={canMove && targets.length > 0}
+          disabled={isRunning}
+          onDelete={() => setIsDeleteConfirmOpen(true)}
+          onCreateList={handleCreateList}
+          onMove={() => setIsMoveOpen(true)}
+          onTag={() => setIsTagOpen(true)}
+          onCancel={clearSelection}
+        />
+      )}
+      <ConfirmDialog
+        isOpen={isDeleteConfirmOpen}
+        onClose={() => setIsDeleteConfirmOpen(false)}
+        onConfirm={() => void handleConfirmDelete()}
+        title="商品を削除"
+        message={`選んだ ${selection.selectedIds.length} 件の商品を削除しますか？`}
+        confirmLabel="削除する"
+        cancelLabel="キャンセル"
+        confirmVariant="danger"
+      />
+      <MoveGroupSheet
+        isOpen={isMoveOpen}
+        onClose={() => setIsMoveOpen(false)}
+        targets={targets}
+        disabled={isRunning}
+        onSelect={(groupId) => void handleMove(groupId)}
+      />
+      <BulkTagSheet
+        isOpen={isTagOpen}
+        onClose={() => setIsTagOpen(false)}
+        tags={tags ?? []}
+        groupId={selectedGroupId}
+        disabled={isRunning}
+        onApply={(tagIds) => void handleApplyTags(tagIds)}
+      />
 
       {/* アイテム追加/編集ボトムシート */}
       <BottomSheet

@@ -12,8 +12,8 @@ function Target({ onLongPress, onClick, options }: { onLongPress: () => void; on
   )
 }
 
-let onLongPress: ReturnType<typeof vi.fn>
-let onClick: ReturnType<typeof vi.fn>
+let onLongPress: ReturnType<typeof vi.fn<() => void>>
+let onClick: ReturnType<typeof vi.fn<() => void>>
 
 function setup(options?: LongPressOptions) {
   render(<Target onLongPress={onLongPress} onClick={onClick} options={options} />)
