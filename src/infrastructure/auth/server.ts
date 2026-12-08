@@ -39,6 +39,13 @@ export const IP_LIMITS = {
 
 /** Turnstile のヘッダ（ログイン画面が付ける。2.4） */
 export const TURNSTILE_TOKEN_HEADER = "x-turnstile-token"
+/**
+ * どちらのウィジェットのトークンか（#248）。対話型のチャレンジのトークンなら "challenge"（なければ非表示のウィジェット）。
+ * 先に Turnstile を確かめ、通った要求だけアドレスの回数を DB で数えるため、どちらの secret で確かめるかを要求から決める。
+ * 偽っても、その secret で siteverify が通らなければ断るだけ
+ */
+export const TURNSTILE_WIDGET_HEADER = "x-turnstile-widget"
+export const TURNSTILE_WIDGET_CHALLENGE = "challenge"
 
 /** Better Auth の既定の API のうち、A3a で使わないもの（route の許可リスト（3.2）と重ねてかける。D4） */
 export const DISABLED_PATHS = [
@@ -247,23 +254,31 @@ export function createAuth(deps: AuthDeps) {
 
       const headers = ctx.headers ?? new Headers()
       const ip = clientIpKey(headers)
-      // 狙われたアドレス（送信 20 通・失敗 30 回。IP を問わず、登録の有無も見ない）は、対話型のチャレンジの段階（A3b）。
-      // 止めずに、チャレンジ用のウィジェットの secret でだけ確かめる。本人に通知する
-      const challenge = requiresChallenge(await deps.otpEvents.addressCounts(email, now()))
-      if (challenge) await notifyRestricted(email)
+      // 先に Turnstile を確かめる（#248）。通らない要求（bot）では、アドレスの回数を DB で数えず、本人への通知もしない。
+      // どちらの secret で確かめるかは、要求の示すウィジェットで決める（アドレスの状態は見ない）。
       // アドレスに依存しない理由（Turnstile・IP の上限）は、その旨を返してよい（specs「送信の結果でアドレスの存在が分からない」）。
-      // チャレンジの段階かどうかは登録の有無によらないので、TURNSTILE_CHALLENGE_REQUIRED も登録の有無を明かさない
       // Cloudflare には丸める前の訪問者の IP を渡す（/64 に丸めたキーではなく）
+      const challengeToken = headers.get(TURNSTILE_WIDGET_HEADER) === TURNSTILE_WIDGET_CHALLENGE
       const turnstileOk = await deps.verifyTurnstile({
         token: headers.get(TURNSTILE_TOKEN_HEADER),
         remoteIp: clientIpForTurnstile(headers),
-        challenge,
+        challenge: challengeToken,
       })
       if (!turnstileOk) {
-        if (challenge) {
+        // チャレンジのトークンが通らないときは、今までどおりチャレンジが要る旨を返す（要求だけで決まり、登録の有無を明かさない）
+        if (challengeToken) {
           throw new APIError("FORBIDDEN", { code: "TURNSTILE_CHALLENGE_REQUIRED", message: "Interactive challenge required" })
         }
         throw new APIError("FORBIDDEN", { code: "TURNSTILE_FAILED", message: "Bot check failed" })
+      }
+      // 狙われたアドレス（送信 20 通・失敗 30 回。IP を問わず、登録の有無も見ない）は、対話型のチャレンジの段階（A3b）。
+      // 止めずに、チャレンジ用のウィジェットのトークンでだけ送る。本人に通知する。
+      // チャレンジの段階かどうかは登録の有無によらないので、TURNSTILE_CHALLENGE_REQUIRED も登録の有無を明かさない
+      if (requiresChallenge(await deps.otpEvents.addressCounts(email, now()))) {
+        await notifyRestricted(email)
+        if (!challengeToken) {
+          throw new APIError("FORBIDDEN", { code: "TURNSTILE_CHALLENGE_REQUIRED", message: "Interactive challenge required" })
+        }
       }
       if ((await sentFromIpToday(ip)) >= IP_LIMITS.sendPerDay) {
         throw new APIError("TOO_MANY_REQUESTS", { code: "RATE_LIMITED", message: "Too many requests" })

@@ -18,6 +18,8 @@ import { useTurnstile } from "./useTurnstile"
 /** 再送信できるまでの秒数（サーバーの再送の間隔と同じ） */
 export const RESEND_COOLDOWN_SECONDS = 60
 const TURNSTILE_TOKEN_HEADER = "x-turnstile-token"
+/** 対話型のチャレンジのトークンを送るときに付ける（サーバーが、どちらの secret で確かめるかを決める。#248） */
+const TURNSTILE_WIDGET_HEADER = "x-turnstile-widget"
 
 type Step = { kind: "email" } | { kind: "code"; email: string }
 type PasskeyResult = { error?: { status?: number; code?: string } | null } | null | undefined
@@ -109,7 +111,12 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
       setChallengeEmail(null)
       const { error: sendError } = await authClient.emailOtp.sendVerificationOtp(
         { email: target, type: "sign-in" },
-        { headers: { [TURNSTILE_TOKEN_HEADER]: token ?? "" } }
+        {
+          headers: {
+            [TURNSTILE_TOKEN_HEADER]: token ?? "",
+            ...(challengeToken ? { [TURNSTILE_WIDGET_HEADER]: "challenge" } : {}),
+          },
+        }
       )
       if (sendError) {
         if (sendError.code === "TURNSTILE_CHALLENGE_REQUIRED" && challengeToken) {
