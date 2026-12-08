@@ -2,14 +2,28 @@
 # amasok/infra の cloudflare/ で管理する。
 #
 # パスキーはこのドメインに結びつくので、名前を変えると登録したパスキーが使えなくなる。
-# shopping-memos.vercel.app からこのドメインへのリダイレクトは、Google ログインの
-# リダイレクト URI にこのドメインを足してから、別に付ける。
 resource "vercel_project_domain" "list" {
   project_id = vercel_project.this.id
   domain     = "list.kounoco.net"
 
   # 外すときは、先に amasok/infra の CNAME を消す。CNAME だけが残ると、
   # ほかの Vercel のアカウントがこのドメインを付けて乗っ取れる。
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# 最初からある shopping-memos.vercel.app は、list.kounoco.net へ 308 で移す。
+# ブラウザの中のデータ (IndexedDB) とログインはドメインごとなので、移すと vercel.app 側の
+# ゲストのデータや未送信の変更には戻れなくなる (2026-12-08 に、ゲストで使う人がいないことを確かめて付けた)。
+# Vercel が作ったドメインなので、Terraform に取り込んで (terraform import) 管理する。
+resource "vercel_project_domain" "vercel_app" {
+  project_id           = vercel_project.this.id
+  domain               = "shopping-memos.vercel.app"
+  redirect             = vercel_project_domain.list.domain
+  redirect_status_code = 308
+
+  # 消すと、本番の vercel.app のアドレスがプロジェクトから外れる。
   lifecycle {
     prevent_destroy = true
   }

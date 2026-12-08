@@ -114,7 +114,7 @@ Neon Project (1つ)
 
 | 環境 | ブランチ | URL | 用途 |
 |------|---------|-----|------|
-| Production | main | shopping-memos.vercel.app | 本番環境 |
+| Production | main | list.kounoco.net（shopping-memos.vercel.app は 308 でここへ移る） | 本番環境 |
 | Preview | develop | (自動生成) | 開発検証 |
 | PR Preview | feature/* | (自動生成) | PR単位の検証 |
 
@@ -175,7 +175,7 @@ Vercel Dashboard > Project > Settings > Environment Variables で設定：
 | `AUTH_SECRET` | `openssl rand -base64 32` で生成 | Production, Preview |
 | `GOOGLE_CLIENT_ID` | Google Cloud Console から取得 | Production, Preview |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud Console から取得 | Production, Preview |
-| `NEXTAUTH_URL` | `https://shopping-memos.vercel.app` | Production |
+| `NEXTAUTH_URL`・`AUTH_URL` | 入れない（Vercel では、アクセスされたホストから決まる） | — |
 
 ### Phase 4: Google OAuth設定
 
@@ -183,7 +183,8 @@ Vercel Dashboard > Project > Settings > Environment Variables で設定：
    - https://console.cloud.google.com/apis/credentials
 
 2. **リダイレクトURI追加**
-   - 本番: `https://shopping-memos.vercel.app/api/auth/callback/google`
+   - 本番: `https://list.kounoco.net/api/auth/callback/google`（JavaScript 生成元は `https://list.kounoco.net`）
+   - 以前の本番 `https://shopping-memos.vercel.app/api/auth/callback/google` は、リダイレクトのあとは使わない
    - Preview: `https://*-shopping-memos.vercel.app/api/auth/callback/google`
 
 ### Phase 5: DBマイグレーション

@@ -5,7 +5,8 @@ Vercel のプロジェクト `shopping-memos` の設定を Terraform で管理�
 - 管理するのは、プロジェクトの設定 (フレームワーク・Git 連携・ビルドの設定など) だけ。
 - **環境変数は Terraform で管理しない。** Vercel の画面で追加・変更する。`project.tf` に `environment` を書かず、環境変数のリソースも使わないので、Terraform は環境変数を読まず、変えない。
 - `vercel.json` の設定 (`regions`・`git.deploymentEnabled`) はここに書かない。
-- カスタムドメイン `list.kounoco.net` は `domain.tf` で付ける。DNS (CNAME) は amasok/infra の `cloudflare/` で管理する。
+- カスタムドメイン `list.kounoco.net` は `domain.tf` で付ける。DNS (CNAME) は amasok/infra の `cloudflare/` で管理する。`shopping-memos.vercel.app` は `list.kounoco.net` へ 308 で移す。
+  - `shopping-memos.vercel.app` は Vercel が作ったドメインなので、新しい環境では先に取り込む: `terraform import vercel_project_domain.vercel_app "<プロジェクト ID>/shopping-memos.vercel.app"` (ID はコミットしないので、`import` ブロックにしない)
 - CI では plan・apply を回さない (public リポジトリでは Actions のログに値が出るため)。手元で実行する。
 
 ## 必要な環境変数
