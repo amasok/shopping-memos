@@ -53,7 +53,7 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.3.0",
-    "@playwright/test": "1.61.1",
+    "@playwright/test": "1.65.2",
     "@serwist/turbopack": "^9.6.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
