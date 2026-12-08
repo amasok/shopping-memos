@@ -110,10 +110,14 @@ describe("外すの書き込みを遅らせる処理の境界（攻撃）", () =
 
   it("外して元に戻したあとに同じ商品をまた外しても、書き込みは 1 回だけ", async () => {
     renderWithToast()
-    fireEvent.click(await removeButtonOf("牛乳"))
+    const first = await removeButtonOf("牛乳")
+    // 境目の時間を確かめるので、実時間では進まない偽のタイマーにする（CI の遅さで時計がずれないため）
+    vi.useRealTimers()
+    vi.useFakeTimers()
+    fireEvent.click(first)
     fireEvent.click(screen.getByTestId("toast-action"))
     await advance(1000)
-    fireEvent.click(await removeButtonOf("牛乳"))
+    fireEvent.click(screen.getByRole("button", { name: "「牛乳」をリストから外す" }))
     // 最初の外すのタイマー（残り 4 秒）では書かない
     await advance(TOAST_DURATION_MS - 1000)
     expect(state.removeItemFromList).not.toHaveBeenCalled()

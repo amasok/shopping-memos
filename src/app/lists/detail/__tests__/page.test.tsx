@@ -391,6 +391,12 @@ describe("リストから外した商品を元に戻す（#257）", () => {
     return screen.findByRole("button", { name: `「${name}」をリストから外す` })
   }
 
+  /** 描いたあとに、実時間では進まない偽のタイマーに切り替える（境目の時間を確かめるテスト用） */
+  function useStrictFakeTimers() {
+    vi.useRealTimers()
+    vi.useFakeTimers()
+  }
+
   async function advance(ms: number) {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ms)
@@ -424,7 +430,10 @@ describe("リストから外した商品を元に戻す（#257）", () => {
 
   it("知らせが消えるとリストから外す", async () => {
     renderWithToast()
-    fireEvent.click(await removeButtonOf("牛乳"))
+    const button = await removeButtonOf("牛乳")
+    // 境目（5 秒の 1ms 前）を確かめるので、実時間では進まない偽のタイマーにする（CI の遅さで時計がずれないため）
+    useStrictFakeTimers()
+    fireEvent.click(button)
 
     await advance(TOAST_DURATION_MS - 1)
     expect(state.removeItemFromList).not.toHaveBeenCalled()
