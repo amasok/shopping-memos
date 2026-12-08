@@ -41,6 +41,8 @@ export interface MoveOptions {
  * - 商品ごとに失敗を捕まえて数え、残りを続ける。成功した分は取り消さない
  * - 同時に 1 つだけ走らせる。走っている間に呼ばれた操作は何もせず null を返す
  * - グループの移動はサーバーファーストのときだけ（canMove）
+ * - グループの移動の作成には、クライアントで採番した ID を渡す。元の商品を消せるまで同じ ID を使い回し、
+ *   作成のレスポンスだけが届かなかったあとの押し直しでも、移動先に二重に作らない（#277）
  */
 export function useBulkItemActions() {
   const source = useCatalogSource()
@@ -48,6 +50,9 @@ export function useBulkItemActions() {
   const { createTag } = useTagMutations()
   const utils = trpc.useUtils()
   const running = useRef(false)
+  // 移動元の商品と移動先ごとの、移動先に作る商品の ID（#277。元を消せたら外す）
+  // メモリに持つだけなので、二重にしないのはこのフックが同じ画面に残っている間だけ（再読み込み・画面の移動で消える）
+  const moveIds = useRef(new Map<string, string>())
   const [isRunning, setIsRunning] = useState(false)
 
   const exclusive = useCallback(async <T,>(task: () => Promise<T>): Promise<T | null> => {
@@ -118,6 +123,26 @@ export function useBulkItemActions() {
     [canMove, utils]
   )
 
+  /**
+   * 使用済みの ID（CONFLICT）で作成が断られたとき、前の試みで移動先にもうできているかを確かめる（#277）
+   * - created: 移動先のスコープにあって読める（前の試みのレスポンスだけが届かなかった）
+   * - taken: 読めない・ほかのスコープにある（ほかの人・ほかのスコープの ID なので移さない。次は別の ID で作る）
+   * - unknown: 確かめられなかった（次も同じ ID で試す）
+   */
+  const checkExisting = useCallback(
+    async (id: string, groupId: string | undefined): Promise<"created" | "taken" | "unknown"> => {
+      try {
+        const existing = await utils.catalog.getItem.fetch({ id }, { staleTime: 0 })
+        return (existing.groupId ?? undefined) === groupId ? "created" : "taken"
+      } catch (error) {
+        console.error("Failed to read the item created by the previous move:", error)
+        const code = errorCode(error)
+        return code === "NOT_FOUND" || code === "FORBIDDEN" ? "taken" : "unknown"
+      }
+    },
+    [utils]
+  )
+
   const moveItems = useCallback(
     (items: BulkItem[], { sourceTags, targetGroupId }: MoveOptions) =>
       exclusive(async (): Promise<MoveResult> => {
@@ -155,8 +180,12 @@ export function useBulkItemActions() {
             continue
           }
           // 先に移動先に作る。作れなければ元を消さない
+          const moveKey = `${item.id}\u0000${targetGroupId ?? ""}`
+          const id = moveIds.current.get(moveKey) ?? crypto.randomUUID()
+          moveIds.current.set(moveKey, id)
           try {
             await createItem({
+              id,
               name: item.name,
               quantity: item.quantity,
               memo: item.memo,
@@ -164,12 +193,18 @@ export function useBulkItemActions() {
               groupId: targetGroupId,
             })
           } catch (error) {
-            failed += 1
-            console.error("Failed to create item in the target:", error)
-            continue
+            // 前の試みでもうできていれば（レスポンスだけが届かなかった）、作り直さずに元を消す
+            const existing = errorCode(error) === "CONFLICT" ? await checkExisting(id, targetGroupId) : "unknown"
+            if (existing !== "created") {
+              if (existing === "taken") moveIds.current.delete(moveKey)
+              failed += 1
+              console.error("Failed to create item in the target:", error)
+              continue
+            }
           }
           try {
             await deleteItem(item.id)
+            moveIds.current.delete(moveKey)
           } catch (error) {
             leftBehind += 1
             console.error("Failed to delete the moved item:", error)
@@ -177,7 +212,7 @@ export function useBulkItemActions() {
         }
         return { failed, leftBehind }
       }),
-    [exclusive, fetchTargetTags, createTag, createItem, deleteItem]
+    [exclusive, fetchTargetTags, createTag, createItem, deleteItem, checkExisting]
   )
 
   return {
@@ -188,4 +223,9 @@ export function useBulkItemActions() {
     canMove,
     isRunning,
   }
+}
+
+/** tRPC のエラーのコード（CONFLICT・NOT_FOUND など）。tRPC のエラーでなければ undefined */
+function errorCode(error: unknown): string | undefined {
+  return (error as { data?: { code?: string } } | null)?.data?.code
 }

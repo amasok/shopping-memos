@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   deleteItem: vi.fn(),
   createTag: vi.fn(),
   fetchTags: vi.fn(),
+  fetchItem: vi.fn(),
 }))
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user, isLoading: false }) }))
@@ -41,6 +42,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
   const utils = {
     catalog: {
       getItems: { invalidate: vi.fn() },
+      getItem: { fetch: (...args: unknown[]) => state.fetchItem(...args) },
       getTags: { invalidate: vi.fn(), fetch: (...args: unknown[]) => state.fetchTags(...args) },
     },
   }
@@ -70,6 +72,11 @@ const item = (id: string, tagIds: string[] = [], extra: Partial<{ name: string; 
   tagIds,
 })
 
+/** tRPC のクライアントのエラー（data.code だけを持つ） */
+function trpcError(code: string) {
+  return Object.assign(new Error(code), { data: { code } })
+}
+
 function asServer() {
   state.user = { id: "u1" }
   state.isMergeCompleted = true
@@ -87,6 +94,7 @@ beforeEach(async () => {
   state.deleteItem.mockReset().mockResolvedValue({ success: true })
   state.createTag.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-tag-${input.name}` }))
   state.fetchTags.mockReset().mockResolvedValue([])
+  state.fetchItem.mockReset().mockRejectedValue(trpcError("NOT_FOUND"))
   vi.spyOn(console, "error").mockImplementation(() => {})
   await guestDb.items.clear()
   await guestDb.tags.clear()
@@ -232,8 +240,8 @@ describe("グループの移動（サーバーファースト）", () => {
     // キャッシュを使わずに読む
     expect(state.fetchTags).toHaveBeenCalledWith({ groupId: GROUP }, { staleTime: 0 })
     expect(state.createItem.mock.calls.map((c) => c[0])).toEqual([
-      { name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: [], groupId: GROUP },
-      { name: "商品b", quantity: 1, memo: undefined, tagIds: [], groupId: GROUP },
+      { id: expect.any(String), name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: [], groupId: GROUP },
+      { id: expect.any(String), name: "商品b", quantity: 1, memo: undefined, tagIds: [], groupId: GROUP },
     ])
     expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "b"])
     expect(res).toEqual({ failed: 0, leftBehind: 0 })
@@ -314,6 +322,147 @@ describe("グループの移動（サーバーファースト）", () => {
     expect(state.createItem).not.toHaveBeenCalled()
     expect(state.deleteItem).not.toHaveBeenCalled()
     expect(res).toEqual({ failed: 2, leftBehind: 0 })
+  })
+})
+
+describe("グループの移動のやり直し（#277。作成のレスポンスだけが届かない）", () => {
+  beforeEach(asServer)
+  const sourceTags: { id: string; name: string }[] = []
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+  /** サーバーの商品（ID → グループ）。使用済みの ID の作成は CONFLICT にする（サーバーと同じ） */
+  let server: Map<string, string | undefined>
+  beforeEach(() => {
+    server = new Map()
+    state.createItem.mockImplementation(async (input: { id: string; groupId?: string }) => {
+      if (server.has(input.id)) throw trpcError("CONFLICT")
+      server.set(input.id, input.groupId)
+      return { id: input.id }
+    })
+    state.fetchItem.mockImplementation(async ({ id }: { id: string }) => {
+      if (!server.has(id)) throw trpcError("NOT_FOUND")
+      return { id, groupId: server.get(id) ?? null }
+    })
+  })
+
+  /** 1 回目の作成だけ、サーバーに作ったあとでレスポンスを落とす */
+  function loseFirstResponse() {
+    const create = state.createItem.getMockImplementation()!
+    state.createItem.mockImplementationOnce(async (input: unknown) => {
+      await create(input)
+      throw new Error("timeout")
+    })
+  }
+
+  async function move(result: { current: ReturnType<typeof useBulkItemActions> }, items: ReturnType<typeof item>[], target: { groupId: string | undefined } = { groupId: GROUP }) {
+    let res: unknown
+    await act(async () => {
+      res = await result.current.moveItems(items, { sourceTags, targetGroupId: target.groupId })
+    })
+    return res
+  }
+
+  it("作成はできたがレスポンスが届かなかったら、元を残して失敗と数え、押し直すと移動先に 1 つだけ残して元を消す", async () => {
+    loseFirstResponse()
+    const { result } = renderHook(() => useBulkItemActions())
+
+    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
+    expect(state.deleteItem).not.toHaveBeenCalled()
+    expect(server.size).toBe(1)
+
+    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
+    // 移動先には 1 つだけ（同じ ID で作り直そうとして CONFLICT になり、できているのを確かめた）
+    expect(server.size).toBe(1)
+    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
+    expect(first).toMatch(UUID)
+    expect(second).toBe(first)
+    expect(state.fetchItem).toHaveBeenCalledWith({ id: first }, { staleTime: 0 })
+    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a"])
+  })
+
+  it("個人へ移すときも、押し直しで二重に作らない", async () => {
+    loseFirstResponse()
+    const { result } = renderHook(() => useBulkItemActions())
+    await move(result, [item("a")], { groupId: undefined })
+    expect(await move(result, [item("a")], { groupId: undefined })).toEqual({ failed: 0, leftBehind: 0 })
+    expect(server.size).toBe(1)
+    expect([...server.values()]).toEqual([undefined])
+    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a"])
+  })
+
+  it("商品ごとに別の ID を使い、元を消せたあとは次の移動で新しい ID を使う", async () => {
+    const { result } = renderHook(() => useBulkItemActions())
+    await move(result, [item("a"), item("b")])
+    const [a, b] = state.createItem.mock.calls.map((c) => c[0].id)
+    expect(a).not.toBe(b)
+    // 同じ商品を（戻ってきたなどで）また移すときは、新しい ID で作る
+    await move(result, [item("a")])
+    expect(state.createItem.mock.calls[2][0].id).not.toBe(a)
+    expect(server.size).toBe(3)
+  })
+
+  it("移動先を変えて移し直すときは、別の ID で作る", async () => {
+    state.createItem.mockRejectedValueOnce(new Error("boom"))
+    const { result } = renderHook(() => useBulkItemActions())
+    await move(result, [item("a")])
+    await move(result, [item("a")], { groupId: undefined })
+    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
+    expect(second).not.toBe(first)
+  })
+
+  it("元を消せずに残ったあとの押し直しでも、移動先に作り直さずに元を消す", async () => {
+    state.deleteItem.mockRejectedValueOnce(new Error("boom"))
+    const { result } = renderHook(() => useBulkItemActions())
+    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 1 })
+    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
+    expect(server.size).toBe(1)
+    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "a"])
+  })
+
+  it("使用済みの ID がほかのスコープの商品なら、元を消さずに失敗と数え、次は別の ID で作る", async () => {
+    const { result } = renderHook(() => useBulkItemActions())
+    state.createItem.mockImplementationOnce(async (input: { id: string }) => {
+      server.set(input.id, "33333333-3333-4333-8333-333333333333")
+      throw trpcError("CONFLICT")
+    })
+    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
+    expect(state.deleteItem).not.toHaveBeenCalled()
+
+    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
+    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
+    expect(second).not.toBe(first)
+    expect(server.get(second)).toBe(GROUP)
+  })
+
+  it("使用済みの ID の商品を読めない（ほかの人の商品）なら、元を消さずに失敗と数える", async () => {
+    const { result } = renderHook(() => useBulkItemActions())
+    state.createItem.mockRejectedValueOnce(trpcError("CONFLICT"))
+    state.fetchItem.mockRejectedValueOnce(trpcError("FORBIDDEN"))
+    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
+    expect(state.deleteItem).not.toHaveBeenCalled()
+    await move(result, [item("a")])
+    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
+    expect(second).not.toBe(first)
+  })
+
+  it("できているかを確かめられなければ、元を消さずに失敗と数え、次も同じ ID で試す", async () => {
+    loseFirstResponse()
+    const { result } = renderHook(() => useBulkItemActions())
+    await move(result, [item("a")])
+    state.fetchItem.mockRejectedValueOnce(new Error("offline"))
+    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
+    expect(state.deleteItem).not.toHaveBeenCalled()
+
+    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
+    expect(new Set(state.createItem.mock.calls.map((c) => c[0].id)).size).toBe(1)
+    expect(server.size).toBe(1)
+  })
+
+  it("CONFLICT でない失敗では、できているかを確かめずに失敗と数える", async () => {
+    state.createItem.mockRejectedValueOnce(trpcError("FORBIDDEN"))
+    const { result } = renderHook(() => useBulkItemActions())
+    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
+    expect(state.fetchItem).not.toHaveBeenCalled()
   })
 })
 

@@ -267,12 +267,15 @@ describe("useBulkItemActions: 移動の順序（壊しにいく側）", () => {
     expect(state.deleteItem).not.toHaveBeenCalled()
   })
 
-  it("移動先に作る商品に、元の id を渡さない（同じ id で上書きしない）", async () => {
+  it("移動先に作る商品に、元の id を渡さない（同じ id で上書きしない。#277 からは新しく採番した id を渡す）", async () => {
+    const SOURCE = "11111111-1111-4111-8111-111111111111"
     const { result } = renderHook(() => useBulkItemActions())
     await act(async () => {
-      await result.current.moveItems([item("a")], { sourceTags: [], targetGroupId: GROUP })
+      await result.current.moveItems([item(SOURCE)], { sourceTags: [], targetGroupId: GROUP })
     })
-    expect(state.createItem.mock.calls[0][0]).not.toHaveProperty("id")
+    const { id } = state.createItem.mock.calls[0][0]
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(id).not.toBe(SOURCE)
   })
 })
 
