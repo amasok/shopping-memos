@@ -233,6 +233,15 @@ describe("パスキーの登録を勧めるボトムシート", () => {
     expect(screen.queryByText(TITLE)).toBeNull()
   })
 
+  it("パスキーのあるユーザーが設定画面でパスキーを全部消しても、その場では勧めない", async () => {
+    state.list = { data: [{ id: "pk1" }], isPending: false, error: null }
+    loginAs(taro)
+    const { rerender } = await renderPrompt()
+    state.list = { data: [], isPending: false, error: null }
+    await act(async () => rerender(<PasskeyPrompt />))
+    expect(screen.queryByText(TITLE)).toBeNull()
+  })
+
   it("パスキーの一覧を読めない・読み込み中のときは勧めない", async () => {
     loginAs(taro)
     state.list = { data: null, isPending: true, error: null }

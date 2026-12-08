@@ -116,7 +116,13 @@ function PasskeyPromptSheet({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const isOpen = !isPending && !listError && Array.isArray(passkeys) && passkeys.length === 0
+  const loaded = !isPending && !listError && Array.isArray(passkeys)
+  const isOpen = loaded && passkeys.length === 0
+
+  // 最初に読めた一覧にパスキーがあれば、この画面では勧めない（設定画面で全部消した直後に出さない）
+  useEffect(() => {
+    if (loaded && passkeys.length > 0) onClose()
+  }, [loaded, passkeys, onClose])
 
   async function register() {
     if (busy) return
