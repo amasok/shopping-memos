@@ -41,7 +41,7 @@
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
     "drizzle-orm": "^0.45.4",
-    "lucide-react": "^0.563.0",
+    "lucide-react": "^1.88.0",
     "next": "16.5.0",
     "postgres": "^4.2.0",
     "react": "19.3.1",
