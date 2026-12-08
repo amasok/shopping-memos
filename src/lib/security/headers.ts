@@ -74,7 +74,7 @@ export function buildSecurityHeaders({ isDev }: Options): Header[] {
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     { key: "Permissions-Policy", value: PERMISSIONS_POLICY },
     // Vercel も付けるが、ホスティングを移しても維持されるよう明示する。
-    // preload はサブドメイン（shopping.counoco.net）では登録できないため付けない
+    // preload はサブドメイン（list.kounoco.net）では登録できないため付けない
     { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   ]
 }
