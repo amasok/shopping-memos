@@ -4,6 +4,7 @@ export { useDataSource } from "./useDataSource"
 // アイテム（クエリ + ミューテーション）
 export { useItems } from "./useItems"
 export { useItemMutations } from "./useItemMutations"
+export { useBulkItemActions, type BulkItem } from "./useBulkItemActions"
 
 // タグ（クエリ + ミューテーション）
 export { useTags } from "./useTags"
