@@ -5,8 +5,10 @@ import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
+import { PartialSubmitError } from "@/components/features/items/partialSubmit"
 import { BottomSheet, Button, Checkbox, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { cn } from "@/lib/utils"
+import { useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
 import {
   CheckCircle,
@@ -69,6 +71,7 @@ function ShoppingListContent() {
 
   // ミューテーション
   const { checkItem, removeItemFromList, addItemToList, addNewItemToList, updateList, deleteList, finishShopping } = useListMutations()
+  const { showError } = useToast()
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
@@ -114,7 +117,13 @@ function ShoppingListContent() {
     uncheckedItems.length === 0 && (listItems?.length ?? 0) > 0
 
   const handleToggle = async (id: string, checked: boolean) => {
-    await checkItem(id, !checked)
+    try {
+      await checkItem(id, !checked)
+    } catch (error) {
+      console.error("Failed to toggle item:", error)
+      showError("チェックを変更できませんでした")
+      return
+    }
     refetchList()
   }
 
@@ -199,21 +208,32 @@ function ShoppingListContent() {
     selectedItemIds: string[]
     newItems: NewItemInput[]
   }) => {
-    // 既存アイテムをリストに追加（スナップショットを作成）
-    // カタログアイテムは削除しない - リストから外した時に戻れるようにする
-    for (const itemId of data.selectedItemIds) {
-      await addItemToList({ listId, itemId })
-    }
+    // 途中で失敗したときに、済んだ分を ItemSelector に返す（#259）
+    const doneItemIds: string[] = []
+    let doneNewItemCount = 0
+    try {
+      // 既存アイテムをリストに追加（スナップショットを作成）
+      // カタログアイテムは削除しない - リストから外した時に戻れるようにする
+      for (const itemId of data.selectedItemIds) {
+        await addItemToList({ listId, itemId })
+        doneItemIds.push(itemId)
+      }
 
-    // 新規アイテムをリストに追加
-    for (const item of data.newItems) {
-      await addNewItemToList({
-        listId,
-        name: item.name,
-        quantity: item.quantity,
-        memo: item.memo,
-        tagIds: item.tagIds,
-      })
+      // 新規アイテムをリストに追加
+      for (const item of data.newItems) {
+        await addNewItemToList({
+          listId,
+          name: item.name,
+          quantity: item.quantity,
+          memo: item.memo,
+          tagIds: item.tagIds,
+        })
+        doneNewItemCount += 1
+      }
+    } catch (error) {
+      // 済んだ分を後ろのリストに出す
+      refetchList()
+      throw new PartialSubmitError(doneItemIds, doneNewItemCount, error)
     }
 
     refetchList()
