@@ -159,10 +159,16 @@ export class SyncEngine {
     await this.refreshCounts()
   }
 
-  stop(): void {
+  /**
+   * 止める。予約したタイマーを消し、実行中の同期のループが終わるのを待つ（#232）。
+   * 待たない書き込み（時計のずれの保存・件数の数え直し）までは待たない。止めた後のそれらの失敗は黙って拾う
+   */
+  stop(): Promise<void> {
     this.stopped = true
     this.clearTimer("retryTimer")
     this.clearTimer("debounceTimer")
+    // 同期の失敗は sync() を呼んだ側が受け取る。ここでは終わるのを待つだけにする
+    return this.running ? this.running.catch(() => {}) : Promise.resolve()
   }
 
   setOnline(isOnline: boolean): void {
@@ -171,9 +177,9 @@ export class SyncEngine {
 
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期する） */
   requestSync(): void {
-    void this.refreshCounts()
+    this.background(this.refreshCounts())
     this.clearTimer("debounceTimer")
-    this.debounceTimer = this.timer(() => void this.sync(), PUSH_DEBOUNCE_MS)
+    this.debounceTimer = this.timer(() => this.background(this.sync()), PUSH_DEBOUNCE_MS)
   }
 
   /** push → pull（drain モードは push だけ）。実行中に呼ばれたら、終わった後にもう 1 回だけ流す */
@@ -183,9 +189,7 @@ export class SyncEngine {
       this.rerun = true
       return this.running
     }
-    this.running = this.loop().finally(() => {
-      this.running = null
-    })
+    this.running = this.loop()
     return this.running
   }
 
@@ -195,10 +199,14 @@ export class SyncEngine {
       do {
         this.rerun = false
         await this.withLock(() => this.runOnce())
+        // 件数の数え直しも繰り返しの判定の前にする。数え直しの間に呼ばれた sync() の rerun を取りこぼさないため（#232）。
+        // 失敗しても同期は失敗にしない（止めた後に DB が閉じられたときなど）
+        await this.refreshCounts().catch((error) => this.reportBackgroundError(error))
       } while (this.rerun && !this.stopped)
     } finally {
+      // 繰り返しの判定から running を空にするまでの間に await を挟まない（間に呼ばれた sync() が rerun だけ立てて消えないように）
+      this.running = null
       this.setState({ isSyncing: false })
-      await this.refreshCounts()
     }
   }
 
@@ -230,11 +238,13 @@ export class SyncEngine {
     if (kind === "auth") return this.setState({ sessionExpired: true })
     if (kind === "tooOld") return this.setState({ clientTooOld: true })
     if (kind === "retry") {
+      // 止めた後に失敗した（DB が閉じられたなど）ときは、再試行を予約しない（#232）
+      if (this.stopped) return
       // レスポンスが届かなかった（HTTP の状態がない）ときだけ、オフラインとみなす
       if (httpStatusOf(error) === undefined) this.setState({ isOnline: false })
       const delay = Math.min(BACKOFF_MIN_MS * 2 ** this.attempt, BACKOFF_MAX_MS)
       this.attempt += 1
-      this.retryTimer = this.timer(() => void this.sync(), delay)
+      this.retryTimer = this.timer(() => this.background(this.sync()), delay)
       return
     }
     console.error("Sync failed:", error)
@@ -429,7 +439,7 @@ export class SyncEngine {
   private updateOffset(serverTime: string, sentAt: number): void {
     const offset = computeServerTimeOffset(serverTime, sentAt, Date.now())
     this.clock.setOffset(offset)
-    void setMeta(this.options.db, "serverTimeOffset", offset)
+    this.background(setMeta(this.options.db, "serverTimeOffset", offset))
   }
 
   private async refreshCounts(): Promise<void> {
@@ -441,6 +451,16 @@ export class SyncEngine {
     if (pendingCount !== this.state.pendingCount || failedCount !== this.state.failedCount) {
       this.setState({ pendingCount, failedCount })
     }
+  }
+
+  /** 待たない処理の失敗を拾う（拾わないと Unhandled Rejection になる。#232） */
+  private background(promise: Promise<unknown>): void {
+    promise.catch((error) => this.reportBackgroundError(error))
+  }
+
+  /** 止めた後の失敗（閉じた DB への読み書き）は想定内なので出さない */
+  private reportBackgroundError(error: unknown): void {
+    if (!this.stopped) console.error("Sync failed:", error)
   }
 
   private timer(callback: () => void, ms: number): unknown {

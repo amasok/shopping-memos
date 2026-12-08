@@ -12,6 +12,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 
 let database: ShoppingMemosDB
 let timers: Array<{ callback: () => void; ms: number }>
+let engines: SyncEngine[]
 
 function op(n: number, overrides: Partial<SyncQueueItem> = {}): SyncQueueItem {
   return {
@@ -63,6 +64,7 @@ function engine(overrides: Partial<SyncEngineOptions> = {}) {
     clearTimer: () => {},
     ...overrides,
   })
+  engines.push(instance)
   return { instance, transport: (overrides.transport as typeof transport | undefined) ?? transport }
 }
 
@@ -71,9 +73,12 @@ const queue = () => database.syncQueue.orderBy("seq").toArray()
 beforeEach(() => {
   database = new ShoppingMemosDB(`engine-test-${crypto.randomUUID()}`)
   timers = []
+  engines = []
 })
 
 afterEach(async () => {
+  // タイマーから動かした同期が終わるのを待ってから DB を消す（消した後に書き込むと Unhandled Rejection になる。#232）
+  await Promise.all(engines.map((e) => e.stop()))
   vi.restoreAllMocks()
   await database.delete()
 })
@@ -526,6 +531,87 @@ describe("同時実行の防止", () => {
     await instance.start()
     await instance.sync()
     expect(transport.pull).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("止める（#232）", () => {
+  function gate() {
+    let open!: () => void
+    const opened = new Promise<void>((resolve) => (open = resolve))
+    return { open, opened }
+  }
+
+  it("stop は実行中の同期が終わるのを待つ", async () => {
+    const { open, opened } = gate()
+    const pull = vi.fn(async () => {
+      await opened
+      return pullPage()
+    })
+    const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+    const syncing = instance.sync()
+    await vi.waitFor(() => expect(pull).toHaveBeenCalled())
+
+    let stopped = false
+    const stopping = instance.stop().then(() => (stopped = true))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(stopped).toBe(false)
+
+    open()
+    await stopping
+    expect(instance.getState().isSyncing).toBe(false)
+    await syncing
+  })
+
+  it("同期の終わりの件数の数え直しの間に呼ばれた sync() も、取りこぼさずにもう 1 回流す", async () => {
+    await database.syncQueue.add(op(1))
+    let localWrite = true
+    const pull = vi.fn(async () => {
+      // 同期の途中でローカルに書き込まれた（終わりの数え直しで pendingCount が 0 → 1 になる）
+      if (localWrite) await database.syncQueue.add(op(2))
+      localWrite = false
+      return pullPage()
+    })
+    const { instance, transport } = engine({ transport: { push: vi.fn(applyAll), pull } })
+    let requested = false
+    instance.subscribe(() => {
+      if (instance.getState().pendingCount === 1 && !requested) {
+        requested = true
+        void instance.sync()
+      }
+    })
+    await instance.sync()
+    expect(requested).toBe(true)
+    expect(transport.push).toHaveBeenCalledTimes(2)
+    expect(await queue()).toEqual([])
+  })
+
+  it("止めた後に DB が閉じられても、タイマーから動かした同期の失敗を Unhandled Rejection にせず、再試行も予約しない", async () => {
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const { open, opened } = gate()
+      const pull = vi.fn(async () => {
+        await opened
+        return pullPage({ changes: { tags: [{ id: uuid(1), name: "t", createdAt: new Date(0), updatedAt: new Date(0) }], items: [], lists: [], listItems: [] } })
+      })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      instance.requestSync()
+      timers[0].callback()
+      await vi.waitFor(() => expect(pull).toHaveBeenCalled())
+
+      const stopping = instance.stop()
+      database.close()
+      open()
+      await stopping
+      await new Promise((r) => setTimeout(r, 10))
+
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(error).not.toHaveBeenCalled()
+      expect(timers).toHaveLength(1)
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
   })
 })
 

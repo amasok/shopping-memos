@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { loginWithOtp } from "./fixtures/auth-helpers"
+import { loginWithOtp, openHomeAndWaitForMerge } from "./fixtures/auth-helpers"
 import { trpcQuery } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
@@ -55,20 +55,9 @@ async function waitForGuestDb(page: Page) {
 }
 
 /** ログインして画面を開き、merge が終わる（このログインの印が付く）まで待つ */
-async function loginAndMerge(page: Page) {
+async function loginAndMerge(page: Page, options: { reloads: boolean }) {
   await loginWithOtp(page, EMAIL)
-  await page.goto("/")
-  await expect
-    // merge の後に画面を読み込み直すことがあるので、その間の evaluate の失敗は「まだ」として待ち続ける
-    .poll(
-      () =>
-        page
-          .evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("data-merge-completed-")))
-          .catch(() => false),
-      { timeout: 30_000 }
-    )
-    .toBe(true)
-  await page.waitForLoadState("networkidle")
+  await openHomeAndWaitForMerge(page, options)
 }
 
 /** サーバーにある、この名前のアイテムの件数 */
@@ -104,7 +93,7 @@ test("ログイン → merge → ログアウト → ゲストで追加 → 再�
   await seedTable(page, "items", [createItem({ name: first })])
 
   // 2. ログインすると merge され、ゲストのデータは空になる
-  await loginAndMerge(page)
+  await loginAndMerge(page, { reloads: true })
   expect(await serverItemCount(page, first)).toBe(1)
   await expect.poll(() => countGuestRows(page, "items")).toBe(0)
   await expect(page.getByText(first)).toBeVisible()
@@ -118,7 +107,7 @@ test("ログイン → merge → ログアウト → ゲストで追加 → 再�
 
   // 4. ゲストでまたアイテムを入れて、もう一度ログインすると、それも merge される（2 回目以降のログインも送る）
   await seedTable(page, "items", [createItem({ name: second })])
-  await loginAndMerge(page)
+  await loginAndMerge(page, { reloads: true })
   expect(await serverItemCount(page, second)).toBe(1)
   // 1 回目のアイテムは二重にならない
   expect(await serverItemCount(page, first)).toBe(1)
