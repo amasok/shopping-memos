@@ -43,7 +43,7 @@ describe("ItemSelector: 既存の商品から選ぶ", () => {
     expect(submitButton()).toHaveTextContent("商品を選ぶか名前を入力")
     expect(screen.getByText("低脂肪")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByText("牛乳 x2"))
+    fireEvent.click(screen.getByText("牛乳 ×2"))
     fireEvent.click(screen.getByText("石けん"))
     fireEvent.click(screen.getByText("石けん"))
     expect(submitButton()).toHaveTextContent("1件を作成")
@@ -106,8 +106,8 @@ describe("ItemSelector: 新しい商品を入力する", () => {
     fireEvent.click(screen.getByRole("button", { name: "日用品" }))
     fireEvent.click(screen.getByRole("button", { name: "リストに追加" }))
 
-    expect(screen.getByText("新規追加アイテム (1件)")).toBeInTheDocument()
-    expect(screen.getByText("卵 x2")).toBeInTheDocument()
+    expect(screen.getByText("新しく追加する商品 (1件)")).toBeInTheDocument()
+    expect(screen.getByText("卵 ×2")).toBeInTheDocument()
     // 入力欄は空に戻る
     expect(screen.getByPlaceholderText("例: 牛乳")).toHaveValue("")
 
@@ -124,8 +124,8 @@ describe("ItemSelector: 新しい商品を入力する", () => {
     render(<ItemSelector existingItems={[]} tags={[]} onSubmit={onSubmit} />)
     fireEvent.change(screen.getByPlaceholderText("例: 牛乳"), { target: { value: "卵" } })
     fireEvent.click(screen.getByRole("button", { name: "リストに追加" }))
-    fireEvent.click(screen.getByRole("button", { name: "削除" }))
-    expect(screen.queryByText(/新規追加アイテム/)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /」を外す$/ }))
+    expect(screen.queryByText(/新しく追加する商品/)).toBeNull()
   })
 
   it("タグの入力は Escape と × で閉じ、空のままでは作らない", () => {

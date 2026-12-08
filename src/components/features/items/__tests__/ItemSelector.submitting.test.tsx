@@ -22,7 +22,7 @@ function addNew(name: string) {
 }
 
 function newItemNames() {
-  const box = screen.queryByText(/新規追加アイテム/)?.parentElement
+  const box = screen.queryByText(/新しく追加する商品/)?.parentElement
   if (!box) return []
   return within(box).getAllByRole("listitem").map((li) => li.textContent)
 }
@@ -58,7 +58,7 @@ describe("新しい商品の送信中の操作", () => {
     addNew("X")
     addNew("Y")
     fireEvent.click(submit())
-    const removes = screen.getAllByRole("button", { name: "削除" })
+    const removes = screen.getAllByRole("button", { name: /」を外す$/ })
     expect(removes).toHaveLength(2)
     for (const b of removes) expect(b).toBeDisabled()
     fireEvent.click(removes[0])
@@ -68,7 +68,7 @@ describe("新しい商品の送信中の操作", () => {
       d.reject(new Error("boom"))
     })
     await waitFor(() => expect(submit()).not.toBeDisabled())
-    for (const b of screen.getAllByRole("button", { name: "削除" })) expect(b).not.toBeDisabled()
+    for (const b of screen.getAllByRole("button", { name: /」を外す$/ })) expect(b).not.toBeDisabled()
   })
 
   it("途中で失敗するとまだ送っていない新しい商品は残る", async () => {

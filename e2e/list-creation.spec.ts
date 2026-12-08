@@ -92,10 +92,10 @@ test.describe("買い物リスト作成", () => {
     await page.locator("[data-testid='back-button']").click()
     await expect(page).toHaveURL(/\/lists$/)
 
-    // リスト一覧に進捗が表示される
+    // リスト一覧に進捗が「カゴに入れた」で表示される（#264）
     const listItem = page.locator("[data-testid='lists-list'] li").first()
     await expect(listItem).toBeVisible()
-    await expect(listItem).toContainText("完了")
+    await expect(listItem).toContainText("カゴに入れた 0/1")
   })
 })
 
@@ -169,7 +169,7 @@ test.describe("リストの作成画面の使い勝手", () => {
     await expectAtLeast44(page.getByRole("button", { name: "A", exact: true }))
     await page.getByPlaceholder("例: 牛乳").fill("外す確認")
     await page.getByRole("button", { name: "リストに追加" }).click()
-    await expectAtLeast44(page.getByRole("button", { name: "削除" }))
+    await expectAtLeast44(page.getByRole("button", { name: "「外す確認」を外す" }))
   })
 
   test("リストへの追加のシートでも入力中の商品を確定する", async ({ page }) => {

@@ -8,7 +8,8 @@ import { useTagMutations } from "@/hooks/data"
 import { useToast } from "@/contexts/ToastContext"
 import { PartialSubmitError } from "./partialSubmit"
 import { Minus, Package, Plus, X } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
+import { withQuantity } from "@/lib/format"
 
 export type NewItemInput = {
   name: string
@@ -81,6 +82,10 @@ export function ItemSelector({
   initialSelectedIds,
   emptySubmitLabel,
 }: ItemSelectorProps) {
+  // 入力の id は ItemForm と重ならないよう useId で作る（#264）
+  const fieldId = useId()
+  const nameInputId = `${fieldId}-name`
+  const memoInputId = `${fieldId}-memo`
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
   )
@@ -370,7 +375,7 @@ export function ItemSelector({
               {filteredExistingItems.length === 0 ? (
                 <div className="py-4 text-center">
                   <p className="text-sm text-gray-500">
-                    該当するアイテムがありません
+                    該当する商品がありません
                   </p>
                 </div>
               ) : (
@@ -421,11 +426,7 @@ export function ItemSelector({
                           <Checkbox
                             checked={isSelected}
                             onChange={() => handleToggleItem(item.id)}
-                            label={
-                              item.quantity > 1
-                                ? `${item.name} x${item.quantity}`
-                                : item.name
-                            }
+                            label={withQuantity(item.name, item.quantity)}
                           />
                           {item.memo && (
                             <p className="ml-7 mt-1 text-xs text-gray-500">{item.memo}</p>
@@ -441,16 +442,16 @@ export function ItemSelector({
         </>
       ) : (
         <div className="space-y-4">
-          {/* アイテム名 */}
+          {/* 商品名 */}
           <div>
             <label
-              htmlFor="item-name"
+              htmlFor={nameInputId}
               className="mb-2 block text-sm font-semibold text-gray-900"
             >
-              アイテム名
+              商品名
             </label>
             <input
-              id="item-name"
+              id={nameInputId}
               type="text"
               maxLength={TEXT_LIMITS.itemName}
               value={name}
@@ -470,13 +471,13 @@ export function ItemSelector({
           {/* メモ */}
           <div>
             <label
-              htmlFor="item-memo"
+              htmlFor={memoInputId}
               className="mb-2 block text-sm font-semibold text-gray-900"
             >
               メモ（任意）
             </label>
             <textarea
-              id="item-memo"
+              id={memoInputId}
               maxLength={TEXT_LIMITS.memo}
               value={memo}
               onChange={(e) => setMemo(e.target.value)}
@@ -654,11 +655,11 @@ export function ItemSelector({
         </div>
       )}
 
-      {/* 追加済みの新規アイテム */}
+      {/* 新しく追加する商品 */}
       {newItems.length > 0 && (
         <div className="rounded-lg border-2 border-green-200 bg-green-50 p-3">
           <p className="mb-2 text-sm font-semibold text-green-800">
-            新規追加アイテム ({newItems.length}件)
+            新しく追加する商品 ({newItems.length}件)
           </p>
           <ul className="space-y-2">
             {newItems.map((item) => (
@@ -667,14 +668,14 @@ export function ItemSelector({
                 className="flex items-center justify-between rounded-lg bg-white p-2"
               >
                 <span className="text-sm text-gray-900">
-                  {item.quantity > 1 ? `${item.name} x${item.quantity}` : item.name}
+                  {withQuantity(item.name, item.quantity)}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleRemoveNewItem(item.key)}
                   disabled={isSubmitting}
                   className="-my-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-40"
-                  aria-label="削除"
+                  aria-label={`「${item.name}」を外す`}
                 >
                   <X className="h-4 w-4" />
                 </button>

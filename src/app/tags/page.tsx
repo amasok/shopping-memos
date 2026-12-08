@@ -206,7 +206,7 @@ export default function TagsPage() {
                       <div className="flex flex-col items-end gap-2">
                         {itemCount > 0 && (
                           <p className="text-xs text-red-600">
-                            {itemCount}件のアイテムに紐付いています
+                            {itemCount}件の商品に紐付いています
                           </p>
                         )}
                         <div className="flex items-center gap-2">

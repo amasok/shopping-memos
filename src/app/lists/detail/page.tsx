@@ -8,6 +8,7 @@ import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
 import { BottomSheet, Button, Checkbox, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { cn } from "@/lib/utils"
+import { withQuantity } from "@/lib/format"
 import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
 import {
@@ -53,7 +54,7 @@ function ShoppingListContent() {
   const [editName, setEditName] = useState("")
   const [showMenu, setShowMenu] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ消す」に戻す
+  // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
   const [isDeletingList, setIsDeletingList] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -265,7 +266,7 @@ function ShoppingListContent() {
     setShowDeleteConfirm(true)
   }
 
-  // メニューからの削除: 「リストの商品ごと消す」ならリストと同じ名前の未購入の商品も消す（#191）
+  // メニューからの削除: 「リストの商品ごと削除」ならリストと同じ名前の未購入の商品も消す（#191）
   const handleDeleteList = async () => {
     setIsDeletingList(true)
     setDeleteError(null)
@@ -485,12 +486,23 @@ function ShoppingListContent() {
       <div className="border-b border-gray-200 bg-white px-4 py-3" data-testid="progress-bar">
         <div className="mx-auto max-w-lg">
           <div className="mb-1 flex items-center justify-between text-sm">
-            <span className="font-medium text-gray-700">進捗</span>
+            <span className="font-medium text-gray-700">カゴに入れた</span>
             <span className="font-semibold text-gray-900">
               {checkedItems.length}/{visibleItems.length}
             </span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-gray-200">
+          {/* 色と長さだけでなく、支援技術にも件数を伝える（#264）。0 件では max が min と同じになるので役割を付けない */}
+          <div
+            className="h-2 overflow-hidden rounded-full bg-gray-200"
+            {...(visibleItems.length > 0 && {
+              role: "progressbar",
+              "aria-label": "カゴに入れた",
+              "aria-valuemin": 0,
+              "aria-valuemax": visibleItems.length,
+              "aria-valuenow": checkedItems.length,
+              "aria-valuetext": `${visibleItems.length} 件中 ${checkedItems.length} 件`,
+            })}
+          >
             <div
               className="h-full bg-blue-600 transition-all duration-300"
               style={{ width: `${progress}%` }}
@@ -521,11 +533,7 @@ function ShoppingListContent() {
                           <Checkbox
                             checked={item.checked}
                             onChange={() => handleToggle(item.id, item.checked)}
-                            label={
-                              item.quantity > 1
-                                ? `${item.name} x${item.quantity}`
-                                : item.name
-                            }
+                            label={withQuantity(item.name, item.quantity)}
                           />
                           {item.memo && (
                             <div className="ml-7 mt-1">
@@ -565,11 +573,7 @@ function ShoppingListContent() {
                             checked={item.checked}
                             onChange={() => handleToggle(item.id, item.checked)}
                             strikethrough
-                            label={
-                              item.quantity > 1
-                                ? `${item.name} x${item.quantity}`
-                                : item.name
-                            }
+                            label={withQuantity(item.name, item.quantity)}
                           />
                           {item.memo && (
                             <div className="ml-7 mt-1">
@@ -590,10 +594,10 @@ function ShoppingListContent() {
             </section>
           )}
 
-          {/* アイテムがない場合 */}
+          {/* 商品がない場合 */}
           {!hasItems && (
             <div className="py-8 text-center">
-              <p className="text-base text-gray-500">アイテムがありません</p>
+              <p className="text-base text-gray-500">商品がありません</p>
               <p className="mt-2 text-sm text-gray-400">
                 下の「+」ボタンから追加できます
               </p>
@@ -631,7 +635,7 @@ function ShoppingListContent() {
               className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
               data-testid="complete-error"
             >
-              <p className="font-medium">買い物を完了できませんでした</p>
+              <p className="font-medium">購入完了にできませんでした</p>
               {completeError && <p className="mt-1">{completeError}</p>}
             </div>
           )}
@@ -678,16 +682,16 @@ function ShoppingListContent() {
           "transition-transform hover:scale-105 active:scale-95",
           "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
         )}
-        aria-label="アイテムを追加"
+        aria-label="商品を追加"
       >
         <Plus className="h-6 w-6" strokeWidth={2.5} />
       </button>
 
-      {/* アイテム追加ボトムシート */}
+      {/* 商品の追加のボトムシート */}
       <BottomSheet
         isOpen={isAddSheetOpen}
         onClose={() => setIsAddSheetOpen(false)}
-        title="アイテムを追加"
+        title="商品を追加"
       >
         <ItemSelector
           existingItems={items ?? []}
@@ -732,7 +736,7 @@ function ShoppingListContent() {
                     data-testid="list-delete-option-list-only"
                   />
                   <div>
-                    <span className="font-medium text-gray-900">リストだけ消して商品は元に戻す</span>
+                    <span className="font-medium text-gray-900">リストだけ削除して商品は元に戻す</span>
                     <p className="text-xs text-gray-500">買いたいものの一覧に戻ります</p>
                   </div>
                 </label>
@@ -748,8 +752,8 @@ function ShoppingListContent() {
                     data-testid="list-delete-option-with-items"
                   />
                   <div>
-                    <span className="font-medium text-gray-900">リストの商品ごと消す</span>
-                    <p className="text-xs text-gray-500">同じ名前のまだ買っていない商品も消します。買った商品と履歴は残ります</p>
+                    <span className="font-medium text-gray-900">リストの商品ごと削除</span>
+                    <p className="text-xs text-gray-500">同じ名前のまだ買っていない商品も削除します。買った商品と履歴は残ります</p>
                   </div>
                 </label>
               </div>
@@ -808,7 +812,7 @@ function ShoppingListContent() {
               disabled={isDeletingNoChecked}
               data-testid="no-checked-delete-with-items"
             >
-              リストの商品ごと消す
+              リストの商品ごと削除
             </Button>
             <Button
               variant="secondary"
@@ -817,7 +821,7 @@ function ShoppingListContent() {
               disabled={isDeletingNoChecked}
               data-testid="no-checked-delete-list-only"
             >
-              リストだけ消して商品は元に戻す
+              リストだけ削除して商品は元に戻す
             </Button>
             <Button
               variant="ghost"

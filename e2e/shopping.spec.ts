@@ -71,6 +71,27 @@ test.describe("買い物中", () => {
     await expect(uncheckedSection).toContainText("パン")
   })
 
+  test("E-1b: キーボードでチェックボックスにフォーカスするとリングが見え、進み具合は progressbar で伝わる（#264）", async ({ page }) => {
+    await createListWithItems(page, ["牛乳", "パン"])
+
+    const milk = page.getByRole("checkbox", { name: "牛乳" })
+    const box = milk.locator("xpath=following-sibling::div[1]")
+    await expect(box).toHaveCSS("box-shadow", "none")
+
+    // キーボードの操作でフォーカスを移す（:focus-visible が効く）
+    await page.keyboard.press("Tab")
+    await milk.focus()
+    await expect(milk).toBeFocused()
+    await expect(box).not.toHaveCSS("box-shadow", "none")
+
+    // スペースでチェックできる
+    await page.keyboard.press("Space")
+    const bar = page.getByRole("progressbar", { name: "カゴに入れた" })
+    await expect(bar).toHaveAttribute("aria-valuenow", "1")
+    await expect(bar).toHaveAttribute("aria-valuetext", "2 件中 1 件")
+    await expect(page.locator("[data-testid='progress-bar']")).toContainText("1/2")
+  })
+
   test("E-2: アイテムをチェックするとカゴに入れたセクションに移動する", async ({ page }) => {
     await createListWithItems(page, ["牛乳", "パン"])
 
@@ -193,8 +214,8 @@ test.describe("買い物中", () => {
       await openNoCheckedDialog(page)
 
       await expect(page.locator("[data-testid='bottom-sheet-title']")).toHaveText("カゴに入れたものがありません")
-      await expect(page.locator("[data-testid='no-checked-delete-with-items']")).toHaveText("リストの商品ごと消す")
-      await expect(page.locator("[data-testid='no-checked-delete-list-only']")).toHaveText("リストだけ消して商品は元に戻す")
+      await expect(page.locator("[data-testid='no-checked-delete-with-items']")).toHaveText("リストの商品ごと削除")
+      await expect(page.locator("[data-testid='no-checked-delete-list-only']")).toHaveText("リストだけ削除して商品は元に戻す")
       await expect(page.locator("[data-testid='no-checked-cancel']")).toHaveText("キャンセル")
     })
 

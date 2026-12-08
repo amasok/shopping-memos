@@ -128,7 +128,7 @@ export function DataMergeStatus() {
               同期が完了しました
             </h2>
             <div className="mb-4 text-sm text-gray-600">
-              <p>アイテム: {mergedCounts.items}件</p>
+              <p>商品: {mergedCounts.items}件</p>
               <p>タグ: {mergedCounts.tags}件</p>
               <p>リスト: {mergedCounts.lists}件</p>
             </div>

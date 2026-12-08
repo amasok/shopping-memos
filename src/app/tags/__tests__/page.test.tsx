@@ -105,7 +105,7 @@ describe("タグの管理: 削除の確認の件数", () => {
     ]
     render(<TagsPage />)
     fireEvent.click(screen.getByTestId("tag-delete-t-a"))
-    expect(screen.getByText("3件のアイテムに紐付いています")).toBeInTheDocument()
+    expect(screen.getByText("3件の商品に紐付いています")).toBeInTheDocument()
   })
 })
 

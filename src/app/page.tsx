@@ -18,6 +18,7 @@ import { useGroup } from "@/contexts/GroupContext"
 import { useToast } from "@/contexts/ToastContext"
 import { type ShoppingItem } from "@/lib/db"
 import { cn } from "@/lib/utils"
+import { formatQuantity } from "@/lib/format"
 import { LoginPromotionBanner } from "@/components/features/auth/LoginPromotionBanner"
 import { useLongPress } from "@/hooks/useLongPress"
 import { useLongPressHint } from "@/hooks/useLongPressHint"
@@ -312,7 +313,7 @@ export default function HomePage() {
                   onChange={(e) => setShowListItems(e.target.checked)}
                   className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
-                リストに追加済みのアイテムも表示
+                リストに追加済みの商品も表示
               </label>
             )}
 
@@ -323,7 +324,7 @@ export default function HomePage() {
             {!hasFilteredItems ? (
               <div className="py-8 text-center">
                 <p className="text-base text-gray-500">
-                  該当するアイテムがありません
+                  該当する商品がありません
                 </p>
               </div>
             ) : (
@@ -374,7 +375,7 @@ export default function HomePage() {
                         </div>
                         {item.quantity > 1 && (
                           <span className="rounded-full bg-gray-100 px-3 py-1 text-sm font-bold text-gray-700">
-                            x{item.quantity}
+                            {formatQuantity(item.quantity)}
                           </span>
                         )}
                       </div>
@@ -421,7 +422,7 @@ export default function HomePage() {
                                   {li.name}
                                   {li.quantity > 1 && (
                                     <span className="ml-1 text-gray-500">
-                                      x{li.quantity}
+                                      {formatQuantity(li.quantity)}
                                     </span>
                                   )}
                                 </p>
@@ -462,7 +463,7 @@ export default function HomePage() {
             "transition-transform hover:scale-105 active:scale-95",
             "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
           )}
-          aria-label="アイテムを追加"
+          aria-label="商品を追加"
           data-testid="fab-add-item"
         >
           <Plus className="h-6 w-6" strokeWidth={2.5} />
@@ -508,11 +509,11 @@ export default function HomePage() {
         onApply={(tagIds) => void handleApplyTags(tagIds)}
       />
 
-      {/* アイテム追加/編集ボトムシート */}
+      {/* 商品の追加・編集のボトムシート */}
       <BottomSheet
         isOpen={isSheetOpen}
         onClose={handleCloseSheet}
-        title={editingItem ? "アイテムを編集" : "アイテムを追加"}
+        title={editingItem ? "商品を編集" : "商品を追加"}
       >
         <ItemForm
           item={editingItem}

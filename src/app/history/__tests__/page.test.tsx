@@ -220,3 +220,29 @@ describe("購入完了を元に戻す（#262）", () => {
     expect(screen.queryByTestId("toast")).toBeNull()
   })
 })
+
+describe("購入履歴の用語と数量（#264）", () => {
+  it("履歴が空のときの説明は購入完了と呼ぶ", () => {
+    h.history = []
+    render(
+      <ToastProvider>
+        <HistoryPage />
+      </ToastProvider>
+    )
+    expect(screen.getByTestId("history-empty-state")).toHaveTextContent("買い物リストを購入完了にすると記録されます")
+  })
+
+  it("履歴の削除の確認は商品と呼ぶ", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("history-delete-h1"))
+    await screen.findByTestId("history-delete-confirm")
+    expect(screen.getByText("履歴に含まれる商品もすべて削除されます。")).toBeInTheDocument()
+  })
+
+  it("履歴では数量を×で出す", () => {
+    h.history[0].listItems = [{ id: "li1", name: "パン", quantity: 3, tagIds: [] }]
+    renderPage()
+    expect(screen.getByTestId("history-item-h1")).toHaveTextContent("×3")
+    expect(screen.getByTestId("history-item-h1")).not.toHaveTextContent("x3")
+  })
+})
