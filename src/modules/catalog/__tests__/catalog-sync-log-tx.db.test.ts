@@ -75,6 +75,23 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
     vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(takenOpId as ReturnType<typeof crypto.randomUUID>)
   }
 
+  /**
+   * 操作が、同期ログ（sync_operations）の主キーの違反で失敗することを確かめる。
+   * ほかの場所の失敗で通ってしまわないよう、エラーの cause をたどって制約の名前を見る
+   */
+  async function expectSyncLogConflict(run: Promise<unknown>) {
+    const error = await run.then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).toBeDefined()
+    const names: unknown[] = []
+    for (let e: unknown = error; e && typeof e === "object"; e = (e as { cause?: unknown }).cause) {
+      names.push((e as { constraint_name?: unknown }).constraint_name)
+    }
+    expect(names).toContain("sync_operations_pkey")
+  }
+
   /** 行を直接読む（論理削除済みも含む） */
   async function rawItem(itemId: string) {
     const { db, schema, drizzle } = ctx
@@ -115,7 +132,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       const id = crypto.randomUUID()
       failNextSyncLog()
 
-      await expect(createItem(id)).rejects.toThrow()
+      await expectSyncLogConflict(createItem(id))
 
       expect(await rawItem(id)).toBeUndefined()
       expect(await linkedTagIds(id)).toEqual([])
@@ -132,7 +149,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       await createItem(id)
       failNextSyncLog()
 
-      await expect(catalog().updateItem({ id, name: "豆乳", tagIds: [tagB] })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().updateItem({ id, name: "豆乳", tagIds: [tagB] }))
 
       expect((await rawItem(id))?.name).toBe("牛乳")
       expect(await linkedTagIds(id)).toEqual([tagA])
@@ -144,7 +161,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       await createItem(id)
       failNextSyncLog()
 
-      await expect(catalog().deleteItem({ id })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().deleteItem({ id }))
 
       expect((await rawItem(id))?.deletedAt).toBeNull()
       expect(await linkedTagIds(id)).toEqual([tagA])
@@ -155,7 +172,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       await createItem(id)
       failNextSyncLog()
 
-      await expect(catalog().markItemAsPurchased({ id })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().markItemAsPurchased({ id }))
 
       expect((await rawItem(id))?.purchasedAt).toBeNull()
     })
@@ -166,7 +183,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       await catalog().markItemAsPurchased({ id })
       failNextSyncLog()
 
-      await expect(catalog().markItemAsUnpurchased({ id })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().markItemAsUnpurchased({ id }))
 
       expect((await rawItem(id))?.purchasedAt).not.toBeNull()
     })
@@ -174,16 +191,16 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
     it("タグの作成・更新・削除: どれも残らない", async () => {
       const id = crypto.randomUUID()
       failNextSyncLog()
-      await expect(catalog().createTag({ id, name: "冷凍" })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().createTag({ id, name: "冷凍" }))
       expect(await rawTag(id)).toBeUndefined()
 
       await catalog().createTag({ id, name: "冷凍" })
       failNextSyncLog()
-      await expect(catalog().updateTag({ id, name: "冷蔵" })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().updateTag({ id, name: "冷蔵" }))
       expect((await rawTag(id))?.name).toBe("冷凍")
 
       failNextSyncLog()
-      await expect(catalog().deleteTag({ id })).rejects.toThrow()
+      await expectSyncLogConflict(catalog().deleteTag({ id }))
       expect((await rawTag(id))?.deletedAt).toBeNull()
       expect(await syncLogs(id)).toEqual(["create"])
     })
