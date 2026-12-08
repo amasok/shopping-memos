@@ -229,8 +229,7 @@ describe("パスキーの環境変数の確認（#61 A5 D3）", () => {
   })
 
   it("本番で PASSKEY_RP_ID が未設定なら起動で止まる", () => {
-    const { PASSKEY_RP_ID: _omit, ...env } = PASSKEY_PROD
-    expect(() => resolveAuthEnv(env)).toThrow(/PASSKEY_RP_ID/)
+    expect(() => resolveAuthEnv({ ...PASSKEY_PROD, PASSKEY_RP_ID: undefined })).toThrow(/PASSKEY_RP_ID/)
   })
 
   it("NODE_ENV=production（E2E）でも PASSKEY_RP_ID が必要", () => {
