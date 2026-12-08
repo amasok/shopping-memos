@@ -59,6 +59,11 @@ export const catalogRouter = router({
         includePurchased: input.includePurchased,
       })
 
+      // 紐付く商品をすべて数えるときは、進行中のリストに入っているものも除かない (#263)
+      if (input.includeInActiveLists) {
+        return items
+      }
+
       // 進行中のリストに含まれるアイテム名を取得（除外用）
       // グループ指定時はグループのリスト、個人時はユーザーのリスト
       const listConditions = [

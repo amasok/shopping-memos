@@ -6,7 +6,7 @@ import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
 import { Minus, Package, Plus, X } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 export type NewItemInput = {
   name: string
@@ -68,6 +68,12 @@ export function ItemSelector({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const { createTag } = useTagMutations()
+
+  // タグの作成を待つ間にグループが変わったかを見るため、今のグループを控える (#263)
+  const groupIdRef = useRef(groupId)
+  useEffect(() => {
+    groupIdRef.current = groupId
+  }, [groupId])
 
   // タグでフィルタしたアイテム
   const filteredExistingItems =
@@ -132,14 +138,17 @@ export function ItemSelector({
     const trimmed = newTagName.trim()
     if (!trimmed) return
 
-    const existing = tags.find((t) => t.name === trimmed)
+    // 同じグループ（または個人）の既存タグだけを使う。別のグループのタグを付けない (#263)
+    const existing = tags.find((t) => t.name === trimmed && t.groupId === groupId)
     if (existing) {
       if (!selectedTagIds.includes(existing.id)) {
         setSelectedTagIds((prev) => [...prev, existing.id])
       }
     } else {
-      const newTag = await createTag({ name: trimmed, groupId })
-      if (newTag) {
+      const groupIdAtCreate = groupId
+      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      // 作っている間にグループが変わったら、前のグループのタグは選ばない (#263)
+      if (newTag && groupIdRef.current === groupIdAtCreate) {
         setSelectedTagIds((prev) => [...prev, newTag.id])
       }
     }

@@ -118,7 +118,7 @@ export default function HomePage() {
   }
 
   return (
-    <AppLayout>
+    <AppLayout hasFab>
       <Header title="買いたいもの" />
       <PageContainer>
         {/* グループ選択（ログイン時のみ、常に表示） */}

@@ -11,6 +11,8 @@ interface UseItemsOptions {
   tagIds?: string[]
   includePurchased?: boolean
   purchasedOnly?: boolean
+  /** true なら、進行中のリストに入っている商品も除かない (タグに紐付く商品の数え上げ用。#263) */
+  includeInActiveLists?: boolean
 }
 
 /**
@@ -22,7 +24,7 @@ interface UseItemsOptions {
  * 返り値は常にShoppingItem型（tagIds配列を持つ）に正規化される
  */
 export function useItems(options: UseItemsOptions = {}) {
-  const { groupId, tagIds, includePurchased = false, purchasedOnly = false } = options
+  const { groupId, tagIds, includePurchased = false, purchasedOnly = false, includeInActiveLists = false } = options
   const source = useCatalogSource()
   const { mode, store, awaitingFirstSync, isAuthLoading, selectedGroupId } = source
   const useServer = mode === "server"
@@ -42,10 +44,11 @@ export function useItems(options: UseItemsOptions = {}) {
         tagIds,
         includePurchased,
         purchasedOnly,
+        includeInActiveLists,
       })
     },
     // tagIds は内容（tagKey）で比べる（配列は描画ごとに別のものになるため）
-    [store, effectiveGroupId, tagKey, includePurchased, purchasedOnly]
+    [store, effectiveGroupId, tagKey, includePurchased, purchasedOnly, includeInActiveLists]
   )
 
   // サーバー（tRPC）クエリ
@@ -55,6 +58,8 @@ export function useItems(options: UseItemsOptions = {}) {
       groupId: effectiveGroupId ?? null,
       tagIds,
       includePurchased: includePurchased || purchasedOnly,
+      // 既定 (false) のときは送らない (ほかの画面と同じ問い合わせのキャッシュを使う)
+      ...(includeInActiveLists ? { includeInActiveLists } : {}),
     },
     {
       enabled: useServer && !isAuthLoading,
