@@ -151,9 +151,16 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
       // 成功したときだけ（returned がパスキーの行）。失敗は APIError
       const returned = ctx.context.returned as { id?: unknown; userId?: unknown; name?: unknown } | null | undefined
       if (!returned || returned instanceof Error || typeof returned.userId !== "string") return
-      // 同時の登録で上限を超えたら、いま登録した行を消して断る（通知も送らない）
-      if (typeof returned.id === "string" && (await deps.removeIfOverLimit(returned.userId, returned.id))) {
-        badRequest("PASSKEY_LIMIT", "Too many passkeys")
+      // 同時の登録で上限を超えたら、いま登録した行を消して断る（通知も送らない）。
+      // 数え直しが DB のエラーで失敗したら、行は残るので、上限より本人への通知を優先して進む
+      if (typeof returned.id === "string") {
+        let removed = false
+        try {
+          removed = await deps.removeIfOverLimit(returned.userId, returned.id)
+        } catch (error) {
+          console.error("[auth] パスキーの件数の数え直しに失敗しました", error)
+        }
+        if (removed) badRequest("PASSKEY_LIMIT", "Too many passkeys")
       }
       const email = await deps.userEmail(returned.userId)
       if (!email) return

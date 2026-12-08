@@ -134,6 +134,18 @@ describe("登録の確認", () => {
     expect(deps.notify).not.toHaveBeenCalled()
   })
 
+  it("件数の数え直しが失敗しても、登録の応答は変えずに本人へ通知する", async () => {
+    deps.removeIfOverLimit.mockRejectedValue(new Error("db down"))
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { id: "pk1", userId: "u1" } } }))
+      expect(deps.notify).toHaveBeenCalledWith("taro@example.com", { kind: "passkey-added", passkeyName: undefined })
+      expect(errorLog).toHaveBeenCalled()
+    } finally {
+      errorLog.mockRestore()
+    }
+  })
+
   it("登録した後に上限を超えていなければ、行を残して通知する", async () => {
     await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { id: "pk1", userId: "u1" } } }))
     expect(deps.removeIfOverLimit).toHaveBeenCalledWith("u1", "pk1")

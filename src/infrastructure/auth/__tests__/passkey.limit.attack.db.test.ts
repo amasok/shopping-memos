@@ -50,14 +50,6 @@ function mergeCookies(cookie: string, res: Response): string {
   return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
-function setsSessionCookie(res: Response): boolean {
-  return res.headers
-    .getSetCookie()
-    .some(
-      (line) => /session_token=[^;]+/.test(line) && !/max-age=0/i.test(line),
-    );
-}
-
 describe.skipIf(!TEST_DB_URL)("パスキーの上限と通知（実 DB・攻撃。#250）", () => {
   let client: import("postgres").Sql;
   let db: import("drizzle-orm/postgres-js").PostgresJsDatabase<Schema>;
