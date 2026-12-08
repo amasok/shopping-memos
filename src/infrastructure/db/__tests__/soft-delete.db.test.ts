@@ -125,6 +125,24 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
     })
 
+    it("使用済みの ID での作成は、ほかの人・ほかのスコープからでも既存の行とタグの関連を書き換えない（#277）", async () => {
+      const tag = await newTag("dup-keep", group)
+      const item = await newItem("dup-keep", [tag.id], group)
+      await ageItem(item.id)
+      const before = await rawItem(item.id)
+      const strangerTag = await ctx.tags.create({ id: id("tag-dup-stranger"), name: "x", userId: stranger })
+      // ほかの人が個人のスコープで、自分のタグをつけて同じ ID で作ろうとする
+      await expect(
+        ctx.items.create({ id: item.id, name: "乗っ取り", quantity: 9, userId: stranger, tagIds: [strangerTag.id] })
+      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
+      // 同じ人がほかのスコープ（個人）で同じ ID で作ろうとする
+      await expect(
+        ctx.items.create({ id: item.id, name: "別のスコープ", quantity: 1, userId: owner })
+      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
+      expect(await rawItem(item.id)).toEqual(before)
+      expect((await rawTagLinks(item.id)).map((link) => link.tagId)).toEqual([tag.id])
+    })
+
     it("更新すると updated_at が now() になり、書き込んだフィールドのキーだけが更新される", async () => {
       const item = await newItem("update")
       const before = (await rawItem(item.id)).fieldModifiedAt

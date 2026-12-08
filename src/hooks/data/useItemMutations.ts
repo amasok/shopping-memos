@@ -6,13 +6,15 @@ import * as catalogRepository from "@/infrastructure/local/catalogRepository"
 import { requireStore, useCatalogSource } from "./useCatalogSource"
 
 type CreateItemInput = {
+  /** クライアントで採番した ID（サーバーファーストのときだけ渡す。使用済みならサーバーは CONFLICT を返す） */
+  id?: string
   name: string
   quantity: number
   memo?: string
   tagIds: string[]
   groupId?: string
 }
-type UpdateItemInput = Partial<CreateItemInput> & { id: string }
+type UpdateItemInput = Partial<Omit<CreateItemInput, "id">> & { id: string }
 
 /**
  * アイテムのCRUD操作フック（#62 O7）
@@ -46,6 +48,7 @@ export function useItemMutations() {
     async (input: CreateItemInput) => {
       if (useServer) {
         return createMutation.mutateAsync({
+          id: input.id,
           name: input.name,
           quantity: input.quantity,
           memo: input.memo ?? undefined,
