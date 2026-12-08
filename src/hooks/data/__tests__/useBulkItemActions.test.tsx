@@ -229,7 +229,8 @@ describe("グループの移動（サーバーファースト）", () => {
         targetGroupId: GROUP,
       })
     })
-    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: GROUP })
+    // キャッシュを使わずに読む
+    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: GROUP }, { staleTime: 0 })
     expect(state.createItem.mock.calls.map((c) => c[0])).toEqual([
       { name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: [], groupId: GROUP },
       { name: "商品b", quantity: 1, memo: undefined, tagIds: [], groupId: GROUP },
@@ -243,7 +244,7 @@ describe("グループの移動（サーバーファースト）", () => {
     await act(async () => {
       await result.current.moveItems([item("a")], { sourceTags, targetGroupId: undefined })
     })
-    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: null })
+    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: null }, { staleTime: 0 })
     expect(state.createItem.mock.calls[0][0].groupId).toBeUndefined()
   })
 

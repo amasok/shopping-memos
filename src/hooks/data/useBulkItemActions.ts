@@ -112,7 +112,8 @@ export function useBulkItemActions() {
   const fetchTargetTags = useCallback(
     async (groupId: string | undefined): Promise<TagRef[]> => {
       if (!canMove) throw new Error("グループの移動はサーバーファーストのときだけ")
-      return utils.catalog.getTags.fetch({ groupId: groupId ?? null })
+      // キャッシュ（staleTime）を使わず、移動先の今のタグを読む（ほかのメンバーが作った・消したタグに合わせる）
+      return utils.catalog.getTags.fetch({ groupId: groupId ?? null }, { staleTime: 0 })
     },
     [canMove, utils]
   )

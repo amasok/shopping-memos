@@ -36,6 +36,7 @@ export function useLongPress(
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const origin = useRef<{ x: number; y: number } | null>(null)
   const fired = useRef(false)
+  const pressing = useRef(false)
   const callback = useRef(onLongPress)
 
   useEffect(() => {
@@ -56,6 +57,7 @@ export function useLongPress(
   const onPointerDown = useCallback(
     (e: PointerEvent) => {
       fired.current = false
+      pressing.current = true
       cancel()
       if (!enabled) return
       if (e.pointerType === "mouse" && e.button !== 0) return
@@ -90,12 +92,32 @@ export function useLongPress(
     if (timer.current || fired.current) e.preventDefault()
   }, [])
 
+  const onPointerUp = useCallback(() => {
+    pressing.current = false
+    cancel()
+  }, [cancel])
+
+  // 押したまま外へ出た・取り消された押下には、続く click がこの要素に来ない。
+  // 印を残すと、あとのキーボードの click（pointerdown なし）を飲み込むので消す
+  // （タッチは離した後にも pointerleave が来るが、そのあとの click は飲み込む）
+  const onPointerLeave = useCallback(() => {
+    if (pressing.current) fired.current = false
+    pressing.current = false
+    cancel()
+  }, [cancel])
+
+  const onPointerCancel = useCallback(() => {
+    fired.current = false
+    pressing.current = false
+    cancel()
+  }, [cancel])
+
   return {
     onPointerDown,
     onPointerMove,
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onPointerLeave: cancel,
+    onPointerUp,
+    onPointerCancel,
+    onPointerLeave,
     onClickCapture,
     onContextMenu,
   }

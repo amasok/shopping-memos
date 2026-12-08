@@ -108,6 +108,16 @@ describe("useLongPress", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
+  it("タッチで離したあとに pointerleave が来ても、続く click は無視する", () => {
+    const el = setup()
+    fireEvent.pointerDown(el, touch)
+    act(() => vi.advanceTimersByTime(500))
+    fireEvent.pointerUp(el, touch)
+    fireEvent.pointerLeave(el, touch)
+    fireEvent.click(el)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it("長押しのあと click が来なくても、次の押下で印を消す", () => {
     const el = setup()
     fireEvent.pointerDown(el, touch)
