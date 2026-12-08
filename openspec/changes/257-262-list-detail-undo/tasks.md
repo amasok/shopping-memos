@@ -27,4 +27,4 @@
 
 ## 6. 確認
 
-- [ ] 6.1 `npm run lint`・`npm run typecheck`・`npm run build`・`npm run test:coverage`・`npm run test:e2e:local` を通す
+- [x] 6.1 `npm run lint`・`npm run typecheck`・`npm run build`・`npm run test:coverage`・`npm run test:e2e:local` を通す
