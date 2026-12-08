@@ -315,7 +315,7 @@ Resend の無料枠（100 通/日）を使い切られると、パスキー未�
 
 | 削除 | 追加 |
 |------|------|
-| `NEXTAUTH_URL`, `NEXTAUTH_SECRET`（`AUTH_SECRET`）, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`（**A6 の contract まで残す**。それまでは旧デプロイへの Promote で Google ログインが動く必要があるため） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `PASSKEY_RP_ID`, `NEXT_PUBLIC_PASSKEY_ENABLED`, `OTP_ALERT_EMAIL`、`OTP_EVENT_HMAC_KEY`、`EMAIL_RECIPIENT_ALLOWLIST`（Preview のみ）、`TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY`。E2E 用の `E2E_BUILD` / `E2E_TEST` / `E2E_SEED_TOKEN` は CI とローカルだけで使い、Vercel には**設定しない** |
+| `NEXTAUTH_URL`, `AUTH_SECRET`（Preview は今は互換の名前の `NEXTAUTH_SECRET`）, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`（**A6 の contract まで残す**。それまでは旧デプロイへの Promote で Google ログインが動く必要があるため） | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, `EMAIL_FROM`, `PASSKEY_RP_ID`, `NEXT_PUBLIC_PASSKEY_ENABLED`, `OTP_ALERT_EMAIL`、`OTP_EVENT_HMAC_KEY`、`EMAIL_RECIPIENT_ALLOWLIST`（Preview のみ）、`TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY`。E2E 用の `E2E_BUILD` / `E2E_TEST` / `E2E_SEED_TOKEN` は CI とローカルだけで使い、Vercel には**設定しない** |
 
 ## 既存ユーザーの移行
 
@@ -524,8 +524,8 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 |---|------|------|
 | 1 | 認証ライブラリ | Auth.js から **Better Auth** に移行する |
 | 2 | メール認証方式 | **6 桁のワンタイムコード（OTP）**。マジックリンクは使わない |
-| 3 | メール送信サービス | **Resend**（承認済み）。送信元は `noreply@mail.counoco.net`（下記「決定事項 8」） |
-| 8 | 独自ドメイン | ユーザー所有の **`counoco.net`（Cloudflare DNS）** を使う。本番アプリは **`shopping.counoco.net`**（Vercel のカスタムドメイン、Cloudflare は DNS only の CNAME）。パスキーの RP ID も `shopping.counoco.net`。メール送信は **`mail.counoco.net`** サブドメインを Resend で検証（SPF / DKIM / DMARC を Cloudflare に登録）し、ルートドメインの評判と分離する。`shopping-memos.vercel.app` は `shopping.counoco.net` へリダイレクトする（A5 より前に切り替え、既存の Google ログインのリダイレクト URI にも新ドメインを追加） |
+| 3 | メール送信サービス | **Resend**（承認済み）。送信元は `noreply@mail.kounoco.net`（下記「決定事項 8」） |
+| 8 | 独自ドメイン | ユーザー所有の **`kounoco.net`（Cloudflare DNS）** を使う。本番アプリは **`list.kounoco.net`**（Vercel のカスタムドメイン、Cloudflare は DNS only の CNAME）。パスキーの RP ID も `list.kounoco.net`。メール送信は **`mail.kounoco.net`** サブドメインを Resend で検証（SPF / DKIM / DMARC を Cloudflare に登録）し、ルートドメインの評判と分離する。`shopping-memos.vercel.app` は `list.kounoco.net` へリダイレクトする（A5 より前に切り替え、既存の Google ログインのリダイレクト URI にも新ドメインを追加） |
 | 7 | ボット対策 | **Cloudflare Turnstile を採用**する（A3 に含める）。OTP の送信上限に達しても止めずに、対話型のチャレンジ必須に切り替える |
 | 4 | パスキーの位置づけ・復旧 | パスキーは**任意**（ログイン後に登録を提案）。復旧手段はメールのコード。Vercel のプレビュー環境ではパスキーを無効にする |
 | 5 | 表示名 | 初回ログイン時に**表示名の入力を必須**にする |
@@ -535,7 +535,7 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 
 設計レビューで新たに出た項目。上の決定事項とは別に、該当する PR の着手前に決める。
 
-1. **【解決済み】独自ドメイン**: `counoco.net` を使う（決定事項 8）。R1a より前に、ユーザー作業として次を行う
-   - Vercel に `shopping.counoco.net` を追加し、Cloudflare に CNAME（`cname.vercel-dns.com`、プロキシ OFF）を登録
-   - Resend に `mail.counoco.net` を追加し、表示される SPF / DKIM レコードと DMARC（`p=none` から開始）を Cloudflare に登録
-   - Turnstile のウィジェットを `shopping.counoco.net` と Preview 用ホストで作成
+1. **【解決済み】独自ドメイン**: `kounoco.net` を使う（決定事項 8）。R1a より前に、ユーザー作業として次を行う
+   - Vercel に `list.kounoco.net` を追加し、Cloudflare に CNAME（`cname.vercel-dns.com`、プロキシ OFF）を登録
+   - Resend に `mail.kounoco.net` を追加し、表示される SPF / DKIM レコードと DMARC（`p=none` から開始）を Cloudflare に登録
+   - Turnstile のウィジェットを `list.kounoco.net` と Preview 用ホストで作成

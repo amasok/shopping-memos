@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const auth = vi.hoisted(() => vi.fn())
+const getSession = vi.hoisted(() => vi.fn())
 const pushService = vi.hoisted(() => vi.fn())
-vi.mock("@/infrastructure/auth", () => ({ auth }))
+vi.mock("@/infrastructure/auth/server", () => ({ getAuth: async () => ({ api: { getSession } }) }))
 vi.mock("@/modules/sync/application/services/SyncPushService", () => ({ syncPushService: { push: pushService } }))
 
 import { POST } from "../route"
@@ -35,7 +35,7 @@ function batchPushRequest(count: number) {
 beforeEach(() => {
   vi.resetAllMocks()
   resetRateLimiters()
-  auth.mockResolvedValue({ user: { id: "user-1" } })
+  getSession.mockResolvedValue({ user: { id: "user-1" } })
   pushService.mockResolvedValue({ serverTime: "t", results: [] })
 })
 
