@@ -38,7 +38,9 @@ describe("ToastProvider", () => {
     renderProvider()
     act(() => api.showError("保存できませんでした"))
     expect(screen.getByRole("alert")).toHaveTextContent("保存できませんでした。もう一度お試しください")
-    expect(screen.queryByRole("status")).toBeNull()
+    // 包む要素ではなく、見えている知らせそのものが alert（E2E の見える判定のため）
+    expect(screen.getByRole("alert")).toBe(screen.getByTestId("toast"))
+    expect(screen.getByRole("status")).toBeEmptyDOMElement()
   })
 
   it("失敗でない知らせは role=status で出る", () => {
@@ -46,6 +48,42 @@ describe("ToastProvider", () => {
     show({ message: "商品を削除しました" })
     expect(screen.getByRole("status")).toHaveTextContent("商品を削除しました")
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("知らせがないときも status の live region が置いてある", () => {
+    renderProvider()
+    const region = screen.getByRole("status")
+    expect(region).toHaveAttribute("aria-live", "polite")
+    expect(region).toBeEmptyDOMElement()
+    show({ message: "「牛乳」をリストから外しました" })
+    // 同じ要素の中に文言が入る（差し替えない）
+    expect(screen.getByRole("status")).toBe(region)
+    expect(region).toHaveTextContent("「牛乳」をリストから外しました")
+    act(() => {
+      vi.advanceTimersByTime(TOAST_DURATION_MS)
+    })
+    expect(screen.getByRole("status")).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+  })
+
+  it("dismissToast はその ID の知らせだけを閉じる", () => {
+    renderProvider()
+    let first = 0
+    act(() => {
+      first = api.showToast({ message: "ひとつめ" })
+    })
+    act(() => api.dismissToast(first))
+    expect(screen.queryByTestId("toast")).toBeNull()
+
+    let second = 0
+    act(() => {
+      first = api.showToast({ message: "ひとつめ" })
+      second = api.showToast({ message: "ふたつめ" })
+    })
+    expect(second).not.toBe(first)
+    // 置き換わった後の知らせは、前の ID では閉じない
+    act(() => api.dismissToast(first))
+    expect(screen.getByTestId("toast")).toHaveTextContent("ふたつめ")
   })
 
   it("新しい知らせは前の知らせを置き換える", () => {

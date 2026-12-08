@@ -42,4 +42,32 @@ describe("AppLayout の下の余白", () => {
     const main = mainOf(<AppLayout showBottomNav={false}>本文</AppLayout>)
     expect(main.className).toBe("")
   })
+
+  it("下に固定したバーと FAB がある画面では、FAB の上端 (112px + 56px + safe area) より広い余白を付ける（#262）", () => {
+    const main = mainOf(
+      <AppLayout showBottomNav={false} hasFab hasBottomBar>
+        本文
+      </AppLayout>
+    )
+    expect(main).toHaveClass("pb-[calc(12rem+env(safe-area-inset-bottom))]")
+    expect(main).not.toHaveClass("pb-24")
+  })
+
+  it("下に固定したバーだけの画面では、バーの分の余白を付ける", () => {
+    const main = mainOf(
+      <AppLayout showBottomNav={false} hasBottomBar>
+        本文
+      </AppLayout>
+    )
+    expect(main).toHaveClass("pb-[calc(7rem+env(safe-area-inset-bottom))]")
+  })
+
+  it("hasBottomBar が false なら今までと同じ余白", () => {
+    const main = mainOf(
+      <AppLayout showBottomNav={false} hasFab hasBottomBar={false}>
+        本文
+      </AppLayout>
+    )
+    expect(main).toHaveClass("pb-24")
+  })
 })
