@@ -6,6 +6,7 @@ import { Header } from "@/components/layouts/Header"
 import { Badge, BottomSheet, Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
+import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { ChevronDown, ChevronUp, History, RotateCcw, ShoppingBag, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
@@ -32,6 +33,7 @@ export default function HistoryPage() {
   const { history, isLoading: isHistoryLoading } = useHistory()
   const { tags, isLoading: isTagsLoading } = useTags()
   const { revertHistory, deleteHistory, isReverting, isDeleting } = useHistoryMutations()
+  const { showError } = useToast()
 
   const isLoading = isHistoryLoading || isTagsLoading || (user && isGroupsLoading)
   const isProcessing = isReverting || isDeleting
@@ -46,6 +48,7 @@ export default function HistoryPage() {
       router.push("/lists")
     } catch (error) {
       console.error("Failed to revert history:", error)
+      showError("リストに戻せませんでした")
     }
   }
 
@@ -56,6 +59,7 @@ export default function HistoryPage() {
       setDeleteTargetId(null)
     } catch (error) {
       console.error("Failed to delete history:", error)
+      showError("削除できませんでした")
     }
   }
 
