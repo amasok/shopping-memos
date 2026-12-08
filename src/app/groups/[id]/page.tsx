@@ -4,6 +4,7 @@ import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
+import { useToast } from "@/contexts/ToastContext"
 import { type GroupMember } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
@@ -30,6 +31,7 @@ export default function GroupDetailPage() {
   const params = useParams()
   const router = useRouter()
   const { user } = useAuth()
+  const { showError } = useToast()
   const groupId = params.id as string
 
   const [showMenu, setShowMenu] = useState(false)
@@ -103,6 +105,7 @@ export default function GroupDetailPage() {
       setIsEditingName(false)
     } catch (error) {
       console.error("Failed to update group name:", error)
+      showError("保存できませんでした")
     }
   }
 
@@ -112,6 +115,7 @@ export default function GroupDetailPage() {
       await regenerateInviteCodeMutation.mutateAsync({ groupId })
     } catch (error) {
       console.error("Failed to regenerate invite code:", error)
+      showError("招待コードを再発行できませんでした")
     } finally {
       setIsRegeneratingCode(false)
     }
@@ -127,6 +131,7 @@ export default function GroupDetailPage() {
       })
     } catch (error) {
       console.error("Failed to toggle invite enabled:", error)
+      showError("招待の設定を変更できませんでした")
     } finally {
       setIsTogglingInvite(false)
     }
@@ -164,6 +169,7 @@ export default function GroupDetailPage() {
       router.push("/groups")
     } catch (error) {
       console.error("Failed to delete group:", error)
+      showError("削除できませんでした")
       setIsProcessing(false)
     }
   }
@@ -178,6 +184,7 @@ export default function GroupDetailPage() {
       router.push("/groups")
     } catch (error) {
       console.error("Failed to leave group:", error)
+      showError("退出できませんでした")
       setIsProcessing(false)
     }
   }
@@ -190,6 +197,7 @@ export default function GroupDetailPage() {
       setRemoveMemberTarget(null)
     } catch (error) {
       console.error("Failed to remove member:", error)
+      showError("メンバーを削除できませんでした")
     } finally {
       setIsProcessing(false)
     }

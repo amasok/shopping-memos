@@ -4,6 +4,7 @@ import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { BottomSheet, Button, EmptyState, Input, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
+import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroups } from "@/hooks/data"
@@ -13,6 +14,7 @@ import { useState } from "react"
 
 export default function GroupsPage() {
   const { user, isLoading: authLoading, login } = useAuth()
+  const { showError } = useToast()
   const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false)
   const [newGroupName, setNewGroupName] = useState("")
   const [isCreating, setIsCreating] = useState(false)
@@ -51,6 +53,7 @@ export default function GroupsPage() {
       setIsCreateSheetOpen(false)
     } catch (error) {
       console.error("Failed to create group:", error)
+      showError("グループを作成できませんでした")
     } finally {
       setIsCreating(false)
     }

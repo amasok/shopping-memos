@@ -221,7 +221,7 @@ describe("ログイン画面", () => {
     })
     expect(state.send).toHaveBeenLastCalledWith(
       { email: "taro@example.com", type: "sign-in" },
-      { headers: { "x-turnstile-token": "challenge-token" } }
+      { headers: { "x-turnstile-token": "challenge-token", "x-turnstile-widget": "challenge" } }
     )
     expect(screen.getByTestId("login-code-sent")).toBeInTheDocument()
     expect(screen.queryByTestId("login-challenge")).toBeNull()
@@ -273,7 +273,7 @@ describe("ログイン画面", () => {
     })
     expect(state.send).toHaveBeenLastCalledWith(
       { email: "taro@example.com", type: "sign-in" },
-      { headers: { "x-turnstile-token": "challenge-token" } }
+      { headers: { "x-turnstile-token": "challenge-token", "x-turnstile-widget": "challenge" } }
     )
     expect(screen.queryByTestId("login-challenge")).toBeNull()
   })

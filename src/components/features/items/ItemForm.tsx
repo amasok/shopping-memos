@@ -3,6 +3,7 @@
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { Badge, Button, LoadingSpinner } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
+import { useToast } from "@/contexts/ToastContext"
 import { type ShoppingItem } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
@@ -41,6 +42,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
   const { createItem, updateItem, deleteItem, isCreating, isUpdating, isDeleting } = useItemMutations()
+  const { showError } = useToast()
   const { createTag } = useTagMutations()
 
   const isEditing = !!item
@@ -105,7 +107,15 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     } else {
       // 新しいタグを作成（同じグループに紐付け）
       const groupIdAtCreate = selectedGroupId
-      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      let newTag: Awaited<ReturnType<typeof createTag>>
+      try {
+        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする (#259)
+        console.error("Failed to create tag:", error)
+        showError("タグを追加できませんでした")
+        return
+      }
       // 作っている間に共有先を切り替えたら、前のグループのタグは選ばない (#263)
       if (selectedGroupIdRef.current !== groupIdAtCreate) return
       setSelectedTagIds((prev) => [...prev, newTag.id])
@@ -156,6 +166,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       }
     } catch (error) {
       console.error("Failed to save item:", error)
+      showError("保存できませんでした")
       setIsSubmitting(false)
     }
   }
@@ -170,6 +181,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       onClose()
     } catch (error) {
       console.error("Failed to delete item:", error)
+      showError("削除できませんでした")
       setIsSubmitting(false)
     }
   }

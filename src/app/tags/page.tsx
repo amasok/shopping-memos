@@ -7,6 +7,7 @@ import { Header } from "@/components/layouts/Header"
 import { BottomSheet, Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
+import { useToast } from "@/contexts/ToastContext"
 import { type Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { Pencil, Plus, Tag as TagIcon, Trash2, X } from "lucide-react"
@@ -28,6 +29,7 @@ export default function TagsPage() {
   // 削除の確認で出す件数は、紐付く商品をすべて数える (購入済み・進行中のリストに入っているものも含む。#263)
   const { items, isLoading: isItemsLoading } = useItems({ includePurchased: true, includeInActiveLists: true })
   const { createTag, updateTag, deleteTag, isCreating, isUpdating, isDeleting } = useTagMutations()
+  const { showError } = useToast()
 
   const isLoading = isTagsLoading || isItemsLoading || (user && isGroupsLoading)
   const isProcessing = isCreating || isUpdating || isDeleting
@@ -53,13 +55,25 @@ export default function TagsPage() {
       return
     }
 
-    await createTag({ name: trimmed, groupId: selectedGroupId })
+    try {
+      await createTag({ name: trimmed, groupId: selectedGroupId })
+    } catch (error) {
+      console.error("Failed to create tag:", error)
+      showError("タグを追加できませんでした")
+      return
+    }
     setNewTagName("")
     setIsAdding(false)
   }
 
   const handleDeleteTag = async (id: string) => {
-    await deleteTag(id)
+    try {
+      await deleteTag(id)
+    } catch (error) {
+      console.error("Failed to delete tag:", error)
+      showError("削除できませんでした")
+      return
+    }
     setDeleteTarget(null)
   }
 
@@ -275,6 +289,7 @@ function TagEditForm({
 }) {
   const [name, setName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const { showError } = useToast()
 
   // 前回のtag.idを追跡して変更時のみ更新（レンダリング中に同期）
   const [prevTagId, setPrevTagId] = useState<string | null>(null)
@@ -293,6 +308,7 @@ function TagEditForm({
       onClose()
     } catch (error) {
       console.error("Failed to update tag:", error)
+      showError("保存できませんでした")
       setIsSubmitting(false)
     }
   }

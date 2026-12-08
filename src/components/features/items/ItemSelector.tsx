@@ -5,6 +5,8 @@ import { Badge, Button, Checkbox } from "@/components/ui"
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
+import { useToast } from "@/contexts/ToastContext"
+import { PartialSubmitError } from "./partialSubmit"
 import { Minus, Package, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
@@ -35,6 +37,8 @@ type ItemSelectorProps = {
   showCancel?: boolean
   /** キャンセル時のコールバック */
   onCancel?: () => void
+  /** 送信に失敗したときの知らせの句（#259。例: 「リストを作成できませんでした」） */
+  failurePhrase?: string
 }
 
 /**
@@ -50,6 +54,7 @@ export function ItemSelector({
   submittingLabel = "追加中...",
   showCancel = false,
   onCancel,
+  failurePhrase = "リストに追加できませんでした",
 }: ItemSelectorProps) {
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
@@ -68,6 +73,7 @@ export function ItemSelector({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const { createTag } = useTagMutations()
+  const { showError } = useToast()
 
   // タグの作成を待つ間にグループが変わったかを見るため、今のグループを控える (#263)
   const groupIdRef = useRef(groupId)
@@ -146,7 +152,15 @@ export function ItemSelector({
       }
     } else {
       const groupIdAtCreate = groupId
-      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      let newTag: Awaited<ReturnType<typeof createTag>>
+      try {
+        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする (#259)
+        console.error("Failed to create tag:", error)
+        showError("タグを追加できませんでした")
+        return
+      }
       // 作っている間にグループが変わったら、前のグループのタグは選ばない (#263)
       if (newTag && groupIdRef.current === groupIdAtCreate) {
         setSelectedTagIds((prev) => [...prev, newTag.id])
@@ -194,6 +208,13 @@ export function ItemSelector({
       })
     } catch (error) {
       console.error("Submit failed:", error)
+      // 途中まで済んだ分は選択から外す。押し直しで二重に送らないため
+      if (error instanceof PartialSubmitError) {
+        const done = new Set(error.doneItemIds)
+        setSelectedIds((prev) => prev.filter((id) => !done.has(id)))
+        setNewItems((prev) => prev.slice(error.doneNewItemCount))
+      }
+      showError(failurePhrase)
       setIsSubmitting(false)
     }
   }
