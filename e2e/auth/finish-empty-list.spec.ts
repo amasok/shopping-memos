@@ -47,7 +47,7 @@ test.describe("チェック 0 件の完了（ログイン中）", () => {
     for (const n of names) await expect(page.getByTestId("item-list")).toContainText(n)
     const listId = await createListFrom(page, names)
 
-    await page.getByTestId("partial-complete-button").click()
+    await page.getByTestId("complete-button").click()
     await page.getByTestId("no-checked-dialog").waitFor({ state: "visible" })
     await page.getByTestId("no-checked-delete-with-items").click()
 
