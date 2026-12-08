@@ -215,7 +215,7 @@ describe("登録を勧めるボトムシート: 登録の失敗", () => {
     ["ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED", "もう登録されています"],
     ["PASSKEY_LIMIT", "上限"],
     ["PASSKEY_CHANGE_LIMIT", "上限"],
-    ["SESSION_NOT_FRESH", "中止"],
+    ["SESSION_NOT_FRESH", "ログインし直してから、設定画面で追加できます"],
     [undefined, "中止"],
   ])(
     "登録が %s で断られたら、案内を出して開いたままにし、「あとで」は覚えない",
