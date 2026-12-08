@@ -347,12 +347,21 @@ describe("ログイン画面のパスキー（#61 A5b 5.1。design の D7）", (
     [{ status: 400, code: "ERROR_CEREMONY_ABORTED" }],
     [{ status: 400, code: "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY" }],
     [{ status: 429 }],
-    [{ status: 401, code: "PASSKEY_NOT_FOUND" }],
+    [{ status: 401, code: "AUTHENTICATION_FAILED" }],
   ])("自動の候補の要求が失敗しても（%o）何も出さない", async (error) => {
     state.signInPasskey.mockResolvedValue({ data: null, error })
     await renderForm()
     expect(autoFillCalls()).toHaveLength(1)
     expect(screen.queryByTestId("login-error")).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("候補から削除したパスキーを選ぶと、メールのコードでログインするよう案内する", async () => {
+    state.signInPasskey.mockResolvedValue({ data: null, error: { status: 401, code: "PASSKEY_NOT_FOUND" } })
+    await renderForm()
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "このパスキーは使えません。メールのコードでログインしてください"
+    )
     expect(assign).not.toHaveBeenCalled()
   })
 

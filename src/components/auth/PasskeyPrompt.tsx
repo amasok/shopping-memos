@@ -50,6 +50,8 @@ export function PasskeyPrompt() {
   const [registeredNotice, setRegisteredNotice] = useState(false)
 
   const userId = user?.id ?? null
+  // AuthProvider は描画のたびに Date を作り直すので、時刻の数値で比べる
+  const sessionCreatedAtMs = sessionCreatedAt?.getTime() ?? null
   const baseReady =
     isPasskeyEnabled() &&
     status === "authenticated" &&
@@ -60,7 +62,7 @@ export function PasskeyPrompt() {
 
   useEffect(() => {
     if (!baseReady || userId === null) return
-    if (!isSessionFresh(sessionCreatedAt) || isDismissed(userId)) return
+    if (!isSessionFresh(sessionCreatedAtMs === null ? null : new Date(sessionCreatedAtMs)) || isDismissed(userId)) return
     let cancelled = false
     void hasPlatformAuthenticator().then((ok) => {
       if (!cancelled && ok) setEligibleUserId(userId)
@@ -68,7 +70,7 @@ export function PasskeyPrompt() {
     return () => {
       cancelled = true
     }
-  }, [baseReady, userId, sessionCreatedAt])
+  }, [baseReady, userId, sessionCreatedAtMs])
 
   useEffect(() => {
     if (!registeredNotice) return

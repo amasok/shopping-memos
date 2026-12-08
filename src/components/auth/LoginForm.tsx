@@ -72,8 +72,12 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     void (async () => {
       if (!(await supportsConditionalUI())) return
       const result = (await authClient.signIn.passkey({ autoFill: true })) as PasskeyResult
-      // 候補を選ばずにメールで進めた・取り消した・ボタンで中止された・断られたときは、何も出さない
-      if (result?.error) return
+      if (result?.error) {
+        // 候補から選んだパスキーがサーバーにない（削除済み）ときだけ案内する。
+        // 候補を選ばずにメールで進めた・取り消した・ボタンで中止された・429 などは、何も出さない
+        if (result.error.code === "PASSKEY_NOT_FOUND") setError(passkeyLoginErrorMessage(result.error))
+        return
+      }
       window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
     })().catch(() => {})
   }, [passkeyAvailable, callbackUrl])
