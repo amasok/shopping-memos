@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
 import { useToast } from "@/contexts/ToastContext"
 import { PartialSubmitError } from "./partialSubmit"
-import { Minus, Package, Plus, X } from "lucide-react"
+import { Check, Minus, Package, Plus, X } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { withQuantity } from "@/lib/format"
 
@@ -86,6 +86,9 @@ export function ItemSelector({
   const fieldId = useId()
   const nameInputId = `${fieldId}-name`
   const memoInputId = `${fieldId}-memo`
+  // 数量・タグは入力が 1 つではないので、見出しを span にして group から指す（#284）
+  const quantityLabelId = `${fieldId}-quantity-label`
+  const tagsLabelId = `${fieldId}-tags-label`
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
   )
@@ -495,10 +498,14 @@ export function ItemSelector({
 
           {/* 数量 */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-900">
+            <span id={quantityLabelId} className="mb-2 block text-sm font-semibold text-gray-900">
               数量
-            </label>
-            <div className="flex items-center gap-4">
+            </span>
+            <div
+              role="group"
+              aria-labelledby={quantityLabelId}
+              className="flex items-center gap-4"
+            >
               <button
                 type="button"
                 onClick={() => handleQuantityChange(-1)}
@@ -513,7 +520,7 @@ export function ItemSelector({
               >
                 <Minus className="h-4 w-4" strokeWidth={2.5} />
               </button>
-              <span className="min-w-[48px] text-center text-2xl font-bold text-gray-900">
+              <span className="min-w-[48px] text-center text-2xl font-bold text-gray-900" aria-live="polite">
                 {quantity}
               </span>
               <button
@@ -533,10 +540,14 @@ export function ItemSelector({
 
           {/* タグ選択 */}
           <div>
-            <label className="mb-2 block text-sm font-semibold text-gray-900">
+            <span id={tagsLabelId} className="mb-2 block text-sm font-semibold text-gray-900">
               タグ
-            </label>
-            <div className="flex flex-wrap gap-2">
+            </span>
+            <div
+              role="group"
+              aria-labelledby={tagsLabelId}
+              className="flex flex-wrap gap-2"
+            >
               {tags.map((tag) => {
                 const isSelected = selectedTagIds.includes(tag.id)
                 return (
@@ -544,14 +555,17 @@ export function ItemSelector({
                     key={tag.id}
                     type="button"
                     onClick={() => handleTagToggle(tag.id)}
+                    aria-pressed={isSelected}
                     className={cn(
-                      "min-h-11 min-w-11 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
+                      "inline-flex items-center gap-1 min-h-11 min-w-11 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
                       "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
                       isSelected
                         ? "bg-blue-600 text-white"
                         : "bg-gray-100 text-gray-700 hover:bg-gray-200"
                     )}
                   >
+                    {/* 色だけに頼らず、選んでいる印を出す（#284） */}
+                    {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
                     {tag.name}
                   </button>
                 )
