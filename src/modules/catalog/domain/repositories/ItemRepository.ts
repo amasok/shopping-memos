@@ -13,8 +13,9 @@ import type {
 export interface ItemRepository {
   /**
    * アイテムを作成
+   * executor を渡すと、そのトランザクションの中で行う（同期ログと同じトランザクションにする。#285）
    */
-  create(input: CreateItemInput): Promise<Item>
+  create(input: CreateItemInput, executor?: DbExecutor): Promise<Item>
 
   /**
    * アイテムをIDで取得
@@ -29,7 +30,7 @@ export interface ItemRepository {
   /**
    * アイテムを更新
    */
-  update(input: UpdateItemInput, actorUserId: string): Promise<Item>
+  update(input: UpdateItemInput, actorUserId: string, executor?: DbExecutor): Promise<Item>
 
   /**
    * アイテムを削除
@@ -39,12 +40,12 @@ export interface ItemRepository {
   /**
    * アイテムを購入済みにする
    */
-  markAsPurchased(id: string, actorUserId: string): Promise<Item>
+  markAsPurchased(id: string, actorUserId: string, executor?: DbExecutor): Promise<Item>
 
   /**
    * アイテムを未購入に戻す
    */
-  markAsUnpurchased(id: string, actorUserId: string): Promise<Item>
+  markAsUnpurchased(id: string, actorUserId: string, executor?: DbExecutor): Promise<Item>
 
   /**
    * ユーザーがアイテムにアクセスできるか確認

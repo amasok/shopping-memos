@@ -1,3 +1,6 @@
+import { db } from "@/infrastructure/db/drizzle/client"
+import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { SyncEntity, SyncOperationType } from "@/modules/sync/domain/entities/SyncOperation"
 import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
 import type {
   Item,
@@ -19,6 +22,9 @@ import type { TagRepository } from "../../domain/repositories/TagRepository"
 /**
  * Catalog同期サービス
  * CRUD操作と同期ログ記録を統合
+ *
+ * 書き込みと同期ログ（sync_operations）は 1 つのトランザクションに入れる。
+ * 同期ログだけが失敗したとき、書き込みも戻して、利用者に「失敗」と返した操作が残らないようにする（#285）
  */
 export class CatalogSyncService {
   constructor(
@@ -26,84 +32,72 @@ export class CatalogSyncService {
     private tagRepository: TagRepository
   ) {}
 
+  /**
+   * write をトランザクションの中で行い、同じトランザクションで同期ログを 1 件書く
+   * @param log write の結果から、同期ログの対象とペイロードを作る
+   */
+  private writeWithLog<T>(
+    userId: string,
+    entity: SyncEntity,
+    operation: SyncOperationType,
+    write: (tx: DbExecutor) => Promise<T>,
+    log: (result: T) => { entityId: string; payload: Record<string, unknown> }
+  ): Promise<T> {
+    return db.transaction(async (tx) => {
+      const result = await write(tx)
+      const { entityId, payload } = log(result)
+      await syncRepository.createOperation(
+        { id: crypto.randomUUID(), userId, entity, entityId, operation, payload },
+        tx
+      )
+      return result
+    })
+  }
+
   // === アイテム ===
 
   async createItem(input: CreateItemInput, userId: string): Promise<Item> {
-    const item = await this.itemRepository.create(input)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "item",
-      entityId: item.id,
-      operation: "create",
-      payload: { ...item },
-    })
-
-    return item
+    return this.writeWithLog(userId, "item", "create", (tx) => this.itemRepository.create(input, tx), itemLog)
   }
 
   async updateItem(input: UpdateItemInput, userId: string): Promise<Item> {
-    const item = await this.itemRepository.update(input, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
+    return this.writeWithLog(
       userId,
-      entity: "item",
-      entityId: item.id,
-      operation: "update",
-      payload: { ...item },
-    })
-
-    return item
+      "item",
+      "update",
+      (tx) => this.itemRepository.update(input, userId, tx),
+      itemLog
+    )
   }
 
   async deleteItem(id: string, userId: string): Promise<void> {
-    await this.itemRepository.delete(id, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
+    await this.writeWithLog(
       userId,
-      entity: "item",
-      entityId: id,
-      operation: "delete",
-      payload: { id },
-    })
+      "item",
+      "delete",
+      (tx) => this.itemRepository.delete(id, userId, tx),
+      () => ({ entityId: id, payload: { id } })
+    )
   }
 
   async markItemAsPurchased(id: string, userId: string): Promise<Item> {
-    const item = await this.itemRepository.markAsPurchased(id, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
+    return this.writeWithLog(
       userId,
-      entity: "item",
-      entityId: item.id,
-      operation: "update",
-      payload: { ...item },
-    })
-
-    return item
+      "item",
+      "update",
+      (tx) => this.itemRepository.markAsPurchased(id, userId, tx),
+      itemLog
+    )
   }
 
   async markItemAsUnpurchased(id: string, userId: string): Promise<Item> {
-    const item = await this.itemRepository.markAsUnpurchased(id, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
+    return this.writeWithLog(
       userId,
-      entity: "item",
-      entityId: item.id,
-      operation: "update",
-      payload: { ...item },
-    })
-
-    return item
+      "item",
+      "update",
+      (tx) => this.itemRepository.markAsUnpurchased(id, userId, tx),
+      itemLog
+    )
   }
 
   // 読み取り操作は同期ログ不要
@@ -122,49 +116,21 @@ export class CatalogSyncService {
   // === タグ ===
 
   async createTag(input: CreateTagInput, userId: string): Promise<Tag> {
-    const tag = await this.tagRepository.create(input)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "tag",
-      entityId: tag.id,
-      operation: "create",
-      payload: { ...tag },
-    })
-
-    return tag
+    return this.writeWithLog(userId, "tag", "create", (tx) => this.tagRepository.create(input, tx), tagLog)
   }
 
   async updateTag(input: UpdateTagInput, userId: string): Promise<Tag> {
-    const tag = await this.tagRepository.update(input, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "tag",
-      entityId: tag.id,
-      operation: "update",
-      payload: { ...tag },
-    })
-
-    return tag
+    return this.writeWithLog(userId, "tag", "update", (tx) => this.tagRepository.update(input, userId, tx), tagLog)
   }
 
   async deleteTag(id: string, userId: string): Promise<void> {
-    await this.tagRepository.delete(id, userId)
-
-    // 同期ログを記録
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
+    await this.writeWithLog(
       userId,
-      entity: "tag",
-      entityId: id,
-      operation: "delete",
-      payload: { id },
-    })
+      "tag",
+      "delete",
+      (tx) => this.tagRepository.delete(id, userId, tx),
+      () => ({ entityId: id, payload: { id } })
+    )
   }
 
   // 読み取り操作は同期ログ不要
@@ -179,4 +145,14 @@ export class CatalogSyncService {
   async canAccessTag(tagId: string, userId: string): Promise<boolean> {
     return this.tagRepository.canAccess(tagId, userId)
   }
+}
+
+/** 書いたアイテムの行を、そのまま同期ログのペイロードにする */
+function itemLog(item: Item) {
+  return { entityId: item.id, payload: { ...item } }
+}
+
+/** 書いたタグの行を、そのまま同期ログのペイロードにする */
+function tagLog(tag: Tag) {
+  return { entityId: tag.id, payload: { ...tag } }
 }

@@ -14,7 +14,7 @@ export interface TagRepository {
   /**
    * タグを作成
    */
-  create(input: CreateTagInput): Promise<Tag>
+  create(input: CreateTagInput, executor?: DbExecutor): Promise<Tag>
 
   /**
    * タグをIDで取得
@@ -29,7 +29,7 @@ export interface TagRepository {
   /**
    * タグを更新
    */
-  update(input: UpdateTagInput, actorUserId: string): Promise<Tag>
+  update(input: UpdateTagInput, actorUserId: string, executor?: DbExecutor): Promise<Tag>
 
   /**
    * タグを削除

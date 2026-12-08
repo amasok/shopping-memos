@@ -1,6 +1,7 @@
 import { eq, and, gte, inArray, isNull, isNotNull } from "drizzle-orm"
 import { notDeleted } from "@/infrastructure/db/syncColumns"
 import { db } from "@/infrastructure/db/drizzle/client"
+import type { DbExecutor } from "@/infrastructure/db/ownership"
 import {
   syncOperations,
   items,
@@ -20,10 +21,10 @@ import type {
  * Drizzleを使用した同期リポジトリ実装
  */
 export class DrizzleSyncRepository implements SyncRepository {
-  async createOperation(input: CreateSyncOperationInput): Promise<SyncOperation> {
+  async createOperation(input: CreateSyncOperationInput, executor: DbExecutor = db): Promise<SyncOperation> {
     const now = new Date()
 
-    const [operation] = await db
+    const [operation] = await executor
       .insert(syncOperations)
       .values({
         id: input.id,

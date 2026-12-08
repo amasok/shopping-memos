@@ -85,23 +85,22 @@ describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻�
     return rows.map((r) => r.tagId).sort()
   }
 
-  it("リポジトリ: 重複したタグ ID ([t, t]) は失敗し、商品もタグの関連も残らない", async () => {
+  it("リポジトリ: 重複したタグ ID ([t, t]) は 1 つにまとめて作られ、関連は 1 つ（#285）", async () => {
     const id = crypto.randomUUID()
 
-    await expect(
-      ctx.items.create({ id, name: "牛乳", quantity: 1, userId: owner, tagIds: [personalTag, personalTag] })
-    ).rejects.toThrow()
+    await ctx.items.create({ id, name: "牛乳", quantity: 1, userId: owner, tagIds: [personalTag, personalTag] })
 
-    expect(await rawItem(id)).toBeUndefined()
-    expect(await links(id)).toEqual([])
+    expect(await rawItem(id)).toBeDefined()
+    expect(await links(id)).toEqual([personalTag])
   })
 
-  it("router: 重複したタグ ID ([t, t]) の createItem は、エラーでも商品が残らない", async () => {
+  it("router: 重複したタグ ID ([t, t]) の createItem は通り、関連は 1 つ（#285）", async () => {
     const id = crypto.randomUUID()
 
-    await as(owner).createItem({ id, name: "牛乳", quantity: 1, tagIds: [personalTag, personalTag] }).catch(() => {})
+    await as(owner).createItem({ id, name: "牛乳", quantity: 1, tagIds: [personalTag, personalTag] })
 
-    expect(await rawItem(id)).toBeUndefined()
+    expect(await rawItem(id)).toBeDefined()
+    expect(await links(id)).toEqual([personalTag])
   })
 
   it("router: グループのタグを付けたグループの商品は、商品とタグの関連が両方残る", async () => {
@@ -167,7 +166,7 @@ describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻�
   it("リポジトリ: 失敗した作成のあとでも、同じ ID の作成は成功する (ID が消費されない)", async () => {
     const id = crypto.randomUUID()
     await expect(
-      ctx.items.create({ id, name: "a", quantity: 1, userId: owner, tagIds: [personalTag, personalTag] })
+      ctx.items.create({ id, name: "a", quantity: 1, userId: owner, tagIds: [crypto.randomUUID()] })
     ).rejects.toThrow()
 
     await ctx.items.create({ id, name: "b", quantity: 1, userId: owner, tagIds: [personalTag] })
