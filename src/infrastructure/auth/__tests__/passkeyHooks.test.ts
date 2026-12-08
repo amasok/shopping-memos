@@ -26,6 +26,7 @@ beforeEach(() => {
     getSession: vi.fn(async () => session),
     clientIp: vi.fn(() => "10.0.0.1"),
     countPasskeys: vi.fn(async () => 0),
+    removeIfOverLimit: vi.fn(async () => false),
     deleteOwnPasskey: vi.fn(async () => ({ name: "iPhone" })),
     passkeyOwner: vi.fn(async () => "u1"),
     userEmail: vi.fn(async () => "taro@example.com"),
@@ -121,6 +122,22 @@ describe("登録の確認", () => {
   it("成功したら本人に追加の通知を送る", async () => {
     await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { userId: "u1", name: "Mac" } } }))
     expect(deps.notify).toHaveBeenCalledWith("taro@example.com", { kind: "passkey-added", passkeyName: "Mac" })
+  })
+
+  it("登録した後に上限を超えていたら、いま登録した行を消して PASSKEY_LIMIT で断り、通知しない（#250）", async () => {
+    deps.removeIfOverLimit.mockResolvedValue(true)
+    const after = hooks().after(
+      ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { id: "pk1", userId: "u1", name: "Mac" } } })
+    )
+    expect(await codeOf(after)).toBe("PASSKEY_LIMIT")
+    expect(deps.removeIfOverLimit).toHaveBeenCalledWith("u1", "pk1")
+    expect(deps.notify).not.toHaveBeenCalled()
+  })
+
+  it("登録した後に上限を超えていなければ、行を残して通知する", async () => {
+    await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { id: "pk1", userId: "u1" } } }))
+    expect(deps.removeIfOverLimit).toHaveBeenCalledWith("u1", "pk1")
+    expect(deps.notify).toHaveBeenCalled()
   })
 
   it.each([
