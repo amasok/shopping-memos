@@ -250,11 +250,15 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 | `EMAIL_FROM` | `買い物メモ <noreply@mail.kounoco.net>` | ○ | ○ |
 | `EMAIL_RECIPIENT_ALLOWLIST` | 家族と開発者のアドレス（カンマ区切り） | 設定しない | ○（必須） |
 | `OTP_ALERT_EMAIL` | 送信数のアラートの宛先（A3b） | ○（必須。起動時に確かめる） | 任意 |
+| `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | A5b が main に出るリリースから `true`（それまでは入れない） | **入れない**（`true` なら起動時に止まる） |
+| `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可） | パスキーを有効にするとき必須 | 入れない |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
 - `NEXTAUTH_URL`・`AUTH_URL` は今までどおり入れない（Better Auth は `BETTER_AUTH_URL` だけを読む）
+- パスキー（#61 A5）: `NEXT_PUBLIC_PASSKEY_ENABLED` は Preview に入れない（ホストがデプロイごとに変わり、登録したパスキーが使えなくなるため。入れると起動時に止まる）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
+- Preview の確認（A5）: パスキーの UI（設定画面のパスキーの欄）が出ないこと、`/api/auth/passkey/generate-authenticate-options` が 404 なこと
 
 ### ユーザーの作業
 

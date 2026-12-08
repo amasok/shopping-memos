@@ -10,6 +10,9 @@ import { z } from "@/shared/schemas/z"
  * - Vercel（production・preview）では、URL は https だけ（Cookie の Secure は baseURL の https で決まる）。
  *   CI・開発用の既知のダミー（not-for-production・dev-only を含む値）の secret・鍵も拒否する
  *
+ * - パスキー（#61 A5 の D3）: NEXT_PUBLIC_PASSKEY_ENABLED が "true" のときだけ有効。RP ID は PASSKEY_RP_ID で固定し、
+ *   BETTER_AUTH_URL のホスト名と完全に一致させる（親のドメインも認めない）。Preview では有効にできない
+ *
  * エラーのメッセージには環境変数の名前だけを書き、値は書かない
  */
 
@@ -24,6 +27,8 @@ export interface AuthEnv {
   otpEventHmacKey: string
   /** 非表示のウィジェット（secretKey・siteKey）と、狙われたアドレス用の対話型のウィジェット（challenge*。A3b） */
   turnstile: { secretKey: string; siteKey: string; challengeSecretKey: string; challengeSiteKey: string }
+  /** パスキー（無効なら null）。rpID は baseURL のホスト名と同じ */
+  passkey: { rpID: string } | null
 }
 
 export class AuthConfigError extends Error {
@@ -88,7 +93,31 @@ const envSchema = z.object({
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: blankToUndefined,
   TURNSTILE_CHALLENGE_SECRET_KEY: blankToUndefined,
   NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY: blankToUndefined,
+  NEXT_PUBLIC_PASSKEY_ENABLED: blankToUndefined.pipe(z.enum(["true", "false"]).optional()),
 })
+
+/** ホスト名だけ（小文字の英数字・-・.。scheme・ポート・パス・空白・末尾の . を含まない） */
+const RP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/
+
+function resolvePasskey(env: Env, enabled: boolean, baseURL: string): AuthEnv["passkey"] {
+  if (!enabled) return null
+  if (env.VERCEL_ENV === "preview") {
+    throw new AuthConfigError("Vercel の Preview ではパスキーを有効にできません: NEXT_PUBLIC_PASSKEY_ENABLED")
+  }
+  const host = new URL(baseURL).hostname
+  // 空文字は「入れていない」ではなく誤りとして扱う（本番で空のまま保存した値を見逃さない）
+  const raw = env.PASSKEY_RP_ID
+  if (raw === undefined) {
+    if (isDeployed(env)) {
+      throw new AuthConfigError("本番・Vercel でパスキーを有効にするには次の環境変数が必要です: PASSKEY_RP_ID")
+    }
+    return { rpID: host }
+  }
+  if (!RP_ID_PATTERN.test(raw) || raw !== host) {
+    throw new AuthConfigError("PASSKEY_RP_ID は BETTER_AUTH_URL のホスト名と同じ値にしてください: PASSKEY_RP_ID")
+  }
+  return { rpID: raw }
+}
 
 function baseURLIsHttps(url: string | undefined): boolean {
   return url?.startsWith("https://") ?? false
@@ -177,5 +206,7 @@ export function resolveAuthEnv(env: Env): AuthEnv {
   const baseURL = v.BETTER_AUTH_URL ?? DEV_AUTH_URL
   const trustedOrigins = [...new Set([baseURL, ...(v.BETTER_AUTH_TRUSTED_ORIGINS ?? [])])]
 
-  return { secret, baseURL, trustedOrigins, otpEventHmacKey, turnstile }
+  const passkey = resolvePasskey(env, v.NEXT_PUBLIC_PASSKEY_ENABLED === "true", baseURL)
+
+  return { secret, baseURL, trustedOrigins, otpEventHmacKey, turnstile, passkey }
 }

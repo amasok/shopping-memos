@@ -203,3 +203,38 @@ describe("AuthContext", () => {
     expect(state.calls).toEqual(["clear", "signOut", "assign:/"])
   })
 })
+
+describe("sessionCreatedAt（#61 A5 4.1）", () => {
+  function CreatedAtProbe() {
+    const { sessionCreatedAt } = useAuth()
+    return <span data-testid="created">{sessionCreatedAt ? sessionCreatedAt.toISOString() : "none"}</span>
+  }
+
+  it("セッションを作った時刻を Date で出す（JSON の文字列でも）", () => {
+    state.session = {
+      ...state.session,
+      data: {
+        user: { id: "u1", name: "ママ", email: "mama@example.com" },
+        session: { createdAt: "2026-12-08T00:00:00.000Z" },
+      },
+      isPending: false,
+      error: null,
+    }
+    render(
+      <AuthProvider>
+        <CreatedAtProbe />
+      </AuthProvider>
+    )
+    expect(screen.getByTestId("created")).toHaveTextContent("2026-12-08T00:00:00.000Z")
+  })
+
+  it("ログインしていなければ null", () => {
+    state.session = { ...state.session, data: null, isPending: false, error: null }
+    render(
+      <AuthProvider>
+        <CreatedAtProbe />
+      </AuthProvider>
+    )
+    expect(screen.getByTestId("created")).toHaveTextContent("none")
+  })
+})

@@ -77,7 +77,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
       now: () => new Date(clock),
     })
     current.auth = auth
-    const route = createAuthRouteHandler({ handle: (r) => auth.handler(r), trustedOrigins: () => env.trustedOrigins })
+    const route = createAuthRouteHandler({ handle: (r) => auth.handler(r), trustedOrigins: () => env.trustedOrigins, passkeyEnabled: () => false })
     ipSeq++
     // ほかの db テストのファイル（better-auth.db.test は 10.11.*）と重ならない
     const ip = `10.12.${Math.floor(ipSeq / 250)}.${(ipSeq % 250) + 1}`
@@ -144,7 +144,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
       "authjs.session-token=eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0.x.y.z.w",
       "__Secure-authjs.session-token=eyJhbGciOiJkaXIi.x.y.z.w",
     ]) {
-      expect(await t.contextWith(cookie)).toEqual({})
+      expect(await t.contextWith(cookie)).not.toHaveProperty("userId")
     }
   })
 
@@ -153,7 +153,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
     const { cookie } = await t.login()
     expect((await t.contextWith(cookie)).userId).toBeDefined()
     expect((await t.call("POST", "/sign-out", {}, cookie)).status).toBe(200)
-    expect(await t.contextWith(cookie)).toEqual({})
+    expect(await t.contextWith(cookie)).not.toHaveProperty("userId")
   })
 
   it("すべての端末からログアウトすると、ほかの端末のセッションも使えなくなる（#61 A4）", async () => {
@@ -167,8 +167,8 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
 
     const res = await t.call("POST", "/revoke-sessions", {}, deviceA.cookie)
     expect(res.status).toBe(200)
-    expect(await t.contextWith(deviceB.cookie)).toEqual({})
-    expect(await t.contextWith(deviceA.cookie)).toEqual({})
+    expect(await t.contextWith(deviceB.cookie)).not.toHaveProperty("userId")
+    expect(await t.contextWith(deviceA.cookie)).not.toHaveProperty("userId")
     const rest = await db.select().from(schema.authSessions).where(drizzle.eq(schema.authSessions.userId, deviceA.userId))
     expect(rest).toHaveLength(0)
   })
@@ -177,7 +177,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
     const t = setup()
     const { cookie, userId } = await t.login()
     await db.delete(schema.authSessions).where(drizzle.eq(schema.authSessions.userId, userId))
-    expect(await t.contextWith(cookie)).toEqual({})
+    expect(await t.contextWith(cookie)).not.toHaveProperty("userId")
   })
 
   it("セッションの Cookie の属性", async () => {

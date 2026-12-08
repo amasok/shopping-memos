@@ -220,7 +220,8 @@ export const otpEvents = pgTable(
     index("otp_events_kind_created_idx").on(table.kind, table.createdAt),
     check(
       "otp_events_kind_check",
-      sql`${table.kind} in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted')`
+      // passkey_registered・passkey_notified は #61 A5（パスキーの登録の回数・通知の送信数の監視）
+      sql`${table.kind} in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified')`
     ),
     check("otp_events_email_hash_check", sql`${table.kind} = 'alerted' or ${table.emailHash} is not null`),
   ]

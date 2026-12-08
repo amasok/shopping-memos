@@ -7,15 +7,29 @@ import { SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./server"
  * - 許可リストにあるパスとメソッドだけを Better Auth に渡し、ほかは 404（ライブラリが新しいパスを足しても自動では開かない）
  * - POST は、別のオリジンからなら 403（Cookie の有無にかかわらず。ログインの CSRF を防ぐ）
  * - コードの送信は、種類が sign-in 以外なら 400（hooks でも重ねて断る）
- * A5（パスキー）は、その change で許可リストに足す
+ * - パスキー（#61 A5 の D4）は、有効なときだけ登録・ログイン・一覧・削除を足す。名前の変更（/passkey/update-passkey）は開かない
  */
 
 export const AUTH_BASE_PATH = "/api/auth"
 
-export const ALLOWED_AUTH_PATHS: Readonly<Record<string, readonly string[]>> = {
+const BASE_AUTH_PATHS = {
   GET: ["/get-session"],
   // すべての端末からログアウト（#61 A4。有効なセッションが要る。ユーザーの更新の /update-user は開かない）
   POST: [SEND_OTP_PATH, SIGN_IN_OTP_PATH, "/sign-out", "/revoke-sessions"],
+} as const
+
+const PASSKEY_AUTH_PATHS = {
+  GET: ["/passkey/generate-register-options", "/passkey/generate-authenticate-options", "/passkey/list-user-passkeys"],
+  POST: ["/passkey/verify-registration", "/passkey/verify-authentication", "/passkey/delete-passkey"],
+} as const
+
+/** 許可リスト（メソッドごとのパス）。パスキーの API は有効なときだけ */
+export function allowedAuthPaths(passkeyEnabled: boolean): Readonly<Record<string, readonly string[]>> {
+  if (!passkeyEnabled) return { GET: [...BASE_AUTH_PATHS.GET], POST: [...BASE_AUTH_PATHS.POST] }
+  return {
+    GET: [...BASE_AUTH_PATHS.GET, ...PASSKEY_AUTH_PATHS.GET],
+    POST: [...BASE_AUTH_PATHS.POST, ...PASSKEY_AUTH_PATHS.POST],
+  }
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -25,13 +39,15 @@ function jsonResponse(status: number, body: unknown): Response {
 export interface AuthRouteDeps {
   handle: (request: Request) => Promise<Response>
   trustedOrigins: () => readonly string[]
+  /** パスキーの機能が有効か（resolveAuthEnv の passkey） */
+  passkeyEnabled: () => boolean
 }
 
-export function createAuthRouteHandler({ handle, trustedOrigins }: AuthRouteDeps) {
+export function createAuthRouteHandler({ handle, trustedOrigins, passkeyEnabled }: AuthRouteDeps) {
   return async function authRoute(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url)
     const path = pathname.startsWith(`${AUTH_BASE_PATH}/`) ? pathname.slice(AUTH_BASE_PATH.length) : null
-    if (!path || !ALLOWED_AUTH_PATHS[request.method]?.includes(path)) {
+    if (!path || !allowedAuthPaths(passkeyEnabled())[request.method]?.includes(path)) {
       return jsonResponse(404, { error: "Not Found" })
     }
 

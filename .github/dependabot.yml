@@ -10,6 +10,12 @@ updates:
     schedule:
       interval: "monthly"
     groups:
+      # better-auth と @better-auth/*（passkey など）は同じ版に縛られるので、メジャーも含めて 1 本の PR で上げる（#61 A5）。
+      # グループは上から順に当たるので、npm-dependencies より前に置く
+      better-auth:
+        patterns:
+          - "better-auth"
+          - "@better-auth/*"
       npm-dependencies:
         patterns:
           - "*"

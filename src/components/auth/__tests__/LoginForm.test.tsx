@@ -4,18 +4,34 @@ import { render, screen, act, fireEvent } from "@testing-library/react"
 /**
  * ログイン画面（#61 A3a 4.3）
  */
+type PasskeyResult = { data?: unknown; error?: { status?: number; code?: string } | null }
+
 const state = vi.hoisted(() => ({
   send: vi.fn(),
   signIn: vi.fn(),
+  signInPasskey: vi.fn<(opts?: { autoFill?: boolean }) => Promise<PasskeyResult>>(),
   getToken: vi.fn(async () => "turnstile-token"),
+  passkeyEnabled: false,
+  webauthn: true,
+  conditional: true,
+  auth: {
+    user: null as null | { id: string; name: string; email: string },
+    status: "unauthenticated" as "authenticated" | "unauthenticated" | "loading",
+  },
 }))
 
 vi.mock("@/infrastructure/auth/client", () => ({
   authClient: {
     emailOtp: { sendVerificationOtp: state.send },
-    signIn: { emailOtp: state.signIn },
+    signIn: { emailOtp: state.signIn, passkey: state.signInPasskey },
   },
 }))
+vi.mock("@/lib/featureFlags", () => ({ isPasskeyEnabled: () => state.passkeyEnabled }))
+vi.mock("@/lib/auth/webauthnSupport", () => ({
+  supportsWebAuthn: () => state.webauthn,
+  supportsConditionalUI: async () => state.conditional,
+}))
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({ containerRef: { current: null }, getToken: state.getToken }),
 }))
@@ -42,6 +58,12 @@ beforeEach(() => {
   state.send.mockReset().mockResolvedValue({ data: { success: true }, error: null })
   state.signIn.mockReset().mockResolvedValue({ data: { token: "t" }, error: null })
   state.getToken.mockClear()
+  // 自動の候補の要求は、候補を選ぶまで終わらない
+  state.signInPasskey.mockReset().mockImplementation(() => new Promise<PasskeyResult>(() => {}))
+  state.passkeyEnabled = false
+  state.webauthn = true
+  state.conditional = true
+  state.auth = { user: null, status: "unauthenticated" }
   assign = vi.fn()
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -270,5 +292,212 @@ describe("ログイン画面", () => {
     })
     expect(screen.getByTestId("login-offline")).toBeInTheDocument()
     expect(screen.getByTestId("login-submit")).toBeDisabled()
+  })
+})
+
+describe("ログイン画面のパスキー（#61 A5b 5.1。design の D7）", () => {
+  beforeEach(() => {
+    state.passkeyEnabled = true
+  })
+
+  /** マウント時の非同期の判定（Conditional UI に対応しているか）を流す */
+  async function renderForm(props: Partial<{ callbackUrl: string | null; reauth: boolean }> = {}) {
+    await act(async () => {
+      render(<LoginForm callbackUrl={props.callbackUrl ?? null} reauth={props.reauth} />)
+    })
+  }
+
+  function autoFillCalls() {
+    return state.signInPasskey.mock.calls.filter(([opts]) => opts?.autoFill === true)
+  }
+
+  it("無効なときは画面にパスキーの UI が出ない（ボタンも候補の要求もない）", async () => {
+    state.passkeyEnabled = false
+    await renderForm()
+    expect(screen.queryByTestId("passkey-login")).toBeNull()
+    expect(screen.getByTestId("login-email")).toHaveAttribute("autocomplete", "username")
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+  })
+
+  it("有効なときは、移行の案内とメールの入力欄の間に「パスキーでログイン」が出る", async () => {
+    await renderForm()
+    const button = screen.getByTestId("passkey-login")
+    expect(button).toHaveTextContent("パスキーでログイン")
+    expect(button).toBeEnabled()
+    const notice = screen.getByTestId("login-migration-notice")
+    const input = screen.getByTestId("login-email")
+    expect(notice.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("メールアドレスの入力欄でパスキーの候補を出す（autocomplete と autoFill の要求を 1 回）", async () => {
+    await renderForm()
+    expect(screen.getByTestId("login-email")).toHaveAttribute("autocomplete", "username webauthn")
+    expect(autoFillCalls()).toHaveLength(1)
+  })
+
+  it("Conditional UI に対応していないブラウザでは、候補の要求をしない（ボタンは出る）", async () => {
+    state.conditional = false
+    await renderForm()
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+    expect(screen.getByTestId("passkey-login")).toBeInTheDocument()
+  })
+
+  it.each([
+    [{ status: 400, code: "ERROR_CEREMONY_ABORTED" }],
+    [{ status: 400, code: "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY" }],
+    [{ status: 429 }],
+    [{ status: 401, code: "AUTHENTICATION_FAILED" }],
+  ])("自動の候補の要求が失敗しても（%o）何も出さない", async (error) => {
+    state.signInPasskey.mockResolvedValue({ data: null, error })
+    await renderForm()
+    expect(autoFillCalls()).toHaveLength(1)
+    expect(screen.queryByTestId("login-error")).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("候補から削除したパスキーを選ぶと、メールのコードでログインするよう案内する", async () => {
+    state.signInPasskey.mockResolvedValue({ data: null, error: { status: 401, code: "PASSKEY_NOT_FOUND" } })
+    await renderForm()
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "このパスキーは使えません。メールのコードでログインしてください"
+    )
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("自動の候補の要求が例外を投げても何も出さない", async () => {
+    state.signInPasskey.mockRejectedValue(new Error("boom"))
+    await renderForm()
+    expect(screen.queryByTestId("login-error")).toBeNull()
+  })
+
+  it("候補のパスキーを選んでログインすると、戻り先を読み込み直す", async () => {
+    state.signInPasskey.mockResolvedValue({ data: { session: {} }, error: null })
+    await renderForm({ callbackUrl: "/groups/g1" })
+    expect(assign).toHaveBeenCalledWith("/groups/g1")
+  })
+
+  it("「パスキーでログイン」でログインすると、ログインの前にいた画面に戻る", async () => {
+    await renderForm({ callbackUrl: "/groups/g1" })
+    state.signInPasskey.mockResolvedValue({ data: { session: {} }, error: null })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(state.signInPasskey).toHaveBeenLastCalledWith()
+    expect(assign).toHaveBeenCalledWith("/groups/g1")
+  })
+
+  it("戻り先が別のオリジンなら、パスキーでログインしてもホームに移る", async () => {
+    await renderForm({ callbackUrl: "https://evil.example.com/" })
+    state.signInPasskey.mockResolvedValue({ data: { session: {} }, error: null })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(assign).toHaveBeenCalledWith("/")
+  })
+
+  it("パスキーを取り消すとメールでログインできると案内し、メールの入力欄は使える", async () => {
+    await renderForm()
+    state.signInPasskey.mockResolvedValue({
+      data: null,
+      error: { status: 400, code: "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY" },
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "パスキーでのログインを中止しました。メールでログインできます"
+    )
+    expect(assign).not.toHaveBeenCalled()
+    expect(screen.getByTestId("login-email")).toBeEnabled()
+    expect(screen.getByTestId("login-send-code")).toBeEnabled()
+    expect(screen.getByTestId("passkey-login")).toBeEnabled()
+  })
+
+  it("サーバーにないパスキーでは、メールのコードでログインするよう案内する", async () => {
+    await renderForm()
+    state.signInPasskey.mockResolvedValue({ data: null, error: { status: 401, code: "PASSKEY_NOT_FOUND" } })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "このパスキーは使えません。メールのコードでログインしてください"
+    )
+  })
+
+  it("パスキーのログインが例外を投げたら、中止の案内を出す", async () => {
+    await renderForm()
+    state.signInPasskey.mockRejectedValue(new Error("network"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(screen.getByTestId("login-error")).toHaveTextContent(
+      "パスキーでのログインを中止しました。メールでログインできます"
+    )
+  })
+
+  it("処理中は「パスキーでログイン」を押せない", async () => {
+    await renderForm()
+    let resolve: (r: PasskeyResult) => void = () => {}
+    state.signInPasskey.mockImplementation(() => new Promise<PasskeyResult>((r) => (resolve = r)))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-login"))
+    })
+    expect(screen.getByTestId("passkey-login")).toBeDisabled()
+    await act(async () => {
+      resolve({ data: null, error: { status: 400, code: "AUTH_CANCELLED" } })
+    })
+    expect(screen.getByTestId("passkey-login")).toBeEnabled()
+  })
+
+  it("オフラインではパスキーでログインできない", async () => {
+    online = false
+    await renderForm()
+    expect(screen.getByTestId("passkey-login")).toBeDisabled()
+  })
+
+  it("WebAuthn に対応していないブラウザではボタンを出さず、メールのコードでログインできる", async () => {
+    state.webauthn = false
+    await renderForm()
+    expect(screen.queryByTestId("passkey-login")).toBeNull()
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+    await submitEmail()
+    expect(state.send).toHaveBeenCalled()
+  })
+
+  it("ログインし直すときは今のユーザーのアドレスに固定され、パスキーのボタンも候補の要求も出ない", async () => {
+    state.auth = { user: { id: "u1", name: "太郎", email: "taro@example.com" }, status: "authenticated" }
+    await renderForm({ reauth: true, callbackUrl: "/settings" })
+    const input = screen.getByTestId("login-email")
+    expect(input).toHaveValue("taro@example.com")
+    expect(input).toHaveAttribute("readonly")
+    expect(input).toHaveAttribute("autocomplete", "username")
+    expect(screen.queryByTestId("passkey-login")).toBeNull()
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+
+    // 書き換えようとしても、今のユーザーのアドレスに送る
+    fireEvent.change(input, { target: { value: "other@example.com" } })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("login-send-code"))
+    })
+    expect(state.send).toHaveBeenCalledWith(
+      { email: "taro@example.com", type: "sign-in" },
+      { headers: { "x-turnstile-token": "turnstile-token" } }
+    )
+  })
+
+  it("ログインし直すモードで、ログインの状態を確かめている間は候補の要求を始めない", async () => {
+    state.auth = { user: null, status: "loading" }
+    await renderForm({ reauth: true })
+    expect(screen.queryByTestId("passkey-login")).toBeNull()
+    expect(state.signInPasskey).not.toHaveBeenCalled()
+  })
+
+  it("ログインし直すモードでも、ログインしていなければ通常のモードと同じ", async () => {
+    state.auth = { user: null, status: "unauthenticated" }
+    await renderForm({ reauth: true })
+    expect(screen.getByTestId("passkey-login")).toBeInTheDocument()
+    expect(screen.getByTestId("login-email")).not.toHaveAttribute("readonly")
+    expect(autoFillCalls()).toHaveLength(1)
   })
 })

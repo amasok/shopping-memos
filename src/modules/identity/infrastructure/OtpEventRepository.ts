@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto"
-import { and, count, desc, eq, gt, isNull, lt, lte, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, inArray, isNull, lt, lte, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { normalizeEmail } from "@/shared/schemas/email"
 import * as schema from "@/infrastructure/db/drizzle/schema"
@@ -16,6 +16,11 @@ import {
   type SendDecision,
   type VerifyDecision,
 } from "../domain/services/otpAbusePolicy"
+import {
+  PASSKEY_POLICY,
+  decidePasskeyRegistration,
+  type PasskeyRegistrationDecision,
+} from "../domain/services/passkeyPolicy"
 
 type Db = PostgresJsDatabase<typeof schema>
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
@@ -146,7 +151,8 @@ export class OtpEventRepository {
 
   /**
    * 送信数の監視（A3b）。直近 24 時間の送信が 70 通を超え、直近 24 時間に知らせていなければ、alerted を記録して
-   * { alert: true } を返す。固定のキーの advisory lock の中で判定するので、同時の送信でも 1 回だけ
+   * { alert: true } を返す。固定のキーの advisory lock の中で判定するので、同時の送信でも 1 回だけ。
+   * 送信はログインのコード（sent）とパスキーの通知（passkey_notified。#61 A5）を合わせて数える
    */
   async checkAlert(now: Date = new Date()): Promise<{ alert: boolean; sentLast24h: number }> {
     const since = new Date(now.getTime() - OTP_POLICY.windowMs)
@@ -155,7 +161,13 @@ export class OtpEventRepository {
       const [sent] = await tx
         .select({ n: count() })
         .from(otpEvents)
-        .where(and(eq(otpEvents.kind, "sent"), gt(otpEvents.createdAt, since), lte(otpEvents.createdAt, now)))
+        .where(
+          and(
+            inArray(otpEvents.kind, ["sent", "passkey_notified"]),
+            gt(otpEvents.createdAt, since),
+            lte(otpEvents.createdAt, now)
+          )
+        )
       const sentLast24h = sent?.n ?? 0
       const [last] = await tx
         .select({ createdAt: otpEvents.createdAt })
@@ -170,6 +182,61 @@ export class OtpEventRepository {
         .values({ id: randomUUID(), emailHash: null, ip: UNKNOWN_IP_KEY, kind: "alerted", createdAt: now })
       return { alert: true, sentLast24h }
     })
+  }
+
+  /**
+   * パスキーの登録の回数の上限を確かめるだけ（記録しない。登録のオプションの取得で使う。#61 A5 の D4）
+   */
+  async checkPasskeyRegistration(email: string, ip: string, now: Date = new Date()): Promise<PasskeyRegistrationDecision> {
+    const emailHash = this.hashEmail(email)
+    return decidePasskeyRegistration(await this.countPasskeyRegistrations(this.db, emailHash, ip, now))
+  }
+
+  /**
+   * パスキーの登録の確認を受け付けるかを決め、受け付けるなら passkey_registered を記録する（#61 A5 の D4）。
+   * IP の advisory lock → アドレスの advisory lock の順に取る（ほかのメソッドはアドレスの lock だけなので、順が逆になることはない）。
+   * 同じユーザー・同じ IP の同時の呼び出しは直列になり、上限を超えない。応答の検証に失敗した呼び出しも数える
+   */
+  async guardPasskeyRegistration(email: string, ip: string, now: Date = new Date()): Promise<PasskeyRegistrationDecision> {
+    const emailHash = this.hashEmail(email)
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`passkey-registration-ip:${ip}`}, 0))`)
+      await this.lock(tx, emailHash)
+      const decision = decidePasskeyRegistration(await this.countPasskeyRegistrations(tx, emailHash, ip, now))
+      if (decision.kind === "allow") await this.insert(tx, emailHash, ip, "passkey_registered", now)
+      return decision
+    })
+  }
+
+  /** パスキーの追加・削除の通知を送った（送信数の監視に数える。#61 A5 の D4） */
+  async recordPasskeyNotified(email: string, now: Date = new Date()): Promise<void> {
+    const emailHash = this.hashEmail(email)
+    await this.db
+      .insert(otpEvents)
+      .values({ id: randomUUID(), emailHash, ip: UNKNOWN_IP_KEY, kind: "passkey_notified", createdAt: now })
+  }
+
+  private async countPasskeyRegistrations(
+    db: Db | Tx,
+    emailHash: string,
+    ip: string,
+    now: Date
+  ): Promise<{ userCount: number; ipCount: number }> {
+    const since = new Date(now.getTime() - PASSKEY_POLICY.windowMs)
+    const registered = and(
+      eq(otpEvents.kind, "passkey_registered"),
+      gt(otpEvents.createdAt, since),
+      lte(otpEvents.createdAt, now)
+    )
+    const [byUser] = await db
+      .select({ n: count() })
+      .from(otpEvents)
+      .where(and(registered, eq(otpEvents.emailHash, emailHash)))
+    const [byIp] = await db
+      .select({ n: count() })
+      .from(otpEvents)
+      .where(and(registered, eq(otpEvents.ip, ip)))
+    return { userCount: byUser?.n ?? 0, ipCount: byIp?.n ?? 0 }
   }
 
   /** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す */

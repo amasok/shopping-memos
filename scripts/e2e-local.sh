@@ -162,6 +162,9 @@ main() {
   export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
   export TURNSTILE_CHALLENGE_SECRET_KEY="1x0000000000000000000000000000000AA"
   export NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY="1x00000000000000000000AA"
+  # パスキー（#61 A5）。ビルドと起動の両方に効く。RP ID は webServer の BETTER_AUTH_URL（http://localhost:<port>）のホスト名
+  export NEXT_PUBLIC_PASSKEY_ENABLED="true"
+  export PASSKEY_RP_ID="localhost"
   export E2E_SEED_TOKEN="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
   export E2E_PORT="$PORT"
   export E2E_OFFLINE_PORT="$OFFLINE_PORT"

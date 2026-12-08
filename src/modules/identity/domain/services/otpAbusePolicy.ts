@@ -9,7 +9,17 @@
  * 本人への通知と管理者への知らせの判定
  */
 
-export type OtpEventKind = "sent" | "attempted" | "locked" | "unlocked" | "notified" | "alerted"
+export type OtpEventKind =
+  | "sent"
+  | "attempted"
+  | "locked"
+  | "unlocked"
+  | "notified"
+  | "alerted"
+  /** パスキーの登録の確認を受け付けた（#61 A5。回数の上限に数える） */
+  | "passkey_registered"
+  /** パスキーの追加・削除の通知を送った（#61 A5。送信数の監視に数える） */
+  | "passkey_notified"
 
 export interface OtpEventRecord {
   kind: OtpEventKind

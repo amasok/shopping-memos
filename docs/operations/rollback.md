@@ -33,7 +33,7 @@ Rollback は一時しのぎ。main のコードと本番を揃えるため、問
 1. develop から `fix/revert-<対象>` を切り、問題のコミットを `git revert` する (main への直接 push はしない。問題のコミットが merge commit なら `git revert -m 1 <sha>`)
    - **戻すのはアプリのコードだけ。DB の定義 (`src/infrastructure/db/drizzle/schema.ts`) と `src/infrastructure/db/drizzle/migrations/` の全部 (SQL・`meta/_journal.json`・`meta/*_snapshot.json`) は revert に含めない** (`git revert --no-commit` のあと、これらを `git checkout HEAD -- <path>` で戻してからコミットする)。本番の DB には当たったままなので、ファイルを戻すと DB と記録がずれる。schema.ts だけが古くなると、次の `npm run db:generate` で DROP の migration ができ、別のリリースに紛れて本番のデータを消す。列やテーブルを消したいときは、別のリリースで contract として扱う
 2. develop 向けの PR → develop → main のリリースの PR (merge commit) の順で取り込む
-3. main への push で CI の `Migrate Production DB` が **承認待ち** になる (production 環境の Required reviewers)。Actions の画面で承認する。適用済みの migration は飛ばされるので、新しい migration が無ければ何も変わらない
+3. main への push で、前に CI が成功した main の commit からマイグレーションの変更があれば、CI の `Migrate Production DB` が **承認待ち** になる (production 環境の Required reviewers)。Actions の画面で承認する。変更が無ければ `migrate` job は skipped になり、承認は要らない
 4. main のデプロイが Ready になったら、1.1 の注意のとおり Promote する
 
 ## 2. DB を戻す (最後の手段)
@@ -62,7 +62,7 @@ Neon の history window (この範囲の任意の時刻に戻せる):
    - ブランチの全データベースが、その時刻の内容に **上書き** される (マージではない)
    - 接続は一時的に切れる
    - 戻す前の状態は `production_old_<時刻>` のようなバックアップのブランチとして残る。そこから必要なデータを拾える
-6. 戻した時刻より後の migration は DB から消えている。main のコードがその migration を前提にしているなら、`Migrate Production DB` を流し直す (承認が要る。`gh workflow run migrate-production.yml` の手順は team-operation.md)
+6. 戻した時刻より後の migration は DB から消えている。main のコードがその migration を前提にしているなら、手動の `gh workflow run migrate-production.yml --ref main -f confirm="migrate production"` で流し直す (承認が要る。手順は team-operation.md)。CI の `migrate` は、前に CI が成功した main の commit からマイグレーションの変更があるときだけ動き、DB が戻ったことは知らないので、当て直しには使えない (main の CI の run を再実行しても skipped のまま)
 
 ## 3. Upstash の回数の制限が誤って利用者を止めているとき
 
@@ -79,5 +79,5 @@ Neon の history window (この範囲の任意の時刻に戻せる):
 
 ## 4. 承認
 
-- 戻すときも、本番の DB に触る job (main への push の `Migrate Production DB`、手動の `migrate-production.yml`) は GitHub の production 環境の承認が要る。承認できるのは Required reviewers に入っている人だけ
+- 戻すときも、本番の DB に触る job (main への push の `Migrate Production DB`〈マイグレーションの変更があるときだけ動く〉、手動の `migrate-production.yml`) は GitHub の production 環境の承認が要る。承認できるのは Required reviewers に入っている人だけ
 - Vercel の Promote・環境変数の変更・Neon の Restore は、それぞれの Dashboard の権限で行う。行ったら、何をいつ戻したかを Issue に残す

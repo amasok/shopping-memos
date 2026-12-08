@@ -539,11 +539,11 @@ develop に PR をマージ
    2. `gh workflow run migrate-production.yml --ref develop -f confirm="migrate production"` を実行する（ユーザーの確認を取ってから）
    3. 実行の結果を確かめる。dispatch の直後は前の実行を拾うことがあるので、数秒待ってから `gh run list --workflow=migrate-production.yml --event workflow_dispatch -L 1 --json databaseId,headSha,status,createdAt` で今の実行を探し、`headSha` が develop（PR の head。`git fetch origin develop` の後の `git rev-parse origin/develop`）と同じことを確かめてから `gh run watch <run id>` で待つ。`Check request` は、ref が develop / main 以外、確認の入力の不一致、main にない migration に典型的な contract（テーブル・列・型・制約・インデックスの削除、名前の変更、型の変更、データの削除（DELETE・TRUNCATE））があるときに止まる。既存の列の DROP DEFAULT や SET NOT NULL、制約の追加（UNIQUE・CHECK・FK）などは見分けられないので、expand かどうかはレビューで確かめる。contract の migration は先に当てられないので、この手順を使わない（expand / contract を別のリリースに分ける）
    4. `Migrate Production DB` の成功を確かめてから、main への PR をマージする。失敗したらマージしない（`gh run rerun <run id> --failed` で再実行する）
-   - main への push で動く CI の `migrate` ジョブはそのまま動く。適用済みの分は飛ばされるので、二重に流れても何も起きない。2 つは同じ concurrency group（`migrate-production`）で 1 本ずつ動く
+   - main への push で動く CI の `migrate` ジョブも、マイグレーションの変更があるので動く（承認を待つ）。適用済みの分は飛ばされるので、二重に流れても何も起きない。2 つは同じ concurrency group（`migrate-production`）で 1 本ずつ動く
    - develop → main の PR は merge commit でマージする（squash にすると develop と main の merge-base が古いまま残り、次のリリースで `Check request` が適用済みの migration を main にないものとして調べてしまう）
    - ワークフローの ref・入力のチェックは誤操作を防ぐためのもので、守りの境界ではない（ブランチのワークフローのファイルを書き換えれば外せる）。守りは、リポジトリの書き込み権限（amasok だけ）と、Production 環境の Deployment branches と Required reviewers
-   - 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers に amasok を付け、管理者の迂回は切る（本番の DB に触る job は、main への push の migrate も手動の migrate も、承認してから動く。リリースのたびに Actions の画面で承認する。2026-12-08）。残る危険は「考慮事項」の「本番 DB の secret」
-6. CI の `migrate` ジョブの成功と、Vercel の本番デプロイの完了を確認する（DB の変更を含むリリースでは、5 の手動の migrate が先に成功していること）
+   - 必要なリポジトリの設定: Production 環境の Deployment branches を `main` と `develop` に絞る（ほかのブランチの job は step の前に止まる。`main` だけにすると develop からの手動の migrate が動かない）。Required reviewers に amasok を付け、管理者の迂回は切る（本番の DB に触る job は、main への push の migrate も手動の migrate も、承認してから動く。2026-12-08）。main への push の migrate は、マイグレーションの変更があるリリースだけ Actions の画面で承認する。変更がないときは `migrate` job が skipped になる（`migrate-check` が、前に CI が成功した main の commit からの差分で判定する）。残る危険は「考慮事項」の「本番 DB の secret」
+6. CI の `migrate` ジョブの成功（マイグレーションの変更がないリリースでは skipped）と、Vercel の本番デプロイの完了を確認する（DB の変更を含むリリースでは、5 の手動の migrate が先に成功していること）
 7. 本番で動作を確認し、家族に案内する（R1: 「圏外でも開けるようになりました」、R3: 「オフラインでも編集できるようになりました」）
 
 ### ロールバック
