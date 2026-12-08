@@ -53,6 +53,26 @@ describe("表示名の検証（#61 A4）", () => {
     expect(message(value)).toBe("使えない文字が含まれています")
   })
 
+  it.each([
+    ["ハングルの埋め字 U+3164", "\u3164"],
+    ["ハングルの埋め字 U+3164 を並べたもの", "\u3164\u3164\u3164"],
+    ["ハングルの初声の埋め字 U+115F", "\u115F"],
+    ["ハングルの中声の埋め字 U+1160", "\u1160"],
+    ["半角のハングルの埋め字 U+FFA0", "\uFFA0"],
+    ["ブライユの空白 U+2800", "\u2800"],
+    ["埋め字と空白の混在", "\u3164 \u3000\u2800\u115F"],
+    ["異体字セレクタだけ", "\uFE0F"],
+  ])("見えない文字（%s）だけの表示名は保存できない（#247）", (_label, value) => {
+    expect(message(value)).toBe("表示名を入力してください")
+  })
+
+  it("見えない文字が普通の文字に混ざった表示名は保存できる（#247）", () => {
+    // U+3164 は NFKC で U+1160 になる
+    expect(displayNameSchema.parse("たろう\u3164")).toBe("たろう\u1160")
+    expect(displayNameSchema.parse("\u2800はなこ")).toBe("\u2800はなこ")
+    expect(displayNameSchema.parse("❤\uFE0F")).toBe("❤\uFE0F")
+  })
+
   it("前後の BOM は空白として取り除き、残らない", () => {
     expect(displayNameSchema.parse("\ufeffたろう\ufeff")).toBe("たろう")
   })
