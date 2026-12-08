@@ -61,17 +61,22 @@ export async function createItem(store: LocalStore, input: CreateItemInput): Pro
  * 商品を更新する
  * - ローカルファースト: 今の tRPC の updateItem と同じく、name・quantity・tagIds と、値があるときの memo だけを変えて送る
  *   （メモの null は送らない。groupId・purchasedAt は変えない）
- * - ゲスト: 今と同じく、渡されたフィールドをそのまま書く（updatedAt も更新する）
+ * - ゲスト: 今と同じく、渡されたフィールドをそのまま書く（updatedAt も更新する）。
+ *   memo・groupId は、入力にキーがあるときだけ書く（キーが無いのに undefined で書くと Dexie がメモを消す。#256）
  */
 export async function updateItem(store: LocalStore, input: UpdateItemInput): Promise<void> {
   const { id, ...fields } = input
   const patch = present({ name: fields.name, quantity: fields.quantity, memo: fields.memo, tagIds: fields.tagIds })
   // ローカルファーストで変えるフィールドがなければ（メモの null だけなど）、行もキューも変えない
   if (store.queue && Object.keys(patch).length === 0) return
-  const changes = store.queue
-    ? (patch as Partial<ShoppingItem>)
-    : ({ ...fields, memo: fields.memo ?? undefined, groupId: fields.groupId ?? undefined } as Partial<ShoppingItem>)
-  await updateRecord<ShoppingItem>(store, "items", id, changes, patch)
+  await updateRecord<ShoppingItem>(store, "items", id, store.queue ? (patch as Partial<ShoppingItem>) : guestChanges(fields), patch)
+}
+
+function guestChanges(fields: Omit<UpdateItemInput, "id">): Partial<ShoppingItem> {
+  const changes = { ...fields } as Partial<ShoppingItem>
+  if ("memo" in fields) changes.memo = fields.memo ?? undefined
+  if ("groupId" in fields) changes.groupId = fields.groupId ?? undefined
+  return changes
 }
 
 export async function deleteItem(store: LocalStore, id: string): Promise<void> {

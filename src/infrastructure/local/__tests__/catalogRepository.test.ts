@@ -212,4 +212,23 @@ describe("LocalCatalogRepository（ゲスト）", () => {
     expect(await database.items.get(item.id)).toBeUndefined()
     expect(await database.syncQueue.count()).toBe(0)
   })
+
+  it("ゲストの商品の更新は渡さなかったメモを消さない (#256)", async () => {
+    const tag = await createTag(store(false), { name: "野菜" })
+    const item = await createItem(store(false), { name: "牛乳", quantity: 3, memo: "低脂肪", tagIds: [], groupId: GROUP })
+    await updateItem(store(false), { id: item.id, tagIds: [tag.id] })
+    expect(await database.items.get(item.id)).toMatchObject({
+      name: "牛乳",
+      quantity: 3,
+      memo: "低脂肪",
+      tagIds: [tag.id],
+      groupId: GROUP,
+    })
+  })
+
+  it("ゲストでメモのキーを undefined で渡すと、今どおりメモを消す", async () => {
+    const item = await createItem(store(false), { name: "牛乳", quantity: 1, memo: "前", tagIds: [] })
+    await updateItem(store(false), { id: item.id, name: "牛乳", memo: undefined })
+    expect((await database.items.get(item.id))?.memo).toBeUndefined()
+  })
 })
