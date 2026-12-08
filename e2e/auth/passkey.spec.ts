@@ -91,8 +91,23 @@ async function logout(page: Page) {
   await expect.poll(() => sessionEmail(page)).toBeNull()
 }
 
-/** ログイン画面で「パスキーでログイン」を押す */
+/**
+ * このページでは Conditional UI（入力欄の候補）を使えないことにする。
+ * 仮想の認証器（automaticPresenceSimulation）は、Conditional UI の要求にも候補を選ばずにすぐ答えるので、
+ * そのままだとログイン画面を開いただけでログインして移動し、ボタンを押す前に画面が入れ替わる（CI で落ちた。速い環境ほど起きる）。
+ * ボタンでのログインを確かめるテストでは、ログイン画面を開く前にこれを呼ぶ
+ */
+async function disableConditionalUI(page: Page) {
+  await page.addInitScript(() => {
+    if (typeof PublicKeyCredential === "function") {
+      PublicKeyCredential.isConditionalMediationAvailable = async () => false
+    }
+  })
+}
+
+/** ログイン画面で「パスキーでログイン」を押す（Conditional UI は止めておく） */
 async function signInWithPasskey(page: Page, path = "/login") {
+  await disableConditionalUI(page)
   await page.goto(path)
   await page.getByTestId("passkey-login").click()
 }
@@ -169,11 +184,22 @@ test("ボトムシートからパスキーを登録でき、ログアウトの�
   await expect.poll(async () => (await noticesOf(page, email)).map((n) => n.kind)).toEqual(["passkey-added"])
 
   await logout(page)
-  // メールアドレスの入力欄はパスキーの候補を求める
-  await page.goto("/login")
-  await expect(page.getByTestId("login-email")).toHaveAttribute("autocomplete", "username webauthn")
   await signInWithPasskey(page)
   await page.waitForURL(`${E2E_ORIGIN}/`)
+  await expect.poll(() => sessionEmail(page)).toBe(email)
+})
+
+test("メールアドレスの入力欄はパスキーの候補を求め、候補からログインできる（Conditional UI）", async ({ page }) => {
+  const email = uniqueEmail("autofill")
+  await addVirtualAuthenticator(page)
+  await loginWithOtp(page, email)
+  await registerFromPrompt(page)
+  await logout(page)
+
+  // ボタンは押さない。仮想の認証器が Conditional UI の要求に答えると、戻り先に移動する
+  await page.goto(`/login?callbackUrl=${encodeURIComponent("/groups")}`)
+  await expect(page.getByTestId("login-email")).toHaveAttribute("autocomplete", "username webauthn")
+  await page.waitForURL(`${E2E_ORIGIN}/groups`)
   await expect.poll(() => sessionEmail(page)).toBe(email)
 })
 
