@@ -25,6 +25,8 @@ interface AuthContextType {
    * （選んでいたグループ・merge 済みの印）は消さない
    */
   sessionKnown: boolean
+  /** 今のセッションを作った時刻（#61 A5。ボトムシートを出すかの判定だけに使う。追加・削除の可否はサーバーが決める） */
+  sessionCreatedAt: Date | null
   /** ログイン画面へ移る（今いる画面を戻り先にする） */
   login: () => Promise<void>
   logout: () => Promise<void>
@@ -52,6 +54,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         avatarUrl: data.user.image ?? undefined,
       }
     : null
+  const rawCreatedAt = (data?.session as { createdAt?: Date | string } | undefined)?.createdAt
+  const sessionCreatedAt = user && rawCreatedAt ? new Date(rawCreatedAt) : null
   const status: AuthStatus = isPending ? "loading" : user ? "authenticated" : "unauthenticated"
   // 401 以外のエラー（通信のエラー・ページを離れるときに切れた通信・サーバーのエラー）でセッションがないときは、
   // ログインしているかわからない。画面はゲストとして出す（オフラインでもゲストの DB で表示できるように）が、
@@ -90,7 +94,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, status, isLoading: status === "loading", sessionKnown, login, logout, logoutAllDevices, refresh }}
+      value={{
+        user,
+        status,
+        isLoading: status === "loading",
+        sessionKnown,
+        sessionCreatedAt,
+        login,
+        logout,
+        logoutAllDevices,
+        refresh,
+      }}
     >
       {children}
     </AuthContext.Provider>
