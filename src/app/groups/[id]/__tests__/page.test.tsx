@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { ReactNode } from "react"
+
+/**
+ * グループの詳細の書き込みの失敗（#259。openspec の ui-feedback）。
+ * tRPC の mutation をモックして失敗させ、トーストと、編集欄・確認・画面が残ることを確かめる
+ */
+const h = vi.hoisted(() => ({
+  userId: "owner-1",
+  push: vi.fn(),
+  refetch: vi.fn(),
+  syncGroups: vi.fn(),
+  updateGroup: vi.fn(),
+  regenerateInviteCode: vi.fn(),
+  setInviteEnabled: vi.fn(),
+  deleteGroup: vi.fn(),
+  removeMember: vi.fn(),
+  // 本物の useGroup（tRPC のクエリ）と同じく、描画のたびに同じオブジェクトを返す
+  group: {
+    id: "g1",
+    name: "家族",
+    inviteCode: "ABCDEF",
+    inviteEnabled: true,
+    inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  },
+}))
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ id: "g1" }),
+  useRouter: () => ({ push: h.push }),
+}))
+vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: h.userId } }) }))
+vi.mock("@/hooks/data", () => ({
+  useGroup: () => ({
+    group: h.group,
+    members: [
+      { id: "m1", groupId: "g1", userId: "owner-1", role: "owner", displayName: "オーナー" },
+      { id: "m2", groupId: "g1", userId: "member-1", role: "member", displayName: "メンバー" },
+    ],
+    isLoading: false,
+    refetch: h.refetch,
+    syncGroups: h.syncGroups,
+  }),
+}))
+vi.mock("@/infrastructure/trpc/client", () => {
+  const mutation = (fn: (...args: unknown[]) => unknown) => ({ useMutation: () => ({ mutateAsync: fn }) })
+  return {
+  trpc: {
+    identity: {
+      updateGroup: mutation(h.updateGroup),
+      regenerateInviteCode: mutation(h.regenerateInviteCode),
+      setInviteEnabled: mutation(h.setInviteEnabled),
+      deleteGroup: mutation(h.deleteGroup),
+      removeMember: mutation(h.removeMember),
+    },
+  },
+  }
+})
+
+import GroupDetailPage from "../page"
+import { ToastProvider } from "@/contexts/ToastContext"
+
+function renderPage() {
+  return render(
+    <ToastProvider>
+      <GroupDetailPage />
+    </ToastProvider>
+  )
+}
+
+const fail = () => Promise.reject(new Error("internal detail"))
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  h.userId = "owner-1"
+  for (const fn of [h.push, h.refetch, h.syncGroups]) fn.mockReset()
+  for (const fn of [h.updateGroup, h.regenerateInviteCode, h.setInviteEnabled, h.deleteGroup, h.removeMember]) {
+    fn.mockReset().mockImplementation(fail)
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe("グループの詳細の書き込みの失敗（#259）", () => {
+  it("グループの名前の変更に失敗すると編集のまま", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
+    fireEvent.click(screen.getByTestId("group-name-save"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存できませんでした。もう一度お試しください")
+    expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
+  })
+
+  it("招待コードの再発行に失敗すると知らせが出る", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-invite-regenerate"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("招待コードを再発行できませんでした。もう一度お試しください")
+    await waitFor(() => expect(screen.getByTestId("group-invite-regenerate")).not.toBeDisabled())
+  })
+
+  it("招待の受け付けの切り替えに失敗すると知らせが出る", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-invite-toggle"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("招待の設定を変更できませんでした。もう一度お試しください")
+    expect(h.setInviteEnabled).toHaveBeenCalledWith({ groupId: "g1", enabled: false })
+    expect(screen.getByTestId("group-invite-toggle")).toHaveAttribute("aria-checked", "true")
+  })
+
+  it("メンバーの削除に失敗すると確認は開いたまま", async () => {
+    renderPage()
+    fireEvent.click(screen.getByLabelText("メンバーを削除"))
+    fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("メンバーを削除できませんでした。もう一度お試しください")
+    expect(screen.getByTestId("group-remove-member-confirm")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId("group-remove-member-confirm")).not.toBeDisabled())
+  })
+
+  it("退出に失敗するとグループの詳細に残る", async () => {
+    h.userId = "member-1"
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-leave"))
+    fireEvent.click(await screen.findByTestId("group-leave-confirm"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("退出できませんでした。もう一度お試しください")
+    expect(h.push).not.toHaveBeenCalled()
+    expect(screen.getByTestId("group-leave-confirm")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId("group-leave-confirm")).not.toBeDisabled())
+  })
+
+  it("グループの削除に失敗するとグループの詳細に残る", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-delete"))
+    fireEvent.click(await screen.findByTestId("group-delete-confirm"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("削除できませんでした。もう一度お試しください")
+    expect(h.push).not.toHaveBeenCalled()
+    expect(screen.getByTestId("group-delete-confirm")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
+  })
+})
