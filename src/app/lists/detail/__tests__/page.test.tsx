@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   refetch: vi.fn(),
   deleteList: vi.fn(),
   finishShopping: vi.fn(),
+  checkItem: vi.fn(),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -35,7 +36,7 @@ vi.mock("@/hooks/data", () => ({
   useItems: () => ({ items: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
   useListMutations: () => ({
-    checkItem: vi.fn(),
+    checkItem: state.checkItem,
     removeItemFromList: vi.fn(),
     addItemToList: vi.fn(),
     addNewItemToList: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock("@/hooks/data", () => ({
 }))
 
 import ShoppingListPage from "../page"
+import { ToastProvider } from "@/contexts/ToastContext"
 
 const entry = (id: string, name: string, checked: boolean) => ({ id, name, checked, quantity: 1 })
 
@@ -61,6 +63,7 @@ beforeEach(() => {
   state.refetch.mockReset()
   state.deleteList.mockReset().mockResolvedValue({ success: true })
   state.finishShopping.mockReset().mockResolvedValue({ historyId: "list-1" })
+  state.checkItem.mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -270,5 +273,39 @@ describe("メニューからのリストの削除（#191）", () => {
     expect(state.deleteList).toHaveBeenCalledTimes(1)
     resolveDelete({ success: true })
     await waitFor(() => expect(state.push).toHaveBeenCalledWith("/lists"))
+  })
+})
+
+describe("チェックの切り替えの失敗（#259）", () => {
+  it("チェックの切り替えに失敗するとチェックは元のまま", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    state.checkItem.mockRejectedValue(new Error("internal detail"))
+    render(
+      <ToastProvider>
+        <ShoppingListPage />
+      </ToastProvider>
+    )
+
+    fireEvent.click(await screen.findByLabelText("牛乳"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "チェックを変更できませんでした。もう一度お試しください"
+    )
+    expect(state.checkItem).toHaveBeenCalledWith("li-milk", true)
+    expect(screen.getByLabelText("牛乳")).not.toBeChecked()
+    expect(state.refetch).not.toHaveBeenCalled()
+  })
+
+  it("チェックの切り替えに成功したら知らせは出さずにリストを読み直す", async () => {
+    render(
+      <ToastProvider>
+        <ShoppingListPage />
+      </ToastProvider>
+    )
+
+    fireEvent.click(await screen.findByLabelText("牛乳"))
+
+    await waitFor(() => expect(state.refetch).toHaveBeenCalled())
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })

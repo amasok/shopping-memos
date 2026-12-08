@@ -126,6 +126,7 @@ function NewListPageContent() {
             onSubmit={handleSubmit}
             submitLabel="リストを作成"
             submittingLabel="作成中..."
+            failurePhrase="リストを作成できませんでした"
           />
           </div>
         </div>

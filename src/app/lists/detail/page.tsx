@@ -7,6 +7,7 @@ import { ItemSelector, type NewItemInput } from "@/components/features/items/Ite
 import { MemoText } from "@/components/features/items/MemoText"
 import { BottomSheet, Button, Checkbox, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { cn } from "@/lib/utils"
+import { useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
 import {
   CheckCircle,
@@ -69,6 +70,7 @@ function ShoppingListContent() {
 
   // ミューテーション
   const { checkItem, removeItemFromList, addItemToList, addNewItemToList, updateList, deleteList, finishShopping } = useListMutations()
+  const { showError } = useToast()
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
@@ -114,7 +116,13 @@ function ShoppingListContent() {
     uncheckedItems.length === 0 && (listItems?.length ?? 0) > 0
 
   const handleToggle = async (id: string, checked: boolean) => {
-    await checkItem(id, !checked)
+    try {
+      await checkItem(id, !checked)
+    } catch (error) {
+      console.error("Failed to toggle item:", error)
+      showError("チェックを変更できませんでした")
+      return
+    }
     refetchList()
   }
 

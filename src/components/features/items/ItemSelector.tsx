@@ -5,6 +5,7 @@ import { Badge, Button, Checkbox } from "@/components/ui"
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
+import { useToast } from "@/contexts/ToastContext"
 import { Minus, Package, Plus, X } from "lucide-react"
 import { useState } from "react"
 
@@ -35,6 +36,8 @@ type ItemSelectorProps = {
   showCancel?: boolean
   /** キャンセル時のコールバック */
   onCancel?: () => void
+  /** 送信に失敗したときの知らせの句（#259。例: 「リストを作成できませんでした」） */
+  failurePhrase?: string
 }
 
 /**
@@ -50,6 +53,7 @@ export function ItemSelector({
   submittingLabel = "追加中...",
   showCancel = false,
   onCancel,
+  failurePhrase = "リストに追加できませんでした",
 }: ItemSelectorProps) {
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
@@ -68,6 +72,7 @@ export function ItemSelector({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const { createTag } = useTagMutations()
+  const { showError } = useToast()
 
   // タグでフィルタしたアイテム
   const filteredExistingItems =
@@ -185,6 +190,7 @@ export function ItemSelector({
       })
     } catch (error) {
       console.error("Submit failed:", error)
+      showError(failurePhrase)
       setIsSubmitting(false)
     }
   }
