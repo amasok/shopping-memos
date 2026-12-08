@@ -36,12 +36,13 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 - プラグインの既定（1.7.25 で確かめた）: `generate-register-options`（GET）・`verify-registration`（POST）は `sensitiveSessionMiddleware` と `freshSessionMiddleware`。`verify-authentication` は `userVerification === "required"` なら `requireUserVerification: true` で確かめる。`delete-passkey`・`update-passkey` は `sessionMiddleware` と `requireResourceOwnership`（本人の行だけ）で、**fresh は求めない**（D4 で足す）。`list-user-passkeys` は本人の行だけを返す
 - `freshSessionMiddleware` は `session.createdAt` からの経過で判定する（`updatedAt` ではない。使っている間の 1 日ごとの延長では fresh に戻らない）。`session.freshAge: 600`（10 分）を設定する。fresh を使うほかの API（`/list-sessions`・`/list-accounts`・`/delete-user`・`/update-user`）は許可リストの外か `disabledPaths` なので、影響はない。`/revoke-sessions` は `sensitiveSessionMiddleware` だけなので、A4 の振る舞いは変わらない
 
-### D2. DB（マイグレーションなし）
+### D2. DB（`otp_events.kind` の CHECK を広げるマイグレーション 1 つ）
 
 - `passkeys` の列（`id`・`name`・`public_key`・`user_id`（FK cascade）・`credential_id`（unique）・`counter`・`device_type`・`backed_up`・`transports`・`aaguid`・`created_at`）は、プラグインの schema（`name`・`publicKey`・`userId`・`credentialID`・`counter`・`deviceType`・`backedUp`・`transports`・`createdAt`・`aaguid`）と一致する。`userId` の索引もある。足りない列はない
 - drizzleAdapter の `schema` に `passkeys: schema.passkeys` を足し、プラグインの `schema.passkey.modelName` を `"passkeys"` にする
 - 「最終使用」の列はない（proposal の未確定事項 3）。足すと決まったら、`last_used_at timestamp NULL` を expand で別の PR・別のリリースに先に出し、`authentication.afterVerification` で更新する
-- リリース手順への影響: なし（マイグレーションがないので、#164 の手動の migrate は要らない）
+- **2026-12-08 の変更**: `otp_events` には CHECK 制約 `otp_events_kind_check`（0006）があり、`passkey_registered`・`passkey_notified` を書けない。`0007_otp_events_passkey_kinds.sql`（`npm run db:generate`）で、同じファイル（1 トランザクション）の中で DROP CONSTRAINT と、2 つの値を足した CHECK の ADD を行う。値を足すだけ（expand）で、今ある行と古いコードの書く値はそのまま通る
+- リリース手順: #164 の「main へのマージの前の手動の migrate」は使わない（D9）
 
 ### D3. 環境変数と起動時の確認（`env.ts`）
 
@@ -69,7 +70,7 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 - **セッションを作らせない**（before、`/passkey/verify-registration`）: 本文を `{ response, name }` だけにする（A3 の `replaceBody` と同じ。`createSession` を捨てる）
 - **削除は before で自分で行う**（`/passkey/delete-passkey`）: `getSessionFromCtx` のセッションの `createdAt` から 600 秒以上なら 403（`SESSION_NOT_FRESH`。登録と同じコード）。回数の上限（下）を確かめた後、`DELETE FROM passkeys WHERE id = $1 AND user_id = <セッションのユーザー> RETURNING name` を実行する。消せた行があれば `passkey-removed` を送り（名前が NULL でも送る）、`{ status: true }` を返してプラグインの処理を打ち切る（A3 の before が `{ success: true }` を返して打ち切るのと同じ）。消せた行がなければ 404（`PASSKEY_NOT_FOUND`）。before と after の `ctx` は別のオブジェクト（`runBeforeHooks` がコピーを渡し、after の前に作り直す）なので、before から after へ控えを渡さない。同時の二重の削除も、RETURNING で 1 回だけ行が返るので通知は 1 通になる
 - **登録の通知**（after、`/passkey/verify-registration`）: 成功（`ctx.context.returned` がパスキーの行）したら `passkey-added` を、セッションのユーザーのアドレスに送る。送信は A3b の `runDetached`（応答と切り離し、失敗はログだけ）
-- **件数と登録の回数の上限**（before、`/passkey/generate-register-options`・`/passkey/verify-registration`）: そのユーザーの `passkeys` が 10 件なら 400（`PASSKEY_LIMIT`。insert はプラグインが lock の外で行うので、同時の登録でわずかに超えることは受け入れる）。登録の確認は、**before でセッションがあり 600 秒未満であることを先に確かめ**（なければ 401・403 を返し、数えない。プラグインの fresh の確認より前に断る）、その後に `OtpEventRepository` に足す `guardPasskeyRegistration(email, ip, now)` で、advisory lock の中で「直近 24 時間の `passkey_registered` をユーザー（`email_hash`）と IP で数える → 上限（5・10）なら断る → 1 行記録する」を行う（応答の検証に失敗した呼び出しも数える）。オプションの取得は数えずに確かめるだけ。超えたら 429（`PASSKEY_CHANGE_LIMIT`）。**削除は回数で止めない**（乗っ取った人が本人の枠を使い切り、本人が犯人のパスキーを消せなくなるのを防ぐ。削除の通知は「登録の回数 + 持っている件数」で頭打ちになる。連打は IP の 10 回/分の rateLimit で抑える）。`otp_events.kind` は text なので列の追加は要らない。古い行は今の 30 日の掃除で消える
+- **件数と登録の回数の上限**（before、`/passkey/generate-register-options`・`/passkey/verify-registration`）: そのユーザーの `passkeys` が 10 件なら 400（`PASSKEY_LIMIT`。insert はプラグインが lock の外で行うので、同時の登録でわずかに超えることは受け入れる）。登録の確認は、**before でセッションがあり 600 秒未満であることを先に確かめ**（なければ 401・403 を返し、数えない。プラグインの fresh の確認より前に断る）、その後に `OtpEventRepository` に足す `guardPasskeyRegistration(email, ip, now)` で、advisory lock の中で「直近 24 時間の `passkey_registered` をユーザー（`email_hash`）と IP で数える → 上限（5・10）なら断る → 1 行記録する」を行う（応答の検証に失敗した呼び出しも数える）。オプションの取得は数えずに確かめるだけ。超えたら 429（`PASSKEY_CHANGE_LIMIT`）。**削除は回数で止めない**（乗っ取った人が本人の枠を使い切り、本人が犯人のパスキーを消せなくなるのを防ぐ。削除の通知は「登録の回数 + 持っている件数」で頭打ちになる。連打は IP の 10 回/分の rateLimit で抑える）。`otp_events.kind` の CHECK に 2 つの値を足す（D2）。古い行は今の 30 日の掃除で消える
 - **送信数の監視**: 通知を送るたびに `passkey_notified` を記録し、`checkAlert` の数に `sent` と合わせて数える（Resend の 1 日の枠をパスキーの通知でも使うため）
 - **ログイン中のパスキーの認証は本人のパスキーだけ**（before、`/passkey/verify-authentication`。2026-12-08 の変更）: `getSessionFromCtx` で今のセッションがあれば、body の `response.id`（credential ID）で `passkeys` を引き、行がないか `user_id` がセッションのユーザーと違えば 403（`PASSKEY_USER_MISMATCH`）を返して打ち切る。プラグインの `verify-authentication` は、オプションの取得の時のユーザー（`userData.id`）と応答のパスキーの持ち主を比べず、`passkey.userId` で新しいセッションを作って Cookie を置き換えるため、ここで止めないと別の家族に切り替わる。プラグインは同じ credential ID の行の公開鍵で署名を確かめるので、before で credential ID の持ち主を確かめれば、確かめた鍵の持ち主と一致する。セッションがなければ（ふつうのログイン）確かめない
 - **確かめ直しは新しいセッションを作る**（2026-12-08 の変更。指示の 2 の「新しいセッションを作るか、今のセッションを fresh にするか」）: プラグインの `verify-authentication` がそのまま新しいセッション（`createdAt` が今）を作って Cookie を置き換えるので、それに合わせて**新しいセッションを作る**側にする。今のセッションの `createdAt` を書き換える方式は、プラグインの処理を打ち切って自前で署名を確かめ直すことになり、counter の更新・チャレンジの消費を二重に持つことになるため選ばない。前のセッションの行は、メールのコードでのログインし直しと同じく期限まで残る（リスクの節）。オプションの取得（`generate-authenticate-options`）は、セッションがあると本人のパスキーだけを `allowCredentials` に入れるので、OS の選択にもほかの家族のパスキーは出ない。回数の上限と UV の必須は、ログインと同じ API なのでそのままかかる
@@ -99,12 +100,7 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 
 ### D9. E2E とリリース
 
-- E2E は `e2e/auth/passkey.spec.ts`（chromium-auth だけ）。CDP の `WebAuthn.enable` と `WebAuthn.addVirtualAuthenticator`（`protocol: "ctap2"`・`transport: "internal"`・`hasResidentKey: true`・`hasUserVerification: true`・`isUserVerified: true`・`automaticPresenceSimulation: true`）を使う。`isUserVerified: false` の認証器では、UV が required なのでブラウザが登録・ログインを断る（サーバーの UV の確認には届かない）。サーバーの UV の確認は、`@simplewebauthn/server` のテスト用の鍵で UV のフラグのない応答を組み立てた実 DB のテストで確かめる。E2E のパスキーのリクエストには `x-real-ip` をテストごとに変えて付け、IP ごとの rateLimit に当たらないようにする。パスキーの登録はログインの直後（fresh）に行う
-- 10 分を過ぎたセッションでのパスキーでの確かめ直しも E2E にせず、実 DB のテスト（本人のパスキーの応答で新しいセッションになり登録・削除できる、別のユーザーのパスキーの応答は 403 でセッションが作られない）とコンポーネントのテスト（ダイアログ → `signIn.passkey` → 操作を続ける、取り消しで再ログインの案内、0 件・非対応では案内だけ）に分ける
-- 10 分を過ぎたセッションは、実 DB のテスト（`*.db.test.ts`）で `auth_sessions.created_at` を 11 分前に書き換えて確かめる。「ログインし直す」の流れは E2E にせず、コンポーネントのテスト（`SESSION_NOT_FRESH` で案内が出る、押すと `/login?reauth=1&callbackUrl=/settings` に移る、再ログインのモードでアドレスが固定される）と、実 DB のテスト（古いセッションのユーザーが新しくログインしたセッションなら登録できる）に分ける
-- 段階: **A5a**（D1〜D6。サーバー・環境変数・設定画面・通知）→ **A5b**（D7・D8）。どちらも develop の Preview ではパスキーが無効なので、Preview では UI が出ないこと・`/api/auth/passkey/*` が 404 なことを確かめる。本番の `NEXT_PUBLIC_PASSKEY_ENABLED` は A5b が main に出るまで入れない（ログインできないパスキーを登録させないため）。入れていない間は UI が出ず API も 404 なので、A5a だけを含む develop を main へ出してもよい（2026-12-08 ユーザー承認）
-- 本番（R2）: main へのマージの前に、Vercel の Production に `PASSKEY_RP_ID=list.kounoco.net` と `NEXT_PUBLIC_PASSKEY_ENABLED=true` を入れる（`NEXT_PUBLIC_` はビルド時に埋め込まれるので、先に入れてからデプロイする。入れずにマージしても、パスキーが無効のまま動く）。デプロイの後、自分の端末で「登録 → 通知のメール → ログアウト → パスキーでログイン → 設定で削除 → 通知のメール」を確かめる
-- 戻し方: Vercel の Instant Rollback か、`NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイ。`passkeys` の行は残っても害はない
+`design-e2e-release.md` に分けた（design.md の大きさの上限のため）。
 
 ### D10. コンテキストと層
 

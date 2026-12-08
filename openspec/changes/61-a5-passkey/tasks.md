@@ -2,7 +2,7 @@
 
 承認待ち。各タスクは RED → GREEN → REFACTOR の順に進める。かっこ内は、そのタスクでテストを書く specs の Scenario。実 DB が要るテストは `*.db.test.ts`（`npm run test:db`）、E2E は `e2e/auth/passkey.spec.ts`（chromium-auth、CDP の仮想の認証器。design の D9）。
 
-段階ごとに PR を出す。**A5a**（1〜4）→ **A5b**（5〜7）。本番の `NEXT_PUBLIC_PASSKEY_ENABLED` は A5b が main に出るまで入れない。A5a だけを含む develop も main へ出してよい（design の D9）。
+段階ごとに PR を出す。**A5a**（1〜4）→ **A5b**（5〜7）。本番の `NEXT_PUBLIC_PASSKEY_ENABLED` は A5b が main に出るまで入れない。A5a だけを含む develop も main へ出してよい（design の D9）。A5a のマイグレーション（0007）は main への push の migrate で当て、本番でフラグを入れるのはその成功の後にする（#164 の手動の migrate は使わない。design の D9）。
 
 ## A5a: サーバー・設定画面・通知
 
@@ -11,6 +11,7 @@
 - [ ] 1.1 `@better-auth/passkey@1.7.25` を版を固定して入れる（`better-auth` と同じ版。peer のぶつかりは `overrides` で合わせ、`--legacy-peer-deps` は使わない）。Dependabot で `better-auth`・`@better-auth/*` を同じグループで上げるようにする（グループがなければ足す）
 - [ ] 1.2 `env.ts` のテストを先に書き、`NEXT_PUBLIC_PASSKEY_ENABLED`・`PASSKEY_RP_ID` の確認を足す（「Preview でパスキーを有効にすると起動で止まる」「RP ID がアプリのホストと合わないと起動で止まる」「RP ID がアプリのホストと同じなら起動できる」「ローカルでは RP ID を省くとアプリのホストを使う」。`NEXT_PUBLIC_PASSKEY_ENABLED` に `true`・`false` 以外の値を入れるとエラーになることも確かめる）
 - [ ] 1.3 `src/lib/featureFlags.ts` に `isPasskeyEnabled` を足す。テストを先に書く
+- [ ] 1.5 `otp_events_kind_check` に `passkey_registered`・`passkey_notified` を足すマイグレーションを `npm run db:generate` で作る（DROP と ADD を同じファイルで。design の D2）。実 DB のテストを先に書く（2 つの値が入る、知らない値は断られる、今ある行は残る）
 - [ ] 1.4 `.env.example`・`docs/INFRASTRUCTURE.md`（環境変数の表と Preview の確認）・CI の E2E の `env`（ビルドと起動）・`scripts/e2e-local.sh` に足す
 
 ### 2. 規則の純粋関数

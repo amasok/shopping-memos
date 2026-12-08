@@ -48,7 +48,7 @@ A3（`61-a3-email-otp-login`・`61-a3b-otp-abuse-escalation`）と A4（`61-a4-d
 - 依存: A4（develop・main に取り込み済み）、本番のドメイン `list.kounoco.net`（移り済み）
 - パッケージ: `@better-auth/passkey@1.7.25` を版を固定して足す（`better-auth@1.7.25` と同じ版。依存に `@simplewebauthn/server`・`@simplewebauthn/browser` の 13 系が入る。next-auth は A3 で外したので、A3 の 0.2 のぶつかりはもうない）
 - 変更: `src/infrastructure/auth/server.ts`（プラグイン・hooks・rateLimit）、`env.ts`（パスキーの環境変数の確認）、`route.ts`（許可リスト）、`client.ts`（`passkeyClient`）、`src/app/settings/page.tsx` とパスキーの欄の部品（`src/components/features/settings/`）、`src/components/auth/LoginForm.tsx`、登録を勧めるボトムシート（`src/components/auth/PasskeyPrompt.tsx`、新規）、`.env.example`、`docs/INFRASTRUCTURE.md`、CI の E2E の環境変数、`e2e/auth/`
-- DB の migration: なし（`passkeys` テーブルは A2 の expand で作り済みで、プラグインの列と一致する。design の D2）
+- DB の migration: `otp_events.kind` の CHECK に `passkey_registered`・`passkey_notified` を足す expand を 1 つ（2026-12-08 に判明。`passkeys` テーブルは A2 の expand で作り済みで、プラグインの列と一致する）。main への push の migrate で当て、#164 の手動の migrate は使わない（design の D2・D9）
 - リリース: R2。本番の Vercel に `PASSKEY_RP_ID=list.kounoco.net`・`NEXT_PUBLIC_PASSKEY_ENABLED=true` を入れてからデプロイする（design の D9）
 
 ## 決定事項（2026-12-08 ユーザー承認。どれも案 A・提案どおり）
