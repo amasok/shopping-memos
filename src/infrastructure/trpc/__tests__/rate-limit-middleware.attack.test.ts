@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
-vi.mock("@/infrastructure/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }));
 
 import { router, protectedProcedure } from "../server";
 import { rateLimit } from "../middleware/rateLimit";

@@ -23,8 +23,12 @@ describe("useDataSource ロジック", () => {
       mockUseAuth.mockReturnValue({
         user: { id: "user-1", name: "テスト", email: "test@example.com" },
         isLoading: false,
+        status: "authenticated",
+        sessionKnown: true,
         login: vi.fn(),
         logout: vi.fn(),
+        logoutAllDevices: vi.fn(),
+        refresh: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: "group-1",
@@ -50,8 +54,12 @@ describe("useDataSource ロジック", () => {
       mockUseAuth.mockReturnValue({
         user: { id: "user-1", name: "テスト", email: "test@example.com" },
         isLoading: false,
+        status: "authenticated",
+        sessionKnown: true,
         login: vi.fn(),
         logout: vi.fn(),
+        logoutAllDevices: vi.fn(),
+        refresh: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: undefined,
@@ -77,8 +85,12 @@ describe("useDataSource ロジック", () => {
       mockUseAuth.mockReturnValue({
         user: null,
         isLoading: false,
+        status: "unauthenticated",
+        sessionKnown: true,
         login: vi.fn(),
         logout: vi.fn(),
+        logoutAllDevices: vi.fn(),
+        refresh: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: "group-1", // グループが選択されていても
@@ -102,8 +114,12 @@ describe("useDataSource ロジック", () => {
       mockUseAuth.mockReturnValue({
         user: null,
         isLoading: true,
+        status: "loading",
+        sessionKnown: true,
         login: vi.fn(),
         logout: vi.fn(),
+        logoutAllDevices: vi.fn(),
+        refresh: vi.fn(),
       })
 
       const { isLoading } = mockUseAuth()

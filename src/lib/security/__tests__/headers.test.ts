@@ -51,14 +51,14 @@ describe("強制する CSP", () => {
   it("目標のポリシーの指令をすべて強制する", () => {
     expect(prod).toEqual({
       "default-src": ["'self'"],
-      "script-src": ["'self'", "'unsafe-inline'"],
+      "script-src": ["'self'", "'unsafe-inline'", "https://challenges.cloudflare.com"],
       "style-src": ["'self'", "'unsafe-inline'"],
       "img-src": ["'self'", "data:", "blob:", "https:"],
       "font-src": ["'self'", "data:"],
       "connect-src": ["'self'"],
       "worker-src": ["'self'"],
       "manifest-src": ["'self'"],
-      "frame-src": ["'none'"],
+      "frame-src": ["https://challenges.cloudflare.com"],
       "frame-ancestors": ["'none'"],
       "object-src": ["'none'"],
       "base-uri": ["'self'"],
@@ -95,9 +95,13 @@ describe("強制する CSP", () => {
     expect(dev["connect-src"]).toContain("ws:")
   })
 
+  it("Turnstile（#61 A3a）のスクリプトと iframe だけを外から許可する", () => {
+    expect(prod["script-src"]).toEqual(["'self'", "'unsafe-inline'", "https://challenges.cloudflare.com"])
+    expect(prod["frame-src"]).toEqual(["https://challenges.cloudflare.com"])
+  })
+
   it("埋め込み・フォーム送信先・object を制限する", () => {
     expect(prod["frame-ancestors"]).toEqual(["'none'"])
-    expect(prod["frame-src"]).toEqual(["'none'"])
     expect(prod["form-action"]).toEqual(["'self'"])
     expect(prod["object-src"]).toEqual(["'none'"])
     expect(prod["base-uri"]).toEqual(["'self'"])

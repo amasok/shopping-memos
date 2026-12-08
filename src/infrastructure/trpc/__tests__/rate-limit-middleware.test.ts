@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Limiter } from "@/infrastructure/rate-limit/limiter"
 
-const auth = vi.hoisted(() => vi.fn())
-vi.mock("@/infrastructure/auth", () => ({ auth }))
+const getSession = vi.hoisted(() => vi.fn())
+vi.mock("@/infrastructure/auth/server", () => ({ getAuth: async () => ({ api: { getSession } }) }))
 
 import { createContext, protectedProcedure, router } from "../server"
 import { rateLimit, RATE_LIMITED_MESSAGE } from "../middleware/rateLimit"
@@ -26,7 +26,7 @@ beforeEach(() => {
 
 describe("createContext", () => {
   it("リクエストの x-real-ip から clientIp を入れる", async () => {
-    auth.mockResolvedValue(null)
+    getSession.mockResolvedValue(null)
     const req = new Request("http://localhost/api/trpc/x", {
       headers: { "x-real-ip": "198.51.100.7", "x-forwarded-for": "10.0.0.1" },
     })
@@ -38,7 +38,7 @@ describe("createContext", () => {
   })
 
   it("ログイン中ならユーザーと clientIp の両方を入れる", async () => {
-    auth.mockResolvedValue({ user: { id: "user-1", name: "n", email: "e", image: null } })
+    getSession.mockResolvedValue({ user: { id: "user-1", name: "n", email: "e", image: null } })
     const req = new Request("http://localhost/api/trpc/x", { headers: { "x-vercel-forwarded-for": "203.0.113.5, 10.0.0.1" } })
 
     const ctx = await createContext({ req } as never)
