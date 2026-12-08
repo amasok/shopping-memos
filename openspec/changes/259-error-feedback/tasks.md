@@ -30,5 +30,5 @@
 
 ## 6. 確認
 
-- [ ] 6.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build` が通る
-- [ ] 6.2 `npm run test:e2e:local` を全部流し、プロジェクトごとの件数を報告に書く
+- [x] 6.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build` が通る
+- [x] 6.2 `npm run test:e2e:local` を全部流し、プロジェクトごとの件数を報告に書く
