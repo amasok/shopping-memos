@@ -566,20 +566,26 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB・攻撃）", () => {
     });
 
     it("セッションを作って 610 秒なら、削除も登録の確認も 403（SESSION_NOT_FRESH）", async () => {
-      const t = setup()
-      const { cookie, userId } = await t.login()
-      const id = await insertPasskey(userId)
+      const t = setup();
+      const { cookie, userId } = await t.login();
+      const id = await insertPasskey(userId);
       await db
         .update(schema.authSessions)
         .set({ createdAt: new Date(Date.now() - 610 * 1000) })
-        .where(drizzle.eq(schema.authSessions.userId, userId))
-      const del = await t.call("POST", "/passkey/delete-passkey", { cookie, body: { id } })
-      expect(del.status).toBe(403)
-      expect((await del.json()).code).toBe("SESSION_NOT_FRESH")
-      const verify = await t.call("POST", "/passkey/verify-registration", { cookie, body: { response: {} } })
-      expect(verify.status).toBe(403)
-      expect(await t.passkeysOf(userId)).toHaveLength(1)
-    })
+        .where(drizzle.eq(schema.authSessions.userId, userId));
+      const del = await t.call("POST", "/passkey/delete-passkey", {
+        cookie,
+        body: { id },
+      });
+      expect(del.status).toBe(403);
+      expect((await del.json()).code).toBe("SESSION_NOT_FRESH");
+      const verify = await t.call("POST", "/passkey/verify-registration", {
+        cookie,
+        body: { response: {} },
+      });
+      expect(verify.status).toBe(403);
+      expect(await t.passkeysOf(userId)).toHaveLength(1);
+    });
 
     it("同じ IP から 9 回済んだとき、別々の 3 人が同時に登録しても 1 人だけ通る", async () => {
       const t = setup();
