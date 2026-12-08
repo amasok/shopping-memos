@@ -8,19 +8,26 @@ import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
 import { BottomSheet, Button, Checkbox, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { cn } from "@/lib/utils"
-import { useToast } from "@/contexts/ToastContext"
+import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
 import {
+  ArrowLeft,
   CheckCircle,
   MoreVertical,
   Pencil,
   Plus,
   ShoppingCart,
   Trash2,
-  X,
+  Undo2,
 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useState, useEffect } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+
+/** 外すのを待っている商品（#257。知らせが消えるまで書き込みを待つ） */
+interface PendingRemoval {
+  id: string
+  name: string
+}
 
 export default function ShoppingListPage() {
   // useSearchParams は Suspense が必要（静的ルートとしてプリキャッシュするため）
@@ -50,7 +57,8 @@ function ShoppingListContent() {
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
   const [isDeletingList, setIsDeletingList] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  const [showEmptyListConfirm, setShowEmptyListConfirm] = useState(false)
+  // 外した商品の ID（一覧から隠す）。外すのを待っている間と、書き込んだ後も隠す（#257）
+  const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(() => new Set())
   // チェック 0 件で完了を押したときの確認ダイアログ（179b）
   const [showNoCheckedConfirm, setShowNoCheckedConfirm] = useState(false)
   const [isDeletingNoChecked, setIsDeletingNoChecked] = useState(false)
@@ -71,7 +79,7 @@ function ShoppingListContent() {
 
   // ミューテーション
   const { checkItem, removeItemFromList, addItemToList, addNewItemToList, updateList, deleteList, finishShopping } = useListMutations()
-  const { showError } = useToast()
+  const { showToast, showError } = useToast()
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
@@ -107,14 +115,16 @@ function ShoppingListContent() {
     setEditName(list.name)
   }
 
-  const uncheckedItems = (listItems ?? []).filter((item) => !item.checked)
-  const checkedItems = (listItems ?? []).filter((item) => item.checked)
+  // 外した商品は、書き込みを待っている間も一覧と件数から除く
+  const visibleItems = (listItems ?? []).filter((item) => !hiddenIds.has(item.id))
+  const uncheckedItems = visibleItems.filter((item) => !item.checked)
+  const checkedItems = visibleItems.filter((item) => item.checked)
   const progress =
-    listItems && listItems.length > 0
-      ? (checkedItems.length / listItems.length) * 100
+    visibleItems.length > 0
+      ? (checkedItems.length / visibleItems.length) * 100
       : 0
-  const allChecked =
-    uncheckedItems.length === 0 && (listItems?.length ?? 0) > 0
+  const allChecked = uncheckedItems.length === 0 && visibleItems.length > 0
+  const hasItems = visibleItems.length > 0
 
   const handleToggle = async (id: string, checked: boolean) => {
     try {
@@ -127,15 +137,81 @@ function ShoppingListContent() {
     refetchList()
   }
 
-  const handleRemove = async (id: string) => {
-    await removeItemFromList(id)
-    refetchList()
+  // 外す（#257）: すぐ一覧から隠し、知らせが消えるまで（TOAST_DURATION_MS）書き込みを待つ。
+  // 「元に戻す」なら何も書かない。待てるのは 1 つだけ（知らせが 1 つだけのため）
+  const pendingRemoval = useRef<PendingRemoval | null>(null)
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-    // 空になったかチェック（更新後のデータで確認）
-    const remainingCount = (listItems?.length ?? 1) - 1
-    if (remainingCount === 0) {
-      setShowEmptyListConfirm(true)
+  const unhide = useCallback((id: string) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }, [])
+
+  /** 待っている「外す」をすぐ書く。書けなかったら商品を戻して false を返す */
+  const flushPendingRemoval = useCallback(async (): Promise<boolean> => {
+    const target = pendingRemoval.current
+    if (!target) return true
+    pendingRemoval.current = null
+    if (pendingTimer.current) {
+      clearTimeout(pendingTimer.current)
+      pendingTimer.current = null
     }
+    try {
+      await removeItemFromList(target.id)
+    } catch (error) {
+      console.error("Failed to remove item:", error)
+      unhide(target.id)
+      showError("リストから外せませんでした")
+      return false
+    }
+    refetchList()
+    return true
+  }, [removeItemFromList, refetchList, showError, unhide])
+
+  // 画面を離れるときは、待っている「外す」を書く（最新の関数を ref で持つ）
+  const flushRef = useRef(flushPendingRemoval)
+  useEffect(() => {
+    flushRef.current = flushPendingRemoval
+  }, [flushPendingRemoval])
+  useEffect(() => {
+    return () => {
+      void flushRef.current()
+    }
+  }, [])
+
+  const handleRemove = (item: PendingRemoval) => {
+    // 前に待っていた分はすぐ書く（知らせは後の分に置き換わる）
+    void flushPendingRemoval()
+
+    setHiddenIds((prev) => new Set(prev).add(item.id))
+    pendingRemoval.current = item
+    pendingTimer.current = setTimeout(() => {
+      void flushPendingRemoval()
+    }, TOAST_DURATION_MS)
+
+    showToast({
+      message: `「${item.name}」をリストから外しました`,
+      action: {
+        label: "元に戻す",
+        onClick: () => {
+          if (pendingRemoval.current?.id !== item.id) return
+          pendingRemoval.current = null
+          if (pendingTimer.current) {
+            clearTimeout(pendingTimer.current)
+            pendingTimer.current = null
+          }
+          unhide(item.id)
+        },
+      },
+    })
+  }
+
+  const handleBack = async () => {
+    await flushPendingRemoval()
+    router.push("/lists")
   }
 
   const handleSaveName = async () => {
@@ -145,7 +221,9 @@ function ShoppingListContent() {
     setIsEditingName(false)
   }
 
-  const openDeleteConfirm = () => {
+  const openDeleteConfirm = async () => {
+    // 商品の件数を正しく出すため、待っている「外す」を先に書く
+    await flushPendingRemoval()
     setDeleteItemHandling("return")
     setDeleteError(null)
     setShowDeleteConfirm(true)
@@ -165,12 +243,9 @@ function ShoppingListContent() {
     }
   }
 
-  const handleDeleteEmptyList = async () => {
-    await deleteList(listId)
-    router.push("/lists")
-  }
-
   const handleComplete = async () => {
+    // 隠した商品が履歴に入らないよう、待っている「外す」を先に書く（書けなければ完了しない）
+    if (!(await flushPendingRemoval())) return
     // チェック 0 件なら完了せず、リストの削除方法を選ばせる（179b「チェック 0 件の完了」）
     if (checkedItems.length === 0) {
       setNoCheckedError(null)
@@ -181,7 +256,8 @@ function ShoppingListContent() {
     setCompleteError(null)
     try {
       await finishShopping(listId, list?.name)
-      router.push("/history")
+      // 「元に戻す」の知らせは履歴の画面が出す（この画面は移ると無くなるため。#262）
+      router.push(`/history?completed=${encodeURIComponent(listId)}`)
     } catch (error) {
       console.error("Failed to complete shopping:", error)
       setCompleteError(error instanceof Error ? error.message : "")
@@ -265,18 +341,18 @@ function ShoppingListContent() {
   }
 
   return (
-    <AppLayout showBottomNav={false} hasFab>
+    <AppLayout showBottomNav={false} hasFab hasBottomBar={hasItems}>
       {/* カスタムヘッダー（編集可能） */}
       <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
         <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
           <button
             type="button"
-            onClick={() => router.push("/lists")}
+            onClick={handleBack}
             className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
             aria-label="戻る"
             data-testid="back-button"
           >
-            <X className="h-5 w-5" />
+            <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
           </button>
 
           {isEditingName ? (
@@ -341,7 +417,7 @@ function ShoppingListContent() {
                     type="button"
                     onClick={() => {
                       setShowMenu(false)
-                      openDeleteConfirm()
+                      void openDeleteConfirm()
                     }}
                     className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
                     data-testid="list-delete-menu"
@@ -362,7 +438,7 @@ function ShoppingListContent() {
           <div className="mb-1 flex items-center justify-between text-sm">
             <span className="font-medium text-gray-700">進捗</span>
             <span className="font-semibold text-gray-900">
-              {checkedItems.length}/{listItems?.length ?? 0}
+              {checkedItems.length}/{visibleItems.length}
             </span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-gray-200">
@@ -383,13 +459,12 @@ function ShoppingListContent() {
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-500">
                 <ShoppingCart className="h-4 w-4" />
                 買うもの
-                <span className="text-xs text-gray-400">（左スワイプで外す）</span>
               </h2>
               <ul className="space-y-2" data-testid="unchecked-list">
                 {uncheckedItems.map((item) => (
                   <li key={item.id} className="rounded-lg shadow-sm overflow-hidden">
                     <SwipeToRemove
-                      onRemove={() => handleRemove(item.id)}
+                      onRemove={() => handleRemove(item)}
                       removeLabel="外す"
                     >
                       <div className="flex items-center gap-2 bg-white p-4">
@@ -412,6 +487,7 @@ function ShoppingListContent() {
                             </div>
                           )}
                         </div>
+                        <RemoveButton name={item.name} onClick={() => handleRemove(item)} />
                       </div>
                     </SwipeToRemove>
                   </li>
@@ -431,7 +507,7 @@ function ShoppingListContent() {
                 {checkedItems.map((item) => (
                   <li key={item.id} className="rounded-lg overflow-hidden">
                     <SwipeToRemove
-                      onRemove={() => handleRemove(item.id)}
+                      onRemove={() => handleRemove(item)}
                       removeLabel="外す"
                     >
                       <div className="flex items-center gap-2 bg-white/50 p-4">
@@ -456,6 +532,7 @@ function ShoppingListContent() {
                             </div>
                           )}
                         </div>
+                        <RemoveButton name={item.name} onClick={() => handleRemove(item)} />
                       </div>
                     </SwipeToRemove>
                   </li>
@@ -465,17 +542,26 @@ function ShoppingListContent() {
           )}
 
           {/* アイテムがない場合 */}
-          {(listItems?.length ?? 0) === 0 && (
+          {!hasItems && (
             <div className="py-8 text-center">
               <p className="text-base text-gray-500">アイテムがありません</p>
               <p className="mt-2 text-sm text-gray-400">
                 下の「+」ボタンから追加できます
               </p>
+              {/* 最後の商品を外してもダイアログは出さず、ここから消せるようにする（#257） */}
+              <Button
+                variant="ghost"
+                className="mt-4 text-red-600"
+                onClick={openDeleteConfirm}
+                data-testid="empty-list-delete-button"
+              >
+                <Trash2 className="mr-1 h-4 w-4" aria-hidden="true" />
+                リストを削除
+              </Button>
             </div>
           )}
 
-          {/* 完了ボタン */}
-          {allChecked && (listItems?.length ?? 0) > 0 && (
+          {allChecked && (
             <div
               className={cn(
                 "rounded-xl bg-green-50 p-4 text-center",
@@ -484,35 +570,8 @@ function ShoppingListContent() {
               data-testid="all-checked-message"
             >
               <CheckCircle className="mx-auto mb-2 h-12 w-12 text-green-600" />
-              <p className="mb-4 font-semibold text-green-800">
+              <p className="font-semibold text-green-800">
                 すべてカゴに入れました！
-              </p>
-              <Button
-                className="w-full bg-green-600 hover:bg-green-700"
-                onClick={handleComplete}
-                disabled={isCompleting}
-                data-testid="complete-button"
-              >
-                {isCompleting ? "処理中..." : "購入完了"}
-              </Button>
-            </div>
-          )}
-
-          {!allChecked && (listItems?.length ?? 0) > 0 && (
-            <div className="pt-4">
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={handleComplete}
-                disabled={isCompleting}
-                data-testid="partial-complete-button"
-              >
-                {checkedItems.length === 0
-                  ? "買い物を完了"
-                  : `${checkedItems.length}件を購入完了にする`}
-              </Button>
-              <p className="mt-2 text-center text-sm text-gray-500">
-                チェックしていないアイテムは「買いたいもの」に戻ります
               </p>
             </div>
           )}
@@ -530,13 +589,41 @@ function ShoppingListContent() {
         </div>
       </PageContainer>
 
-      {/* アイテム追加ボタン（FAB） */}
+      {/* 購入完了のバー（#262）。画面の下に固定し、全部でも一部でも同じボタン 1 つ */}
+      {hasItems && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+          data-testid="complete-bar"
+        >
+          <div className="mx-auto max-w-lg">
+            {uncheckedItems.length > 0 && checkedItems.length > 0 && (
+              <p
+                className="mb-2 text-center text-sm text-gray-600"
+                data-testid="complete-unchecked-note"
+              >
+                未チェックの {uncheckedItems.length} 件は「買いたいもの」に戻ります
+              </p>
+            )}
+            <Button
+              className="w-full"
+              onClick={handleComplete}
+              disabled={isCompleting}
+              data-testid="complete-button"
+            >
+              {isCompleting ? "処理中..." : `購入完了 (${checkedItems.length}件)`}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* アイテム追加ボタン（FAB）。購入完了のバーがあるときはその上に置く */}
       <button
         type="button"
         onClick={() => setIsAddSheetOpen(true)}
         data-testid="fab-add-item"
         className={cn(
-          "fixed bottom-6 right-4 z-20",
+          "fixed right-4 z-20",
+          hasItems ? "bottom-[calc(7rem+env(safe-area-inset-bottom))]" : "bottom-6",
           "flex h-14 w-14 items-center justify-center",
           "rounded-full bg-blue-600 text-white shadow-lg",
           "transition-transform hover:scale-105 active:scale-95",
@@ -578,10 +665,10 @@ function ShoppingListContent() {
             このリストを削除しますか？
           </p>
 
-          {(listItems?.length ?? 0) > 0 && (
+          {visibleItems.length > 0 && (
             <div className="space-y-2">
               <p className="text-sm font-medium text-gray-900">
-                リストの商品（{listItems?.length}件）はどうしますか？
+                リストの商品（{visibleItems.length}件）はどうしますか？
               </p>
               <div className="space-y-2">
                 <label className="flex items-center gap-2 rounded-lg border-2 p-3 cursor-pointer hover:bg-gray-50">
@@ -696,34 +783,26 @@ function ShoppingListContent() {
         </div>
       </BottomSheet>
 
-      {/* 空リスト確認ダイアログ */}
-      <BottomSheet
-        isOpen={showEmptyListConfirm}
-        onClose={() => setShowEmptyListConfirm(false)}
-        title="リストが空になりました"
-      >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            すべてのアイテムを外しました。このリストを削除しますか？
-          </p>
-          <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setShowEmptyListConfirm(false)}
-            >
-              リストを残す
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleDeleteEmptyList}
-            >
-              削除する
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
     </AppLayout>
+  )
+}
+
+/** 行の「外す」ボタン（#257）。スワイプ以外でも、マウス・キーボードで外せる */
+function RemoveButton({ name, onClick }: { name: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`「${name}」をリストから外す`}
+      data-testid="remove-item-button"
+      className={cn(
+        "flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 text-sm text-gray-500",
+        "hover:bg-gray-100 hover:text-gray-700",
+        "focus:outline-none focus:ring-2 focus:ring-blue-500"
+      )}
+    >
+      <Undo2 className="h-4 w-4" aria-hidden="true" />
+      外す
+    </button>
   )
 }
