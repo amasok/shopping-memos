@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
 import { OGPPreview } from "./OGPPreview"
 import { Minus, Plus, Trash2, Users, X } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
 
 export interface ItemFormProps {
@@ -27,6 +27,11 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const [memo, setMemo] = useState("")
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(defaultGroupId)
+  // タグの作成を待つ間に共有先が変わったかを見るため、今の共有先を控える (#263)
+  const selectedGroupIdRef = useRef(selectedGroupId)
+  useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId
+  }, [selectedGroupId])
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -99,7 +104,10 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       }
     } else {
       // 新しいタグを作成（同じグループに紐付け）
-      const newTag = await createTag({ name: trimmed, groupId: selectedGroupId })
+      const groupIdAtCreate = selectedGroupId
+      const newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      // 作っている間に共有先を切り替えたら、前のグループのタグは選ばない (#263)
+      if (selectedGroupIdRef.current !== groupIdAtCreate) return
       setSelectedTagIds((prev) => [...prev, newTag.id])
     }
 
