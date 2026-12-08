@@ -24,6 +24,8 @@ export function useHistoryMutations() {
     onSuccess: () => {
       utils.shopping.getHistory.invalidate()
       utils.shopping.getLists.invalidate()
+      // 購入完了を元に戻したあとにリストの詳細を開くので、完了の前のキャッシュを出さない（#262）
+      utils.shopping.getList.invalidate()
       refreshCatalog()
     },
   })

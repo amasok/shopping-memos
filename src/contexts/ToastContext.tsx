@@ -23,8 +23,10 @@ export interface ShowToastOptions {
 }
 
 interface ToastContextValue {
-  /** 知らせを出す。出ている知らせは置き換える */
-  showToast: (options: ShowToastOptions) => void
+  /** 知らせを出す。出ている知らせは置き換える。返す ID は dismissToast に渡す */
+  showToast: (options: ShowToastOptions) => number
+  /** その ID の知らせがまだ出ていれば閉じる（置き換わった後の知らせは閉じない） */
+  dismissToast: (id: number) => void
   /** 失敗の知らせを出す。phrase は「保存できませんでした」のような失敗の句 */
   showError: (phrase: string) => void
 }
@@ -36,7 +38,7 @@ interface ToastState extends Required<Pick<ShowToastOptions, "message" | "tone">
 
 const noop = () => {}
 /** Provider の外（単体のテストなど）では何もしない */
-const fallback: ToastContextValue = { showToast: noop, showError: noop }
+const fallback: ToastContextValue = { showToast: () => 0, dismissToast: noop, showError: noop }
 
 const ToastContext = createContext<ToastContextValue | null>(null)
 
@@ -48,7 +50,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const showToast = useCallback(({ message, tone = "info", action }: ShowToastOptions) => {
     nextId.current += 1
-    setToast({ id: nextId.current, message, tone, action })
+    const id = nextId.current
+    setToast({ id, message, tone, action })
+    return id
+  }, [])
+
+  const dismissToast = useCallback((id: number) => {
+    setToast((cur) => (cur?.id === id ? null : cur))
   }, [])
 
   const showError = useCallback(
@@ -76,14 +84,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     toast.action.onClick()
   }, [toast])
 
-  const value = useMemo(() => ({ showToast, showError }), [showToast, showError])
+  const value = useMemo(() => ({ showToast, dismissToast, showError }), [showToast, dismissToast, showError])
+
+  const toastElement = toast && (
+    <Toast
+      key={toast.id}
+      message={toast.message}
+      tone={toast.tone}
+      action={toast.action}
+      onAction={handleAction}
+      onClose={close}
+    />
+  )
 
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {toast && (
+      {/* 失敗でない知らせの live region は常に置いておく（中身だけ入れ替えると読み上げが安定する。#259 のレビュー） */}
+      <div role="status" aria-live="polite">
+        {toast && toast.tone !== "error" && toastElement}
+      </div>
+      {toast && toast.tone === "error" && (
         <Toast
           key={toast.id}
+          role="alert"
           message={toast.message}
           tone={toast.tone}
           action={toast.action}
