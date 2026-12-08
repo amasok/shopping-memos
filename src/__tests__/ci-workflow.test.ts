@@ -23,6 +23,7 @@ type Job = {
   if?: string
   "timeout-minutes"?: number
   environment?: string
+  permissions?: Record<string, string>
   concurrency?: { group?: string; "cancel-in-progress"?: string | boolean }
   services?: Record<string, { image?: string; env?: Record<string, string> }>
   env?: Record<string, string>
@@ -225,7 +226,27 @@ describe("本番DBマイグレーション（migrate ジョブ）(#94)", () => {
   const migrateStep = () => migrate.steps.find((s) => s.run?.includes("db:migrate"))
 
   it("main への push だけで、production 環境のシークレットを使って実行する", () => {
-    expect(migrate.if).toBe("github.ref == 'refs/heads/main'")
+    expect(migrate.if).toContain("github.ref == 'refs/heads/main'")
+    expect(migrate.if).toContain("needs.build.result == 'success'")
+    expect(migrate.environment).toBe("production")
+    expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
+  })
+
+  it("マイグレーションの変更がないと判定されたときだけ動かない（判断がつかないときは動かす）", () => {
+    expect(migrate.needs).toEqual(expect.arrayContaining(["build", "migrate-check"]))
+    // 'false' のときだけ止める。判定の job が失敗して出力が空でも動く
+    expect(migrate.if).toContain("needs.migrate-check.outputs.needed != 'false'")
+  })
+
+  it("判定の job は本番の環境とシークレットに触れない", () => {
+    const check = workflow.jobs["migrate-check"]
+    expect(check.environment).toBeUndefined()
+    expect(check.permissions).toEqual({ contents: "read", actions: "read" })
+    expect(JSON.stringify(check)).not.toContain("secrets.")
+  })
+
+  it("（旧）main への push だけで動く条件は残っている", () => {
+    expect(migrate.if).toContain("github.ref == 'refs/heads/main'")
     expect(migrate.environment).toBe("production")
     expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
   })
@@ -531,7 +552,7 @@ describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () 
   })
 
   it("main への push で動く ci.yml の本番 migrate は残っている", () => {
-    expect(workflow.jobs.migrate.if).toBe("github.ref == 'refs/heads/main'")
+    expect(workflow.jobs.migrate.if).toContain("github.ref == 'refs/heads/main'")
     expect(workflow.jobs.migrate.steps.some((s) => s.run?.includes("db:migrate"))).toBe(true)
   })
 
