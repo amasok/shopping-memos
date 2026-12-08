@@ -132,7 +132,8 @@ export function ItemSelector({
     const trimmed = newTagName.trim()
     if (!trimmed) return
 
-    const existing = tags.find((t) => t.name === trimmed)
+    // 同じグループ（または個人）の既存タグだけを使う。別のグループのタグを付けない (#263)
+    const existing = tags.find((t) => t.name === trimmed && t.groupId === groupId)
     if (existing) {
       if (!selectedTagIds.includes(existing.id)) {
         setSelectedTagIds((prev) => [...prev, existing.id])
