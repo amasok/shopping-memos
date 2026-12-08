@@ -151,6 +151,16 @@ describe("useLongPress（壊しにいく側）", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
+  it("マウスで長押しして、押したまま外へ出て戻って離したときの click は、飲み込む", () => {
+    const el = setup()
+    fireEvent.pointerDown(el, mouse)
+    act(() => vi.advanceTimersByTime(500))
+    fireEvent.pointerLeave(el, mouse)
+    fireEvent.pointerUp(el, mouse)
+    fireEvent.click(el)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it("enabled が長押しの最中に false になっても、成立済みの長押しは 1 回で、あとの押下は何も起こさない", () => {
     const { rerender } = render(<Target onLongPress={onLongPress} onClick={onClick} options={{ enabled: true }} />)
     const el = screen.getByTestId("target")
