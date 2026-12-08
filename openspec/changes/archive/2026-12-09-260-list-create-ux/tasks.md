@@ -28,6 +28,6 @@
 
 ## 6. 確認
 
-- [ ] 6.1 `npm run lint`・`npm run typecheck`・`npm run build` が通る
-- [ ] 6.2 `npm run test:coverage` が通る（lines・statements 85%、functions 81%）
-- [ ] 6.3 `npm run test:e2e:local` を全部流して通る
+- [x] 6.1 `npm run lint`・`npm run typecheck`・`npm run build` が通る
+- [x] 6.2 `npm run test:coverage` が通る（lines・statements 85%、functions 81%）
+- [x] 6.3 `npm run test:e2e:local` を全部流して通る
