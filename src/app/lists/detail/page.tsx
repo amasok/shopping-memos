@@ -245,7 +245,7 @@ function ShoppingListContent() {
   }
 
   return (
-    <AppLayout showBottomNav={false}>
+    <AppLayout showBottomNav={false} hasFab>
       {/* カスタムヘッダー（編集可能） */}
       <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
         <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
