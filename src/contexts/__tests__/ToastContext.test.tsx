@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
+import { useEffect } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TOAST_DURATION_MS, ToastProvider, useToast, type ShowToastOptions } from "../ToastContext"
 
 let api: ReturnType<typeof useToast>
 
 function Capture() {
-  api = useToast()
+  const toast = useToast()
+  useEffect(() => {
+    api = toast
+  }, [toast])
   return null
 }
 
