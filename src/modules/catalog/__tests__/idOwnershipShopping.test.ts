@@ -168,7 +168,7 @@ describe("shopping.createList のスコープ検証 (#68)", () => {
     await caller().createList({ name: "x", itemIds: [ITEM_ID] })
 
     expect(state.syncCreateList).toHaveBeenCalledTimes(1)
-    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ name: "牛乳", groupId: null }), ME)
+    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ name: "牛乳", groupId: null }), ME, expect.anything())
   })
 
   it("グループリストには同グループの他メンバーのアイテムを指定でき、groupId はグループ", async () => {
@@ -176,7 +176,7 @@ describe("shopping.createList のスコープ検証 (#68)", () => {
 
     await caller().createList({ name: "x", itemIds: [ITEM_ID], groupId: GROUP })
 
-    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP }), ME)
+    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP }), ME, expect.anything())
   })
 
   it("存在しないアイテムIDは無視する（従来どおり）", async () => {
@@ -199,7 +199,7 @@ describe("shopping.createList のスコープ検証 (#68)", () => {
     await caller().createList({ name: "x", tagIds: [TAG_ID] })
 
     expect(state.findMany).toHaveBeenCalledWith(expect.objectContaining({ userId: ME, groupId: undefined, tagIds: [TAG_ID] }))
-    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: null }), ME)
+    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: null }), ME, expect.anything())
   })
 
   it("tagIds 指定でグループリストなら、グループで検索し groupId はグループ", async () => {
@@ -208,7 +208,7 @@ describe("shopping.createList のスコープ検証 (#68)", () => {
     await caller().createList({ name: "x", tagIds: [TAG_ID], groupId: GROUP })
 
     expect(state.findMany).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP, userId: ME }))
-    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP }), ME)
+    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP }), ME, expect.anything())
   })
 })
 
@@ -244,7 +244,11 @@ describe("shopping.addNewItemToList のタグ検証 (#68)", () => {
     await caller().addNewItemToList(input([TAG_ID]))
 
     expect(state.catalogCreateItem).toHaveBeenCalledTimes(1)
-    expect(state.syncAddItem).toHaveBeenCalledWith(expect.objectContaining({ tagIds: [TAG_ID], groupId: null }), ME)
+    expect(state.syncAddItem).toHaveBeenCalledWith(
+      expect.objectContaining({ tagIds: [TAG_ID], groupId: null }),
+      ME,
+      expect.anything()
+    )
   })
 
   it("グループリストには他メンバーが作った同グループのタグを指定できる", async () => {
@@ -253,7 +257,11 @@ describe("shopping.addNewItemToList のタグ検証 (#68)", () => {
 
     await caller().addNewItemToList(input([TAG_ID]))
 
-    expect(state.catalogCreateItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP, userId: ME }), ME)
+    expect(state.catalogCreateItem).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: GROUP, userId: ME }),
+      ME,
+      expect.anything()
+    )
   })
 
   it("タグ未指定ならタグの検索をしない", async () => {

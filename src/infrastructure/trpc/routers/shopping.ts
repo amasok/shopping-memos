@@ -23,7 +23,6 @@ import { eq } from "drizzle-orm"
 import { shoppingListRepository } from "@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
-import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
 import { CatalogSyncService } from "@/modules/catalog/application/services/CatalogSyncService"
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { ListStatus, isInProgress } from "@/modules/shopping/domain/value-objects/ListStatus"
@@ -157,40 +156,39 @@ export const shoppingRouter = router({
         }
       }
 
-      // リストを作成（同期ログ記録付き）
-      await shoppingSyncService.createList(
-        {
-          id: listId,
-          name: input.name,
-          groupId: input.groupId,
-        },
-        ctx.userId
-      )
-
-      for (const item of selectedItems) {
-        await shoppingSyncService.addItem(
-          snapshotListItem(catalogSnapshotSource(item), { id: listId, groupId: listGroupId }, crypto.randomUUID()),
-          ctx.userId
-        )
-      }
-
-      // tagIdsが指定された場合、タグに紐づくアイテムを追加
+      // tagIdsが指定された場合、タグに紐づくアイテムも追加する
       // 検索はリストと同じスコープ（グループ or 自分の個人アイテム）に限定する
-      if (input.tagIds && input.tagIds.length > 0) {
-        const items = await itemRepository.findMany({
-          tagIds: input.tagIds,
-          groupId: input.groupId,
-          userId: ctx.userId,
-          includePurchased: false,
-        })
+      const taggedItems =
+        input.tagIds && input.tagIds.length > 0
+          ? await itemRepository.findMany({
+              tagIds: input.tagIds,
+              groupId: input.groupId,
+              userId: ctx.userId,
+              includePurchased: false,
+            })
+          : []
 
-        for (const item of items) {
+      // リストの作成とアイテムの追加（どれも同期ログ記録付き）を 1 つのトランザクションにまとめる。
+      // 途中で失敗したら、作りかけのリストを残さない（#289）
+      await db.transaction(async (tx) => {
+        await shoppingSyncService.createList(
+          {
+            id: listId,
+            name: input.name,
+            groupId: input.groupId,
+          },
+          ctx.userId,
+          tx
+        )
+
+        for (const item of [...selectedItems, ...taggedItems]) {
           await shoppingSyncService.addItem(
             snapshotListItem(catalogSnapshotSource(item), { id: listId, groupId: listGroupId }, crypto.randomUUID()),
-            ctx.userId
+            ctx.userId,
+            tx
           )
         }
-      }
+      })
 
       // アイテム付きで返す
       return shoppingSyncService.getList(listId)
@@ -346,30 +344,34 @@ export const shoppingRouter = router({
         }
       }
 
-      // カタログにもアイテムを作成（リストから外した時に「買いたいもの」に戻れるようにする）
-      const catalogItemId = crypto.randomUUID()
-      await catalogSyncService.createItem(
-        {
-          id: catalogItemId,
-          name: input.name,
-          quantity: input.quantity ?? 1,
-          memo: input.memo,
-          userId: ctx.userId,
-          groupId: list.groupId ?? undefined,
-          tagIds: input.tagIds ?? [],
-        },
-        ctx.userId
-      )
+      // カタログにもアイテムを作成し（リストから外した時に「買いたいもの」に戻れるようにする）、リストに追加する
+      // （スナップショット）。1 つのトランザクションにまとめ、追加だけが失敗して押し直したときに、
+      // カタログのアイテムが増えないようにする（#289）
+      return db.transaction(async (tx) => {
+        await catalogSyncService.createItem(
+          {
+            id: crypto.randomUUID(),
+            name: input.name,
+            quantity: input.quantity ?? 1,
+            memo: input.memo,
+            userId: ctx.userId,
+            groupId: list.groupId ?? undefined,
+            tagIds: input.tagIds ?? [],
+          },
+          ctx.userId,
+          tx
+        )
 
-      // リストにアイテムを追加（スナップショット、同期ログ記録付き）
-      return shoppingSyncService.addItem(
-        snapshotListItem(
-          { name: input.name, quantity: input.quantity ?? 1, memo: input.memo, tagIds: input.tagIds ?? [] },
-          { id: input.listId, groupId: list.groupId },
-          input.id ?? crypto.randomUUID()
-        ),
-        ctx.userId
-      )
+        return shoppingSyncService.addItem(
+          snapshotListItem(
+            { name: input.name, quantity: input.quantity ?? 1, memo: input.memo, tagIds: input.tagIds ?? [] },
+            { id: input.listId, groupId: list.groupId },
+            input.id ?? crypto.randomUUID()
+          ),
+          ctx.userId,
+          tx
+        )
+      })
     }),
 
   /** リストからアイテムを削除 */
@@ -580,7 +582,8 @@ export const shoppingRouter = router({
 
       // リストに含まれるアイテムに対応するカタログアイテムと、リスト（list_items も）を、1 つのトランザクションで論理削除する。
       // カタログアイテムはリストと同じスコープ（グループ or 作成者の個人データ）のものに限定する
-      const deletedCatalogItemIds = await shoppingSyncService.deleteHistory(
+      // 同期ログも同じトランザクションで書く（#289）
+      await shoppingSyncService.deleteHistory(
         input.id,
         ctx.userId,
         async (tx) => {
@@ -593,18 +596,6 @@ export const shoppingRouter = router({
           return ids
         }
       )
-
-      // 同期ログを記録（コミットの後）
-      for (const catalogItemId of deletedCatalogItemIds) {
-        await syncRepository.createOperation({
-          id: crypto.randomUUID(),
-          userId: ctx.userId,
-          entity: "item",
-          entityId: catalogItemId,
-          operation: "delete",
-          payload: { id: catalogItemId },
-        })
-      }
 
       return { success: true }
     }),

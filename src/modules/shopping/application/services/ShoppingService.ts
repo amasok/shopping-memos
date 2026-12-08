@@ -1,6 +1,6 @@
 import { db } from "@/infrastructure/db/drizzle/client"
 import { RowNotFoundError } from "@/infrastructure/db/errors"
-import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
+import { logSyncOperations, type SyncLogEntry } from "@/modules/sync/application/services/writeWithSyncLog"
 import type { ShoppingListRepository } from "../../domain/repositories/ShoppingListRepository"
 import type { ShoppingList, ShoppingListWithItems } from "../../domain/entities/ShoppingList"
 import { ListStatus } from "../../domain/value-objects/ListStatus"
@@ -52,7 +52,7 @@ export class ShoppingService {
   ): Promise<FinishShoppingResult> {
     const now = new Date()
 
-    const result = await db.transaction(async (tx) => {
+    const checkedEntryIds = await db.transaction(async (tx) => {
       const list = await lockAccessibleList(tx, listId, userId)
       if (!list) {
         throw new ShoppingDomainError("リストが見つかりません")
@@ -70,34 +70,30 @@ export class ShoppingService {
       if (!applied.listUpdated) {
         throw new ShoppingDomainError("リストが見つかりません")
       }
-      return {
-        purchasedCatalogItemIds: applied.purchasedItemIds,
-        checkedEntryIds: entries.filter((e) => e.checked).map((e) => e.id),
-      }
-    })
 
-    // 同期ログを記録（トランザクション外）
-    // リスト購入完了
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: listId,
-      operation: "update",
-      payload: { id: listId, status: ListStatus.COMPLETED, purchasedAt: new Date() },
-    })
+      // 同期ログを同じトランザクションで記録する（同期ログだけが失敗したら完了も戻す。#289）
+      await logSyncOperations(tx, [
+        {
+          userId,
+          entity: "list",
+          entityId: listId,
+          operation: "update",
+          payload: { id: listId, status: ListStatus.COMPLETED, purchasedAt: now },
+        },
+        // 購入済みアイテム更新（実際に更新したアイテムだけ）
+        ...applied.purchasedItemIds.map(
+          (itemId): SyncLogEntry => ({
+            userId,
+            entity: "item",
+            entityId: itemId,
+            operation: "update",
+            payload: { id: itemId, purchasedAt: now },
+          })
+        ),
+      ])
 
-    // 購入済みアイテム更新（実際に更新したアイテムだけ）
-    for (const itemId of result.purchasedCatalogItemIds) {
-      await syncRepository.createOperation({
-        id: crypto.randomUUID(),
-        userId,
-        entity: "item",
-        entityId: itemId,
-        operation: "update",
-        payload: { id: itemId, purchasedAt: new Date() },
-      })
-    }
+      return entries.filter((e) => e.checked).map((e) => e.id)
+    })
 
     // 更新後のリストを取得して返す
     const updatedList = await this.shoppingListRepository.findById(listId)
@@ -107,7 +103,7 @@ export class ShoppingService {
 
     return {
       list: updatedList,
-      purchasedItemIds: result.checkedEntryIds,
+      purchasedItemIds: checkedEntryIds,
     }
   }
 
@@ -119,7 +115,7 @@ export class ShoppingService {
    * @returns 取り消せない（使えない・削除済み・購入履歴でない）ときは null
    */
   async revertHistory(listId: string, userId: string): Promise<RevertHistoryResult | null> {
-    const result = await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       const list = await lockAccessibleList(tx, listId, userId)
       if (!list) return null
 
@@ -132,33 +128,26 @@ export class ShoppingService {
         // ロック済みなので起きないはずだが、起きたらカタログの更新ごと戻す
         throw new RowNotFoundError("リスト")
       }
+      const status = applied.listRow.status as ListStatus
+
+      // 同期ログを同じトランザクションで記録する（同期ログだけが失敗したら取り消しも戻す。#289）
+      await logSyncOperations(tx, [
+        ...applied.revertedItemIds.map(
+          (catalogItemId): SyncLogEntry => ({
+            userId,
+            entity: "item",
+            entityId: catalogItemId,
+            operation: "update",
+            payload: { id: catalogItemId, purchasedAt: null },
+          })
+        ),
+        { userId, entity: "list", entityId: listId, operation: "update", payload: { id: listId, purchasedAt: null, status } },
+      ])
+
       return {
-        list: { ...applied.listRow, status: applied.listRow.status as ListStatus },
+        list: { ...applied.listRow, status },
         revertedItemIds: applied.revertedItemIds,
       }
     })
-    if (!result) return null
-
-    // 同期ログを記録（コミットの後）
-    for (const catalogItemId of result.revertedItemIds) {
-      await syncRepository.createOperation({
-        id: crypto.randomUUID(),
-        userId,
-        entity: "item",
-        entityId: catalogItemId,
-        operation: "update",
-        payload: { id: catalogItemId, purchasedAt: null },
-      })
-    }
-    await syncRepository.createOperation({
-      id: crypto.randomUUID(),
-      userId,
-      entity: "list",
-      entityId: listId,
-      operation: "update",
-      payload: { id: listId, purchasedAt: null, status: result.list.status },
-    })
-
-    return result
   }
 }

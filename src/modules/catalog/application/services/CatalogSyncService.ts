@@ -1,7 +1,6 @@
-import { db } from "@/infrastructure/db/drizzle/client"
-import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor, DbTransaction } from "@/infrastructure/db/ownership"
 import type { SyncEntity, SyncOperationType } from "@/modules/sync/domain/entities/SyncOperation"
-import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
+import { writeWithSyncLog } from "@/modules/sync/application/services/writeWithSyncLog"
 import type {
   Item,
   CreateItemInput,
@@ -35,29 +34,33 @@ export class CatalogSyncService {
   /**
    * write をトランザクションの中で行い、同じトランザクションで同期ログを 1 件書く
    * @param log write の結果から、同期ログの対象とペイロードを作る
+   * @param executor 渡すと、呼び出し元のトランザクションの中で書く（#289）
    */
   private writeWithLog<T>(
     userId: string,
     entity: SyncEntity,
     operation: SyncOperationType,
     write: (tx: DbExecutor) => Promise<T>,
-    log: (result: T) => { entityId: string; payload: Record<string, unknown> }
+    log: (result: T) => { entityId: string; payload: Record<string, unknown> },
+    executor?: DbTransaction
   ): Promise<T> {
-    return db.transaction(async (tx) => {
-      const result = await write(tx)
-      const { entityId, payload } = log(result)
-      await syncRepository.createOperation(
-        { id: crypto.randomUUID(), userId, entity, entityId, operation, payload },
-        tx
-      )
-      return result
-    })
+    return writeWithSyncLog(executor, write, (result) => ({ userId, entity, operation, ...log(result) }))
   }
 
   // === アイテム ===
 
-  async createItem(input: CreateItemInput, userId: string): Promise<Item> {
-    return this.writeWithLog(userId, "item", "create", (tx) => this.itemRepository.create(input, tx), itemLog)
+  /**
+   * @param executor 渡すと、呼び出し元のトランザクションの中で作る（リストへの追加とまとめるため。#289）
+   */
+  async createItem(input: CreateItemInput, userId: string, executor?: DbTransaction): Promise<Item> {
+    return this.writeWithLog(
+      userId,
+      "item",
+      "create",
+      (tx) => this.itemRepository.create(input, tx),
+      itemLog,
+      executor
+    )
   }
 
   async updateItem(input: UpdateItemInput, userId: string): Promise<Item> {
