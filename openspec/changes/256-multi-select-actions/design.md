@@ -9,7 +9,7 @@ Issue: #256。振る舞いは specs、決めたことの理由は proposal の�
 | 置くもの | 場所 | 層・依存 |
 |---------|------|---------|
 | 長押しの判定 `useLongPress` | `src/hooks/useLongPress.ts` | React だけに依存。データに触らない |
-| ヒントを閉じたかどうか | `src/hooks/useLongPressHint.ts`（localStorage のキー `shopping-memos:long-press-hint-dismissed`） | ブラウザの localStorage だけ |
+| ヒントを閉じたかどうか | `src/hooks/useLongPressHint.ts`（localStorage のキー `shopping-memos:long-press-hint-dismissed`。読み書きの例外は捕まえ、読めなければ出す・書けなければその場で消すだけにする） | ブラウザの localStorage だけ |
 | 選ぶ状態（選んだ ID・一覧にないものを外す・0 件で抜ける） | `src/components/features/items/useItemSelection.ts` | 純粋な state。データに触らない |
 | 一括の操作 `useBulkItemActions` | `src/hooks/data/useBulkItemActions.ts` | `useItemMutations`・`useTagMutations`・`useCatalogSource` を使う（catalog のフックだけ。shopping・identity は呼ばない） |
 | タグの名前でのつけ替えの計算 | `src/modules/catalog/domain/services/tagMapping.ts`（純粋関数。`domain/services/` は新しく作る） | domain。import は型だけ |
@@ -28,13 +28,16 @@ Issue: #256。振る舞いは specs、決めたことの理由は proposal の�
 ## 選ぶ状態
 
 - `selectedIds: string[]`（選んだ順）。`isSelecting = selectedIds.length > 0`
-- 描画のたびに、一覧（`filteredItems`）にある ID だけを残す（state を直さず、派生の値で外す。0 件になれば選ぶモードでなくなる）。グループの切り替えは一覧が入れ替わるので、これで抜ける
-- Esc は `isSelecting` のときだけ `keydown` を聞く
+- 一覧（`filteredItems`）の ID の並びが変わったら、一覧にない ID を `selectedIds` の state そのものから外す（描画中の state の更新の形。派生の値で隠すだけだと、絞り込みを戻したときにまた選ばれるため）。表示中のグループが変わったら空にする。0 件になれば選ぶモードでなくなる
+- 一括の操作の処理中（`isRunning`）は、商品のタップ・長押しを受けず、バー・ダイアログ・シートのボタンを無効にする。処理中は一覧から消えていく商品を外す処理も止め、終わったら空にする
+- Esc は `isSelecting` で、シートもダイアログも開いていないときだけ選ぶモードを抜ける（`BottomSheet` も window で Escape を聞くので、開いている間は選ぶモードの handler を外す）
 - 選ぶモードの商品のカードは `aria-pressed` で選んだかを表し、`data-testid="item-card-<id>"` はそのまま（E2E から使う）
 
 ## 一括の操作（useBulkItemActions）
 
-1 件ずつの操作を `for … of` で順に `await` する（並べて送らない。サーバーへの同時の呼び出しを増やさず、ローカルファーストのキューの順を選んだ順に保つ）。各操作は `{ failed: number }` を返し、画面がトーストを出して選ぶモードを抜ける。例外は商品ごとに捕まえて数え、`console.error` に残す。
+1 件ずつの操作を `for … of` で順に `await` する（並べて送らない。サーバーへの同時の呼び出しを増やさず、ローカルファーストのキューの順を選んだ順に保つ）。各操作は失敗の数（移動は 2 種類）を返し、画面がトーストを出して選ぶモードを抜ける。例外は商品ごとに捕まえて数え、`console.error` に残す。
+
+実行中の印を `useRef` に持ち、実行中に呼ばれた操作は何もせずに返す（二度押しで 2 回走らせない）。画面にも `isRunning` を返す。
 
 ### 削除
 
@@ -43,18 +46,21 @@ Issue: #256。振る舞いは specs、決めたことの理由は proposal の�
 ### タグの一括付け
 
 - 商品ごとに `tagIds ∪ 選んだタグ` を作り、増えないものは飛ばす。増えるものは `updateItem({ id, tagIds })`
+- 足した結果が `REQUEST_LIMITS.tagIds`（50）を超える商品は書かずに失敗と数える（サーバーは 400 で断り、ローカルファーストは push で断られ続けるため）
+- ゲストの `catalogRepository.updateItem` は、今 `memo`・`groupId` をキーが無くても `undefined` で `update` に渡し、Dexie がそのキーを消す（メモが消える）。入力にキーがあるときだけ書くように直す（`"memo" in fields`）。`ItemForm` はメモを消すとき `memo: undefined` をキーごと渡すので、今の動きは変わらない
 - 選んだ商品は表示中のスコープのものだけ（選ぶ状態の規則）なので、選べるタグも同じスコープ。サーバーの `updateItem` の `areTagsInScope` に当たらない
 - 新しいタグはシートの「追加」で `createTag({ name, groupId: 表示中 })` を呼ぶ。同じ名前は今のタグの一覧から探して作らない（`ItemForm` と同じ）
 
 ### グループの移動
 
 1. 移動先のタグを読む。サーバー: `utils.catalog.getTags.fetch({ groupId })`。端末の DB: `queryTags(store.db, { groupId })`
-2. 選んだ商品のタグの名前（表示中のスコープのタグの一覧で ID → 名前）を集め、`tagMapping` で「名前 → 移動先のタグ ID」を作る。足りない名前は `createTag({ name, groupId: 移動先 })` で 1 回ずつ作る。作れなかった名前は、その名前のタグをつけずに続ける（商品の移動は止めない）
-3. 商品ごとに `createItem({ name, quantity, memo, tagIds: 移動先の ID, groupId: 移動先 })`、成功したら `deleteItem(元の ID)`。作成の失敗は元を消さずに失敗と数える。削除の失敗も失敗と数える（両方に残る）
+2. 選んだ商品のタグの名前（表示中のスコープのタグの一覧で ID → 名前）を集め、`tagMapping` で「名前 → 移動先のタグ ID」を作る。足りない名前は `createTag({ name, groupId: 移動先 })` で 1 回ずつ作る。作れなかった名前のタグを持つ商品は、移さずに「移動できなかった」と数える（タグの情報を黙って落とさない）
+3. 商品ごとに `createItem({ name, quantity, memo, tagIds: 移動先の ID, groupId: 移動先 })`、成功したら `deleteItem(元の ID)`。作成の失敗は元を消さずに「移動できなかった」と数える。作成のあとの削除の失敗は「移動先にできたが元を消せなかった」と別に数え、別の文言で知らせる（やり直して移動先に 2 つ作らせないため）
 
 - 認可はサーバーの今の `createItem`（`verifyGroupMembership`・`areTagsInScope`）と `createTag`（`verifyGroupMembership`）が守る。クライアントは入っているグループだけを出すが、それは守りではない
-- ローカルファーストでは、作成（タグ・商品）と削除がそれぞれキューに入り、`sync.push` の今の検証（スコープの確かめ）をそのまま通る。`groupId` の更新は起きない
+- **移動はサーバーファーストだけで出す**（`useCatalogSource` の `mode === "server"`）。ローカルファーストでは作成と削除がどちらも端末の DB で成功してキューに入り、失敗は push のときにわかる。SyncEngine は断られた操作を failed にして残りを送るので、作成が断られ（移動先のタグが消された・オフラインの間にグループから外された）削除だけが通ると、サーバーから商品が消える。作成が通ったのを確かめてから削除を積む仕組みは、この change では作らない（Non-goals）。ログイン直後のマージ前（mode が guest でサーバーのグループが見える）にも出さない
 - 商品の ID は変わる。進行中のリストにある商品は「買いたいもの」に出ない（shopping の今の規則）ので、選んで移すことはない
+- 移動先のグループの進行中のリストに同じ名前の商品があると、移した商品は移動先の「買いたいもの」に出ない（shopping の今の規則のまま。受け入れる）
 
 ## サーバーの一括の API を足さない理由
 
@@ -71,7 +77,7 @@ Issue: #256。振る舞いは specs、決めたことの理由は proposal の�
 
 - `searchParams.get("itemIds")` をカンマで分け、`itemId` を足し、重複を除く
 - `ItemSelector` に `initialSelectedIds` を足し、`existingItems` にある ID だけで初めの state を作る。`existingItems` が読み込みで後から届くので、初めて空でない一覧が届いたときに 1 回だけ当てる
-- 送るときに `selectedIds` を `existingItems` にある ID に絞る（グループを変えたあとの古い ID を送らない）
+- `existingItems` の ID の並びが変わったら、一覧にない ID を `selectedIds` の state から外す（件数の表示と「0 件なら送らない」の判定を合わせるため。送るときに絞るだけにしない）
 
 ## DB の変更
 
@@ -83,4 +89,4 @@ Issue: #256。振る舞いは specs、決めたことの理由は proposal の�
 - `useBulkItemActions`: 3 つのモードの mutation をモックして、呼ぶ順・引数・失敗の数を確かめる。ローカルファーストのキューは `catalogRepository` の既存のテストの形（fake-indexeddb）で 1 本
 - `tagMapping`: 純粋関数のテスト
 - 画面: `src/app/__tests__/page.test.tsx`（選ぶモード・バー・ダイアログ・ヒント）、`src/app/lists/new/__tests__/`（初めの選択）
-- E2E: ゲスト（Chromium と Mobile Chrome）で長押し（マウス・タッチ）→ 削除・タグ・リストを作る、ログイン中（`e2e/auth/`）でグループの移動
+- E2E: ゲスト（Chromium と Mobile Chrome）で長押し（マウス・タッチ）→ 削除・タグ・リストを作る、ログイン中（`e2e/auth/`）でグループの移動。Playwright にタッチの長押しの操作は無いので、Mobile Chrome では `dispatchEvent` で `pointerdown`（`pointerType: "touch"`）を送り、待ってから `pointerup` を送る
