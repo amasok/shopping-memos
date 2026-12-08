@@ -16,11 +16,10 @@ interface NavItem {
 export function BottomNav() {
   const pathname = usePathname()
 
-  // 進行中のリスト数を取得（全グループ＋個人を含む）
-  const { lists } = useLists({
-    status: "in_progress",
-    includeAllGroups: true,
-  })
+  // 進行中のリスト数を取得する。
+  // リスト画面 (src/app/lists/page.tsx) と同じく、選んでいるグループ (または個人) だけを数える。
+  // 全グループを数えると、バッジは出るのにリスト画面が空になる (#261)
+  const { lists } = useLists({ status: "in_progress" })
   const activeListCount = lists.length
 
   const navItems: NavItem[] = [
