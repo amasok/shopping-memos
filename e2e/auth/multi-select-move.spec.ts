@@ -81,6 +81,8 @@ test.describe("選んだ商品のグループの移動", () => {
     expect(groupTags.filter((t) => t.name === tagName)).toHaveLength(1)
 
     // 画面でもグループに切り替えると出る
+    // 移動先のシートは閉じるアニメーション（300ms）の間 DOM に残り、同じ名前のボタンが 2 つになるので、消えるのを待つ
+    await expect(page.getByTestId(`move-target-${groupId}`)).toBeHidden()
     await page.getByRole("button", { name: groupName }).click()
     await expect(page.getByTestId("item-list")).toContainText(`移す牛乳${suffix}`)
     await expect(page.getByTestId("item-list")).toContainText(tagName)
