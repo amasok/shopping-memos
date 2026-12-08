@@ -40,7 +40,7 @@ afterEach(() => {
 describe("ItemSelector: 既存の商品から選ぶ", () => {
   it("商品を選んで送ると、選んだ id を渡す。選び直すと外れる", async () => {
     render(<ItemSelector existingItems={ITEMS} tags={TAGS} onSubmit={onSubmit} submitLabel="作成" />)
-    expect(submitButton()).toHaveTextContent("アイテムを選択")
+    expect(submitButton()).toHaveTextContent("商品を選ぶか名前を入力")
     expect(screen.getByText("低脂肪")).toBeInTheDocument()
 
     fireEvent.click(screen.getByText("牛乳 x2"))
@@ -70,7 +70,7 @@ describe("ItemSelector: 既存の商品から選ぶ", () => {
     fireEvent.click(screen.getByTestId("select-all"))
     expect(submitButton()).toHaveTextContent("2件")
     fireEvent.click(screen.getByTestId("deselect-all"))
-    expect(submitButton()).toHaveTextContent("アイテムを選択")
+    expect(submitButton()).toHaveTextContent("商品を選ぶか名前を入力")
   })
 
   it("タブで「新規入力」と「既存から選択」を切り替えられる", () => {
