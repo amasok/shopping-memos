@@ -39,6 +39,14 @@ type ItemSelectorProps = {
   onCancel?: () => void
   /** 送信に失敗したときの知らせの句（#259。例: 「リストを作成できませんでした」） */
   failurePhrase?: string
+  /** 初めから選んでおく商品の ID（existingItems にないものは無視する。#256） */
+  initialSelectedIds?: string[]
+}
+
+/** ids のうち、items にあるものだけ（重ならない） */
+function pickExisting(ids: string[], items: ShoppingItem[]): string[] {
+  const existing = new Set(items.map((item) => item.id))
+  return [...new Set(ids)].filter((id) => existing.has(id))
 }
 
 /**
@@ -55,11 +63,29 @@ export function ItemSelector({
   showCancel = false,
   onCancel,
   failurePhrase = "リストに追加できませんでした",
+  initialSelectedIds,
 }: ItemSelectorProps) {
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
   )
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => pickExisting(initialSelectedIds ?? [], existingItems))
+
+  // 選んだ商品を一覧に合わせる（#256。shopping「リストの作成画面の初めの選択」）
+  // - 一覧が後から届くときは、初めて空でない一覧が届いたときに 1 回だけ初めの選択を当てる
+  // - 一覧が変わったら（グループを変えたなど）、一覧にない商品を選んだ状態から外す
+  const existingKey = existingItems.map((item) => item.id).join("\n")
+  const [prevExistingKey, setPrevExistingKey] = useState(existingKey)
+  const [initialApplied, setInitialApplied] = useState(existingItems.length > 0)
+  if (existingKey !== prevExistingKey) {
+    setPrevExistingKey(existingKey)
+    if (!initialApplied && existingItems.length > 0) {
+      setInitialApplied(true)
+      setSelectedIds(pickExisting(initialSelectedIds ?? [], existingItems))
+    } else {
+      const kept = pickExisting(selectedIds, existingItems)
+      if (kept.length !== selectedIds.length) setSelectedIds(kept)
+    }
+  }
   const [filterTagIds, setFilterTagIds] = useState<string[]>([])
   const [newItems, setNewItems] = useState<NewItemInput[]>([])
 

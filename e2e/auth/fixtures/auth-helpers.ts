@@ -128,3 +128,31 @@ export async function loginAndSaveState(
 
   return userId
 }
+
+/**
+ * ログインの後に画面を開き、ゲストのデータの merge が終わって、画面が落ち着くまで待つ（#229）。
+ *
+ * 送るデータがあると、merge は「merge 済み」の印（localStorage の data-merge-completed-）を付けてから、
+ * 後片付け（ゲストの DB を空にする）をして画面を読み込み直す（DataMergeContext の executeMerge）。
+ * 印だけを見て進むと、読み込み直しの途中で page.evaluate が「Execution context was destroyed」で落ちる。
+ * そのため、送るデータがあるとき（reloads: true）は、読み込み直した後の画面（navigation の type が reload）で
+ * 印が見えるまで待つ。送るデータがないときは読み込み直さないので、印だけを待つ
+ */
+export async function openHomeAndWaitForMerge(page: Page, { reloads }: { reloads: boolean }): Promise<void> {
+  await page.goto("/")
+  await expect
+    .poll(
+      () =>
+        page
+          .evaluate((expectReload) => {
+            const merged = Object.keys(localStorage).some((k) => k.startsWith("data-merge-completed-"))
+            const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined
+            return merged && (!expectReload || navigation?.type === "reload")
+          }, reloads)
+          // 読み込み直しの間の evaluate の失敗は「まだ」として待ち続ける
+          .catch(() => false),
+      { timeout: 30_000, message: reloads ? "merge の後の読み込み直しが終わらない" : "merge が終わらない" }
+    )
+    .toBe(true)
+  await page.waitForLoadState("networkidle")
+}

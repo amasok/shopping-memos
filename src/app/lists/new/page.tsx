@@ -17,6 +17,13 @@ function NewListPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const urlGroupId = searchParams.get("groupId")
+  // 初めから選んでおく商品（#256。「買いたいもの」の選ぶモードの itemIds と、前からの itemId）
+  const initialItemIds = [
+    ...(searchParams.get("itemIds") ?? "").split(","),
+    searchParams.get("itemId") ?? "",
+  ]
+    .map((id) => id.trim())
+    .filter((id) => id !== "")
   const { user } = useAuth()
   const { selectedGroupId: contextGroupId, setSelectedGroupId: setContextGroupId } = useGroup()
 
@@ -127,6 +134,7 @@ function NewListPageContent() {
             submitLabel="リストを作成"
             submittingLabel="作成中..."
             failurePhrase="リストを作成できませんでした"
+            initialSelectedIds={initialItemIds}
           />
           </div>
         </div>

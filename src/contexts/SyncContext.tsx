@@ -91,7 +91,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", handleOnline)
       window.removeEventListener("offline", handleOffline)
       document.removeEventListener("visibilitychange", handleVisibility)
-      instance.stop()
+      void instance.stop()
     }
   }, [engine])
 
