@@ -71,6 +71,8 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 - **登録の通知**（after、`/passkey/verify-registration`）: 成功（`ctx.context.returned` がパスキーの行）したら `passkey-added` を、セッションのユーザーのアドレスに送る。送信は A3b の `runDetached`（応答と切り離し、失敗はログだけ）
 - **件数と登録の回数の上限**（before、`/passkey/generate-register-options`・`/passkey/verify-registration`）: そのユーザーの `passkeys` が 10 件なら 400（`PASSKEY_LIMIT`。insert はプラグインが lock の外で行うので、同時の登録でわずかに超えることは受け入れる）。登録の確認は、**before でセッションがあり 600 秒未満であることを先に確かめ**（なければ 401・403 を返し、数えない。プラグインの fresh の確認より前に断る）、その後に `OtpEventRepository` に足す `guardPasskeyRegistration(email, ip, now)` で、advisory lock の中で「直近 24 時間の `passkey_registered` をユーザー（`email_hash`）と IP で数える → 上限（5・10）なら断る → 1 行記録する」を行う（応答の検証に失敗した呼び出しも数える）。オプションの取得は数えずに確かめるだけ。超えたら 429（`PASSKEY_CHANGE_LIMIT`）。**削除は回数で止めない**（乗っ取った人が本人の枠を使い切り、本人が犯人のパスキーを消せなくなるのを防ぐ。削除の通知は「登録の回数 + 持っている件数」で頭打ちになる。連打は IP の 10 回/分の rateLimit で抑える）。`otp_events.kind` は text なので列の追加は要らない。古い行は今の 30 日の掃除で消える
 - **送信数の監視**: 通知を送るたびに `passkey_notified` を記録し、`checkAlert` の数に `sent` と合わせて数える（Resend の 1 日の枠をパスキーの通知でも使うため）
+- **ログイン中のパスキーの認証は本人のパスキーだけ**（before、`/passkey/verify-authentication`。2026-12-08 の変更）: `getSessionFromCtx` で今のセッションがあれば、body の `response.id`（credential ID）で `passkeys` を引き、行がないか `user_id` がセッションのユーザーと違えば 403（`PASSKEY_USER_MISMATCH`）を返して打ち切る。プラグインの `verify-authentication` は、オプションの取得の時のユーザー（`userData.id`）と応答のパスキーの持ち主を比べず、`passkey.userId` で新しいセッションを作って Cookie を置き換えるため、ここで止めないと別の家族に切り替わる。プラグインは同じ credential ID の行の公開鍵で署名を確かめるので、before で credential ID の持ち主を確かめれば、確かめた鍵の持ち主と一致する。セッションがなければ（ふつうのログイン）確かめない
+- **確かめ直しは新しいセッションを作る**（2026-12-08 の変更。指示の 2 の「新しいセッションを作るか、今のセッションを fresh にするか」）: プラグインの `verify-authentication` がそのまま新しいセッション（`createdAt` が今）を作って Cookie を置き換えるので、それに合わせて**新しいセッションを作る**側にする。今のセッションの `createdAt` を書き換える方式は、プラグインの処理を打ち切って自前で署名を確かめ直すことになり、counter の更新・チャレンジの消費を二重に持つことになるため選ばない。前のセッションの行は、メールのコードでのログインし直しと同じく期限まで残る（リスクの節）。オプションの取得（`generate-authenticate-options`）は、セッションがあると本人のパスキーだけを `allowCredentials` に入れるので、OS の選択にもほかの家族のパスキーは出ない。回数の上限と UV の必須は、ログインと同じ API なのでそのままかかる
 - **ロックの解除**（after、`/passkey/verify-authentication`）: `ctx.context.newSession` があれば、そのユーザーのアドレス（正規化済み）と `clientIpKey` で `otpEvents.recordUnlocked` を呼ぶ（今の OTP のログイン成功と同じ処理）
 - **rateLimit の customRules**: `/passkey/verify-authentication` 10 回/分、`/passkey/generate-authenticate-options` 20 回/分（ログイン画面を開くたびに Conditional UI が呼ぶ）、`/passkey/generate-register-options`・`/passkey/verify-registration`・`/passkey/delete-passkey` 10 回/分（ユーザーごと・24 時間の登録の上限は上の `guardPasskeyRegistration`）。キーは今と同じ IP（`ipAddressHeaders`・/64）
 - GET の 2 つ（オプションの取得）はオリジンの確認がかからない。状態の変化はチャレンジの行（`authVerifications`）と challenge の Cookie を作るだけで、登録・ログインの成立は POST の確認（オリジンの確認がかかる）でしか起きない。行が増えるのは rateLimit で抑え、期限切れの行は Better Auth が消す
@@ -88,28 +90,17 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 - 一覧は `authClient.useListPasskeys()`（登録・削除・ログアウトで取り直される。プラグインの `atomListeners`）。名前と登録日（`createdAt` を `YYYY/MM/DD`）。名前は React のテキストとして出す
 - 「＋ パスキーを追加」: `authClient.passkey.addPasskey({ name: passkeyNameFromUserAgent(navigator.userAgent) })`。サーバーはオプションの取得（GET。OS のダイアログの前）で `SESSION_NOT_FRESH` を返すので、それを受けて再ログインの案内（下）を出す。`ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED`（この端末で登録済み）は「この端末のパスキーはもう登録されています」、`PASSKEY_LIMIT`・`PASSKEY_CHANGE_LIMIT` は「パスキーの登録の上限に達しました。しばらく時間をおいてください」、ほかのコード（取り消しの `ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY`・`ERROR_CEREMONY_ABORTED` など）はまとめて「パスキーの登録を中止しました」
 - 「削除」: 確認のダイアログ（今の設定画面の確認のダイアログと同じ部品）→ `authClient.passkey.deletePasskey({ id })`。`SESSION_NOT_FRESH` なら同じ案内
+- **パスキーでの確かめ直し**（2026-12-08 の変更）: 追加・削除で `SESSION_NOT_FRESH` を受けたら、一覧にパスキーが 1 つ以上あり `supportsWebAuthn()` なら、確認のダイアログ「安全のため、パスキーで本人の確認をしてください」（「パスキーで確認」「キャンセル」）を出す。「パスキーで確認」で `authClient.signIn.passkey()` を呼び、成功したら（新しいセッションの Cookie になる）押されていた操作（追加か、その行の削除）をそのまま続ける。取り消し・失敗（`PASSKEY_USER_MISMATCH` を含む）なら、下の再ログインの案内に替える。パスキーが 0 件、または非対応なら、ダイアログを出さずに再ログインの案内を出す。追加を続けるときの `navigator.credentials.create` は、確認の `get` と同じ 1 回のタップの中で呼ぶことになる。ブラウザがユーザーの操作が要ると断った場合は「パスキーの登録を中止しました」になるが、セッションはもう 10 分以内なので、もう一度「パスキーを追加」を押せば登録できる
 - 再ログインの案内: 「安全のため、もう一度ログインしてください（パスキーの追加と削除は、ログインから 10 分以内だけできます）」と「ログインし直す」。押すと `/login?reauth=1&callbackUrl=/settings` に移る。再ログインのモードでは、`LoginForm` がメールアドレスの入力欄を `AuthContext` の今のユーザーのアドレスで埋めて読み取り専用にし、パスキーのボタンと Conditional UI を出さない（共有の端末で、ほかの家族のパスキーや別のアドレスに切り替わり、ログアウトの後始末（merge 済みの印・選んでいたグループの消去）を通らずに別のユーザーになるのを防ぐ）。ログインしていなければ通常のモードと同じ。ログインの成功で新しいセッションの Cookie に置き換わる（リスクの節）
 
-### D7. ログイン画面（A5b）
+### D7・D8（A5b）
 
-- `LoginForm` に「パスキーでログイン」のボタン（`data-testid="passkey-login"`）を、移行の案内とメールの入力欄の間に置く。`isPasskeyEnabled() && supportsWebAuthn()` のときだけ。オフライン・処理中は押せない
-- メールの入力欄の `autoComplete` を、パスキーが有効なら `"username webauthn"` にする（無効なら今の `"username"`）
-- マウント時に `supportsConditionalUI()` なら `authClient.signIn.passkey({ autoFill: true })` を 1 回呼ぶ。候補を選ばずにメールで進めた・取り消したときは何も出さない。ボタンを押したときは、`@simplewebauthn/browser` が前の要求を中止してから `signIn.passkey()` を呼ぶ
-- 成功したら、コードのときと同じく `window.location.assign(safeCallbackPath(callbackUrl, origin))`。ゲストのデータの取り込みと表示名の設定への誘導は、読み込み直した先で今のしくみが動く
-- エラーの文言は `otpMessages.ts` に足す: `PASSKEY_NOT_FOUND` は「このパスキーは使えません。メールのコードでログインしてください」、429 は今の「しばらく時間をおいてからお試しください」、ほかのコード（取り消しの `ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY`、中止の `ERROR_CEREMONY_ABORTED`、`AUTH_CANCELLED`・`AUTHENTICATION_FAILED` など。表にないものすべて）は「パスキーでのログインを中止しました。メールでログインできます」
-- 自動の候補の要求（autoFill）が失敗したとき（429・中止を含む）は、何も出さない
-
-### D8. 登録を勧めるボトムシート（A5b）
-
-- `src/components/auth/PasskeyPrompt.tsx`（新規）を `providers.tsx` の `OnboardingGate` の隣に置く
-- 出す条件（すべて）: `isPasskeyEnabled()`、`status === "authenticated"`、`user.name !== ""`、ゲストのデータの取り込みが片づいている（A4 の D3 と同じ判定。取り込みの後の読み込み直しで消えないように）、`isSessionFresh(sessionCreatedAt)`、`hasPlatformAuthenticator()`、パスキーが 0 件（`useListPasskeys`）、`localStorage` の `passkey-prompt-dismissed:<userId>` がない、今のパスが `/login`・`/onboarding`・`/~offline` でない
-- 「あとで」: `localStorage` に `passkey-prompt-dismissed:<userId>` を書いて閉じる。ログアウトで消さない（端末ごとの好み）
-- 「パスキーを登録」: D6 と同じ `addPasskey`。成功したら閉じて「パスキーを登録しました」。取り消し・失敗は文言を出して開いたまま
-- 文言は proposal の未確定事項 6
+ログイン画面とボトムシートの設計は `design-a5b.md` に分けた（design.md の大きさの上限のため）。
 
 ### D9. E2E とリリース
 
 - E2E は `e2e/auth/passkey.spec.ts`（chromium-auth だけ）。CDP の `WebAuthn.enable` と `WebAuthn.addVirtualAuthenticator`（`protocol: "ctap2"`・`transport: "internal"`・`hasResidentKey: true`・`hasUserVerification: true`・`isUserVerified: true`・`automaticPresenceSimulation: true`）を使う。`isUserVerified: false` の認証器では、UV が required なのでブラウザが登録・ログインを断る（サーバーの UV の確認には届かない）。サーバーの UV の確認は、`@simplewebauthn/server` のテスト用の鍵で UV のフラグのない応答を組み立てた実 DB のテストで確かめる。E2E のパスキーのリクエストには `x-real-ip` をテストごとに変えて付け、IP ごとの rateLimit に当たらないようにする。パスキーの登録はログインの直後（fresh）に行う
+- 10 分を過ぎたセッションでのパスキーでの確かめ直しも E2E にせず、実 DB のテスト（本人のパスキーの応答で新しいセッションになり登録・削除できる、別のユーザーのパスキーの応答は 403 でセッションが作られない）とコンポーネントのテスト（ダイアログ → `signIn.passkey` → 操作を続ける、取り消しで再ログインの案内、0 件・非対応では案内だけ）に分ける
 - 10 分を過ぎたセッションは、実 DB のテスト（`*.db.test.ts`）で `auth_sessions.created_at` を 11 分前に書き換えて確かめる。「ログインし直す」の流れは E2E にせず、コンポーネントのテスト（`SESSION_NOT_FRESH` で案内が出る、押すと `/login?reauth=1&callbackUrl=/settings` に移る、再ログインのモードでアドレスが固定される）と、実 DB のテスト（古いセッションのユーザーが新しくログインしたセッションなら登録できる）に分ける
 - 段階: **A5a**（D1〜D6。サーバー・環境変数・設定画面・通知）→ **A5b**（D7・D8）。どちらも develop の Preview ではパスキーが無効なので、Preview では UI が出ないこと・`/api/auth/passkey/*` が 404 なことを確かめる。本番の `NEXT_PUBLIC_PASSKEY_ENABLED` は A5b が main に出るまで入れない（ログインできないパスキーを登録させないため）。入れていない間は UI が出ず API も 404 なので、A5a だけを含む develop を main へ出してもよい（2026-12-08 ユーザー承認）
 - 本番（R2）: main へのマージの前に、Vercel の Production に `PASSKEY_RP_ID=list.kounoco.net` と `NEXT_PUBLIC_PASSKEY_ENABLED=true` を入れる（`NEXT_PUBLIC_` はビルド時に埋め込まれるので、先に入れてからデプロイする。入れずにマージしても、パスキーが無効のまま動く）。デプロイの後、自分の端末で「登録 → 通知のメール → ログアウト → パスキーでログイン → 設定で削除 → 通知のメール」を確かめる
