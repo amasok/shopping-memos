@@ -171,7 +171,7 @@ domain は Better Auth・Drizzle を import しない。`src/infrastructure/auth
 - [切り替えで家族がログインできない] → 30 分以内に直せなければ AR1a のデプロイに Promote で戻す
 - [乱用対策の実装が多い] → A3a・A3b に分ける（D7）
 - [Preview は Turnstile のテスト用のキーで常に通る] → Preview は許可リスト（`EMAIL_RECIPIENT_ALLOWLIST`）にあるアドレスにしか送らず、Deployment Protection もかけるので受け入れる
-- [Cloudflare のプロキシを ON にすると、IP がすべて Cloudflare のものになり、IP の上限が全員で 1 つになる] → `shopping.counoco.net` の CNAME は DNS only（プロキシ OFF）を保つ。docs/INFRASTRUCTURE.md にも書く（A6）
+- [Cloudflare のプロキシを ON にすると、IP がすべて Cloudflare のものになり、IP の上限が全員で 1 つになる] → `list.kounoco.net` の CNAME は DNS only（プロキシ OFF）を保つ。docs/INFRASTRUCTURE.md にも書く（A6）
 - [通知のメールで第三者に迷惑をかける] → 通知は登録済みのアドレスにだけ、24 時間に 1 通まで
 
 ## Open Questions

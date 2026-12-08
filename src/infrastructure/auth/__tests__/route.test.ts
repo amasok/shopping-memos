@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { ALLOWED_AUTH_PATHS, createAuthRouteHandler } from "../route"
 
-const ORIGIN = "https://shopping.counoco.net"
+const ORIGIN = "https://list.kounoco.net"
 
 function setup() {
   const handle = vi.fn(async () => new Response("{}", { status: 200 }))

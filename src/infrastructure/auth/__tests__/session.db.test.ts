@@ -181,7 +181,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
   })
 
   it("セッションの Cookie の属性", async () => {
-    const t = setup("https://shopping.counoco.net")
+    const t = setup("https://list.kounoco.net")
     const { setCookie } = await t.login()
     expect(setCookie).toMatch(/^__Secure-better-auth\.session_token=/)
     expect(setCookie).toMatch(/;\s*Secure/i)

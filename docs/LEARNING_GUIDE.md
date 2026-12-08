@@ -365,7 +365,7 @@ npm run test:e2e      # E2Eテスト実行
 | `drizzle.config.ts` | Drizzle ORM CLI設定 |
 | `tsconfig.json` | TypeScript設定（`@/*` パスエイリアス） |
 | `tailwind.config.ts` | Tailwind CSS設定 |
-| `vitest.config.ts` | テスト設定 |
+| `vitest.config.mts` | テスト設定 |
 | `playwright.config.ts` | E2Eテスト設定 |
 | `.env.local` | 環境変数（gitignore対象） |
 

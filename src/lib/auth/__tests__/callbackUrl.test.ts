@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest"
 import { loginUrl, safeCallbackPath, withCallbackUrl } from "../callbackUrl"
 
-const ORIGIN = "https://shopping.counoco.net"
+const ORIGIN = "https://list.kounoco.net"
 
 describe("ログインの後の戻り先（#61 A3a 4.2）", () => {
   it("ログインの前にいた画面に戻る", () => {
@@ -19,14 +19,14 @@ describe("ログインの後の戻り先（#61 A3a 4.2）", () => {
     "/\tevil",
     "/foo\nbar",
     "javascript:alert(1)",
-    "http://shopping.counoco.net/",
-    "https://shopping.counoco.net.evil.example.com/",
+    "http://list.kounoco.net/",
+    "https://list.kounoco.net.evil.example.com/",
     // ドットのセグメントが畳まれて "//evil.example" になるもの（レビューの High）
     "/.//evil.example",
     "/x/..//evil.example",
     "/%2e//evil.example",
     "/..//evil.example/x",
-    "https://shopping.counoco.net/.//evil.example",
+    "https://list.kounoco.net/.//evil.example",
   ])("戻り先に別のサイトは指定できない（%s はホーム）", (value) => {
     expect(safeCallbackPath(value, ORIGIN)).toBe("/")
   })

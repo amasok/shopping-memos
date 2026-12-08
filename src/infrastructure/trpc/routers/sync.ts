@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
+import { rateLimit } from "../middleware/rateLimit"
+import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   CLIENT_TOO_OLD,
   SUPPORTED_SYNC_PROTOCOL_VERSIONS,
@@ -27,6 +29,7 @@ export const syncRouter = router({
    * - 対応外の protocolVersion は CLIENT_TOO_OLD（クライアントは強制更新に進む）
    */
   push: protectedProcedure
+    .use(rateLimit(policies.syncPush, "user")) // #239
     .input(syncPushInputSchema)
     .mutation(async ({ input, ctx }) => {
       if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(input.protocolVersion)) {
@@ -63,6 +66,7 @@ export const syncRouter = router({
    * - サーバーのデータを返す
    */
   merge: protectedProcedure
+    .use(rateLimit(policies.syncMerge, "user")) // #239
     .input(syncMergeInputSchema)
     .mutation(async ({ input, ctx }) => {
       const { data } = input

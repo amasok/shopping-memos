@@ -25,13 +25,14 @@
 
 ## change の作り方
 
-準備（端末ごとに 1 回）: `npm install -g @fission-ai/openspec@latest`（2.1 系、Node 22.20 以上）と `openspec config set telemetry.enabled false`。テレメトリはプロジェクト単位では切れない（2.1 時点。環境変数 `OPENSPEC_TELEMETRY=0` でも切れる）。スキルを更新するときは `openspec update`（`.agents/skills/openspec-*` が書き換わり、`.claude/skills/openspec-*` はそこへのリンク）
+OpenSpec の CLI は devDependency（`@fission-ai/openspec`、2.3 系、Node 22.20 以上。依存の `tar` は脆弱性のため package.json の overrides で 8 系にしている）に入っていて、`npm ci` で入る。`npx openspec ...` か npm の scripts から使う。全部の change と specs の書式の確認は `npm run spec:validate`（`openspec validate --all --strict` と、design.md の大きさの確認 `scripts/check_design_size.sh`。25KB を超えたら design-<段階>.md に分ける）。CI でも動く。
+準備（端末ごとに 1 回）: `npx openspec config set telemetry.enabled false`。テレメトリはプロジェクト単位では切れない（2.1 時点。環境変数 `OPENSPEC_TELEMETRY=0` でも切れる）。スキルを更新するときは `openspec update`（`.agents/skills/openspec-*` が書き換わり、`.claude/skills/openspec-*` はそこへのリンク）
 
 ```bash
-openspec new change <Issue番号>-<短い名前>   # 例: 62-o7-catalog-local-first
+npx openspec new change <Issue番号>-<短い名前>   # 例: 62-o7-catalog-local-first
 # または Claude Code で /openspec-propose（proposal・specs・design・tasks をまとめて作る）
-openspec validate <change> --strict           # 書式の確認（--strict は警告も失敗にする）
-openspec show <change>
+npx openspec validate <change> --strict           # 書式の確認（--strict は警告も失敗にする）
+npx openspec show <change>
 ```
 
 - change 名の先頭に Issue 番号を付け、`proposal.md` の冒頭に Issue へのリンクを書く
@@ -46,14 +47,29 @@ openspec show <change>
 ```
 1. Issue を確認し、change を作る（proposal・specs、必要なら design、tasks）
 2. リーダーがユーザーに proposal と specs のレビューを依頼する
-3. 承認後に実装開始（/openspec-apply-change。tasks.md の順に、テストを先に書く）
-4. tester が Scenario ごとのテストと E2E を確かめ、reviewer がレビュー（LGTM）
-5. tester の結果と LGTM がそろったら、実装の担当が同じブランチで archive してコミットする（下の「archive の手順」）
-6. reviewer が archive のコミットを確かめる → 実装の担当がリーダーに報告
+3. ユーザーが承認したら、リーダーが APPROVED を置く（下の「承認の置き方」）
+4. 承認後に実装開始（/openspec-apply-change。tasks.md の順に、テストを先に書く）
+5. tester が Scenario ごとのテストと E2E を確かめ、reviewer がレビュー（LGTM）
+6. tester の結果と LGTM がそろったら、実装の担当が同じブランチで archive してコミットする（下の「archive の手順」）
+7. reviewer が archive のコミットを確かめる → 実装の担当がリーダーに報告
    - archive の後に specs の直しが要るとわかったら、archive のコミットを git revert して change に戻し、change の specs（と tasks）を直してから、テスト・レビューを経て archive し直す（振る舞いが変わるならユーザーの承認を取り直す）。specs/ を手で直さない
    - コードだけの直しなら、archive の後のブランチにそのままコミットしてよい
-7. リーダーが PR を作り、本文に `Closes #N` と change のパス（archive 後のパス）を書く
+8. リーダーが PR を作り、本文に `Closes #N` と change のパス（archive 後のパス）を書く
 ```
+
+### 承認の置き方
+
+ユーザーの承認は、change のフォルダの空のファイル `APPROVED` で表す。`scripts/hooks/openspec-guard.sh`（`.claude/settings.json` の Edit・Write・MultiEdit の PreToolUse フック）が、承認の前に `src/` の `.ts`・`.tsx` を書き換えるのを止める。
+
+- ユーザーが proposal と specs を確かめて承認したら、**リーダーが** `touch openspec/changes/<change>/APPROVED` で置き、change と同じブランチでコミットする。実装担当は自分で置かない（フックも Edit・Write で APPROVED を置くのを止める）
+- フックが通すのは次のどれか
+  - そのブランチが develop との分かれ目から `openspec/changes/**/APPROVED` を足している（未コミット・コミット済み・archive の後のどれでもよい。develop を取り込んで入ったほかの change の APPROVED は数えない）
+  - 仕様を先に develop に取り込み、段階ごとのブランチで実装するとき: ブランチ名が `<change>` か `<change>-…`（前に `feature/` などの `<種類>/` が付いてもよい。例: `feature/62-o9-sync-1`）で、develop の `openspec/changes/<change>/APPROVED` がある
+  - change が要らない作業のブランチ: `fix/`・`fix-`（自明なバグ修正）、`refactor/`・`refactor-`（振る舞いを変えないリファクタ）、`chore/`・`chore-`（依存の更新）
+  - `mut-` のブランチ（`/mutation` スキルの一時 worktree）、マージの途中（ぶつかったところの解決）
+- テストのファイル（`*.test.ts`・`*.test.tsx`）、`src/` の外（`e2e/`・`scripts/`・設定ファイル）、`.ts`・`.tsx` 以外は、承認の前でも書ける（テストを先に書くため）
+- ブランチ名で通る作業でも、振る舞いが変わるなら change を作って承認を取る（フックはうっかりを防ぐもので、ブランチ名の付け方まではわからない）。シェルのコマンドで書き換えてフックをすり抜けない
+- `APPROVED` は archive で change と一緒に `openspec/changes/archive/` に移る
 
 ### archive の手順
 
