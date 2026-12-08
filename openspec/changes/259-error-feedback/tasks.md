@@ -4,9 +4,9 @@
 
 ## 1. トーストと文言
 
-- [ ] 1.1 `src/lib/__tests__/failureMessage.test.ts` を先に書き、`src/lib/failureMessage.ts` を作る（「オンラインで失敗したときの文言」「オフラインで失敗したときの文言」）
-- [ ] 1.2 `src/contexts/__tests__/ToastContext.test.tsx` を先に書き、`src/components/ui/Toast.tsx` と `src/contexts/ToastContext.tsx` を作る（「失敗の知らせは role="alert" で出る」「失敗でない知らせは role="status" で出る」「新しい知らせは前の知らせを置き換える」「知らせは 5 秒で消える」「閉じるのボタンで知らせが消える」「操作のボタンを押すとその操作が 1 回だけ走り知らせが消える」「操作を渡さない知らせにはボタンが閉じるだけ」）
-- [ ] 1.3 `src/app/providers.tsx` に `ToastProvider` を入れる
+- [x] 1.1 `src/lib/__tests__/failureMessage.test.ts` を先に書き、`src/lib/failureMessage.ts` を作る（「オンラインで失敗したときの文言」「オフラインで失敗したときの文言」）
+- [x] 1.2 `src/contexts/__tests__/ToastContext.test.tsx` を先に書き、`src/components/ui/Toast.tsx` と `src/contexts/ToastContext.tsx` を作る（「失敗の知らせは role="alert" で出る」「失敗でない知らせは role="status" で出る」「新しい知らせは前の知らせを置き換える」「知らせは 5 秒で消える」「閉じるのボタンで知らせが消える」「操作のボタンを押すとその操作が 1 回だけ走り知らせが消える」「操作を渡さない知らせにはボタンが閉じるだけ」）
+- [x] 1.3 `src/app/providers.tsx` に `ToastProvider` を入れる
 
 ## 2. 商品・リスト
 

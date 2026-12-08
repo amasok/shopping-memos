@@ -5,6 +5,7 @@ import { GroupProvider } from "@/contexts/GroupContext"
 import { DataMergeProvider } from "@/contexts/DataMergeContext"
 import { SyncProvider } from "@/contexts/SyncContext"
 import { ThemeProvider } from "@/contexts/ThemeContext"
+import { ToastProvider } from "@/contexts/ToastContext"
 import { DBProvider } from "@/lib/db/provider"
 import { TRPCProvider } from "@/infrastructure/trpc/provider"
 import { DataMergeStatus } from "@/components/features/sync/DataMergeStatus"
@@ -21,10 +22,12 @@ export function Providers({ children }: { children: ReactNode }) {
             <SyncProvider>
               <GroupProvider>
                 <DBProvider>
-                  {children}
-                  <DataMergeStatus />
-                  <OnboardingGate />
-                  <PasskeyPrompt />
+                  <ToastProvider>
+                    {children}
+                    <DataMergeStatus />
+                    <OnboardingGate />
+                    <PasskeyPrompt />
+                  </ToastProvider>
                 </DBProvider>
               </GroupProvider>
             </SyncProvider>
