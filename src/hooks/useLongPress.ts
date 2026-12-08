@@ -37,6 +37,7 @@ export function useLongPress(
   const origin = useRef<{ x: number; y: number } | null>(null)
   const fired = useRef(false)
   const pressing = useRef(false)
+  const suspended = useRef(false)
   const callback = useRef(onLongPress)
 
   useEffect(() => {
@@ -57,6 +58,7 @@ export function useLongPress(
   const onPointerDown = useCallback(
     (e: PointerEvent) => {
       fired.current = false
+      suspended.current = false
       pressing.current = true
       cancel()
       if (!enabled) return
@@ -92,22 +94,29 @@ export function useLongPress(
     if (timer.current || fired.current) e.preventDefault()
   }, [])
 
+  // 長押しのあと、押したまま外へ出ているときは印を休ませる。
+  // そのまま外で離すと click はこの要素に来ないので、印を残すと、あとのキーボードの click（pointerdown なし）を飲み込んでしまう。
+  // 戻ってきてこの要素の上で離したら（pointerup が来る）、続く click を飲み込むよう印を戻す
   const onPointerUp = useCallback(() => {
+    if (suspended.current) fired.current = true
+    suspended.current = false
     pressing.current = false
     cancel()
   }, [cancel])
 
-  // 押したまま外へ出た・取り消された押下には、続く click がこの要素に来ない。
-  // 印を残すと、あとのキーボードの click（pointerdown なし）を飲み込むので消す
-  // （タッチは離した後にも pointerleave が来るが、そのあとの click は飲み込む）
+  // タッチは離した後にも pointerleave が来るが、押していないので印はそのまま（続く click を飲み込む）
   const onPointerLeave = useCallback(() => {
-    if (pressing.current) fired.current = false
-    pressing.current = false
+    if (pressing.current && fired.current) {
+      fired.current = false
+      suspended.current = true
+    }
     cancel()
   }, [cancel])
 
+  // 取り消された押下には click が続かない
   const onPointerCancel = useCallback(() => {
     fired.current = false
+    suspended.current = false
     pressing.current = false
     cancel()
   }, [cancel])
