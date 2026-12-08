@@ -1,3 +1,4 @@
+import type { DbExecutor } from "@/infrastructure/db/ownership"
 import type {
   SyncOperation,
   CreateSyncOperationInput,
@@ -9,8 +10,9 @@ import type {
 export interface SyncRepository {
   /**
    * 同期操作を記録
+   * executor を渡すと、そのトランザクションの中で書く（書き込みと同期ログを一緒に戻すため。#285）
    */
-  createOperation(input: CreateSyncOperationInput): Promise<SyncOperation>
+  createOperation(input: CreateSyncOperationInput, executor?: DbExecutor): Promise<SyncOperation>
 
   /**
    * 複数の同期操作を一括記録

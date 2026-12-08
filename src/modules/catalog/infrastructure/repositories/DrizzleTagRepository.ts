@@ -30,9 +30,9 @@ function writableTag(id: string, actorUserId: string) {
  * 削除は論理削除（deleted_at）。取得系は削除済みを返さない（#62 O3b）
  */
 export class DrizzleTagRepository implements TagRepository {
-  async create(input: CreateTagInput): Promise<Tag> {
+  async create(input: CreateTagInput, executor: DbExecutor = db): Promise<Tag> {
     // created_at / updated_at は DB の既定値（now()）にする
-    const [tag] = await db
+    const [tag] = await executor
       .insert(tags)
       .values({
         id: input.id,
@@ -99,7 +99,7 @@ export class DrizzleTagRepository implements TagRepository {
     return result
   }
 
-  async update(input: UpdateTagInput, actorUserId: string): Promise<Tag> {
+  async update(input: UpdateTagInput, actorUserId: string, executor: DbExecutor = db): Promise<Tag> {
     const updateData: PgUpdateSetSource<typeof tags> = {
       ...touchFields(tags, input.name !== undefined ? ["name"] : []),
     }
@@ -108,7 +108,7 @@ export class DrizzleTagRepository implements TagRepository {
       updateData.name = input.name
     }
 
-    const [updated] = await db
+    const [updated] = await executor
       .update(tags)
       .set(updateData)
       .where(writableTag(input.id, actorUserId))

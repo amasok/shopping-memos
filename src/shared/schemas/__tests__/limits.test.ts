@@ -64,6 +64,31 @@ describe("入力の上限（#72）", () => {
     })
   })
 
+  describe("tagIds の重なり（#285）", () => {
+    const [t, u] = uuids(2)
+
+    it.each([
+      ["createItem", (tagIds: string[]) => createItemSchema.parse({ name: "牛乳", tagIds }).tagIds],
+      ["updateItem", (tagIds: string[]) => updateItemSchema.parse({ id: uuids(1)[0], tagIds }).tagIds],
+      ["getItems", (tagIds: string[]) => getItemsQuerySchema.parse({ tagIds }).tagIds],
+      ["createList", (tagIds: string[]) => createListSchema.parse({ name: "L", tagIds }).tagIds],
+      ["addNewItemToList", (tagIds: string[]) =>
+        addNewItemToListSchema.parse({ listId: uuids(1)[0], name: "牛乳", tagIds }).tagIds],
+    ])("%s は重なった ID を 1 つにし、最初に出た順を保つ", (_, parse) => {
+      expect(parse([u, t, u, t, t])).toEqual([u, t])
+    })
+
+    it("重なりを除く前の件数で上限を確かめる（送られた配列の大きさを制限する）", () => {
+      const tagIds = [...uuids(REQUEST_LIMITS.tagIds), uuids(1)[0]]
+      expect(createItemSchema.safeParse({ name: "牛乳", tagIds }).success).toBe(false)
+    })
+
+    it("省略したときの既定値は変わらない", () => {
+      expect(createItemSchema.parse({ name: "牛乳" }).tagIds).toEqual([])
+      expect(updateItemSchema.parse({ id: uuids(1)[0] }).tagIds).toBeUndefined()
+    })
+  })
+
   describe("itemIds", () => {
     it("createList は上限までのアイテムを受け付け、超えたら拒否する", () => {
       expect(createListSchema.safeParse({ name: "L", itemIds: uuids(REQUEST_LIMITS.itemIds) }).success).toBe(true)
