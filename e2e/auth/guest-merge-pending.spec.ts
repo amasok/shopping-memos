@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { loginWithOtp } from "./fixtures/auth-helpers"
+import { loginWithOtp, openHomeAndWaitForMerge } from "./fixtures/auth-helpers"
 import { trpcQuery } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
@@ -56,20 +56,9 @@ async function waitForGuestDb(page: Page) {
   await expect.poll(() => rowCount(page, "tags")).toBeGreaterThan(0)
 }
 
-async function loginAndMerge(page: Page, email: string) {
+async function loginAndMerge(page: Page, email: string, options: { reloads: boolean }) {
   await loginWithOtp(page, email)
-  await page.goto("/")
-  await expect
-    // merge の後に画面を読み込み直すことがあるので、その間の evaluate の失敗は「まだ」として待ち続ける
-    .poll(
-      () =>
-        page
-          .evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("data-merge-completed-")))
-          .catch(() => false),
-      { timeout: 30_000 }
-    )
-    .toBe(true)
-  await page.waitForLoadState("networkidle")
+  await openHomeAndWaitForMerge(page, options)
 }
 
 async function serverItemNames(page: Page): Promise<string[]> {
@@ -100,7 +89,7 @@ test("取り込めなかったものだけがアカウントごとに残り、�
   ])
 
   // 2. アカウント P でログインすると merge される。取り込めた分は消え、取り込めなかった 1 件だけが pendingMerge に移る
-  await loginAndMerge(page, ACCOUNT_P)
+  await loginAndMerge(page, ACCOUNT_P, { reloads: true })
   expect(await serverItemNames(page)).toContain(good)
   expect(await serverItemNames(page)).not.toContain(bad)
   await expect.poll(() => rowCount(page, "items")).toBe(0)
@@ -117,7 +106,8 @@ test("取り込めなかったものだけがアカウントごとに残り、�
   expect(await rowCount(page, "pendingMerge")).toBe(1)
 
   // 4. 別のアカウント Q でログインしても、P の分は送られず、残ったまま
-  await loginAndMerge(page, ACCOUNT_Q)
+  // Q で送るゲストのデータはない（P の取り込めなかった分は送らない）ので、読み込み直さない
+  await loginAndMerge(page, ACCOUNT_Q, { reloads: false })
   expect(await serverItemNames(page)).not.toContain(bad)
   expect(await serverItemNames(page)).not.toContain(good)
   expect(await rowCount(page, "pendingMerge")).toBe(1)
@@ -125,7 +115,7 @@ test("取り込めなかったものだけがアカウントごとに残り、�
   await waitForGuestDb(page)
 
   // 5. P で再ログインすると、残っていた分をもう一度送る（今回も取り込めないので、残って通知が出る）。「破棄する」で消える
-  await loginAndMerge(page, ACCOUNT_P)
+  await loginAndMerge(page, ACCOUNT_P, { reloads: true })
   await expect(page.getByTestId("merge-skipped-notice")).toBeVisible()
   await page.getByTestId("merge-skipped-discard").click()
   // 取り消せない削除なので、確認が出る（件数と、元に戻せないこと）。確認してから消す
