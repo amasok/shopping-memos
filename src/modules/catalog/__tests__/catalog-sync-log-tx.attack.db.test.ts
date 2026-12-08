@@ -282,6 +282,15 @@ describe.skipIf(!TEST_DB_URL)("#285 同期ログのトランザクションと�
       expect(await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.entityId, id))).toEqual([])
     })
 
+    it("itemRepository.update: スキーマを通らない [t, t, u] でも主キーの違反にならず、関連は 1 つずつ", async () => {
+      const id = crypto.randomUUID()
+      await ctx.items.create({ id, name: "牛乳", quantity: 1, userId: userId(), tagIds: [] })
+
+      await ctx.items.update({ id, tagIds: [tagA, tagA, tagB] }, userId())
+
+      expect(await links(id)).toEqual([tagA, tagB].sort())
+    })
+
     it("itemRepository.update: 存在しないタグで失敗したら、行もタグも元のまま（自前のトランザクション）", async () => {
       const id = crypto.randomUUID()
       await ctx.items.create({ id, name: "牛乳", quantity: 1, userId: userId(), tagIds: [tagA] })
