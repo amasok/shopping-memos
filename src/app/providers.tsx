@@ -9,6 +9,7 @@ import { DBProvider } from "@/lib/db/provider"
 import { TRPCProvider } from "@/infrastructure/trpc/provider"
 import { DataMergeStatus } from "@/components/features/sync/DataMergeStatus"
 import { OnboardingGate } from "@/components/auth/OnboardingGate"
+import { PasskeyPrompt } from "@/components/auth/PasskeyPrompt"
 import { type ReactNode } from "react"
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -23,6 +24,7 @@ export function Providers({ children }: { children: ReactNode }) {
                   {children}
                   <DataMergeStatus />
                   <OnboardingGate />
+                  <PasskeyPrompt />
                 </DBProvider>
               </GroupProvider>
             </SyncProvider>

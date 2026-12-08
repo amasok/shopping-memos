@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react"
 import { KeyRound, Plus, Trash2 } from "lucide-react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { authClient } from "@/infrastructure/auth/client"
+import { PASSKEY_MESSAGES, passkeyAddErrorMessage } from "@/components/auth/otpMessages"
 import { passkeyNameFromUserAgent } from "@/lib/auth/passkey"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
@@ -22,18 +23,11 @@ type ApiError = { code?: string } | null | undefined
 type Notice = { tone: "status" | "alert"; text: string }
 
 const REAUTH_URL = `/login?${new URLSearchParams({ reauth: "1", callbackUrl: "/settings" }).toString()}`
-const LIMIT_MESSAGE = "パスキーの登録の上限に達しました。しばらく時間をおいてください"
 
 function formatDate(value: string | Date): string {
   const d = new Date(value)
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`
-}
-
-function addErrorMessage(code: string | undefined): string {
-  if (code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") return "この端末のパスキーはもう登録されています"
-  if (code === "PASSKEY_LIMIT" || code === "PASSKEY_CHANGE_LIMIT") return LIMIT_MESSAGE
-  return "パスキーの登録を中止しました"
 }
 
 /** WebAuthn の対応は途中で変わらないので、購読するものはない */
@@ -70,7 +64,7 @@ function PasskeySectionContent() {
         : await authClient.passkey.deletePasskey({ id: action.id })
     const error = result?.error as ApiError
     if (!error) {
-      if (action.kind === "add") setNotice({ tone: "status", text: "パスキーを登録しました" })
+      if (action.kind === "add") setNotice({ tone: "status", text: PASSKEY_MESSAGES.registered })
       return
     }
     if (error.code === "SESSION_NOT_FRESH") {
@@ -80,7 +74,7 @@ function PasskeySectionContent() {
     }
     setNotice({
       tone: "alert",
-      text: action.kind === "add" ? addErrorMessage(error.code) : "パスキーを削除できませんでした",
+      text: action.kind === "add" ? passkeyAddErrorMessage(error.code) : "パスキーを削除できませんでした",
     })
   }
 
