@@ -78,19 +78,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ showToast, showError }), [showToast, showError])
 
+  const toastElement = toast && (
+    <Toast
+      key={toast.id}
+      message={toast.message}
+      tone={toast.tone}
+      action={toast.action}
+      onAction={handleAction}
+      onClose={close}
+    />
+  )
+
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {toast && (
-        <Toast
-          key={toast.id}
-          message={toast.message}
-          tone={toast.tone}
-          action={toast.action}
-          onAction={handleAction}
-          onClose={close}
-        />
-      )}
+      {/* 失敗でない知らせの live region は常に置いておく（中身だけ入れ替えると読み上げが安定する。#259 のレビュー） */}
+      <div role="status" aria-live="polite">
+        {toast && toast.tone !== "error" && toastElement}
+      </div>
+      {toast && toast.tone === "error" && <div role="alert">{toastElement}</div>}
     </ToastContext.Provider>
   )
 }

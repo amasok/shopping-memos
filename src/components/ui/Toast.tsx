@@ -19,13 +19,13 @@ export interface ToastProps {
 }
 
 /**
- * 画面の上に重ねる短い知らせ（#259）。
- * 失敗は role="alert"、それ以外は role="status"。ボトムシート（z-50）より上に出す。
+ * 画面の上に重ねる短い知らせ（#259）。ボトムシート（z-50）より上に出す。
+ * 読み上げの role は ToastProvider が付ける（失敗は role="alert" の要素で包み、
+ * それ以外は常に置いてある role="status" の live region の中に出す。#257・#262）。
  */
 export function Toast({ message, tone, action, onAction, onClose }: ToastProps) {
   return (
     <div
-      role={tone === "error" ? "alert" : "status"}
       data-testid="toast"
       data-tone={tone}
       className={cn(

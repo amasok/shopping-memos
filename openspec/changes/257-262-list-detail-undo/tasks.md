@@ -4,11 +4,11 @@
 
 ## 1. トースト
 
-- [ ] 1.1 `src/contexts/__tests__/ToastContext.test.tsx` にテストを先に書き、`ToastProvider`・`Toast` で `role="status"` の live region を常に置く（「知らせがないときも status の live region が置いてある」。既存の「失敗でない知らせは role="status" で出る」なども通ることを確かめる）
+- [x] 1.1 `src/contexts/__tests__/ToastContext.test.tsx` にテストを先に書き、`ToastProvider`・`Toast` で `role="status"` の live region を常に置く（「知らせがないときも status の live region が置いてある」。既存の「失敗でない知らせは role="status" で出る」なども通ることを確かめる）
 
 ## 2. スワイプと外すボタン
 
-- [ ] 2.1 `src/components/ui/__tests__/SwipeToRemove.test.tsx` にテストを先に書き、`SwipeToRemove` で縦と横を見分ける（「左へ横にスワイプすると外す」「縦の動きが大きいときは外さない」）
+- [x] 2.1 `src/components/ui/__tests__/SwipeToRemove.test.tsx` にテストを先に書き、`SwipeToRemove` で縦と横を見分ける（「左へ横にスワイプすると外す」「縦の動きが大きいときは外さない」）
 
 ## 3. リストの詳細
 
