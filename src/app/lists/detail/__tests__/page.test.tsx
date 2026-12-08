@@ -101,8 +101,8 @@ describe("チェック 0 件の完了（179b）", () => {
     const dialog = await openNoCheckedDialog()
     expect(screen.getByTestId("bottom-sheet-title")).toHaveTextContent("カゴに入れたものがありません")
     expect(dialog).toHaveTextContent("履歴は作らずに、このリストを削除します。リストの商品はどうしますか？")
-    expect(screen.getByTestId("no-checked-delete-with-items")).toHaveTextContent("リストの商品ごと消す")
-    expect(screen.getByTestId("no-checked-delete-list-only")).toHaveTextContent("リストだけ消して商品は元に戻す")
+    expect(screen.getByTestId("no-checked-delete-with-items")).toHaveTextContent("リストの商品ごと削除")
+    expect(screen.getByTestId("no-checked-delete-list-only")).toHaveTextContent("リストだけ削除して商品は元に戻す")
     expect(screen.getByTestId("no-checked-cancel")).toHaveTextContent("キャンセル")
     expect(state.finishShopping).not.toHaveBeenCalled()
   })
@@ -176,7 +176,7 @@ describe("チェック済みの商品がある完了", () => {
 
     const alert = await screen.findByTestId("complete-error")
     expect(alert).toHaveAttribute("role", "alert")
-    expect(alert).toHaveTextContent("買い物を完了できませんでした")
+    expect(alert).toHaveTextContent("購入完了にできませんでした")
     expect(alert).toHaveTextContent("カゴに入れた商品がありません")
     // リストを読み直し、リストの画面のまま操作を続けられる
     expect(state.refetch).toHaveBeenCalled()
@@ -210,10 +210,10 @@ describe("メニューからのリストの削除（#191）", () => {
 
     expect(dialog).toHaveTextContent("このリストを削除しますか？")
     expect(dialog).toHaveTextContent("リストの商品（2件）はどうしますか？")
-    expect(dialog).toHaveTextContent("リストだけ消して商品は元に戻す")
+    expect(dialog).toHaveTextContent("リストだけ削除して商品は元に戻す")
     expect(dialog).toHaveTextContent("買いたいものの一覧に戻ります")
-    expect(dialog).toHaveTextContent("リストの商品ごと消す")
-    expect(dialog).toHaveTextContent("同じ名前のまだ買っていない商品も消します。買った商品と履歴は残ります")
+    expect(dialog).toHaveTextContent("リストの商品ごと削除")
+    expect(dialog).toHaveTextContent("同じ名前のまだ買っていない商品も削除します。買った商品と履歴は残ります")
     expect(screen.getByTestId("list-delete-option-list-only")).toBeChecked()
     expect(screen.getByTestId("list-delete-option-with-items")).not.toBeChecked()
   })
@@ -679,7 +679,7 @@ describe("画面の下に固定した購入完了のボタン（#262）", () => 
   it("商品がないときは購入完了のボタンを出さない", async () => {
     state.items = []
     render(<ShoppingListPage />)
-    await screen.findByText("アイテムがありません")
+    await screen.findByText("商品がありません")
     expect(screen.queryByTestId("complete-bar")).toBeNull()
     expect(screen.queryByTestId("complete-button")).toBeNull()
   })
@@ -694,7 +694,7 @@ describe("画面の下に固定した購入完了のボタン（#262）", () => 
   it("商品がないときは追加のボタンをいつもの位置に置く", async () => {
     state.items = []
     render(<ShoppingListPage />)
-    await screen.findByText("アイテムがありません")
+    await screen.findByText("商品がありません")
     expect(screen.getByTestId("fab-add-item")).toHaveClass("bottom-6")
     expect(state.appLayoutProps).toMatchObject({ hasFab: true, hasBottomBar: false })
   })
@@ -710,5 +710,38 @@ describe("リストの詳細のヘッダーの戻る矢印（#262）", () => {
     fireEvent.click(back)
 
     await waitFor(() => expect(state.push).toHaveBeenCalledWith("/lists"))
+  })
+})
+
+describe("進み具合・チェックボックス・用語（#264）", () => {
+  it("リストの詳細の進み具合はカゴに入れた件数を progressbar で伝える", async () => {
+    state.items = [entry("a", "牛乳", true), entry("b", "卵", false), entry("c", "パン", false)]
+    render(<ShoppingListPage />)
+    const bar = await screen.findByRole("progressbar", { name: "カゴに入れた" })
+    expect(bar).toHaveAttribute("aria-valuenow", "1")
+    expect(bar).toHaveAttribute("aria-valuemin", "0")
+    expect(bar).toHaveAttribute("aria-valuemax", "3")
+    expect(bar).toHaveAttribute("aria-valuetext", "3 件中 1 件")
+    const progress = screen.getByTestId("progress-bar")
+    expect(progress).toHaveTextContent("カゴに入れた")
+    expect(progress).toHaveTextContent("1/3")
+    expect(progress).not.toHaveTextContent("進捗")
+  })
+
+  it("リストの詳細の商品のチェックボックスは商品名で見つかる", async () => {
+    state.items = [{ ...entry("a", "牛乳", false), quantity: 2 }, entry("b", "卵", true)]
+    render(<ShoppingListPage />)
+    const milk = await screen.findByRole("checkbox", { name: "牛乳 ×2" })
+    const egg = screen.getByRole("checkbox", { name: "卵" })
+    expect(milk.id).not.toBe("")
+    expect(milk.id).not.toBe(egg.id)
+    expect(screen.queryByText(/x2/)).toBeNull()
+  })
+
+  it("リストの詳細の追加のボタンとシートは商品と呼ぶ", async () => {
+    render(<ShoppingListPage />)
+    fireEvent.click(await screen.findByRole("button", { name: "商品を追加" }))
+    expect(await screen.findByTestId("bottom-sheet-title")).toHaveTextContent("商品を追加")
+    expect(screen.queryByText(/アイテム/)).toBeNull()
   })
 })

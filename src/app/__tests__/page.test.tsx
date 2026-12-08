@@ -515,3 +515,38 @@ describe("選んだ商品からリストを作る", () => {
     expect(h.push).toHaveBeenCalledWith("/lists/new?itemIds=a&groupId=g1")
   })
 })
+
+describe("「買いたいもの」の用語と数量（#264）", () => {
+  it("商品の追加と編集のシートは商品と呼ぶ", () => {
+    h.items = [item("a", { name: "牛乳" })]
+    render(<HomePage />)
+    fireEvent.click(screen.getByRole("button", { name: "商品を追加" }))
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+    expect(screen.getByTestId("bottom-sheet-title")).toHaveTextContent("商品を追加")
+    cleanup()
+
+    render(<HomePage />)
+    tap("a")
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+    expect(screen.getByTestId("bottom-sheet-title")).toHaveTextContent("商品を編集")
+  })
+
+  it("絞り込みで 0 件のときは該当する商品がありませんと出す", () => {
+    h.items = [item("a", { name: "牛乳" })]
+    render(<HomePage />)
+    fireEvent.change(screen.getByPlaceholderText("検索..."), { target: { value: "パン" } })
+    expect(screen.getByText("該当する商品がありません")).toBeInTheDocument()
+    expect(screen.queryByText(/アイテム/)).toBeNull()
+  })
+
+  it("買いたいものの一覧では数量を×で出す", () => {
+    h.items = [item("a", { name: "パン", quantity: 3 })]
+    render(<HomePage />)
+    expect(screen.getByTestId("item-card-a")).toHaveTextContent("×3")
+    expect(screen.getByTestId("item-card-a")).not.toHaveTextContent("x3")
+  })
+})

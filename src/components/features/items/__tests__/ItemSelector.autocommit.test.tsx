@@ -117,7 +117,7 @@ describe("入力中の新しい商品の自動確定", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("リストを作成できませんでした")
     await waitFor(() => expect(submit()).not.toBeDisabled())
-    expect(screen.getByText("新規追加アイテム (1件)")).toBeInTheDocument()
+    expect(screen.getByText("新しく追加する商品 (1件)")).toBeInTheDocument()
     expect(nameInput()).toHaveValue("")
     expect(submit()).toHaveTextContent("1件をリストを作成")
 

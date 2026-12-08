@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
 import { OGPPreview } from "./OGPPreview"
 import { Minus, Plus, Trash2, Users, X } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
 
 export interface ItemFormProps {
@@ -23,6 +23,10 @@ export interface ItemFormProps {
 
 export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = false, defaultGroupId }: ItemFormProps) {
   const { user } = useAuth()
+  // 入力の id は ItemSelector と重ならないよう useId で作る（#264）
+  const fieldId = useId()
+  const nameInputId = `${fieldId}-name`
+  const memoInputId = `${fieldId}-memo`
   const [name, setName] = useState("")
   const [quantity, setQuantity] = useState(1)
   const [memo, setMemo] = useState("")
@@ -198,16 +202,16 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6" data-testid="item-form">
-      {/* アイテム名 */}
+      {/* 商品名 */}
       <div>
         <label
-          htmlFor="item-name"
+          htmlFor={nameInputId}
           className="mb-2 block text-base font-semibold text-gray-900"
         >
-          アイテム名
+          商品名
         </label>
         <input
-          id="item-name"
+          id={nameInputId}
           type="text"
           maxLength={TEXT_LIMITS.itemName}
           value={name}
@@ -268,13 +272,13 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       {/* メモ */}
       <div>
         <label
-          htmlFor="item-memo"
+          htmlFor={memoInputId}
           className="mb-2 block text-base font-semibold text-gray-900"
         >
           メモ（任意）
         </label>
         <textarea
-          id="item-memo"
+          id={memoInputId}
           maxLength={TEXT_LIMITS.memo}
           value={memo}
           onChange={(e) => setMemo(e.target.value)}

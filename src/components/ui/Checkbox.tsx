@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils"
 import { Check } from "lucide-react"
-import { type InputHTMLAttributes, forwardRef } from "react"
+import { type InputHTMLAttributes, forwardRef, useId } from "react"
 
 export interface CheckboxProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
@@ -12,7 +12,9 @@ export interface CheckboxProps
 
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
   ({ className, label, checked, strikethrough = false, id, ...props }, ref) => {
-    const checkboxId = id || props.name
+    // id が無くてもラベルと入力を必ず結ぶ。name は同じ値が並ぶことがあるので id に使わない（#264）
+    const autoId = useId()
+    const checkboxId = id || autoId
 
     return (
       <label
@@ -35,6 +37,8 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
           <div
             className={cn(
               "flex h-6 w-6 items-center justify-center rounded-lg border-2 transition-all",
+              // 入力は sr-only なので、キーボードのフォーカスは見た目の箱に出す（#264）
+              "peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2",
               checked ? "border-transparent" : "border-gray-300 bg-white"
             )}
             style={

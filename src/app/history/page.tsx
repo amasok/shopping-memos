@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
+import { formatQuantity } from "@/lib/format"
 import { ChevronDown, ChevronUp, History, RotateCcw, ShoppingBag, Trash2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useRef, useState } from "react"
@@ -150,7 +151,7 @@ function HistoryContent() {
             data-testid="history-empty-state"
             icon={<History className="h-16 w-16" />}
             title="購入履歴がありません"
-            description="買い物リストを完了すると記録されます"
+            description="買い物リストを購入完了にすると記録されます"
           />
         ) : (
           <ul className="space-y-3" data-testid="history-list">
@@ -245,7 +246,7 @@ function HistoryContent() {
                                 <span className="font-medium text-gray-700">{item.name}</span>
                                 {item.quantity > 1 && (
                                   <span className="text-gray-500">
-                                    x{item.quantity}
+                                    {formatQuantity(item.quantity)}
                                   </span>
                                 )}
                               </div>
@@ -288,7 +289,7 @@ function HistoryContent() {
             この購入履歴を削除しますか？
           </p>
           <p className="text-sm text-red-600">
-            履歴に含まれるアイテムもすべて削除されます。
+            履歴に含まれる商品もすべて削除されます。
           </p>
           <div className="flex gap-2 pt-2">
             <Button

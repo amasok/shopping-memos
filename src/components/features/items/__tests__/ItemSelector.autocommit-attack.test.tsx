@@ -38,7 +38,7 @@ function addNew(name: string) {
   fireEvent.click(screen.getByRole("button", { name: "リストに追加" }))
 }
 function newItemNames() {
-  const box = screen.queryByText(/新規追加アイテム/)?.parentElement
+  const box = screen.queryByText(/新しく追加する商品/)?.parentElement
   if (!box) return []
   return within(box).getAllByRole("listitem").map((li) => li.textContent)
 }
@@ -149,7 +149,7 @@ describe("PartialSubmitError の doneNewItemCount が範囲外のとき", () => 
     type("Y")
     fireEvent.click(submit())
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument())
-    expect(screen.queryByText(/新規追加アイテム/)).toBeNull()
+    expect(screen.queryByText(/新しく追加する商品/)).toBeNull()
   })
 
   it("負の件数でも商品を消さない・例外にならない", async () => {
@@ -241,7 +241,7 @@ describe("入力の境界", () => {
     render_(vi.fn<SubmitFn>())
     addNew("牛乳")
     addNew("牛乳")
-    fireEvent.click(screen.getAllByRole("button", { name: "削除" })[0])
+    fireEvent.click(screen.getAllByRole("button", { name: /」を外す$/ })[0])
     expect(newItemNames()).toHaveLength(1)
   })
 

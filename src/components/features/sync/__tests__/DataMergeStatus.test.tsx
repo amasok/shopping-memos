@@ -33,6 +33,16 @@ const base = {
   discardSkipped: vi.fn(async () => {}),
 }
 
+describe("DataMergeStatus: 取り込みの結果の用語 (#264)", () => {
+  it("ログインのときの取り込みの件数は商品と呼ぶ", () => {
+    // 件数の欄は、取り込み済みで画面が出ているとき（今は失敗の表示と一緒のとき）に出る
+    state.value = { ...base, error: "失敗", mergedCounts: { items: 3, tags: 1, lists: 0 } }
+    render(<DataMergeStatus />)
+    expect(screen.getByText("商品: 3件")).toBeInTheDocument()
+    expect(screen.queryByText(/アイテム/)).toBeNull()
+  })
+})
+
 describe("DataMergeStatus: 取り込めなかったデータの通知 (#86)", () => {
   it("取り込めなかった件数があれば「n 件のデータは取り込めませんでした」を出す", () => {
     state.value = { ...base, skippedCount: 3 }

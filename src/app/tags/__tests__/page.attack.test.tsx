@@ -97,7 +97,7 @@ describe("タグの管理: 商品の数え上げ", () => {
     h.items = [{ id: "i", tagIds: ["other"] }]
     render(<TagsPage />)
     fireEvent.click(screen.getByTestId("tag-delete-t-a"))
-    expect(screen.queryByText(/件のアイテムに紐付いています/)).toBeNull()
+    expect(screen.queryByText(/件の(商品|アイテム)に紐付いています/)).toBeNull()
   })
 
   it("別のタグの商品は数えない", () => {
@@ -109,6 +109,6 @@ describe("タグの管理: 商品の数え上げ", () => {
     ]
     render(<TagsPage />)
     fireEvent.click(screen.getByTestId("tag-delete-t-a"))
-    expect(screen.getByText("2件のアイテムに紐付いています")).toBeInTheDocument()
+    expect(screen.getByText("2件の商品に紐付いています")).toBeInTheDocument()
   })
 })

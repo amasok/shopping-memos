@@ -52,6 +52,6 @@ describe("商品を選ぶ画面の一覧とボタンの大きさ", () => {
 
     fireEvent.change(screen.getByPlaceholderText("例: 牛乳"), { target: { value: "牛乳" } })
     fireEvent.click(screen.getByRole("button", { name: "リストに追加" }))
-    expectTouchTarget(screen.getByRole("button", { name: "削除" }))
+    expectTouchTarget(screen.getByRole("button", { name: /」を外す$/ }))
   })
 })

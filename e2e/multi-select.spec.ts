@@ -109,7 +109,7 @@ test.describe("商品を選ぶモード（ゲスト）", () => {
     const milkCard = page.getByTestId(`item-card-${milk.id}`)
     await expect(milkCard).toContainText("野菜")
     await expect(milkCard).toContainText("低脂肪")
-    await expect(milkCard).toContainText("x3")
+    await expect(milkCard).toContainText("×3")
     await expect(page.getByTestId(`item-card-${egg.id}`)).toContainText("野菜")
     await expect(page.getByTestId(`item-card-${bread.id}`)).not.toContainText("野菜")
   })

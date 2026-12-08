@@ -20,7 +20,7 @@ test.describe("アイテム管理", () => {
     await waitForBottomSheet(page)
 
     // BottomSheetのタイトルを確認
-    await expect(page.locator("[data-testid='bottom-sheet-title']")).toContainText("アイテムを追加")
+    await expect(page.locator("[data-testid='bottom-sheet-title']")).toContainText("商品を追加")
 
     // アイテム名を入力
     await page.locator("[data-testid='item-name-input']").fill("牛乳")
@@ -77,7 +77,7 @@ test.describe("アイテム管理", () => {
 
     // 数量が表示される
     await expect(page.locator("[data-testid='item-list']")).toContainText("卵")
-    await expect(page.locator("[data-testid='item-list']")).toContainText("x3")
+    await expect(page.locator("[data-testid='item-list']")).toContainText("×3")
   })
 
   test("A-5: メモ付きアイテム追加", async ({ page }) => {
@@ -105,8 +105,8 @@ test.describe("アイテム管理", () => {
     await page.locator("[data-testid='item-list']").getByText("牛乳").click()
     await waitForBottomSheet(page)
 
-    // タイトルが「アイテムを編集」であることを確認
-    await expect(page.locator("[data-testid='bottom-sheet-title']")).toContainText("アイテムを編集")
+    // タイトルが「商品を編集」であることを確認
+    await expect(page.locator("[data-testid='bottom-sheet-title']")).toContainText("商品を編集")
 
     // 名前を変更
     await page.locator("[data-testid='item-name-input']").clear()
