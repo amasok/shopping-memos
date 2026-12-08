@@ -91,3 +91,29 @@ describe("リストの作成画面の初めの選択", () => {
     expect(submit()).not.toHaveTextContent("件を")
   })
 })
+
+/** #260: itemIds の上限と空のリスト（shopping「リストの作成画面の初めの選択」「空のリストの作成」） */
+describe("リストの作成画面の上限と空のリスト", () => {
+  it("itemIds は重なりを除いた先頭の 500 件だけを使う", async () => {
+    h.items = Array.from({ length: 501 }, (_, i) => item(`id-${i}`, `商品${i}`))
+    const ids = h.items.map((i) => i.id)
+    h.query = `itemIds=${[ids[0], ...ids].join(",")}`
+    render(<NewListPage />)
+    expect(submit()).toHaveTextContent("500件を")
+    fireEvent.click(submit())
+    await waitFor(() => expect(h.createList).toHaveBeenCalledTimes(1))
+    const sent = h.createList.mock.calls[0][0].itemIds as string[]
+    expect(sent).toHaveLength(500)
+    expect(sent).toEqual(ids.slice(0, 500))
+    expect(sent).not.toContain("id-500")
+  })
+
+  it("何も選ばずに空のリストを作る", async () => {
+    render(<NewListPage />)
+    expect(submit()).toHaveTextContent("空のリストを作成")
+    expect(submit()).not.toBeDisabled()
+    fireEvent.click(submit())
+    await waitFor(() => expect(h.createList).toHaveBeenCalledWith({ name: "買い物リスト", groupId: undefined, itemIds: [] }))
+    expect(h.push).toHaveBeenCalledWith(expect.stringContaining("list-1"))
+  })
+})

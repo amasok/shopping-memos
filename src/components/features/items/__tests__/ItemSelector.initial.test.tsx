@@ -49,7 +49,7 @@ describe("ItemSelector: 初めの選択", () => {
     // 外したあとに一覧が変わっても、また選ばれはしない
     fireEvent.click(screen.getByText("卵"))
     view.rerender(<ItemSelector existingItems={[A, B, C]} tags={[]} onSubmit={onSubmit} submitLabel="作成" initialSelectedIds={["b"]} />)
-    expect(submit()).toHaveTextContent("アイテムを選択")
+    expect(submit()).toHaveTextContent("商品を選ぶか名前を入力")
   })
 
   it("一覧が変わると、一覧にない商品は選んだ状態から外れる", () => {
@@ -60,6 +60,6 @@ describe("ItemSelector: 初めの選択", () => {
 
   it("渡さなければ今どおり何も選ばれていない", () => {
     renderSelector([A, B])
-    expect(submit()).toHaveTextContent("アイテムを選択")
+    expect(submit()).toHaveTextContent("商品を選ぶか名前を入力")
   })
 })

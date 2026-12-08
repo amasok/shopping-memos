@@ -70,11 +70,12 @@ describe("/lists/new の itemIds（壊しにいく側）", () => {
     expect(await createdItemIds("itemIds=%20a%20,%20b")).toEqual(["a", "b"])
   })
 
-  it("存在しない ID だけを渡すと何も選ばれず、送れない", async () => {
+  it("存在しない ID だけを渡すと何も選ばれず、空のリストのボタンになる", async () => {
     h.query = "itemIds=zzz,yyy"
     render(<NewListPage />)
     expect(submit()).not.toHaveTextContent("件を")
-    expect((submit() as HTMLButtonElement).disabled).toBe(true)
+    // #260: 何も選ばれていなければ空のリストを作るボタンになる（押すまで作らない）
+    expect(submit()).toHaveTextContent("空のリストを作成")
     expect(h.createList).not.toHaveBeenCalled()
   })
 
@@ -101,7 +102,13 @@ describe("/lists/new の itemIds（壊しにいく側）", () => {
   it("とても長い値（1MB）や大量の ID を渡しても落ちず、一覧にある商品だけが入る", async () => {
     const huge = "x".repeat(1_000_000)
     const many = Array.from({ length: 20_000 }, (_, i) => `id-${i}`).join(",")
-    expect(await createdItemIds(`itemIds=${huge},a,${many},b`)).toEqual(["a", "b"])
+    // #260: 先頭の 500 件だけを使うので、後ろの b は入らない
+    expect(await createdItemIds(`itemIds=${huge},a,${many},b`)).toEqual(["a"])
+  })
+
+  it("大量の ID の前にある商品は入る（#260 の 500 件の上限の内側）", async () => {
+    const many = Array.from({ length: 20_000 }, (_, i) => `id-${i}`).join(",")
+    expect(await createdItemIds(`itemIds=a,b,${many}`)).toEqual(["a", "b"])
   })
 
   it("<script> や SQL のような ID は文字として扱い、何も選ばない", () => {

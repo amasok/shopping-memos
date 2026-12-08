@@ -41,7 +41,22 @@ type ItemSelectorProps = {
   failurePhrase?: string
   /** 初めから選んでおく商品の ID（existingItems にないものは無視する。#256） */
   initialSelectedIds?: string[]
+  /**
+   * 何も選ばず何も入力していないときのボタンの文言（#260）。
+   * 渡すと 0 件でも押せて空で送る（リストの作成画面の「空のリストを作成」）。渡さなければ押せない
+   */
+  emptySubmitLabel?: string
 }
+
+/** 新規追加アイテム。key は途中の失敗で済んだ分を照らし合わせるための画面の中だけの印（#260） */
+type KeyedNewItem = NewItemInput & { key: number }
+
+const toNewItemInput = ({ name, quantity, memo, tagIds }: KeyedNewItem): NewItemInput => ({
+  name,
+  quantity,
+  memo,
+  tagIds,
+})
 
 /** ids のうち、items にあるものだけ（重ならない） */
 function pickExisting(ids: string[], items: ShoppingItem[]): string[] {
@@ -64,6 +79,7 @@ export function ItemSelector({
   onCancel,
   failurePhrase = "リストに追加できませんでした",
   initialSelectedIds,
+  emptySubmitLabel,
 }: ItemSelectorProps) {
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
@@ -87,7 +103,8 @@ export function ItemSelector({
     }
   }
   const [filterTagIds, setFilterTagIds] = useState<string[]>([])
-  const [newItems, setNewItems] = useState<NewItemInput[]>([])
+  const [newItems, setNewItems] = useState<KeyedNewItem[]>([])
+  const nextNewItemKey = useRef(0)
 
   // 新規入力フォームの状態
   const [name, setName] = useState("")
@@ -197,40 +214,55 @@ export function ItemSelector({
     setIsAddingTag(false)
   }
 
-  // 新規アイテムをリストに追加
-  const handleAddNewItem = () => {
-    if (!name.trim()) return
+  // 名前が入っていれば、新規入力のフォームの内容を新しい商品にして新規追加アイテムに移す（フォームは空にする）
+  const commitPendingNewItem = (): KeyedNewItem | undefined => {
+    const trimmed = name.trim()
+    if (!trimmed) return undefined
 
-    setNewItems((prev) => [
-      ...prev,
-      {
-        name: name.trim(),
-        quantity,
-        memo: memo.trim() || undefined,
-        tagIds: selectedTagIds,
-      },
-    ])
+    const item: KeyedNewItem = {
+      key: nextNewItemKey.current++,
+      name: trimmed,
+      quantity,
+      memo: memo.trim() || undefined,
+      tagIds: selectedTagIds,
+    }
+    setNewItems((prev) => [...prev, item])
 
     // フォームをリセット
     setName("")
     setMemo("")
     setQuantity(1)
     setSelectedTagIds([])
+    return item
   }
 
-  // 新規アイテムを削除
-  const handleRemoveNewItem = (index: number) => {
-    setNewItems((prev) => prev.filter((_, i) => i !== index))
+  // 新規アイテムをリストに追加
+  const handleAddNewItem = () => {
+    commitPendingNewItem()
   }
+
+  // 新規アイテムを削除（送信中は外せない。#260）
+  const handleRemoveNewItem = (key: number) => {
+    if (isSubmitting) return
+    setNewItems((prev) => prev.filter((item) => item.key !== key))
+  }
+
+  const hasPendingNewItem = name.trim() !== ""
+  const totalCount = selectedIds.length + newItems.length + (hasPendingNewItem ? 1 : 0)
+  const canSubmitEmpty = emptySubmitLabel !== undefined
 
   const handleSubmit = async () => {
-    if (selectedIds.length === 0 && newItems.length === 0) return
+    if (isSubmitting) return
+    // 名前が入ったままなら、その入力を確定して一緒に送る（#260）
+    const pending = commitPendingNewItem()
+    const sentNewItems = pending ? [...newItems, pending] : newItems
+    if (selectedIds.length === 0 && sentNewItems.length === 0 && !canSubmitEmpty) return
 
     setIsSubmitting(true)
     try {
       await onSubmit({
         selectedItemIds: selectedIds,
-        newItems,
+        newItems: sentNewItems.map(toNewItemInput),
       })
     } catch (error) {
       console.error("Submit failed:", error)
@@ -238,14 +270,14 @@ export function ItemSelector({
       if (error instanceof PartialSubmitError) {
         const done = new Set(error.doneItemIds)
         setSelectedIds((prev) => prev.filter((id) => !done.has(id)))
-        setNewItems((prev) => prev.slice(error.doneNewItemCount))
+        // 新しい商品は、送った並びの先頭から済んだ件数ぶんを印で照らし合わせて外す（#260）
+        const doneKeys = new Set(sentNewItems.slice(0, error.doneNewItemCount).map((item) => item.key))
+        setNewItems((prev) => prev.filter((item) => !doneKeys.has(item.key)))
       }
       showError(failurePhrase)
       setIsSubmitting(false)
     }
   }
-
-  const totalCount = selectedIds.length + newItems.length
 
   return (
     <div className="space-y-4">
@@ -303,7 +335,7 @@ export function ItemSelector({
                     type="button"
                     onClick={() => setFilterTagIds([])}
                     className={cn(
-                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                      "min-h-11 min-w-11 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                       filterTagIds.length === 0
                         ? "bg-gray-900 text-white"
                         : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -321,7 +353,7 @@ export function ItemSelector({
                         onClick={() => handleFilterTagToggle(tag.id)}
                         disabled={itemCount === 0}
                         className={cn(
-                          "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                          "min-h-11 min-w-11 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                           "disabled:cursor-not-allowed disabled:opacity-50",
                           isSelected
                             ? "bg-blue-600 text-white"
@@ -375,7 +407,7 @@ export function ItemSelector({
                     </Button>
                   </div>
 
-                  <ul className="max-h-52 space-y-2 overflow-y-auto" data-testid="existing-items-list">
+                  <ul className="space-y-2" data-testid="existing-items-list">
                     {filteredExistingItems.map((item) => {
                       const isSelected = selectedIds.includes(item.id)
                       return (
@@ -471,7 +503,7 @@ export function ItemSelector({
                 onClick={() => handleQuantityChange(-1)}
                 disabled={quantity <= 1}
                 className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-full",
+                  "flex h-11 w-11 items-center justify-center rounded-full",
                   "border-2 border-gray-300 text-gray-700",
                   "transition-colors hover:bg-gray-100",
                   "disabled:border-gray-200 disabled:text-gray-300"
@@ -487,7 +519,7 @@ export function ItemSelector({
                 type="button"
                 onClick={() => handleQuantityChange(1)}
                 className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-full",
+                  "flex h-11 w-11 items-center justify-center rounded-full",
                   "border-2 border-gray-300 text-gray-700",
                   "transition-colors hover:bg-gray-100"
                 )}
@@ -512,7 +544,7 @@ export function ItemSelector({
                     type="button"
                     onClick={() => handleTagToggle(tag.id)}
                     className={cn(
-                      "rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
+                      "min-h-11 min-w-11 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
                       "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
                       isSelected
                         ? "bg-blue-600 text-white"
@@ -528,7 +560,7 @@ export function ItemSelector({
                   type="button"
                   onClick={() => setIsAddingTag(true)}
                   className={cn(
-                    "flex items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium",
+                    "flex min-h-11 min-w-11 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium",
                     "border-2 border-dashed border-gray-300 text-gray-500",
                     "transition-colors hover:border-gray-400 hover:text-gray-700",
                     "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
@@ -629,9 +661,9 @@ export function ItemSelector({
             新規追加アイテム ({newItems.length}件)
           </p>
           <ul className="space-y-2">
-            {newItems.map((item, index) => (
+            {newItems.map((item) => (
               <li
-                key={index}
+                key={item.key}
                 className="flex items-center justify-between rounded-lg bg-white p-2"
               >
                 <span className="text-sm text-gray-900">
@@ -639,8 +671,9 @@ export function ItemSelector({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleRemoveNewItem(index)}
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                  onClick={() => handleRemoveNewItem(item.key)}
+                  disabled={isSubmitting}
+                  className="-my-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 disabled:opacity-40"
                   aria-label="削除"
                 >
                   <X className="h-4 w-4" />
@@ -651,8 +684,13 @@ export function ItemSelector({
         </div>
       )}
 
-      {/* 送信ボタン */}
-      <div className={cn("flex gap-2", showCancel ? "pt-2" : "")}>
+      {/* 送信ボタン（一覧が長くても押せるよう、スクロールの下端に留める。#260） */}
+      <div
+        className={cn(
+          "sticky bottom-0 z-10 -mx-1 flex gap-2 bg-white px-1 pt-2",
+          "pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        )}
+      >
         {showCancel && (
           <Button
             variant="ghost"
@@ -665,14 +703,14 @@ export function ItemSelector({
         <Button
           className={showCancel ? "flex-1" : "w-full"}
           onClick={handleSubmit}
-          disabled={totalCount === 0 || isSubmitting}
+          disabled={(totalCount === 0 && !canSubmitEmpty) || isSubmitting}
           data-testid="item-selector-submit"
         >
           {isSubmitting
             ? submittingLabel
-            : totalCount === 0
-              ? "アイテムを選択"
-              : `${totalCount}件を${submitLabel}`}
+            : totalCount > 0
+              ? `${totalCount}件を${submitLabel}`
+              : (emptySubmitLabel ?? "商品を選ぶか名前を入力")}
         </Button>
       </div>
     </div>
