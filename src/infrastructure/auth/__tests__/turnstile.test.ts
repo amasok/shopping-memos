@@ -4,14 +4,14 @@ import { SITEVERIFY_URL, TURNSTILE_ACTION, verifyTurnstileToken } from "../turns
 
 const REAL_ENV = {
   turnstile: { secretKey: "0x4AAAAAAA-real-secret", siteKey: "0x4AAAAAAA-real-site" },
-  trustedOrigins: ["https://shopping.counoco.net", "https://preview-shopping-memos.vercel.app"],
+  trustedOrigins: ["https://list.kounoco.net", "https://preview-shopping-memos.vercel.app"],
 }
 
 function siteverify(body: unknown, status = 200) {
   return vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status }))
 }
 
-const OK = { success: true, hostname: "shopping.counoco.net", action: TURNSTILE_ACTION }
+const OK = { success: true, hostname: "list.kounoco.net", action: TURNSTILE_ACTION }
 
 describe("Turnstile の siteverify（#61 A3a 2.4）", () => {
   it("Turnstile の確認に成功したら送る", async () => {
@@ -53,7 +53,7 @@ describe("Turnstile の siteverify（#61 A3a 2.4）", () => {
     })
 
     it.each([
-      [{ success: false, hostname: "shopping.counoco.net", action: TURNSTILE_ACTION }, 200],
+      [{ success: false, hostname: "list.kounoco.net", action: TURNSTILE_ACTION }, 200],
       [OK, 500],
     ])("siteverify が失敗（%o・%i）なら失敗", async (body, status) => {
       await expect(

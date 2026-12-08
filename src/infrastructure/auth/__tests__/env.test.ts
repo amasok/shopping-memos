@@ -13,7 +13,7 @@ const HMAC = "h".repeat(32)
 const PROD_ENV = {
   VERCEL_ENV: "production",
   BETTER_AUTH_SECRET: SECRET,
-  BETTER_AUTH_URL: "https://shopping.counoco.net",
+  BETTER_AUTH_URL: "https://list.kounoco.net",
   OTP_EVENT_HMAC_KEY: HMAC,
   TURNSTILE_SECRET_KEY: "0x4AAAAAAA-real-secret",
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: "0x4AAAAAAA-real-site",
@@ -23,8 +23,8 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
   it("本番ですべてそろっていれば、その値を返す", () => {
     expect(resolveAuthEnv(PROD_ENV)).toEqual({
       secret: SECRET,
-      baseURL: "https://shopping.counoco.net",
-      trustedOrigins: ["https://shopping.counoco.net"],
+      baseURL: "https://list.kounoco.net",
+      trustedOrigins: ["https://list.kounoco.net"],
       otpEventHmacKey: HMAC,
       turnstile: { secretKey: "0x4AAAAAAA-real-secret", siteKey: "0x4AAAAAAA-real-site" },
     })
@@ -57,7 +57,7 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
     expect(() => resolveAuthEnv({ ...PROD_ENV, OTP_EVENT_HMAC_KEY: SECRET })).toThrow(/OTP_EVENT_HMAC_KEY/)
   })
 
-  it.each(["shopping.counoco.net", "ftp://shopping.counoco.net", "https://shopping.counoco.net/login"])(
+  it.each(["list.kounoco.net", "ftp://list.kounoco.net", "https://list.kounoco.net/login"])(
     "BETTER_AUTH_URL がオリジンでない（%s）とエラーにする",
     (url) => {
       expect(() => resolveAuthEnv({ ...PROD_ENV, BETTER_AUTH_URL: url })).toThrow(/BETTER_AUTH_URL/)
@@ -65,8 +65,8 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
   )
 
   it("BETTER_AUTH_URL の末尾の / は除く", () => {
-    expect(resolveAuthEnv({ ...PROD_ENV, BETTER_AUTH_URL: "https://shopping.counoco.net/" }).baseURL).toBe(
-      "https://shopping.counoco.net"
+    expect(resolveAuthEnv({ ...PROD_ENV, BETTER_AUTH_URL: "https://list.kounoco.net/" }).baseURL).toBe(
+      "https://list.kounoco.net"
     )
   })
 
@@ -79,7 +79,7 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
       BETTER_AUTH_TRUSTED_ORIGINS: " https://a-shopping-memos.vercel.app , https://b-shopping-memos.vercel.app/ ,",
     })
     expect(env.trustedOrigins).toEqual([
-      "https://shopping.counoco.net",
+      "https://list.kounoco.net",
       "https://a-shopping-memos.vercel.app",
       "https://b-shopping-memos.vercel.app",
     ])
@@ -93,7 +93,7 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
 
   it.each(["production", "preview"])("Vercel（%s）では http の URL を拒否する（Cookie の Secure が付かなくなるため）", (vercelEnv) => {
     const base = { ...PROD_ENV, VERCEL_ENV: vercelEnv }
-    expect(() => resolveAuthEnv({ ...base, BETTER_AUTH_URL: "http://shopping.counoco.net" })).toThrow(/BETTER_AUTH_URL/)
+    expect(() => resolveAuthEnv({ ...base, BETTER_AUTH_URL: "http://list.kounoco.net" })).toThrow(/BETTER_AUTH_URL/)
     expect(() => resolveAuthEnv({ ...base, BETTER_AUTH_TRUSTED_ORIGINS: "http://preview.example.com" })).toThrow(
       /BETTER_AUTH_TRUSTED_ORIGINS/
     )

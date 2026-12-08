@@ -8,7 +8,7 @@ import { register } from "@/instrumentation"
 const PROD_AUTH_ENV = {
   VERCEL_ENV: "production",
   BETTER_AUTH_SECRET: "s".repeat(32),
-  BETTER_AUTH_URL: "https://shopping.counoco.net",
+  BETTER_AUTH_URL: "https://list.kounoco.net",
   OTP_EVENT_HMAC_KEY: "h".repeat(32),
   TURNSTILE_SECRET_KEY: "0x4AAAAAAA-real-secret",
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: "0x4AAAAAAA-real-site",
@@ -30,7 +30,7 @@ describe("起動時の環境変数の確認（#61 A3a 0.3）", () => {
       assertAuthEnvAtStartup({
         ...PROD_AUTH_ENV,
         RESEND_API_KEY: "re_dummy",
-        EMAIL_FROM: "noreply@mail.counoco.net",
+        EMAIL_FROM: "noreply@mail.kounoco.net",
       })
     ).not.toThrow()
   })

@@ -232,33 +232,34 @@ npx drizzle-kit push
 
 ## 6.5 メールのコードでのログイン（Better Auth・Resend・Turnstile。#61 A3a）
 
-AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google OAuth の値（`NEXTAUTH_SECRET`・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`）は、Auth.js のデプロイに Promote で戻せるよう、A6（contract）まで消さない。
+AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google OAuth の値（`AUTH_SECRET`（Preview は `NEXTAUTH_SECRET`）・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`）は、Auth.js のデプロイに Promote で戻せるよう、A6（contract）まで消さない。
 
 ### Vercel の環境変数
 
 | 変数 | 値 | Production | Preview |
 |------|----|-----------|---------|
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32`（32 文字以上） | ○ | ○（本番と別の値） |
-| `BETTER_AUTH_URL` | `https://shopping.counoco.net` / Preview は develop の固定 URL | ○ | ○ |
+| `BETTER_AUTH_URL` | `https://list.kounoco.net` / Preview は develop の固定 URL `https://shopping-memos-git-develop-amasoks-projects.vercel.app` | ○ | ○ |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Preview のほかのホスト（カンマ区切りのオリジン） | — | 必要なら |
 | `OTP_EVENT_HMAC_KEY` | `openssl rand -base64 32`（`BETTER_AUTH_SECRET` と別の値） | ○ | ○ |
 | `TURNSTILE_SECRET_KEY` | Turnstile の非表示のウィジェットの secret | ○（テスト用のキーは起動時に拒否） | テスト用のキー `1x0000000000000000000000000000000AA` |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | 同じウィジェットのサイトキー（ビルド時に埋め込まれる） | ○ | テスト用のキー `1x00000000000000000000AA` |
 | `RESEND_API_KEY` | Resend の API キー（送信だけの権限） | ○ | ○ |
-| `EMAIL_FROM` | `買い物メモ <noreply@mail.counoco.net>` | ○ | ○ |
+| `EMAIL_FROM` | `買い物メモ <noreply@mail.kounoco.net>` | ○ | ○ |
 | `EMAIL_RECIPIENT_ALLOWLIST` | 家族と開発者のアドレス（カンマ区切り） | 設定しない | ○（必須） |
 | `OTP_ALERT_EMAIL` | 送信数のアラートの宛先（A3b） | ○ | 任意 |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
+- `NEXTAUTH_URL`・`AUTH_URL` は今までどおり入れない（Better Auth は `BETTER_AUTH_URL` だけを読む）
 
 ### ユーザーの作業
 
-- [ ] Cloudflare で Turnstile のウィジェット（非表示）を作り、ホストに `shopping.counoco.net` を入れる。Preview はテスト用のキーを使う
-- [ ] Resend に `mail.counoco.net` を追加し、表示される SPF・DKIM と DMARC（`p=none` から）を Cloudflare の DNS に登録して、検証を通す
+- [ ] Cloudflare で Turnstile のウィジェット（非表示）を作り、ホストに `list.kounoco.net` を入れる。Preview はテスト用のキーを使う
+- [ ] Resend に `mail.kounoco.net` を追加し、表示される SPF・DKIM と DMARC（`p=none` から）を Cloudflare の DNS に登録して、検証を通す
 - [ ] Preview に Deployment Protection（Vercel Authentication）をかける（Preview は Turnstile がテスト用のキーで常に通るため）
-- [ ] `shopping.counoco.net` の CNAME は DNS only（プロキシ OFF）のままにする。プロキシを ON にすると、IP がすべて Cloudflare のものになり、IP ごとの上限が全員で 1 つになる
+- [ ] `list.kounoco.net` の CNAME は DNS only（プロキシ OFF）のままにする。プロキシを ON にすると、IP がすべて Cloudflare のものになり、IP ごとの上限が全員で 1 つになる
 
 ### AR1b の Preview の確認項目（PR の本文に写す）
 
