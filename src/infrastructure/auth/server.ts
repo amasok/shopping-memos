@@ -8,16 +8,15 @@ import { passkey } from "@better-auth/passkey"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { and, count, eq, gt } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
-import { isSessionFresh, SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
+import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { OTP_POLICY, requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
-import { hasReachedPasskeyLimit } from "@/modules/identity/domain/services/passkeyPolicy"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
-import { passkeyNameSchema } from "@/shared/schemas/passkey"
-import { createEmailSender, resolveEmailConfig, type EmailNotice, type EmailSender } from "./email"
+import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
 import { resolveAuthEnv, type AuthEnv } from "./env"
 import { clientIpForTurnstile, clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "./ip"
 import { readOtpEmail } from "./otpEmail"
+import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
  * Better Auth の本体（#61 A3a 2.x。change 61-a3-email-otp-login の design の D1・D3〜D5）
@@ -69,15 +68,7 @@ export const DISABLED_PATHS = [
   "/passkey/update-passkey",
 ]
 
-/** パスキーの API（#61 A5 の D4） */
-export const PASSKEY_PATHS = {
-  generateRegisterOptions: "/passkey/generate-register-options",
-  verifyRegistration: "/passkey/verify-registration",
-  generateAuthenticateOptions: "/passkey/generate-authenticate-options",
-  verifyAuthentication: "/passkey/verify-authentication",
-  listPasskeys: "/passkey/list-user-passkeys",
-  deletePasskey: "/passkey/delete-passkey",
-} as const
+export { PASSKEY_PATHS }
 
 /** パスキーの API の IP ごとの 1 分の上限（D4）。ユーザーごと・24 時間の登録の上限は otp_events で数える */
 export const PASSKEY_RATE_LIMITS = {
@@ -191,114 +182,58 @@ export function createAuth(deps: AuthDeps) {
     )
   }
 
-  type HookCtx = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0]
-
-  /** パスキーの追加・削除の前に、セッションがあり作ってから 600 秒未満であることを確かめる（#61 A5 の D4） */
-  async function requireFreshSession(ctx: HookCtx): Promise<{ userId: string; email: string }> {
-    const session = await getSessionFromCtx(ctx)
-    const email = normalizeEmail(session?.user?.email)
-    if (!session?.session || !email) {
-      throw new APIError("UNAUTHORIZED", { code: "UNAUTHORIZED", message: "Unauthorized" })
-    }
-    if (!isSessionFresh(session.session.createdAt, now())) {
-      throw new APIError("FORBIDDEN", { code: "SESSION_NOT_FRESH", message: "Session is not fresh" })
-    }
-    return { userId: session.user.id, email }
-  }
-
-  async function countPasskeys(userId: string): Promise<number> {
-    const [row] = await deps.db.select({ n: count() }).from(schema.passkeys).where(eq(schema.passkeys.userId, userId))
-    return row?.n ?? 0
-  }
-
-  async function assertBelowPasskeyLimit(userId: string): Promise<void> {
-    if (hasReachedPasskeyLimit(await countPasskeys(userId))) {
-      badRequest("PASSKEY_LIMIT", "Too many passkeys")
-    }
-  }
-
-  function passkeyChangeLimited(): never {
-    throw new APIError("TOO_MANY_REQUESTS", { code: "PASSKEY_CHANGE_LIMIT", message: "Too many passkey registrations" })
-  }
-
-  /** パスキーの追加・削除の通知（応答と切り離す。送信数の監視に数える） */
-  async function notifyPasskeyChange(email: string, notice: EmailNotice): Promise<void> {
-    await runDetached("パスキーの通知の送信", async () => {
-      await deps.otpEvents.recordPasskeyNotified(email, now())
-      await checkSendVolume()
-      await deps.emailSender.sendNotice({ to: email, notice })
-    })
-  }
-
-  /** パスキーの API の before（#61 A5 の D4）。値を返したら、プラグインの処理を打ち切ってその値を応答にする */
-  async function passkeyBefore(ctx: HookCtx): Promise<Record<string, unknown> | undefined> {
-    const ip = () => clientIpKey(ctx.headers ?? new Headers())
-
-    if (ctx.path === PASSKEY_PATHS.generateRegisterOptions) {
-      const { userId, email } = await requireFreshSession(ctx)
-      // WebAuthn の user.name をメールアドレスにする（プラグインは query の name を優先する。共有の端末でだれのパスキーか見分けるため）
-      if (ctx.query && typeof ctx.query === "object") delete (ctx.query as Record<string, unknown>).name
-      await assertBelowPasskeyLimit(userId)
-      if ((await deps.otpEvents.checkPasskeyRegistration(email, ip(), now())).kind === "reject") passkeyChangeLimited()
-      return undefined
-    }
-
-    if (ctx.path === PASSKEY_PATHS.verifyRegistration) {
-      // セッションと fresh を先に確かめる（なければ数えない）
-      const { userId, email } = await requireFreshSession(ctx)
-      if (typeof ctx.body !== "object" || ctx.body === null) badRequest("INVALID_PASSKEY_RESPONSE", "Invalid body")
-      const body = ctx.body as Record<string, unknown>
-      const name = passkeyNameSchema.safeParse(body.name)
-      if (!name.success) badRequest("INVALID_PASSKEY_NAME", "Invalid passkey name")
-      await assertBelowPasskeyLimit(userId)
-      if ((await deps.otpEvents.guardPasskeyRegistration(email, ip(), now())).kind === "reject") passkeyChangeLimited()
-      // createSession などは受け付けない（登録の API でセッションを作らせない）
-      replaceBody(ctx, { response: body.response, name: name.data })
-      return undefined
-    }
-
-    if (ctx.path === PASSKEY_PATHS.deletePasskey) {
-      const { userId, email } = await requireFreshSession(ctx)
-      const id = (ctx.body as { id?: unknown } | null)?.id
-      if (typeof id !== "string" || !id) badRequest("INVALID_PASSKEY_ID", "Invalid passkey id")
-      // 本人の行だけを消す。同時の二重の削除でも、RETURNING で行が返るのは 1 回だけ（通知は 1 通）
-      const deleted = await deps.db
+  /** パスキーの API の hooks（#61 A5 の D4）。判断は passkeyHooks.ts、ここでは DB とメールに結び付ける */
+  const passkeyHooks = createPasskeyHooks({
+    now,
+    async getSession(ctx) {
+      const session = await getSessionFromCtx(ctx as unknown as Parameters<typeof getSessionFromCtx>[0])
+      if (!session?.session) return null
+      return { userId: session.user.id, email: normalizeEmail(session.user.email), createdAt: session.session.createdAt }
+    },
+    clientIp: (ctx) => clientIpKey(ctx.headers ?? new Headers()),
+    async countPasskeys(userId) {
+      const [row] = await deps.db.select({ n: count() }).from(schema.passkeys).where(eq(schema.passkeys.userId, userId))
+      return row?.n ?? 0
+    },
+    async deleteOwnPasskey(id, userId) {
+      // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
+      const [row] = await deps.db
         .delete(schema.passkeys)
         .where(and(eq(schema.passkeys.id, id), eq(schema.passkeys.userId, userId)))
         .returning({ name: schema.passkeys.name })
-      if (deleted.length === 0) {
-        throw new APIError("NOT_FOUND", { code: "PASSKEY_NOT_FOUND", message: "Passkey not found" })
-      }
-      await notifyPasskeyChange(email, { kind: "passkey-removed", passkeyName: deleted[0].name ?? undefined })
-      return { status: true }
-    }
-
-    if (ctx.path === PASSKEY_PATHS.verifyAuthentication) {
-      // ログイン中（10 分を過ぎたセッションでの確かめ直しなど）は、そのユーザーのパスキーだけを受け付ける。
-      // プラグインは応答のパスキーの持ち主で新しいセッションを作るので、ここで止めないと別のユーザーに切り替わる
-      const session = await getSessionFromCtx(ctx)
-      if (session?.session) {
-        const credentialId = (ctx.body as { response?: { id?: unknown } } | null)?.response?.id
-        const [owner] =
-          typeof credentialId === "string"
-            ? await deps.db
-                .select({ userId: schema.passkeys.userId })
-                .from(schema.passkeys)
-                .where(eq(schema.passkeys.credentialID, credentialId))
-                .limit(1)
-            : []
-        if (!owner || owner.userId !== session.user.id) {
-          throw new APIError("FORBIDDEN", { code: "PASSKEY_USER_MISMATCH", message: "Passkey belongs to another user" })
-        }
-      }
-      return undefined
-    }
-    return undefined
-  }
+      return row ?? null
+    },
+    async passkeyOwner(credentialId) {
+      const [row] = await deps.db
+        .select({ userId: schema.passkeys.userId })
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.credentialID, credentialId))
+        .limit(1)
+      return row?.userId ?? null
+    },
+    async userEmail(userId) {
+      const [user] = await deps.db
+        .select({ email: schema.users.email })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId))
+        .limit(1)
+      return normalizeEmail(user?.email)
+    },
+    checkRegistration: (email, ip, at) => deps.otpEvents.checkPasskeyRegistration(email, ip, at),
+    guardRegistration: (email, ip, at) => deps.otpEvents.guardPasskeyRegistration(email, ip, at),
+    recordUnlocked: (email, ip, at) => deps.otpEvents.recordUnlocked(email, ip, at),
+    // 追加・削除の通知（応答と切り離す。送信数の監視に数える）
+    notify: (email, notice) =>
+      runDetached("パスキーの通知の送信", async () => {
+        await deps.otpEvents.recordPasskeyNotified(email, now())
+        await checkSendVolume()
+        await deps.emailSender.sendNotice({ to: email, notice })
+      }),
+  })
 
   const before = createAuthMiddleware(async (ctx) => {
     if (env.passkey && ctx.path.startsWith("/passkey/")) {
-      const handled = await passkeyBefore(ctx)
+      const handled = await passkeyHooks.before(ctx as unknown as PasskeyHookContext)
       if (handled !== undefined) return handled
       return
     }
@@ -386,31 +321,7 @@ export function createAuth(deps: AuthDeps) {
       return
     }
     if (!env.passkey) return
-
-    if (ctx.path === PASSKEY_PATHS.verifyRegistration) {
-      // 成功したときだけ（returned がパスキーの行）。失敗は APIError
-      const returned = ctx.context.returned as { userId?: unknown; name?: unknown } | undefined
-      if (!returned || returned instanceof Error || typeof returned.userId !== "string") return
-      const [user] = await deps.db
-        .select({ email: schema.users.email })
-        .from(schema.users)
-        .where(eq(schema.users.id, returned.userId))
-        .limit(1)
-      const email = normalizeEmail(user?.email)
-      if (!email) return
-      await notifyPasskeyChange(email, {
-        kind: "passkey-added",
-        passkeyName: typeof returned.name === "string" ? returned.name : undefined,
-      })
-      return
-    }
-
-    if (ctx.path === PASSKEY_PATHS.verifyAuthentication) {
-      // パスキーでログインしたら、コードでログインしたときと同じくロック・チャレンジの段階を解除する
-      const email = normalizeEmail(ctx.context.newSession?.user?.email)
-      if (!email) return
-      await deps.otpEvents.recordUnlocked(email, clientIpKey(ctx.headers ?? new Headers()), now())
-    }
+    await passkeyHooks.after(ctx as unknown as PasskeyHookContext)
   })
 
   return betterAuth({
