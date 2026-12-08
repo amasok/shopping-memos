@@ -18,7 +18,7 @@
 
 ## 4. 履歴の画面
 
-- [ ] 4.1 `src/app/history/__tests__/page.test.tsx` にテストを先に書き、完了の直後の知らせと「元に戻す」を作る。`useHistoryMutations` の `revertHistory` の成功で `shopping.getList` も無効にする（「購入完了すると履歴の画面で元に戻すの知らせが出る」「完了を元に戻すのに失敗すると履歴の画面に残る」「完了の知らせは再読み込みで出直さない」「履歴にないリストを指す完了の知らせは出さない」）
+- [x] 4.1 `src/app/history/__tests__/page.test.tsx` にテストを先に書き、完了の直後の知らせと「元に戻す」を作る。`useHistoryMutations` の `revertHistory` の成功で `shopping.getList` も無効にする（「購入完了すると履歴の画面で元に戻すの知らせが出る」「完了を元に戻すのに失敗すると履歴の画面に残る」「完了の知らせは再読み込みで出直さない」「履歴にないリストを指す完了の知らせは出さない」）
 
 ## 5. E2E
 

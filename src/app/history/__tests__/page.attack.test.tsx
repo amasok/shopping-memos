@@ -12,7 +12,10 @@ const h = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
 }))
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }))
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: h.push, replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/components/features/groups/GroupSelector", () => ({ GroupSelector: () => null }))

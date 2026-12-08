@@ -8,11 +8,17 @@ import type { ReactNode } from "react"
  */
 const h = vi.hoisted(() => ({
   push: vi.fn(),
+  replace: vi.fn(),
+  search: "",
+  history: [] as Array<{ id: string; name: string; purchasedAt: Date; listItems: Array<{ id: string; name: string; quantity: number; tagIds: string[] }> }>,
   revertHistory: vi.fn(),
   deleteHistory: vi.fn(),
 }))
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }))
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: h.push, replace: h.replace }),
+  useSearchParams: () => new URLSearchParams(h.search),
+}))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/components/features/groups/GroupSelector", () => ({ GroupSelector: () => null }))
@@ -21,17 +27,7 @@ vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: 
 vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
-  useHistory: () => ({
-    history: [
-      {
-        id: "h1",
-        name: "買い物",
-        purchasedAt: new Date(2026, 11, 1),
-        listItems: [{ id: "li1", name: "牛乳", quantity: 1, tagIds: [] }],
-      },
-    ],
-    isLoading: false,
-  }),
+  useHistory: () => ({ history: h.history, isLoading: false }),
   useHistoryMutations: () => ({
     revertHistory: h.revertHistory,
     deleteHistory: h.deleteHistory,
@@ -55,6 +51,16 @@ function renderPage() {
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   h.push.mockReset()
+  h.replace.mockReset()
+  h.search = ""
+  h.history = [
+    {
+      id: "h1",
+      name: "買い物",
+      purchasedAt: new Date(2026, 11, 1),
+      listItems: [{ id: "li1", name: "牛乳", quantity: 1, tagIds: [] }],
+    },
+  ]
   h.revertHistory.mockReset().mockRejectedValue(new Error("internal detail"))
   h.deleteHistory.mockReset().mockRejectedValue(new Error("internal detail"))
 })
@@ -90,5 +96,105 @@ describe("購入履歴の書き込みの失敗（#259）", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("削除できませんでした。もう一度お試しください")
     expect(screen.getByTestId("history-delete-confirm")).toBeInTheDocument()
+  })
+})
+
+/** 購入完了を元に戻す（#262。openspec の list-detail「購入完了を元に戻す」） */
+describe("購入完了を元に戻す（#262）", () => {
+  function renderHistory() {
+    return render(
+      <ToastProvider>
+        <HistoryPage />
+      </ToastProvider>
+    )
+  }
+
+  it("購入完了すると履歴の画面で元に戻すの知らせが出る", async () => {
+    h.search = "completed=h1"
+    renderHistory()
+
+    expect(await screen.findByRole("status")).toHaveTextContent("購入完了にしました")
+    expect(screen.getByTestId("toast-action")).toHaveTextContent("元に戻す")
+    // 読み込み直しで出直さないよう、クエリを消す
+    expect(h.replace).toHaveBeenCalledWith("/history")
+    expect(h.revertHistory).not.toHaveBeenCalled()
+  })
+
+  it("元に戻すを押すと履歴を取り消してリストの詳細を開く", async () => {
+    h.search = "completed=h1"
+    h.revertHistory.mockResolvedValue({ success: true })
+    renderHistory()
+
+    fireEvent.click(await screen.findByTestId("toast-action"))
+
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/lists/detail?id=h1"))
+    expect(h.revertHistory).toHaveBeenCalledTimes(1)
+    expect(h.revertHistory).toHaveBeenCalledWith("h1")
+  })
+
+  it("完了を元に戻すのに失敗すると履歴の画面に残る", async () => {
+    h.search = "completed=h1"
+    renderHistory()
+
+    fireEvent.click(await screen.findByTestId("toast-action"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("元に戻せませんでした。もう一度お試しください")
+    expect(h.push).not.toHaveBeenCalled()
+    expect(screen.getByTestId("history-item-h1")).toBeInTheDocument()
+    // 履歴の「リストに戻す」からやり直せる
+    expect(screen.getByTestId("history-toggle-h1")).toBeInTheDocument()
+  })
+
+  it("完了の知らせは再読み込みで出直さない", async () => {
+    // 読み込み直したあとの URL には completed が無い
+    h.search = ""
+    renderHistory()
+    await screen.findByTestId("history-item-h1")
+    expect(screen.getByRole("status")).toBeEmptyDOMElement()
+    expect(h.replace).not.toHaveBeenCalled()
+  })
+
+  it("同じ画面が描き直されても知らせは 1 回だけ出す", async () => {
+    h.search = "completed=h1"
+    const { rerender } = renderHistory()
+    await screen.findByTestId("toast-action")
+    fireEvent.click(screen.getByTestId("toast-close"))
+    rerender(
+      <ToastProvider>
+        <HistoryPage />
+      </ToastProvider>
+    )
+    expect(screen.queryByTestId("toast")).toBeNull()
+    expect(h.replace).toHaveBeenCalledTimes(1)
+  })
+
+  it("履歴にないリストを指す完了の知らせは出さない", async () => {
+    h.search = "completed=other-list"
+    renderHistory()
+    await screen.findByTestId("history-item-h1")
+
+    expect(screen.queryByTestId("toast")).toBeNull()
+    expect(h.revertHistory).not.toHaveBeenCalled()
+    expect(h.push).not.toHaveBeenCalled()
+  })
+
+  it("完了したリストが履歴に届いてから知らせを出す", async () => {
+    // 古いキャッシュの履歴にはまだ無く、読み直すと入る
+    h.search = "completed=h2"
+    const { rerender } = renderHistory()
+    await screen.findByTestId("history-item-h1")
+    expect(screen.queryByTestId("toast")).toBeNull()
+
+    h.history = [
+      { id: "h2", name: "今日の買い物", purchasedAt: new Date(2026, 11, 8), listItems: [] },
+      ...h.history,
+    ]
+    rerender(
+      <ToastProvider>
+        <HistoryPage />
+      </ToastProvider>
+    )
+
+    expect(await screen.findByRole("status")).toHaveTextContent("購入完了にしました")
   })
 })
