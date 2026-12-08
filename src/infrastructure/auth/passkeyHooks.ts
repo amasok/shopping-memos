@@ -44,6 +44,11 @@ export interface PasskeyHookDeps {
   getSession(ctx: PasskeyHookContext): Promise<PasskeySession | null>
   clientIp(ctx: PasskeyHookContext): string
   countPasskeys(userId: string): Promise<number>
+  /**
+   * 登録した後に、ユーザーの lock の中で件数を数え直し、上限を超えていたら passkeyId の行を消して true を返す
+   * （同時の登録で before の件数の確認をすり抜けた分を取り消す。#250）
+   */
+  removeIfOverLimit(userId: string, passkeyId: string): Promise<boolean>
   /** 本人の行だけを消し、消せた行の名前を返す（なければ null） */
   deleteOwnPasskey(id: string, userId: string): Promise<{ name: string | null } | null>
   /** credential ID の持ち主のユーザー（なければ null） */
@@ -144,8 +149,19 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
   async function after(ctx: PasskeyHookContext): Promise<void> {
     if (ctx.path === PASSKEY_PATHS.verifyRegistration) {
       // 成功したときだけ（returned がパスキーの行）。失敗は APIError
-      const returned = ctx.context.returned as { userId?: unknown; name?: unknown } | null | undefined
+      const returned = ctx.context.returned as { id?: unknown; userId?: unknown; name?: unknown } | null | undefined
       if (!returned || returned instanceof Error || typeof returned.userId !== "string") return
+      // 同時の登録で上限を超えたら、いま登録した行を消して断る（通知も送らない）。
+      // 数え直しが DB のエラーで失敗したら、行は残るので、上限より本人への通知を優先して進む
+      if (typeof returned.id === "string") {
+        let removed = false
+        try {
+          removed = await deps.removeIfOverLimit(returned.userId, returned.id)
+        } catch (error) {
+          console.error("[auth] パスキーの件数の数え直しに失敗しました", error)
+        }
+        if (removed) badRequest("PASSKEY_LIMIT", "Too many passkeys")
+      }
       const email = await deps.userEmail(returned.userId)
       if (!email) return
       await deps.notify(email, {

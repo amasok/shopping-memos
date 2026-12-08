@@ -37,7 +37,10 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({
   supportsWebAuthn: () => state.webauthn,
   supportsConditionalUI: async () => state.conditional,
 }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }));
+// sessionKnown を指定しなければ、loading のほかは状態が分かっている（取得のエラーがない）ことにする
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({ sessionKnown: state.auth.status !== "loading", ...state.auth }),
+}));
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({
     containerRef: { current: null },
