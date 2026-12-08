@@ -34,6 +34,7 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
         challengeSecretKey: "0x4AAAAAAA-real-challenge-secret",
         challengeSiteKey: "0x4AAAAAAA-real-challenge-site",
       },
+      passkey: null,
     })
   })
 
@@ -170,5 +171,126 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
     } catch (e) {
       expect((e as Error).message).not.toContain("too-short-secret-value")
     }
+  })
+})
+
+describe("パスキーの環境変数の確認（#61 A5 D3）", () => {
+  const PASSKEY_PROD = { ...PROD_ENV, NEXT_PUBLIC_PASSKEY_ENABLED: "true", PASSKEY_RP_ID: "list.kounoco.net" }
+
+  it.each([undefined, "", "false"])("NEXT_PUBLIC_PASSKEY_ENABLED が %o なら無効（passkey: null）", (value) => {
+    expect(resolveAuthEnv({ ...PROD_ENV, NEXT_PUBLIC_PASSKEY_ENABLED: value }).passkey).toBeNull()
+  })
+
+  it.each(["TRUE", "1", "yes", "on"])(
+    "NEXT_PUBLIC_PASSKEY_ENABLED が true・false 以外（%s）ならエラーにする",
+    (value) => {
+      expect(() => resolveAuthEnv({ ...PROD_ENV, NEXT_PUBLIC_PASSKEY_ENABLED: value })).toThrow(
+        /NEXT_PUBLIC_PASSKEY_ENABLED/
+      )
+    }
+  )
+
+  it("RP ID がアプリのホストと同じなら起動できる", () => {
+    const env = resolveAuthEnv(PASSKEY_PROD)
+    expect(env.passkey).toEqual({ rpID: "list.kounoco.net" })
+    expect(env.baseURL).toBe("https://list.kounoco.net")
+  })
+
+  it("Preview でパスキーを有効にすると起動で止まり、メッセージには名前だけが入る", () => {
+    let error: unknown
+    try {
+      resolveAuthEnv({
+        ...PROD_ENV,
+        VERCEL_ENV: "preview",
+        BETTER_AUTH_URL: "https://shopping-memos-git-develop.vercel.app",
+        NEXT_PUBLIC_PASSKEY_ENABLED: "true",
+      })
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(AuthConfigError)
+    const message = (error as Error).message
+    expect(message).toMatch(/NEXT_PUBLIC_PASSKEY_ENABLED/)
+    expect(message).not.toMatch(/vercel\.app|true/)
+  })
+
+  it.each([
+    ["shopping-memos.vercel.app"],
+    ["kounoco.net"],
+    ["https://list.kounoco.net"],
+    ["list.kounoco.net:443"],
+    ["list.kounoco.net."],
+    ["List.Kounoco.Net"],
+    ["list.kounoco.net/path"],
+    ["list .kounoco.net"],
+    [""],
+  ])("RP ID がアプリのホストと合わないと起動で止まる（%o）", (rpID) => {
+    expect(() => resolveAuthEnv({ ...PASSKEY_PROD, PASSKEY_RP_ID: rpID })).toThrow(/PASSKEY_RP_ID/)
+  })
+
+  it("本番で PASSKEY_RP_ID が未設定なら起動で止まる", () => {
+    const { PASSKEY_RP_ID: _omit, ...env } = PASSKEY_PROD
+    expect(() => resolveAuthEnv(env)).toThrow(/PASSKEY_RP_ID/)
+  })
+
+  it("NODE_ENV=production（E2E）でも PASSKEY_RP_ID が必要", () => {
+    expect(() =>
+      resolveAuthEnv({
+        NODE_ENV: "production",
+        BETTER_AUTH_SECRET: SECRET,
+        BETTER_AUTH_URL: "http://localhost:3000",
+        OTP_EVENT_HMAC_KEY: HMAC,
+        TURNSTILE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+        TURNSTILE_CHALLENGE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+        NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+        NEXT_PUBLIC_PASSKEY_ENABLED: "true",
+      })
+    ).toThrow(/PASSKEY_RP_ID/)
+  })
+
+  it("E2E（NODE_ENV=production・localhost）で RP ID が localhost なら起動できる", () => {
+    const env = resolveAuthEnv({
+      NODE_ENV: "production",
+      BETTER_AUTH_SECRET: SECRET,
+      BETTER_AUTH_URL: "http://localhost:3123",
+      OTP_EVENT_HMAC_KEY: HMAC,
+      TURNSTILE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+      TURNSTILE_CHALLENGE_SECRET_KEY: TURNSTILE_TEST_SECRET_KEY,
+      NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY: TURNSTILE_TEST_SITE_KEY,
+      NEXT_PUBLIC_PASSKEY_ENABLED: "true",
+      PASSKEY_RP_ID: "localhost",
+    })
+    expect(env.passkey).toEqual({ rpID: "localhost" })
+  })
+
+  it("ローカルでは RP ID を省くとアプリのホストを使う", () => {
+    const env = resolveAuthEnv({
+      NODE_ENV: "development",
+      BETTER_AUTH_URL: "http://localhost:3000",
+      NEXT_PUBLIC_PASSKEY_ENABLED: "true",
+    })
+    expect(env.passkey).toEqual({ rpID: "localhost" })
+  })
+
+  it("ローカルで BETTER_AUTH_URL もなければ DEV_AUTH_URL のホストを使う", () => {
+    const env = resolveAuthEnv({ NODE_ENV: "development", NEXT_PUBLIC_PASSKEY_ENABLED: "true" })
+    expect(env.passkey).toEqual({ rpID: new URL(DEV_AUTH_URL).hostname })
+  })
+
+  it("ローカルでも RP ID を入れたら、アプリのホストと合わないと止まる", () => {
+    expect(() =>
+      resolveAuthEnv({
+        NODE_ENV: "development",
+        BETTER_AUTH_URL: "http://localhost:3000",
+        NEXT_PUBLIC_PASSKEY_ENABLED: "true",
+        PASSKEY_RP_ID: "example.com",
+      })
+    ).toThrow(/PASSKEY_RP_ID/)
+  })
+
+  it("無効なときは PASSKEY_RP_ID が入っていても確かめない", () => {
+    expect(resolveAuthEnv({ ...PROD_ENV, PASSKEY_RP_ID: "kounoco.net" }).passkey).toBeNull()
   })
 })
