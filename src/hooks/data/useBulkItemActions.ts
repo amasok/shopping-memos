@@ -51,6 +51,7 @@ export function useBulkItemActions() {
   const utils = trpc.useUtils()
   const running = useRef(false)
   // 移動元の商品と移動先ごとの、移動先に作る商品の ID（#277。元を消せたら外す）
+  // メモリに持つだけなので、二重にしないのはこのフックが同じ画面に残っている間だけ（再読み込み・画面の移動で消える）
   const moveIds = useRef(new Map<string, string>())
   const [isRunning, setIsRunning] = useState(false)
 
