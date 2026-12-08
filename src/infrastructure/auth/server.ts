@@ -1,18 +1,22 @@
 import { createHmac, hkdfSync, randomUUID } from "node:crypto"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { APIError, createAuthMiddleware } from "better-auth/api"
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
 import { nextCookies } from "better-auth/next-js"
 import { emailOTP } from "better-auth/plugins/email-otp"
+import { passkey } from "@better-auth/passkey"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { and, count, eq, gt } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
+import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { OTP_POLICY, requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
+import { normalizeEmail } from "@/shared/schemas/email"
 import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
 import { resolveAuthEnv, type AuthEnv } from "./env"
 import { clientIpForTurnstile, clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "./ip"
 import { readOtpEmail } from "./otpEmail"
+import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
  * Better Auth の本体（#61 A3a 2.x。change 61-a3-email-otp-login の design の D1・D3〜D5）
@@ -60,7 +64,19 @@ export const DISABLED_PATHS = [
   "/forget-password/email-otp",
   "/email-otp/request-email-change",
   "/email-otp/change-email",
+  // パスキーの名前の変更は開かない（#61 A5 の D4。route の許可リストにも入れない）
+  "/passkey/update-passkey",
 ]
+
+export { PASSKEY_PATHS }
+
+/** パスキーの API の IP ごとの 1 分の上限（D4）。ユーザーごと・24 時間の登録の上限は otp_events で数える */
+export const PASSKEY_RATE_LIMITS = {
+  verifyAuthenticationPerMinute: 10,
+  // ログイン画面を開くたびに Conditional UI が呼ぶ
+  generateAuthenticateOptionsPerMinute: 20,
+  changePerMinute: 10,
+} as const
 
 export interface TurnstileCheck {
   /** Turnstile のトークンを siteverify で確かめる。確かめられなければ false */
@@ -96,7 +112,7 @@ function badRequest(code: string, message: string): never {
  * 本文を、許したキーだけにして書き換える。hooks.before から { context: { body } } を返すと、
  * Better Auth は元の本文と混ぜる（defu）ので、余計なキー（name・image など）が残る。そのため本文そのものを書き換える
  */
-function replaceBody(ctx: { body?: unknown }, next: Record<string, string>): void {
+function replaceBody(ctx: { body?: unknown }, next: Record<string, unknown>): void {
   const body = ctx.body as Record<string, unknown>
   for (const key of Object.keys(body)) delete body[key]
   Object.assign(body, next)
@@ -166,7 +182,62 @@ export function createAuth(deps: AuthDeps) {
     )
   }
 
+  /** パスキーの API の hooks（#61 A5 の D4）。判断は passkeyHooks.ts、ここでは DB とメールに結び付ける */
+  const passkeyHooks = createPasskeyHooks({
+    now,
+    async getSession(ctx) {
+      const session = await getSessionFromCtx(ctx as unknown as Parameters<typeof getSessionFromCtx>[0])
+      if (!session?.session) return null
+      return { userId: session.user.id, email: normalizeEmail(session.user.email), createdAt: session.session.createdAt }
+    },
+    clientIp: (ctx) => clientIpKey(ctx.headers ?? new Headers()),
+    async countPasskeys(userId) {
+      const [row] = await deps.db.select({ n: count() }).from(schema.passkeys).where(eq(schema.passkeys.userId, userId))
+      return row?.n ?? 0
+    },
+    async deleteOwnPasskey(id, userId) {
+      // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
+      const [row] = await deps.db
+        .delete(schema.passkeys)
+        .where(and(eq(schema.passkeys.id, id), eq(schema.passkeys.userId, userId)))
+        .returning({ name: schema.passkeys.name })
+      return row ?? null
+    },
+    async passkeyOwner(credentialId) {
+      const [row] = await deps.db
+        .select({ userId: schema.passkeys.userId })
+        .from(schema.passkeys)
+        .where(eq(schema.passkeys.credentialID, credentialId))
+        .limit(1)
+      return row?.userId ?? null
+    },
+    async userEmail(userId) {
+      const [user] = await deps.db
+        .select({ email: schema.users.email })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId))
+        .limit(1)
+      return normalizeEmail(user?.email)
+    },
+    checkRegistration: (email, ip, at) => deps.otpEvents.checkPasskeyRegistration(email, ip, at),
+    guardRegistration: (email, ip, at) => deps.otpEvents.guardPasskeyRegistration(email, ip, at),
+    recordUnlocked: (email, ip, at) => deps.otpEvents.recordUnlocked(email, ip, at),
+    // 追加・削除の通知（応答と切り離す。送信数の監視に数える）
+    notify: (email, notice) =>
+      runDetached("パスキーの通知の送信", async () => {
+        await deps.otpEvents.recordPasskeyNotified(email, now())
+        await checkSendVolume()
+        await deps.emailSender.sendNotice({ to: email, notice })
+      }),
+  })
+
   const before = createAuthMiddleware(async (ctx) => {
+    if (env.passkey && ctx.path.startsWith("/passkey/")) {
+      const handled = await passkeyHooks.before(ctx as unknown as PasskeyHookContext)
+      if (handled !== undefined) return handled
+      return
+    }
+
     if (ctx.path === SEND_OTP_PATH) {
       if (typeof ctx.body !== "object" || ctx.body === null) badRequest("INVALID_EMAIL", "Invalid email")
       const body = ctx.body as Record<string, unknown>
@@ -241,11 +312,16 @@ export function createAuth(deps: AuthDeps) {
   })
 
   const after = createAuthMiddleware(async (ctx) => {
-    if (ctx.path !== SIGN_IN_OTP_PATH || !ctx.context.newSession) return
-    // hooks.before で正規化した本文のアドレス（照合に使ったもの）を使う
-    const email = readOtpEmail(ctx.body)
-    if (!email) return
-    await deps.otpEvents.recordUnlocked(email, clientIpKey(ctx.headers ?? new Headers()), now())
+    if (ctx.path === SIGN_IN_OTP_PATH) {
+      if (!ctx.context.newSession) return
+      // hooks.before で正規化した本文のアドレス（照合に使ったもの）を使う
+      const email = readOtpEmail(ctx.body)
+      if (!email) return
+      await deps.otpEvents.recordUnlocked(email, clientIpKey(ctx.headers ?? new Headers()), now())
+      return
+    }
+    if (!env.passkey) return
+    await passkeyHooks.after(ctx as unknown as PasskeyHookContext)
   })
 
   return betterAuth({
@@ -260,6 +336,7 @@ export function createAuth(deps: AuthDeps) {
         authAccounts: schema.authAccounts,
         authVerifications: schema.authVerifications,
         rateLimits: schema.rateLimits,
+        passkeys: schema.passkeys,
       },
     }),
     user: { modelName: "users", fields: { emailVerified: "emailVerifiedFlag" } },
@@ -269,6 +346,8 @@ export function createAuth(deps: AuthDeps) {
       modelName: "authSessions",
       expiresIn: 60 * 60 * 24 * 30,
       updateAge: 60 * 60 * 24,
+      // パスキーの登録（プラグインの freshSessionMiddleware）に求める直近のログイン（#61 A5 の D1）。createdAt から数える
+      freshAge: SESSION_FRESH_AGE_SECONDS,
       // cookieCache は使わない（ログアウト・失効をすぐ効かせる。D5）
     },
     rateLimit: {
@@ -281,6 +360,14 @@ export function createAuth(deps: AuthDeps) {
         // セッションの取得は Cookie を読むだけ（トークンは推測できない長さ）なので数えない。
         // 画面はフォーカスのたびなどに呼ぶので、IP が取れないとき（共有のキー）に枠を使い切ると、ログインしていない扱いになる
         "/get-session": false,
+        [PASSKEY_PATHS.verifyAuthentication]: { window: 60, max: PASSKEY_RATE_LIMITS.verifyAuthenticationPerMinute },
+        [PASSKEY_PATHS.generateAuthenticateOptions]: {
+          window: 60,
+          max: PASSKEY_RATE_LIMITS.generateAuthenticateOptionsPerMinute,
+        },
+        [PASSKEY_PATHS.generateRegisterOptions]: { window: 60, max: PASSKEY_RATE_LIMITS.changePerMinute },
+        [PASSKEY_PATHS.verifyRegistration]: { window: 60, max: PASSKEY_RATE_LIMITS.changePerMinute },
+        [PASSKEY_PATHS.deletePasskey]: { window: 60, max: PASSKEY_RATE_LIMITS.changePerMinute },
       },
     },
     disabledPaths: DISABLED_PATHS,
@@ -302,6 +389,21 @@ export function createAuth(deps: AuthDeps) {
           await deps.emailSender.sendOtp({ to: email, otp, type })
         },
       }),
+      // パスキー（#61 A5 の D1）。有効なときだけ入れる
+      ...(env.passkey
+        ? [
+            passkey({
+              rpID: env.passkey.rpID,
+              rpName: "買い物メモ",
+              // 1 つだけ。trustedOrigins の Preview のホストは入れない
+              origin: env.baseURL,
+              authenticatorSelection: { residentKey: "required", userVerification: "required" },
+              schema: { passkey: { modelName: "passkeys" } },
+              // 既定どおり。パスキーだけでの登録はしない
+              registration: { requireSession: true },
+            }),
+          ]
+        : []),
       // 必ず最後。Next.js のリクエストの外（テスト）では何もしない
       nextCookies(),
     ],

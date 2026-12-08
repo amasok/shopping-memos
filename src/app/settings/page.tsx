@@ -5,6 +5,7 @@ import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { Button, ConfirmDialog, PageContainer } from "@/components/ui"
 import { AccountActions } from "@/components/features/settings/AccountActions"
+import { PasskeySection } from "@/components/features/settings/PasskeySection"
 import { useAuth } from "@/contexts/AuthContext"
 import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
 import { InstallPrompt } from "@/components/pwa/InstallPrompt"
@@ -133,6 +134,9 @@ export default function SettingsPage() {
               </div>
             </div>
           )}
+
+          {/* パスキー（#61 A5。ログイン中で、機能が有効なときだけ） */}
+          {!isLoading && user && <PasskeySection />}
 
           {/* アプリインストール */}
           <InstallPrompt />
