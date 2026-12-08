@@ -1,0 +1,2 @@
+ALTER TABLE "otp_events" DROP CONSTRAINT "otp_events_kind_check";--> statement-breakpoint
+ALTER TABLE "otp_events" ADD CONSTRAINT "otp_events_kind_check" CHECK ("otp_events"."kind" in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified'));
