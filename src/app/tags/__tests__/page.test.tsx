@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   items: [] as MockItem[],
   createTag: vi.fn(),
   deleteTag: vi.fn(),
+  updateTag: vi.fn(),
 }))
 
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
@@ -36,7 +37,7 @@ vi.mock("@/hooks/data", () => ({
   }),
   useTagMutations: () => ({
     createTag: h.createTag,
-    updateTag: vi.fn(),
+    updateTag: h.updateTag,
     deleteTag: h.deleteTag,
     isCreating: false,
     isUpdating: false,
@@ -55,6 +56,9 @@ beforeEach(() => {
   h.createTag.mockReset()
   h.createTag.mockResolvedValue({ id: "new-tag" })
   h.deleteTag.mockReset()
+  h.deleteTag.mockResolvedValue(undefined)
+  h.updateTag.mockReset()
+  h.updateTag.mockResolvedValue(undefined)
 })
 afterEach(cleanup)
 
@@ -102,5 +106,73 @@ describe("タグの管理: 削除の確認の件数", () => {
     render(<TagsPage />)
     fireEvent.click(screen.getByTestId("tag-delete-t-a"))
     expect(screen.getByText("3件のアイテムに紐付いています")).toBeInTheDocument()
+  })
+})
+
+describe("タグの管理: 追加・削除・編集の操作", () => {
+  it("Enter で追加し、Escape と × で入力を閉じる", async () => {
+    render(<TagsPage />)
+    fireEvent.click(screen.getByTestId("tag-add-button"))
+    const input = screen.getByTestId("tag-name-input")
+    fireEvent.change(input, { target: { value: " 冷凍 " } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => expect(h.createTag).toHaveBeenCalledWith({ name: "冷凍", groupId: "group-a" }))
+
+    fireEvent.click(screen.getByTestId("tag-add-button"))
+    fireEvent.keyDown(screen.getByTestId("tag-name-input"), { key: "Escape" })
+    expect(screen.queryByTestId("tag-name-input")).toBeNull()
+
+    fireEvent.click(screen.getByTestId("tag-add-button"))
+    fireEvent.click(screen.getByLabelText("キャンセル"))
+    expect(screen.queryByTestId("tag-name-input")).toBeNull()
+  })
+
+  it("空のタグ名では作らない", () => {
+    render(<TagsPage />)
+    fireEvent.click(screen.getByTestId("tag-add-button"))
+    fireEvent.keyDown(screen.getByTestId("tag-name-input"), { key: "Enter" })
+    expect(h.createTag).not.toHaveBeenCalled()
+  })
+
+  it("削除の確認で「削除」を押すと消し、「キャンセル」なら消さない", async () => {
+    h.tags = [tag("t-a", "食品", "group-a")]
+    render(<TagsPage />)
+    fireEvent.click(screen.getByTestId("tag-delete-t-a"))
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }))
+    expect(screen.queryByTestId("tag-delete-confirm")).toBeNull()
+
+    fireEvent.click(screen.getByTestId("tag-delete-t-a"))
+    fireEvent.click(screen.getByTestId("tag-delete-confirm"))
+    await waitFor(() => expect(h.deleteTag).toHaveBeenCalledWith("t-a"))
+    await waitFor(() => expect(screen.queryByTestId("tag-delete-confirm")).toBeNull())
+  })
+
+  it("編集で名前を変えて更新する", async () => {
+    h.tags = [tag("t-a", "食品", "group-a")]
+    render(<TagsPage />)
+    fireEvent.click(screen.getByTestId("tag-edit-t-a"))
+    const input = await screen.findByTestId("tag-edit-name-input")
+    expect(input).toHaveValue("食品")
+    fireEvent.change(input, { target: { value: "  " } })
+    expect(screen.getByTestId("tag-edit-submit")).toBeDisabled()
+    fireEvent.change(input, { target: { value: " 生鮮 " } })
+    fireEvent.click(screen.getByTestId("tag-edit-submit"))
+    await waitFor(() => expect(h.updateTag).toHaveBeenCalledWith({ id: "t-a", name: "生鮮" }))
+  })
+
+  it("更新に失敗したら、もう一度押せるように戻す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    h.updateTag.mockRejectedValueOnce(new Error("失敗"))
+    h.tags = [tag("t-a", "食品", "group-a")]
+    render(<TagsPage />)
+    fireEvent.click(screen.getByTestId("tag-edit-t-a"))
+    fireEvent.click(await screen.findByTestId("tag-edit-submit"))
+    await waitFor(() => expect(h.updateTag).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByTestId("tag-edit-submit")).not.toBeDisabled())
+  })
+
+  it("タグが無ければ空の表示を出す", () => {
+    render(<TagsPage />)
+    expect(screen.getByTestId("tags-empty-state")).toBeInTheDocument()
   })
 })
