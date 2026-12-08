@@ -69,10 +69,10 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 - **セッションを作らせない**（before、`/passkey/verify-registration`）: 本文を `{ response, name }` だけにする（A3 の `replaceBody` と同じ。`createSession` を捨てる）
 - **削除は before で自分で行う**（`/passkey/delete-passkey`）: `getSessionFromCtx` のセッションの `createdAt` から 600 秒以上なら 403（`SESSION_NOT_FRESH`。登録と同じコード）。回数の上限（下）を確かめた後、`DELETE FROM passkeys WHERE id = $1 AND user_id = <セッションのユーザー> RETURNING name` を実行する。消せた行があれば `passkey-removed` を送り（名前が NULL でも送る）、`{ status: true }` を返してプラグインの処理を打ち切る（A3 の before が `{ success: true }` を返して打ち切るのと同じ）。消せた行がなければ 404（`PASSKEY_NOT_FOUND`）。before と after の `ctx` は別のオブジェクト（`runBeforeHooks` がコピーを渡し、after の前に作り直す）なので、before から after へ控えを渡さない。同時の二重の削除も、RETURNING で 1 回だけ行が返るので通知は 1 通になる
 - **登録の通知**（after、`/passkey/verify-registration`）: 成功（`ctx.context.returned` がパスキーの行）したら `passkey-added` を、セッションのユーザーのアドレスに送る。送信は A3b の `runDetached`（応答と切り離し、失敗はログだけ）
-- **件数と回数の上限**（before、`/passkey/generate-register-options`・`/passkey/verify-registration`・`/passkey/delete-passkey`）: 登録の 2 つは、そのユーザーの `passkeys` が 10 件なら 400（`PASSKEY_LIMIT`）。登録の確認と削除は、`OtpEventRepository` に足す `guardPasskeyChange(email, ip, now)` で、advisory lock の中で「直近 24 時間の `passkey_changed` をユーザー（`email_hash`）と IP で数える → 上限（5・10）なら断る → `passkey_changed` を 1 行記録する」を行う（呼び出しの時点で数える。失敗した呼び出しも数える）。オプションの取得は数えずに確かめるだけ。超えたら 429（`PASSKEY_CHANGE_LIMIT`）。`otp_events.kind` は text なので列の追加は要らない。古い行は今の 30 日の掃除で消える
+- **件数と登録の回数の上限**（before、`/passkey/generate-register-options`・`/passkey/verify-registration`）: そのユーザーの `passkeys` が 10 件なら 400（`PASSKEY_LIMIT`。insert はプラグインが lock の外で行うので、同時の登録でわずかに超えることは受け入れる）。登録の確認は、**before でセッションがあり 600 秒未満であることを先に確かめ**（なければ 401・403 を返し、数えない。プラグインの fresh の確認より前に断る）、その後に `OtpEventRepository` に足す `guardPasskeyRegistration(email, ip, now)` で、advisory lock の中で「直近 24 時間の `passkey_registered` をユーザー（`email_hash`）と IP で数える → 上限（5・10）なら断る → 1 行記録する」を行う（応答の検証に失敗した呼び出しも数える）。オプションの取得は数えずに確かめるだけ。超えたら 429（`PASSKEY_CHANGE_LIMIT`）。**削除は回数で止めない**（乗っ取った人が本人の枠を使い切り、本人が犯人のパスキーを消せなくなるのを防ぐ。削除の通知は「登録の回数 + 持っている件数」で頭打ちになる。連打は IP の 10 回/分の rateLimit で抑える）。`otp_events.kind` は text なので列の追加は要らない。古い行は今の 30 日の掃除で消える
 - **送信数の監視**: 通知を送るたびに `passkey_notified` を記録し、`checkAlert` の数に `sent` と合わせて数える（Resend の 1 日の枠をパスキーの通知でも使うため）
 - **ロックの解除**（after、`/passkey/verify-authentication`）: `ctx.context.newSession` があれば、そのユーザーのアドレス（正規化済み）と `clientIpKey` で `otpEvents.recordUnlocked` を呼ぶ（今の OTP のログイン成功と同じ処理）
-- **rateLimit の customRules**: `/passkey/verify-authentication` 10 回/分、`/passkey/generate-authenticate-options` 20 回/分（ログイン画面を開くたびに Conditional UI が呼ぶ）、`/passkey/generate-register-options`・`/passkey/verify-registration`・`/passkey/delete-passkey` 10 回/分（ユーザーごと・24 時間の上限は上の `guardPasskeyChange`）。キーは今と同じ IP（`ipAddressHeaders`・/64）
+- **rateLimit の customRules**: `/passkey/verify-authentication` 10 回/分、`/passkey/generate-authenticate-options` 20 回/分（ログイン画面を開くたびに Conditional UI が呼ぶ）、`/passkey/generate-register-options`・`/passkey/verify-registration`・`/passkey/delete-passkey` 10 回/分（ユーザーごと・24 時間の登録の上限は上の `guardPasskeyRegistration`）。キーは今と同じ IP（`ipAddressHeaders`・/64）
 - GET の 2 つ（オプションの取得）はオリジンの確認がかからない。状態の変化はチャレンジの行（`authVerifications`）と challenge の Cookie を作るだけで、登録・ログインの成立は POST の確認（オリジンの確認がかかる）でしか起きない。行が増えるのは rateLimit で抑え、期限切れの行は Better Auth が消す
 
 ### D5. クライアント（`client.ts`・`AuthContext`）
@@ -86,7 +86,7 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 
 - `src/components/features/settings/PasskeySection.tsx`（新規）を、設定画面のアカウント欄の下に置く。`isPasskeyEnabled()` が false なら何も描かない
 - 一覧は `authClient.useListPasskeys()`（登録・削除・ログアウトで取り直される。プラグインの `atomListeners`）。名前と登録日（`createdAt` を `YYYY/MM/DD`）。名前は React のテキストとして出す
-- 「＋ パスキーを追加」: `authClient.passkey.addPasskey({ name: passkeyNameFromUserAgent(navigator.userAgent) })`。サーバーはオプションの取得（GET。OS のダイアログの前）で `SESSION_NOT_FRESH` を返すので、それを受けて再ログインの案内（下）を出す。`ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED`（この端末で登録済み）は「この端末のパスキーはもう登録されています」、`PASSKEY_LIMIT`・`PASSKEY_CHANGE_LIMIT` は「パスキーの追加・削除の上限に達しました。しばらく時間をおいてください」、ほかのコード（取り消しの `ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY`・`ERROR_CEREMONY_ABORTED` など）はまとめて「パスキーの登録を中止しました」
+- 「＋ パスキーを追加」: `authClient.passkey.addPasskey({ name: passkeyNameFromUserAgent(navigator.userAgent) })`。サーバーはオプションの取得（GET。OS のダイアログの前）で `SESSION_NOT_FRESH` を返すので、それを受けて再ログインの案内（下）を出す。`ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED`（この端末で登録済み）は「この端末のパスキーはもう登録されています」、`PASSKEY_LIMIT`・`PASSKEY_CHANGE_LIMIT` は「パスキーの登録の上限に達しました。しばらく時間をおいてください」、ほかのコード（取り消しの `ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY`・`ERROR_CEREMONY_ABORTED` など）はまとめて「パスキーの登録を中止しました」
 - 「削除」: 確認のダイアログ（今の設定画面の確認のダイアログと同じ部品）→ `authClient.passkey.deletePasskey({ id })`。`SESSION_NOT_FRESH` なら同じ案内
 - 再ログインの案内: 「安全のため、もう一度ログインしてください（パスキーの追加と削除は、ログインから 10 分以内だけできます）」と「ログインし直す」。押すと `/login?reauth=1&callbackUrl=/settings` に移る。再ログインのモードでは、`LoginForm` がメールアドレスの入力欄を `AuthContext` の今のユーザーのアドレスで埋めて読み取り専用にし、パスキーのボタンと Conditional UI を出さない（共有の端末で、ほかの家族のパスキーや別のアドレスに切り替わり、ログアウトの後始末（merge 済みの印・選んでいたグループの消去）を通らずに別のユーザーになるのを防ぐ）。ログインしていなければ通常のモードと同じ。ログインの成功で新しいセッションの Cookie に置き換わる（リスクの節）
 
@@ -121,7 +121,7 @@ A3a・A3b で Better Auth（`better-auth@1.7.25`）に切り替え、メール�
 
 ## Risks / Trade-offs
 
-- [件数・回数の上限] → 家族のアプリで、1 人 10 件・1 日 5 回の追加と削除は足りる。値は proposal の未確定事項 7
+- [件数・回数の上限] → 家族のアプリで、1 人 10 件・1 日 5 回の登録は足りる。値は proposal の未確定事項 7。乗っ取った人が登録の枠を使い切ると、本人はその日パスキーを新しく登録できないが、犯人のパスキーの削除とメールのコードのログインはできる
 - [再ログインの前のセッションが DB に残る] → 「ログインし直す」はログアウトせずに新しいセッションを作るので、前のセッションの行は期限（30 日）まで残る。Cookie は新しいものに置き換わるのでこの端末からは使われない。前のセッションの Cookie を盗まれていた場合の対処は「すべての端末からログアウト」（通知の文面で案内している）。ログアウトしてからログインさせると、ゲストに戻すときの状態の消去が走って手間が増えるため、こちらを選ぶ
 - [Conditional UI が画面を開くたびにチャレンジの行を作る] → 20 回/分の rateLimit と、Better Auth の期限切れの行の削除で抑える
 - [`PASSKEY_RP_ID` を親のドメインにできない] → `kounoco.net` のほかのサブドメインでパスキーを共有しない。アプリのホストを変えるときはパスキーの登録し直しが要る（メールのコードで入って登録し直す）
