@@ -104,7 +104,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div role="status" aria-live="polite">
         {toast && toast.tone !== "error" && toastElement}
       </div>
-      {toast && toast.tone === "error" && <div role="alert">{toastElement}</div>}
+      {toast && toast.tone === "error" && (
+        <Toast
+          key={toast.id}
+          role="alert"
+          message={toast.message}
+          tone={toast.tone}
+          action={toast.action}
+          onAction={handleAction}
+          onClose={close}
+        />
+      )}
     </ToastContext.Provider>
   )
 }

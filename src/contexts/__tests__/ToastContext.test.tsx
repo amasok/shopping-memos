@@ -38,6 +38,8 @@ describe("ToastProvider", () => {
     renderProvider()
     act(() => api.showError("保存できませんでした"))
     expect(screen.getByRole("alert")).toHaveTextContent("保存できませんでした。もう一度お試しください")
+    // 包む要素ではなく、見えている知らせそのものが alert（E2E の見える判定のため）
+    expect(screen.getByRole("alert")).toBe(screen.getByTestId("toast"))
     expect(screen.getByRole("status")).toBeEmptyDOMElement()
   })
 
