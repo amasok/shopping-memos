@@ -39,8 +39,8 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
         "ご本人がパスキーでログインするか、ふだん使っている端末からメールのコードでログインすると、制限は解除されます。",
       ])
     case "otp-alert":
-      return buildContent("ログインコードの送信数が多くなっています", [
-        `直近 24 時間のログインコードの送信数が ${notice.sentCount} 通になり、しきい値の ${notice.threshold} 通を超えました。`,
+      return buildContent("ログインコードと通知のメールの送信数が多くなっています", [
+        `直近 24 時間のログインコードと通知のメールの送信数が ${notice.sentCount} 通になり、しきい値の ${notice.threshold} 通を超えました。`,
         "送信サービスの 1 日の上限に近づいています。サーバーのログと送信サービスの管理画面を確認してください。",
       ])
   }

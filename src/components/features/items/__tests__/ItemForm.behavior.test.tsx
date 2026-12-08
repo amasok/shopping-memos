@@ -307,6 +307,55 @@ describe("ItemForm: グループ", () => {
     expect(h.lastTagsArg).toEqual({ groupId: undefined })
   })
 
+  it("共有先のグループを切り替えると、前のグループで選んだタグを外して保存する (#263)", async () => {
+    const onClose = vi.fn()
+    render(<ItemForm onClose={onClose} />)
+    // 個人のタグを選んでから、グループに切り替える
+    fireEvent.click(screen.getByText("食品"))
+    fireEvent.click(screen.getByText("家族"))
+    type("item-name-input", "卵")
+    fireEvent.click(screen.getByTestId("item-submit"))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(h.createItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: "g1", tagIds: [] }))
+  })
+
+  it("切り替えたあとのグループで選んだタグは付けて保存する", async () => {
+    const onClose = vi.fn()
+    render(<ItemForm onClose={onClose} />)
+    fireEvent.click(screen.getByText("食品"))
+    fireEvent.click(screen.getByText("家族"))
+    // 切り替えたグループのタグ (モックでは同じ一覧) を選び直す
+    fireEvent.click(screen.getByText("日用品"))
+    type("item-name-input", "卵")
+    fireEvent.click(screen.getByTestId("item-submit"))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(h.createItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: "g1", tagIds: ["t2"] }))
+  })
+
+  it("同じグループをもう一度押しても、選んだタグは外さない", async () => {
+    const onClose = vi.fn()
+    render(<ItemForm onClose={onClose} defaultGroupId="g1" />)
+    fireEvent.click(screen.getByText("食品"))
+    fireEvent.click(screen.getByText("家族"))
+    type("item-name-input", "卵")
+    fireEvent.click(screen.getByTestId("item-submit"))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(h.createItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: "g1", tagIds: ["t1"] }))
+  })
+
+  it("編集では共有先を切り替えられず、タグもそのまま保存する (更新は共有先を変えないため)", async () => {
+    const onClose = vi.fn()
+    render(<ItemForm item={{ ...existing, groupId: "g1" }} onClose={onClose} />)
+    expect(screen.getByTestId("item-group-locked-note")).toBeInTheDocument()
+    const personal = screen.getByText("個人")
+    expect(personal).toBeDisabled()
+    fireEvent.click(personal)
+    expect(h.lastTagsArg).toEqual({ groupId: "g1" })
+    fireEvent.click(screen.getByTestId("item-submit"))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(h.updateItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: "g1", tagIds: ["t1"] }))
+  })
+
   it("ゲストにはグループの選択を出さない", () => {
     h.user = null
     render(<ItemForm onClose={vi.fn()} />)

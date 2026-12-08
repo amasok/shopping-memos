@@ -136,7 +136,12 @@ function PasskeyPromptSheet({
       })
       const addError = (result as { error?: { code?: string } | null } | undefined)?.error
       if (addError) {
-        setError(passkeyAddErrorMessage(addError.code))
+        // 10 分を過ぎていたら、ここでは確かめ直せないので、ログインし直して設定画面で追加するよう案内する
+        setError(
+          addError.code === "SESSION_NOT_FRESH"
+            ? PASSKEY_MESSAGES.promptSessionNotFresh
+            : passkeyAddErrorMessage(addError.code)
+        )
         return
       }
       onRegistered()

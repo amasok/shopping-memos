@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createSoftAuthenticator, type SoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
@@ -474,6 +474,24 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       expect(await t.passkeysOf(userId)).toHaveLength(1)
     })
 
+    it.each([
+      ["送信数の記録（passkey_notified）", "recordPasskeyNotified"],
+      ["送信数の確認", "checkAlert"],
+    ] as const)("%s が DB のエラーで失敗しても、本人への通知は送る（#250）", async (_label, method) => {
+      const t = setup()
+      const { cookie, email } = await t.login()
+      const spy = vi.spyOn(t.repo, method).mockRejectedValue(new Error("db down"))
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        expect((await t.register(cookie, undefined, { name: "iPhone" })).res.status).toBe(200)
+        expect(t.notices).toEqual([{ to: email, kind: "passkey-added", passkeyName: "iPhone" }])
+        expect(spy).toHaveBeenCalled()
+      } finally {
+        spy.mockRestore()
+        errorLog.mockRestore()
+      }
+    })
+
     it("パスキーの通知を送ると送信数の監視の記録（passkey_notified）が残る", async () => {
       const t = setup()
       const { cookie, email } = await t.login()
@@ -599,6 +617,27 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       expect(results.map((r) => r.status).sort()).toEqual([200, 429, 429])
       expect(await t.passkeysOf(userId)).toHaveLength(5)
       expect(t.notices.filter((n) => n.kind === "passkey-added")).toHaveLength(5)
+    })
+
+    it("同時に登録しても 10 件を超えない（#250）", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      for (let i = 0; i < 9; i++) await insertPasskey(userId)
+      // 3 つのチャレンジを先に取り（9 件なのでどれも通る）、確認を同時に送る
+      const prepared = []
+      for (let i = 0; i < 3; i++) {
+        const options = await t.registerOptions(cookie)
+        expect(options.res.status).toBe(200)
+        const response = createSoftAuthenticator().register({ challenge: options.json.challenge, origin: ORIGIN, rpID: RP_ID })
+        prepared.push({ cookie: options.cookie, response })
+      }
+      const results = await Promise.all(
+        prepared.map((p) => t.call("POST", "/passkey/verify-registration", { cookie: p.cookie, body: { response: p.response } }))
+      )
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400, 400])
+      for (const r of results.filter((r) => r.status === 400)) expect((await r.json()).code).toBe("PASSKEY_LIMIT")
+      expect(await t.passkeysOf(userId)).toHaveLength(10)
+      expect(t.notices.filter((n) => n.kind === "passkey-added")).toHaveLength(1)
     })
   })
 

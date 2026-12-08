@@ -102,6 +102,12 @@ describe("通知のメール", () => {
     expect(mail.text).toContain("心当たりがなければ問題ありません")
   })
 
+  it("管理者のアラートは、ログインコードと通知のメールの送信数だと書く（#250）", () => {
+    const mail = renderNoticeEmail({ kind: "otp-alert", sentCount: 71, threshold: 70 })
+    expect(mail.subject).toContain("ログインコードと通知のメールの送信数")
+    expect(mail.text).toContain("ログインコードと通知のメールの送信数が 71 通")
+  })
+
   it("管理者のアラートは送信数としきい値を含む", () => {
     const mail = renderNoticeEmail({ kind: "otp-alert", sentCount: 71, threshold: 70 })
     expect(mail.text).toContain("71")

@@ -356,8 +356,15 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
       await db.insert(schema.otpEvents).values(filler)
 
       // 71 通目と 72 通目
-      expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
-      expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      try {
+        expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+        expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+        // ログはパスキーの通知も数えた送信数だと書く（#250）
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ログインコードと通知のメールの送信が \d+ 通/))
+      } finally {
+        warn.mockRestore()
+      }
       expect(t.notices.filter((n) => n.to === ADMIN)).toEqual([{ to: ADMIN, kind: "otp-alert" }])
 
       const alerted = await db
