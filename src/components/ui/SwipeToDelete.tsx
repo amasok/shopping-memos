@@ -49,6 +49,11 @@ export function SwipeToRemove({
       // 縦の量が横の量以上なら縦のスクロールとして扱う
       direction.current = Math.abs(diffY) >= Math.abs(diffX) ? "vertical" : "horizontal"
     }
+    // 横に決まったあとでも、縦の量が横の量以上になったら、離すまで縦として扱う
+    if (direction.current === "horizontal" && Math.abs(diffY) >= Math.abs(diffX)) {
+      direction.current = "vertical"
+      setTranslateX(0)
+    }
     if (direction.current === "vertical") return
 
     // 左方向のみ許可

@@ -79,9 +79,21 @@ function HistoryContent() {
     undoCompleteRef.current = undoComplete
   })
 
+  const announcedId = useRef<string | null>(null)
+  // 選んでいるグループが変わったら、まだ出していない完了の知らせはやめてクエリを消す
+  // （ほかのグループのリストを完了したとき、あとで切り替えたときに遅れて出さない）。
+  // 下の知らせの effect より先に置く（同じ描画で切り替わったとき、先にやめる）
+  const groupAtStart = useRef(selectedGroupId)
+  useEffect(() => {
+    if (groupAtStart.current === selectedGroupId) return
+    groupAtStart.current = selectedGroupId
+    if (!completedId || announcedId.current === completedId) return
+    announcedId.current = completedId
+    router.replace("/history")
+  }, [selectedGroupId, completedId, router])
+
   // 完了の直後の知らせは 1 回だけ。完了したリストが履歴に入ってから出す
   // （サーバーファーストでは、古いキャッシュの履歴にまだ無いことがある）。履歴に無い ID なら何もしない
-  const announcedId = useRef<string | null>(null)
   const hasCompletedInHistory = !!completedId && (history ?? []).some((h) => h.id === completedId)
   useEffect(() => {
     if (!completedId || !hasCompletedInHistory || announcedId.current === completedId) return

@@ -64,6 +64,26 @@ describe("ToastProvider", () => {
     expect(region).toBeEmptyDOMElement()
   })
 
+  it("dismissToast はその ID の知らせだけを閉じる", () => {
+    renderProvider()
+    let first = 0
+    act(() => {
+      first = api.showToast({ message: "ひとつめ" })
+    })
+    act(() => api.dismissToast(first))
+    expect(screen.queryByTestId("toast")).toBeNull()
+
+    let second = 0
+    act(() => {
+      first = api.showToast({ message: "ひとつめ" })
+      second = api.showToast({ message: "ふたつめ" })
+    })
+    expect(second).not.toBe(first)
+    // 置き換わった後の知らせは、前の ID では閉じない
+    act(() => api.dismissToast(first))
+    expect(screen.getByTestId("toast")).toHaveTextContent("ふたつめ")
+  })
+
   it("新しい知らせは前の知らせを置き換える", () => {
     renderProvider()
     show({ message: "ひとつめ", tone: "error" })

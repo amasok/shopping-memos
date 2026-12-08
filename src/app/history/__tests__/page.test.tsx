@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   search: "",
+  selectedGroupId: undefined as string | undefined,
   history: [] as Array<{ id: string; name: string; purchasedAt: Date; listItems: Array<{ id: string; name: string; quantity: number; tagIds: string[] }> }>,
   revertHistory: vi.fn(),
   deleteHistory: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { c
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/components/features/groups/GroupSelector", () => ({ GroupSelector: () => null }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null }) }))
-vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: undefined, setSelectedGroupId: vi.fn() }) }))
+vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: h.selectedGroupId, setSelectedGroupId: vi.fn() }) }))
 vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
@@ -53,6 +54,7 @@ beforeEach(() => {
   h.push.mockReset()
   h.replace.mockReset()
   h.search = ""
+  h.selectedGroupId = undefined
   h.history = [
     {
       id: "h1",
@@ -196,5 +198,25 @@ describe("購入完了を元に戻す（#262）", () => {
     )
 
     expect(await screen.findByRole("status")).toHaveTextContent("購入完了にしました")
+  })
+
+  it("ほかのグループのリストの完了の知らせは、グループを切り替えても遅れて出さない", async () => {
+    // 個人の履歴を見ている間に、グループ g1 のリスト h2 の完了が渡される（個人の履歴には無い）
+    h.search = "completed=h2"
+    const { rerender } = renderHistory()
+    await screen.findByTestId("history-item-h1")
+    expect(h.replace).not.toHaveBeenCalled()
+
+    // g1 に切り替えると h2 が履歴に入るが、知らせは出さずにクエリを消す
+    h.selectedGroupId = "g1"
+    h.history = [{ id: "h2", name: "グループの買い物", purchasedAt: new Date(2026, 11, 8), listItems: [] }]
+    rerender(
+      <ToastProvider>
+        <HistoryPage />
+      </ToastProvider>
+    )
+
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/history"))
+    expect(screen.queryByTestId("toast")).toBeNull()
   })
 })

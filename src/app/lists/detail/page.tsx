@@ -79,7 +79,7 @@ function ShoppingListContent() {
 
   // ミューテーション
   const { checkItem, removeItemFromList, addItemToList, addNewItemToList, updateList, deleteList, finishShopping } = useListMutations()
-  const { showToast, showError } = useToast()
+  const { showToast, dismissToast, showError } = useToast()
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
@@ -140,7 +140,10 @@ function ShoppingListContent() {
   // 外す（#257）: すぐ一覧から隠し、知らせが消えるまで（TOAST_DURATION_MS）書き込みを待つ。
   // 「元に戻す」なら何も書かない。待てるのは 1 つだけ（知らせが 1 つだけのため）
   const pendingRemoval = useRef<PendingRemoval | null>(null)
+  const pendingToastId = useRef<number | null>(null)
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 書き込み中の「外す」（すべて）。完了などは、これが終わるのを待ってから進む
+  const removalWrites = useRef<Promise<boolean>>(Promise.resolve(true))
 
   const unhide = useCallback((id: string) => {
     setHiddenIds((prev) => {
@@ -150,26 +153,60 @@ function ShoppingListContent() {
     })
   }, [])
 
-  /** 待っている「外す」をすぐ書く。書けなかったら商品を戻して false を返す */
-  const flushPendingRemoval = useCallback(async (): Promise<boolean> => {
+  /** 待っている「外す」を書かずにやめる（元に戻す・書き込みの失敗） */
+  const cancelPendingRemoval = useCallback(() => {
     const target = pendingRemoval.current
-    if (!target) return true
+    if (!target) return
     pendingRemoval.current = null
     if (pendingTimer.current) {
       clearTimeout(pendingTimer.current)
       pendingTimer.current = null
     }
-    try {
-      await removeItemFromList(target.id)
-    } catch (error) {
-      console.error("Failed to remove item:", error)
-      unhide(target.id)
-      showError("リストから外せませんでした")
-      return false
+    unhide(target.id)
+  }, [unhide])
+
+  const writeRemoval = useCallback(
+    async (target: PendingRemoval): Promise<boolean> => {
+      try {
+        await removeItemFromList(target.id)
+      } catch (error) {
+        console.error("Failed to remove item:", error)
+        unhide(target.id)
+        showError("リストから外せませんでした")
+        return false
+      }
+      refetchList()
+      return true
+    },
+    [removeItemFromList, refetchList, showError, unhide]
+  )
+
+  /**
+   * 待っている「外す」をすぐ書き、書き込み中のものも含めて終わるまで待つ。
+   * どれかが書けなかったら（商品は一覧に戻る）false を返す
+   */
+  const flushPendingRemoval = useCallback(async (): Promise<boolean> => {
+    const target = pendingRemoval.current
+    if (target) {
+      pendingRemoval.current = null
+      if (pendingTimer.current) {
+        clearTimeout(pendingTimer.current)
+        pendingTimer.current = null
+      }
+      // もう元に戻せないので、「元に戻す」の知らせを閉じる（出ていれば）
+      if (pendingToastId.current !== null) dismissToast(pendingToastId.current)
+      pendingToastId.current = null
+      // 書き込みはすぐ始め、書き込み中のほかの分とまとめて待てるようにする
+      const write = writeRemoval(target)
+      const previous = removalWrites.current
+      removalWrites.current = Promise.all([previous, write]).then(([a, b]) => a && b)
     }
-    refetchList()
-    return true
-  }, [removeItemFromList, refetchList, showError, unhide])
+    const writes = removalWrites.current
+    const ok = await writes
+    // 終わった失敗は次に持ち越さない（失敗は知らせ済みで、商品は一覧に戻っている）
+    if (removalWrites.current === writes) removalWrites.current = Promise.resolve(true)
+    return ok
+  }, [dismissToast, writeRemoval])
 
   // 画面を離れるときは、待っている「外す」を書く（最新の関数を ref で持つ）
   const flushRef = useRef(flushPendingRemoval)
@@ -183,27 +220,26 @@ function ShoppingListContent() {
   }, [])
 
   const handleRemove = (item: PendingRemoval) => {
+    // 同じ商品を二度外さない（スワイプの途中でボタンも押したときなど）
+    if (hiddenIds.has(item.id) || pendingRemoval.current?.id === item.id) return
+
     // 前に待っていた分はすぐ書く（知らせは後の分に置き換わる）
     void flushPendingRemoval()
 
     setHiddenIds((prev) => new Set(prev).add(item.id))
-    pendingRemoval.current = item
+    pendingRemoval.current = { id: item.id, name: item.name }
     pendingTimer.current = setTimeout(() => {
       void flushPendingRemoval()
     }, TOAST_DURATION_MS)
 
-    showToast({
+    pendingToastId.current = showToast({
       message: `「${item.name}」をリストから外しました`,
       action: {
         label: "元に戻す",
         onClick: () => {
           if (pendingRemoval.current?.id !== item.id) return
-          pendingRemoval.current = null
-          if (pendingTimer.current) {
-            clearTimeout(pendingTimer.current)
-            pendingTimer.current = null
-          }
-          unhide(item.id)
+          pendingToastId.current = null
+          cancelPendingRemoval()
         },
       },
     })
@@ -243,16 +279,29 @@ function ShoppingListContent() {
     }
   }
 
+  // 完了の二度押しを止める（状態の更新を待たずに効かせるため ref で持つ）
+  const completingRef = useRef(false)
+
   const handleComplete = async () => {
-    // 隠した商品が履歴に入らないよう、待っている「外す」を先に書く（書けなければ完了しない）
-    if (!(await flushPendingRemoval())) return
+    if (completingRef.current) return
+    completingRef.current = true
+    setIsCompleting(true)
+    const stop = () => {
+      completingRef.current = false
+      setIsCompleting(false)
+    }
+    // 隠した商品が履歴に入らないよう、待っている・書き込み中の「外す」が終わってから進む（書けなければ完了しない）
+    if (!(await flushPendingRemoval())) {
+      stop()
+      return
+    }
     // チェック 0 件なら完了せず、リストの削除方法を選ばせる（179b「チェック 0 件の完了」）
     if (checkedItems.length === 0) {
+      stop()
       setNoCheckedError(null)
       setShowNoCheckedConfirm(true)
       return
     }
-    setIsCompleting(true)
     setCompleteError(null)
     try {
       await finishShopping(listId, list?.name)
@@ -262,7 +311,7 @@ function ShoppingListContent() {
       console.error("Failed to complete shopping:", error)
       setCompleteError(error instanceof Error ? error.message : "")
       refetchList()
-      setIsCompleting(false)
+      stop()
     }
   }
 

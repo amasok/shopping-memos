@@ -456,24 +456,66 @@ describe("リストから外した商品を元に戻す（#257）", () => {
 
   it("外すのを待っている間に購入完了すると先に外してから完了する", async () => {
     state.items = [entry("li-milk", "牛乳", true), entry("li-egg", "卵", true)]
-    const order: string[] = []
-    state.removeItemFromList.mockImplementation(async () => {
-      order.push("remove")
-      return { success: true }
-    })
-    state.finishShopping.mockImplementation(async () => {
-      order.push("finish")
-      return { historyId: "list-1" }
-    })
+    // 外す書き込みを止めておき、終わる前に完了が呼ばれないことを確かめる
+    let resolveRemove: (v: { success: boolean }) => void = () => {}
+    state.removeItemFromList.mockReturnValue(new Promise((resolve) => (resolveRemove = resolve)))
     renderWithToast()
     fireEvent.click(await removeButtonOf("牛乳"))
     expect(screen.getByTestId("complete-button")).toHaveTextContent("購入完了 (1件)")
 
     fireEvent.click(screen.getByTestId("complete-button"))
+    // 書き込み中の二度押しも完了を呼ばない
+    fireEvent.click(screen.getByTestId("complete-button"))
+    await advance(10)
+    expect(state.removeItemFromList).toHaveBeenCalledWith("li-milk")
+    expect(state.finishShopping).not.toHaveBeenCalled()
+
+    await act(async () => resolveRemove({ success: true }))
 
     await waitFor(() => expect(state.push).toHaveBeenCalledWith("/history?completed=list-1"))
-    expect(order).toEqual(["remove", "finish"])
-    expect(state.removeItemFromList).toHaveBeenCalledWith("li-milk")
+    expect(state.finishShopping).toHaveBeenCalledTimes(1)
+    expect(state.removeItemFromList).toHaveBeenCalledTimes(1)
+  })
+
+  it("書き込み中の外すがあるときに別の商品を外して完了しても、両方の書き込みを待つ", async () => {
+    state.items = [entry("li-milk", "牛乳", true), entry("li-egg", "卵", true), entry("li-bread", "パン", true)]
+    let resolveMilk: (v: { success: boolean }) => void = () => {}
+    state.removeItemFromList.mockImplementation((id: string) =>
+      id === "li-milk" ? new Promise((resolve) => (resolveMilk = resolve)) : Promise.resolve({ success: true })
+    )
+    renderWithToast()
+    fireEvent.click(await removeButtonOf("牛乳"))
+    // 「卵」を外すと「牛乳」の書き込みが始まる（まだ終わらない）
+    fireEvent.click(await removeButtonOf("卵"))
+
+    fireEvent.click(screen.getByTestId("complete-button"))
+    await advance(10)
+    expect(state.removeItemFromList).toHaveBeenCalledWith("li-egg")
+    expect(state.finishShopping).not.toHaveBeenCalled()
+
+    await act(async () => resolveMilk({ success: true }))
+    await waitFor(() => expect(state.finishShopping).toHaveBeenCalledTimes(1))
+  })
+
+  it("前倒しで外したら元に戻すの知らせを閉じる", async () => {
+    renderWithToast()
+    fireEvent.click(await removeButtonOf("牛乳"))
+    expect(screen.getByTestId("toast-action")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId("back-button"))
+
+    await waitFor(() => expect(state.push).toHaveBeenCalledWith("/lists"))
+    expect(screen.queryByTestId("toast")).toBeNull()
+  })
+
+  it("同じ商品をスワイプとボタンで続けて外しても 1 回だけ外す", async () => {
+    renderWithToast()
+    const button = await removeButtonOf("牛乳")
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await advance(TOAST_DURATION_MS)
+    expect(state.removeItemFromList).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("外すのを待っている間に外す書き込みが失敗したら完了しない", async () => {
