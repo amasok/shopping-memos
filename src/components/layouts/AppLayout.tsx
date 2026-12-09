@@ -7,7 +7,8 @@ export interface AppLayoutProps {
    * 右下に追加ボタン (FAB, 56px) を置く画面か。
    * true なら、一番下の項目やボタンが FAB に隠れないよう、FAB の分の下の余白を足す (#258)。
    * - 下のナビあり: FAB は 下のナビ + 1rem + 56px まで → 下のナビ + 5rem（#295 で下の safe-area を含めた）
-   * - 下のナビなし: FAB は bottom-6 (24px) + 56px = 80px まで → pb-24 (96px)
+   * - 下のナビなし: FAB は 1.5rem + 下の safe-area + 56px まで → pb-24 (96px)。
+   *   この組み合わせは商品がないリストの詳細だけで、FAB に隠れる行がないので safe-area は足していない
    */
   hasFab?: boolean
   /**

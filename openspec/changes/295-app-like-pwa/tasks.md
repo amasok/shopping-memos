@@ -42,7 +42,7 @@
 - [x] 1.9.2 `src/app/page.tsx` の `fab-add-item` の位置を変える
 
 ### 1.10 確認
-- [ ] 1.10.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` が通る
+- [x] 1.10.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` が通る
 
 ## 段階 2: 読み込みとフェードイン
 

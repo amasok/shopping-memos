@@ -61,7 +61,8 @@ export function Header({
             </button>
           )}
         </div>
-        <h1 className="max-w-[60vw] truncate text-center text-lg font-bold text-white">{title}</h1>
+        {/* 最大幅は画面の 60% と、中身の幅（max-w-lg）から左右の列を引いた 20rem の小さいほう */}
+        <h1 className="max-w-[min(60vw,20rem)] truncate text-center text-lg font-bold text-white">{title}</h1>
         <div className="flex items-center justify-end">{rightAction}</div>
       </div>
     </header>
