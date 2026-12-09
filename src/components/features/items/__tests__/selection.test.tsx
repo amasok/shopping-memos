@@ -26,9 +26,11 @@ const noop = () => {}
 const barProps = {
   count: 2,
   canMove: true,
+  canAddToList: true,
   disabled: false,
   onDelete: noop,
   onCreateList: noop,
+  onAddToList: noop,
   onMove: noop,
   onTag: noop,
   onCancel: noop,
@@ -55,7 +57,7 @@ describe("SelectionActionBar", () => {
 
   it("処理中はすべてのボタンを押せない", () => {
     render(<SelectionActionBar {...barProps} disabled />)
-    for (const id of ["bulk-delete", "bulk-create-list", "bulk-move", "bulk-tag", "selection-cancel"]) {
+    for (const id of ["bulk-delete", "bulk-create-list", "bulk-add-to-list", "bulk-move", "bulk-tag", "selection-cancel"]) {
       expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true)
     }
   })

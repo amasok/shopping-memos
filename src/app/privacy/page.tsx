@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2025年1月28日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月9日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -27,8 +27,9 @@ export default function PrivacyPolicyPage() {
               </p>
               <ul className="list-disc list-inside text-gray-700 space-y-2">
                 <li>
-                  <strong>アカウント情報</strong>：Googleログイン時に取得する名前、
-                  メールアドレス、プロフィール画像
+                  <strong>アカウント情報</strong>：ログインに使うメールアドレス、表示名、
+                  パスキーを登録した場合はその公開鍵と名前（以前 Google でログインしていた場合は、
+                  そのときに取得した名前・メールアドレス・プロフィール画像）
                 </li>
                 <li>
                   <strong>アプリデータ</strong>：買いたいもの、タグ、買い物リスト、

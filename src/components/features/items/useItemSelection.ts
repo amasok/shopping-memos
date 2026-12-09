@@ -42,11 +42,22 @@ export function useItemSelection({ visibleIds, scopeKey, frozen = false }: UseIt
 
   const clear = useCallback(() => setSelectedIds([]), [])
 
+  // 指定した商品を選んだ状態から外す（#293。リストに足せた商品を外し、押し直しで二重に足さない）
+  const remove = useCallback((ids: string[]) => {
+    if (ids.length === 0) return
+    const removed = new Set(ids)
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => !removed.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [])
+
   return {
     selectedIds,
     isSelecting: selectedIds.length > 0,
     isSelected: (id: string) => selectedIds.includes(id),
     toggle,
     clear,
+    remove,
   }
 }

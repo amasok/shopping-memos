@@ -11,6 +11,7 @@ import { Badge, BottomSheet, ConfirmDialog, EmptyState, LoadingPage, PageContain
 import { BulkTagSheet } from "@/components/features/items/BulkTagSheet"
 import { LongPressHint } from "@/components/features/items/LongPressHint"
 import { MoveGroupSheet, moveTargets } from "@/components/features/items/MoveGroupSheet"
+import { AddToListSheet } from "@/components/features/items/AddToListSheet"
 import { SelectionActionBar } from "@/components/features/items/SelectionActionBar"
 import { useItemSelection } from "@/components/features/items/useItemSelection"
 import { useAuth } from "@/contexts/AuthContext"
@@ -75,13 +76,17 @@ export default function HomePage() {
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false)
   const [isMoveOpen, setIsMoveOpen] = useState(false)
   const [isTagOpen, setIsTagOpen] = useState(false)
+  const [isAddToListOpen, setIsAddToListOpen] = useState(false)
 
   // サーバーファースト対応のhooksを使用
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
-  const { lists, listItems, isLoading: isListsLoading } = useListsWithItems({ status: "in_progress" })
-  const { deleteItems, addTags, moveItems, canMove, isRunning } = useBulkItemActions()
+  const { lists, listItems, isLoading: isListsLoading } = useListsWithItems({
+    groupId: selectedGroupId,
+    status: "in_progress",
+  })
+  const { deleteItems, addTags, moveItems, addToList, canMove, isRunning } = useBulkItemActions()
   const { isDismissed: isHintDismissed, dismiss: dismissHint } = useLongPressHint()
 
   const isLoading = isItemsLoading || isTagsLoading || isListsLoading || (user && isGroupsLoading)
@@ -162,7 +167,9 @@ export default function HomePage() {
     frozen: isRunning,
   })
   const { isSelecting, clear: clearSelection } = selection
-  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isMoveOpen || isTagOpen
+  // 選んだ商品がなくなったら（ほかの端末で消えたなど）、追加先のシートも閉じる。次に選ぶモードに入ったときに開かないように（#293）
+  if (!isSelecting && isAddToListOpen) setIsAddToListOpen(false)
+  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isMoveOpen || isTagOpen || isAddToListOpen
   const targets = moveTargets(selectedGroupId, groups ?? [])
   const itemById = new Map(filteredItems.map((item) => [item.id, item]))
   const selectedItems: BulkItem[] = selection.selectedIds.flatMap((id) => {
@@ -222,6 +229,34 @@ export default function HomePage() {
       showError(failedPhrase)
     }
     clearSelection()
+  }
+
+  // 追加先は表示中のスコープの進行中のリスト（画面の下のリストと同じ順。#293）
+  const addToListTargets = (lists ?? []).map((list) => ({
+    id: list.id,
+    name: list.name,
+    itemCount: listItemsByListId.get(list.id)?.length ?? 0,
+  }))
+
+  // シートは開いたまま処理し、失敗したら足せた商品だけを外して押し直せるようにする（#293）
+  const handleAddToList = async (listId: string) => {
+    const result = await addToList(
+      listId,
+      selectedItems.map((item) => item.id)
+    )
+    if (!result) return
+    if (result.failed) {
+      selection.remove(result.done)
+      showError("リストに追加できませんでした")
+      return
+    }
+    setIsAddToListOpen(false)
+    clearSelection()
+  }
+
+  // 処理中は閉じない（失敗したときに押し直せるよう、シートを開いたまま処理する）
+  const handleCloseAddToList = () => {
+    if (!isRunning) setIsAddToListOpen(false)
   }
 
   const handleApplyTags = async (tagIds: string[]) => {
@@ -475,9 +510,11 @@ export default function HomePage() {
         <SelectionActionBar
           count={selection.selectedIds.length}
           canMove={canMove && targets.length > 0}
+          canAddToList={addToListTargets.length > 0}
           disabled={isRunning}
           onDelete={() => setIsDeleteConfirmOpen(true)}
           onCreateList={handleCreateList}
+          onAddToList={() => setIsAddToListOpen(true)}
           onMove={() => setIsMoveOpen(true)}
           onTag={() => setIsTagOpen(true)}
           onCancel={clearSelection}
@@ -499,6 +536,13 @@ export default function HomePage() {
         targets={targets}
         disabled={isRunning}
         onSelect={(groupId) => void handleMove(groupId)}
+      />
+      <AddToListSheet
+        isOpen={isAddToListOpen}
+        onClose={handleCloseAddToList}
+        lists={addToListTargets}
+        disabled={isRunning}
+        onSelect={(listId) => void handleAddToList(listId)}
       />
       <BulkTagSheet
         isOpen={isTagOpen}
