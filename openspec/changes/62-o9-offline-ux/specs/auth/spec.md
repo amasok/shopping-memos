@@ -2,15 +2,19 @@
 
 ### Requirement: lastKnownUser の保存
 
-システムは、ログイン中だと確かめたユーザーの `{ id, name, email }` を localStorage の `lastKnownUser` に保存しなければならない（MUST）。フラグに関わらず保存し、オフラインのセッションの保持・違うユーザーのログイン・セッション切れの判定に使う。
+システムは、ログイン中だと確かめたユーザーの `{ id, name, email }` を localStorage の `lastKnownUser` に保存しなければならない（MUST）。フラグに関わらず保存し、最後にオンラインで確かめた時刻も持たせる。オフラインのセッションの保持・違うユーザーのログイン・セッション切れの判定に使う。
 
 #### Scenario: ログインを確かめると lastKnownUser を保存する
 - **WHEN** フラグが true でも false でも、セッションの取得がユーザーを返す
-- **THEN** localStorage の `lastKnownUser` に、そのユーザーの `id`・`name`・`email` が入る（ほかの値は入れない）
+- **THEN** localStorage の `lastKnownUser` に、そのユーザーの `id`・`name`・`email` と確かめた時刻 `verifiedAt` が入る（ほかの値は入れない）
+
+#### Scenario: 形の合わない lastKnownUser は使わずに消す
+- **WHEN** localStorage の `lastKnownUser` の `id` が 1〜64 文字の英数字と `-`・`_` でない、または `name`・`email`・`verifiedAt` の形が合わない
+- **THEN** 無いものとして扱い、localStorage から消す
 
 ### Requirement: オフラインのときのセッションの保持
 
-フラグ `NEXT_PUBLIC_LOCAL_FIRST` が true のとき、システムは、セッションの取得が 401 以外のエラー（通信のエラー・5xx）で失敗し `lastKnownUser` があれば、そのユーザーとして `status: "offline"` でログイン中の表示を続けなければならない（MUST）。`"offline"` の間は、ログイン中だけの状態を消さず、merge を始めず、セッションの取り直しの途中も `"offline"` を保つ。`online` イベント・前面に戻ったとき・同期が成功したときにセッションを取り直す。フラグが false なら今の振る舞いのまま。
+フラグ `NEXT_PUBLIC_LOCAL_FIRST` が true のとき、システムは、セッションの取得が 401 以外のエラー（通信のエラー・5xx）で失敗し、最後に確かめてから 30 日以内の `lastKnownUser` があれば、そのユーザーとして `status: "offline"` でログイン中の表示を続けなければならない（MUST）。`"offline"` の間は、ログイン中だけの状態を消さず、merge を始めず、セッションの取り直しの途中も `"offline"` を保つ。`online` イベント・前面に戻ったとき・同期が成功したときにセッションを取り直す。フラグが false なら今の振る舞いのまま。
 
 #### Scenario: オフラインで開き直しても lastKnownUser のユーザーとしてログイン中の表示になる
 - **WHEN** フラグが true で `lastKnownUser` があり、セッションの取得が通信のエラーで失敗する
@@ -23,6 +27,10 @@
 #### Scenario: lastKnownUser がなければ offline にならない
 - **WHEN** フラグが true で `lastKnownUser` がなく、セッションの取得が通信のエラーで失敗する
 - **THEN** `status` は `"unauthenticated"`、`user` は null で、ログイン中だけの状態は消さない（今のまま）
+
+#### Scenario: 最後に確かめてから 30 日を過ぎた lastKnownUser では offline にならない
+- **WHEN** フラグが true で、`lastKnownUser` の `verifiedAt` が 30 日より前で、セッションの取得が通信のエラーで失敗する
+- **THEN** `status` は `"unauthenticated"`、`user` は null になる
 
 #### Scenario: フラグが false なら offline にならない
 - **WHEN** フラグが false で `lastKnownUser` があり、セッションの取得が通信のエラーで失敗する
