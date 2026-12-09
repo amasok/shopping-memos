@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }))
+// オンラインでしかできない操作はオフラインで押せない（#62 O9 の D6）が、商品の追加は端末の DB に書くので押せるまま
+vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: true, hint: "オンラインのときに使えます" }) }))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/components/features/auth/LoginPromotionBanner", () => ({ LoginPromotionBanner: () => null }))
@@ -156,6 +158,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+describe("オフラインのときの商品の追加（#62 O9 の D6）", () => {
+  it("オフラインでも商品の追加は押せる", () => {
+    render(<HomePage />)
+    expect(screen.getByTestId("fab-add-item")).not.toBeDisabled()
+    expect(screen.queryByText("オンラインのときに使えます")).toBeNull()
+  })
 })
 
 describe("長押しのヒント", () => {

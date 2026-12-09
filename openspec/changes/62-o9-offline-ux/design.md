@@ -50,7 +50,9 @@
 - `isLoading` は `status === "loading"` のまま
 - `"offline"` から戻す取り直し（`refresh()`）: `AuthContext` が `window` の `online` と `visibilitychange`（前面に戻った）で呼ぶ。加えて、Sync の下の `SessionRecovery` が、`status === "offline"` の間に `useSync().lastSyncAt` が変わったら（同期が成功した）呼ぶ。5xx やキャプティブポータルで `navigator.onLine` が true のまま `"offline"` に入ったときに抜けるため。Better Auth が自分で取り直す場合と重なっても、二重に取るだけ
 - `PasskeyPrompt` などの `status === "authenticated"` を見ているところは、`"offline"` では出さないまま。`LoginForm` の `reauth` は `sessionKnown` を見ているので、`"offline"` は今の「わからない」の扱いのまま
-- `lastKnownUser` に入れるのは `id`・`name`・`email` だけ（avatar・セッションの値・トークンは入れない）。読むときは形を確かめ（文字列の 3 つ）、壊れていたら無いものとして消す
+- `lastKnownUser` に入れるのは `id`・`name`・`email` と、最後にオンラインでセッションを確かめた時刻 `verifiedAt`（epoch ミリ秒）だけ（avatar・セッションの値・トークンは入れない）。`verifiedAt` はセッションの取得の結果（`data`）が変わるたびに書き直す（ページの読み込み・セッションの延長。Better Auth は中身が同じ取り直しでは `data` を差し替えないので、`verifiedAt` が古く残ることがあるが、`"offline"` に入れる期間が短くなる側なので安全）
+- 読むときは形を確かめ、壊れていたら無いものとして消す。`id` は DB 名（`ShoppingMemosDB-u-<id>`）・Web Lock 名・`pendingUserDbDeletion` に使うので、1〜64 文字の英数字と `-`・`_` だけを受け付ける（今の ID は `randomUUID()`）。`name` は 200 文字まで、`email` は 320 文字までの文字列。`verifiedAt` は有限の数で、今より 5 分を超えて先なら壊れているとみなす。保存するときも同じ確かめをし、合わなければ保存しない
+- `"offline"` に入れるのは、`verifiedAt` から **30 日** 以内のときだけ。ログインの有効期限は 30 日で、使うたび（1 日に 1 回まで）に延びるので、最後に確かめた時刻から 30 日を過ぎたセッションは、サーバーでも必ず切れている。30 日を過ぎた `lastKnownUser` は `"offline"` には使わないが、消さずに残す（違うユーザーのログイン・セッション切れの後始末に ID を使う。段階 3）
 
 ## D2: lastKnownUser と違うユーザー・セッション切れ
 

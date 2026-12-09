@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, act } from "@testing-library/react"
 
 /**
@@ -236,5 +236,218 @@ describe("sessionCreatedAt（#61 A5 4.1）", () => {
       </AuthProvider>
     )
     expect(screen.getByTestId("created")).toHaveTextContent("none")
+  })
+})
+
+describe("オフラインのときのセッションの保持（#62 O9 の D1）", () => {
+  const UID = "3f2b8c1e-9a4d-4e6b-8f1a-2c3d4e5f6a7b"
+  const NETWORK_ERROR = new TypeError("Failed to fetch")
+  const seen: Array<unknown> = []
+
+  function setSession(next: { data: unknown; isPending: boolean; error: unknown }) {
+    state.session = { ...next, refetch: state.session.refetch }
+  }
+
+  function UserIdentityProbe() {
+    const { user } = useAuth()
+    seen.push(user)
+    return null
+  }
+
+  function renderOffline() {
+    return render(
+      <AuthProvider>
+        <Probe />
+        <UserIdentityProbe />
+      </AuthProvider>
+    )
+  }
+
+  function storeUser(verifiedAt = Date.now()) {
+    localStorage.setItem("lastKnownUser", JSON.stringify({ id: UID, name: "花子", email: "h@example.com", verifiedAt }))
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    seen.length = 0
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    ["true", "true"],
+    ["false", undefined],
+  ])("ログインを確かめると lastKnownUser に id・name・email と verifiedAt を保存する（フラグ %s）", (_label, flag) => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", flag ?? "")
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com", image: "https://x/a.png" } }, isPending: false, error: null })
+    renderOffline()
+    const stored = JSON.parse(localStorage.getItem("lastKnownUser")!)
+    expect(Object.keys(stored).sort()).toEqual(["email", "id", "name", "verifiedAt"])
+    expect(stored).toMatchObject({ id: UID, name: "花子", email: "h@example.com" })
+  })
+
+  it("オフラインで開き直しても lastKnownUser のユーザーとしてログイン中の表示になる", () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("offline")
+    expect(screen.getByTestId("user")).toHaveTextContent(`${UID}:花子:h@example.com`)
+    expect(screen.getByTestId("loading")).toHaveTextContent("false")
+    expect(screen.getByTestId("known")).toHaveTextContent("false")
+  })
+
+  it("セッションの取得が 5xx でも offline になる", () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: { status: 503 } })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("offline")
+  })
+
+  it("401 なら lastKnownUser があっても unauthenticated", () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: { status: 401 } })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(screen.getByTestId("known")).toHaveTextContent("true")
+  })
+
+  it("lastKnownUser がなければ offline にならない（ログイン中だけの状態は消さない）", () => {
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(screen.getByTestId("user")).toHaveTextContent("none")
+    expect(screen.getByTestId("known")).toHaveTextContent("false")
+    expect(state.calls).not.toContain("clear")
+  })
+
+  it("最後に確かめてから 30 日を過ぎた lastKnownUser では offline にならない", () => {
+    storeUser(Date.now() - 30 * 24 * 60 * 60 * 1000 - 60_000)
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(screen.getByTestId("user")).toHaveTextContent("none")
+  })
+
+  it("形の合わない lastKnownUser では offline にならず、消す", () => {
+    localStorage.setItem("lastKnownUser", JSON.stringify({ id: "../evil", name: "x", email: "y", verifiedAt: Date.now() }))
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(localStorage.getItem("lastKnownUser")).toBeNull()
+  })
+
+  it("フラグが false なら offline にならない", () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(screen.getByTestId("user")).toHaveTextContent("none")
+  })
+
+  it("offline の間の取り直しでは loading にならず、user は同じオブジェクトのまま", () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    const { rerender } = renderOffline()
+    const before = seen.at(-1)
+    setSession({ data: null, isPending: true, error: null })
+    rerender(
+      <AuthProvider>
+        <Probe />
+        <UserIdentityProbe />
+      </AuthProvider>
+    )
+    expect(screen.getByTestId("status")).toHaveTextContent("offline")
+    expect(screen.getByTestId("user")).toHaveTextContent(`${UID}:花子:h@example.com`)
+    expect(seen.at(-1)).toBe(before)
+  })
+
+  it("オンラインに戻るとセッションを取り直してログイン中に戻る", async () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    const { rerender } = renderOffline()
+    await act(async () => {
+      window.dispatchEvent(new Event("online"))
+    })
+    expect(state.calls).toContain("refetch")
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
+    rerender(
+      <AuthProvider>
+        <Probe />
+        <UserIdentityProbe />
+      </AuthProvider>
+    )
+    expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
+  })
+
+  it("前面に戻るとセッションを取り直す", async () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    renderOffline()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    expect(state.calls).toContain("refetch")
+  })
+
+  it("ログイン中は online で取り直さない（offline の間だけ）", async () => {
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
+    renderOffline()
+    await act(async () => {
+      window.dispatchEvent(new Event("online"))
+    })
+    expect(state.calls).not.toContain("refetch")
+  })
+
+  it("offline の取り直しが 401 になったら unauthenticated", () => {
+    storeUser()
+    setSession({ data: null, isPending: false, error: NETWORK_ERROR })
+    const { rerender } = renderOffline()
+    setSession({ data: null, isPending: false, error: { status: 401 } })
+    rerender(
+      <AuthProvider>
+        <Probe />
+        <UserIdentityProbe />
+      </AuthProvider>
+    )
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(screen.getByTestId("user")).toHaveTextContent("none")
+  })
+
+  it("ログアウトが成功したら lastKnownUser を消す", async () => {
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
+    renderOffline()
+    expect(localStorage.getItem("lastKnownUser")).not.toBeNull()
+    await act(async () => screen.getByText("logout").click())
+    expect(localStorage.getItem("lastKnownUser")).toBeNull()
+  })
+
+  it("ログアウトの API がエラーを返したら lastKnownUser を残す", async () => {
+    state.signOut.mockImplementation(async () => ({ error: { status: 500 } }) as never)
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
+    renderOffline()
+    await act(async () => screen.getByText("logout").click())
+    expect(localStorage.getItem("lastKnownUser")).not.toBeNull()
+  })
+
+  it("すべての端末からのログアウトが成功したら lastKnownUser を消し、失敗したら残す", async () => {
+    setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
+    state.revokeSessions.mockImplementation(async () => ({ error: { status: 500 } }) as never)
+    const { unmount } = render(
+      <AuthProvider>
+        <LogoutAllProbe />
+      </AuthProvider>
+    )
+    await act(async () => screen.getByText("logout-all-catch").click())
+    expect(localStorage.getItem("lastKnownUser")).not.toBeNull()
+    unmount()
+    state.revokeSessions.mockImplementation(async () => undefined as never)
+    renderOffline()
+    await act(async () => screen.getByText("logout-all").click())
+    expect(localStorage.getItem("lastKnownUser")).toBeNull()
   })
 })

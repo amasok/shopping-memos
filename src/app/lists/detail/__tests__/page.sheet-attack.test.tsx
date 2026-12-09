@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   addNewItemToList: vi.fn(),
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams("id=list-1"),

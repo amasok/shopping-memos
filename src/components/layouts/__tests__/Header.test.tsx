@@ -7,6 +7,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, back }),
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（ここではコンテキストを要らなくする）
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
+
 import { Header } from "../Header"
 
 afterEach(() => {

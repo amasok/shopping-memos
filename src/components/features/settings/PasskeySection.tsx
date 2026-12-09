@@ -8,6 +8,10 @@ import { PASSKEY_MESSAGES, passkeyAddErrorMessage } from "@/components/auth/otpM
 import { passkeyNameFromUserAgent } from "@/lib/auth/passkey"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useOnlineOnly } from "@/hooks/useOnlineOnly"
+
+const PASSKEY_ONLINE_ONLY_HINT_ID = "passkey-online-only-hint"
 
 /**
  * 設定画面のパスキーの欄（#61 A5。change 61-a5-passkey の design の D6）
@@ -49,6 +53,9 @@ function PasskeySectionContent() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [verifyFor, setVerifyFor] = useState<PendingAction | null>(null)
   const [busy, setBusy] = useState(false)
+  // 追加・削除はサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
+  const onlineOnly = useOnlineOnly()
+  const hintId = onlineOnly.disabled ? PASSKEY_ONLINE_ONLY_HINT_ID : undefined
 
   const list = passkeys ?? []
 
@@ -107,6 +114,8 @@ function PasskeySectionContent() {
         <h2 className="font-semibold text-gray-900">パスキー</h2>
       </div>
 
+      <OnlineOnlyHint id={PASSKEY_ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} className="mt-2" />
+
       {list.length === 0 ? (
         <p className="mt-3 text-sm text-gray-500" data-testid="passkey-empty">
           パスキーはまだ登録されていません
@@ -124,7 +133,8 @@ function PasskeySectionContent() {
                 size="sm"
                 className="text-red-600 hover:bg-red-50 hover:text-red-700"
                 data-testid="delete-passkey-button"
-                disabled={busy}
+                disabled={busy || onlineOnly.disabled}
+                aria-describedby={hintId}
                 onClick={() => setConfirmDeleteId(p.id)}
               >
                 <Trash2 className="mr-1 h-4 w-4" />
@@ -140,7 +150,8 @@ function PasskeySectionContent() {
           variant="secondary"
           className="mt-3 w-full"
           data-testid="add-passkey-button"
-          disabled={busy}
+          disabled={busy || onlineOnly.disabled}
+          aria-describedby={hintId}
           onClick={() => void guarded(() => run({ kind: "add" }, true))}
         >
           <Plus className="mr-2 h-5 w-5" />

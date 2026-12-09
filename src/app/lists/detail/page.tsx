@@ -4,6 +4,7 @@ import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
@@ -482,6 +483,8 @@ function ShoppingListContent() {
             )}
           </div>
         </div>
+        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        <ConnectionBanner />
       </header>
 
       {/* プログレスバー */}
