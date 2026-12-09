@@ -4,8 +4,8 @@
 
 ## 1. 1 件ずつ順にリストへ足す処理
 
-- [ ] 1.1 `src/components/features/items/__tests__/partialSubmit.test.ts` を先に書き、`partialSubmit.ts` に、ID を順に送って失敗で止め、済んだ ID と失敗を返す `submitInOrder` を足す
-- [ ] 1.2 `src/app/lists/detail/page.tsx` の「商品を追加」の既存の商品の追加を `submitInOrder` に替える（振る舞いは変えない。今のリストの詳細のテストが通ること）
+- [ ] 1.1 `src/lib/__tests__/submitInOrder.test.ts` を先に書き、ID を順に送って失敗で止め、済んだ ID と失敗を返す `src/lib/submitInOrder.ts` を足す（hooks からも components からも使うので `src/lib` に置く）
+- [ ] 1.2 `src/app/lists/detail/page.tsx` の「商品を追加」の既存の商品の追加を `submitInOrder` に替える（振る舞いは変えない。今のリストの詳細のユニットテストと E2E が通ること）
 
 ## 2. フックと選ぶ状態
 
@@ -16,9 +16,9 @@
 
 ## 3. 画面
 
-- [ ] 3.1 `src/components/features/items/__tests__/` に `SelectionActionBar`（「リストに追加」のボタン）と `AddToListSheet`（「追加先のシートには表示中のスコープの進行中のリストだけを出す」の表示の側）のテストを先に書く
+- [ ] 3.1 `src/components/features/items/__tests__/` に `SelectionActionBar`（「リストに追加」のボタン）と `AddToListSheet`（リストの名前と件数を渡された順に出す、処理中はボタンを押せない）のテストを先に書く
 - [ ] 3.2 `AddToListSheet.tsx` を書き、`SelectionActionBar.tsx` にボタンを足す
-- [ ] 3.3 `src/app/__tests__/page.test.tsx` に先に書く（catalog「進行中のリストがあればリストに追加の操作を出す」「進行中のリストがなければリストに追加の操作を出さない」、shopping「選んだ商品を選んだリストに追加する」「1 件だけ選んでもリストに追加できる」「リストへの追加が途中で失敗すると残りを選んだままシートを開いておく」「押し直すと残りの商品だけを追加する」「オフラインでリストへの追加に失敗したらオフラインの文言を出す」）
+- [ ] 3.3 `src/app/__tests__/page.test.tsx` に先に書く（catalog「進行中のリストがあればリストに追加の操作を出す」「進行中のリストがなければリストに追加の操作を出さない」、shopping「選んだ商品を選んだリストに追加する」「1 件だけ選んでもリストに追加できる」「追加先のシートには表示中のスコープの進行中のリストだけを出す」「グループを表示しているときはそのグループの進行中のリストだけを出す」（テストのデータに個人の進行中・個人の完了・グループの進行中と完了・ほかのグループのリストを混ぜる）「追加先を選ばずにシートを閉じると何も変えない」「追加先のシートが開いているときの Esc はシートを閉じるだけ」「処理中は追加先のシートを閉じられない」「最初の商品で失敗したら選んだ商品はそのまま残る」「リストへの追加が途中で失敗すると残りを選んだままシートを開いておく」「押し直すと残りの商品だけを追加する」「オフラインでリストへの追加に失敗したらオフラインの文言を出す」）
 - [ ] 3.4 `src/app/page.tsx` で、表示中のスコープの進行中のリストをシートに渡し、`addToList` と選ぶ状態をつなぐ
 
 ## 4. E2E
@@ -27,5 +27,6 @@
 
 ## 5. 確認
 
-- [ ] 5.1 `npm run lint`・`npm run typecheck`・変えたファイルの Vitest・`npm run spec:validate`
-- [ ] 5.2 `npm run build` と `npm run test:e2e:local -- e2e/multi-select.spec.ts`
+- [ ] 5.1 `npm run lint`・`npm run typecheck`・`npm run spec:validate`
+- [ ] 5.2 `npm run test:run`・`npm run build`
+- [ ] 5.3 `npm run test:e2e:local`（リストの詳細の追加を含む全部）
