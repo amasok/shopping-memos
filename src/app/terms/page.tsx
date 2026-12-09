@@ -9,7 +9,7 @@ export default function TermsOfServicePage() {
       <PageContainer>
         <div className="prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2025年1月28日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月9日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -32,7 +32,7 @@ export default function TermsOfServicePage() {
               <h2 className="text-lg font-bold text-gray-900 mb-3">3. アカウント</h2>
               <p className="text-gray-700 leading-relaxed">
                 本アプリはゲストモード（ログインなし）でも利用可能です。
-                Googleアカウントでログインすることで、データの同期やグループ機能が
+                メールアドレスまたはパスキーでログインすることで、データの同期やグループ機能が
                 利用できます。ユーザーは、自身のアカウント情報の管理に責任を持ちます。
               </p>
             </section>
