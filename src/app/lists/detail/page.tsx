@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
+import { submitInOrder } from "@/lib/submitInOrder"
 import {
   ArrowLeft,
   CheckCircle,
@@ -335,16 +336,16 @@ function ShoppingListContent() {
     newItems: NewItemInput[]
   }) => {
     // 途中で失敗したときに、済んだ分を ItemSelector に返す（#259）
-    const doneItemIds: string[] = []
+    // 既存アイテムをリストに追加（スナップショットを作成）
+    // カタログアイテムは削除しない - リストから外した時に戻れるようにする
+    const added = await submitInOrder(data.selectedItemIds, (itemId) => addItemToList({ listId, itemId }))
+    if (added.failed) {
+      refetchList()
+      throw new PartialSubmitError(added.done, 0, added.error)
+    }
+    const doneItemIds = added.done
     let doneNewItemCount = 0
     try {
-      // 既存アイテムをリストに追加（スナップショットを作成）
-      // カタログアイテムは削除しない - リストから外した時に戻れるようにする
-      for (const itemId of data.selectedItemIds) {
-        await addItemToList({ listId, itemId })
-        doneItemIds.push(itemId)
-      }
-
       // 新規アイテムをリストに追加
       for (const item of data.newItems) {
         await addNewItemToList({
