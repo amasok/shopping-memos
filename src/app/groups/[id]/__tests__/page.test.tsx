@@ -150,3 +150,27 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
     await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
   })
 })
+
+describe("グループの詳細のヘッダーと招待コード（#295）", () => {
+  it("グループの詳細のヘッダーも下の画面の形にそろう", () => {
+    const { container } = renderPage()
+    const header = container.querySelector("header")!
+    expect(header).toHaveClass("bg-[var(--theme-bar)]")
+    expect(header.className).toMatch(/pt-\[env\(safe-area-inset-top\)\]/)
+    expect(header.className).not.toMatch(/(^|\s)border-b(\s|$)/)
+    const back = screen.getByRole("button", { name: "戻る" })
+    expect(back).toHaveClass("h-11", "w-11")
+    expect(back.className).toMatch(/active:/)
+  })
+
+  it("グループの名前を押すと今までどおり名前の入力に変わる", () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    expect(screen.getByTestId("group-name-input")).toHaveValue("家族")
+  })
+
+  it("招待コードは選べる", () => {
+    renderPage()
+    expect(screen.getByTestId("group-invite-code")).toHaveClass("selectable")
+  })
+})

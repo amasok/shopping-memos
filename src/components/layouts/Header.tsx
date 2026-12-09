@@ -1,7 +1,7 @@
 "use client"
 
-import { cn } from "@/lib/utils"
 import { ArrowLeft } from "lucide-react"
+import { headerIconButtonClass, headerShellClass } from "./headerStyles"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 
@@ -9,9 +9,15 @@ export interface HeaderProps {
   title: string
   showBackButton?: boolean
   backHref?: string
+  /** 白い文字で描く前提のボタンなど */
   rightAction?: React.ReactNode
 }
 
+/**
+ * 画面の上のヘッダー（#295）。
+ * - タブの画面（showBackButton なし）: 見出しを左に大きく
+ * - 下の画面（showBackButton あり）: 左に戻る、中央に見出し、右に rightAction（左右は同じ幅の列）
+ */
 export function Header({
   title,
   showBackButton = false,
@@ -28,41 +34,35 @@ export function Header({
     }
   }
 
-  return (
-    <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
-      <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
-        <div className="flex items-center gap-3">
-          {showBackButton && (
-            backHref ? (
-              <Link
-                href={backHref}
-                className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-full",
-                  "text-gray-700 hover:bg-gray-100",
-                  "focus:outline-none focus:ring-2 focus:ring-blue-500"
-                )}
-                aria-label="戻る"
-              >
-                <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
-              </Link>
-            ) : (
-              <button
-                type="button"
-                onClick={handleBack}
-                className={cn(
-                  "flex h-10 w-10 items-center justify-center rounded-full",
-                  "text-gray-700 hover:bg-gray-100",
-                  "focus:outline-none focus:ring-2 focus:ring-blue-500"
-                )}
-                aria-label="戻る"
-              >
-                <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
-              </button>
-            )
-          )}
-          <h1 className="text-lg font-bold text-gray-900">{title}</h1>
+  if (!showBackButton) {
+    return (
+      <header className={headerShellClass}>
+        <div className="mx-auto flex h-14 max-w-lg items-center justify-between gap-3 px-4">
+          <h1 className="truncate text-xl font-bold text-white">{title}</h1>
+          {rightAction && <div className="flex shrink-0 items-center">{rightAction}</div>}
         </div>
-        {rightAction && <div>{rightAction}</div>}
+      </header>
+    )
+  }
+
+  const backIcon = <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
+
+  return (
+    <header className={headerShellClass}>
+      <div className="mx-auto grid h-14 max-w-lg grid-cols-[1fr_auto_1fr] items-center gap-2 px-2">
+        <div className="flex items-center justify-start">
+          {backHref ? (
+            <Link href={backHref} className={headerIconButtonClass} aria-label="戻る">
+              {backIcon}
+            </Link>
+          ) : (
+            <button type="button" onClick={handleBack} className={headerIconButtonClass} aria-label="戻る">
+              {backIcon}
+            </button>
+          )}
+        </div>
+        <h1 className="max-w-[60vw] truncate text-center text-lg font-bold text-white">{title}</h1>
+        <div className="flex items-center justify-end">{rightAction}</div>
       </div>
     </header>
   )
