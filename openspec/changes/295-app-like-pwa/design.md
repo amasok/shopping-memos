@@ -28,7 +28,7 @@
 
 - `black-translucent` にすると、iOS はステータスバーを透明にして時刻・電池の文字を白で描き、画面はステータスバーの裏から始まる。`default` のままだと、ステータスバーは白い帯で別に出る（今の問題）
 - 白い文字が読めるよう、ステータスバーの裏は濃い色にする。テーマの `--theme-primary` はオレンジ（`#f97316`）で白との比が約 2.8 と低いので、`--theme-bar` を新しく置く（オレンジ `#c2410c` 約 5.2、テラコッタ `#b45309` 約 5.0、コーラル `#e11d48` 約 4.7、ブルー `#2563eb` 約 5.2）。どれも 4.5:1 以上なので、下の画面の見出し（`text-lg` 太字）の大きさに関係なく基準を満たす。`:root` にもオレンジの値を置く（`data-theme` は `ThemeProvider` の effect で付くので、最初の描画では無い）
-- ステータスバーの裏は、ルートのレイアウトの固定の帯（`status-bar-backdrop`、`fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top)] bg-[var(--theme-bar)]`、`pointer-events-none`）でいつも塗る。ヘッダーのない画面（ログイン・初回の表示名・オフライン）、Suspense の待ちの `LoadingPage`、ボトムシートの暗い幕の上でも時刻が読める。ヘッダーは帯の下に同じ色で続くので、つなぎ目は見えない。トースト（`z-[60]`、top は safe-area の下）は帯より前
+- ステータスバーの裏は、ルートのレイアウトの固定の帯（`status-bar-backdrop`、`fixed inset-x-0 top-0 z-[55] h-[env(safe-area-inset-top)] bg-[var(--theme-bar)]`、`pointer-events-none`）でいつも塗る。ヘッダーのない画面（ログイン・初回の表示名・オフライン）、Suspense の待ちの `LoadingPage`、ボトムシートの暗い幕の上でも時刻が読める。ヘッダーは帯の下に同じ色で続くので、つなぎ目は見えない。トースト（`z-[60]`、top は safe-area の下）は帯より前
 - Next 16 の `appleWebApp.capable` は `mobile-web-app-capable` しか出さない（`next/dist/lib/metadata/generate/basic.js`）。iOS が `apple-mobile-web-app-status-bar-style` を確実に読むよう、`metadata.other` で `apple-mobile-web-app-capable: yes` を足す。それでも iOS がステータスバーを透かさなければ、実機の結果で考え直す（proposal の「実機で確かめること」）
 
 ## Header

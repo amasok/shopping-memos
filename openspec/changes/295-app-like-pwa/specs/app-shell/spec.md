@@ -30,7 +30,7 @@
 
 #### Scenario: ステータスバーの裏にテーマの色の帯を置く
 - **WHEN** ルートのレイアウトを出す
-- **THEN** `status-bar-backdrop` の要素があり、`fixed`・`top-0`・高さ `env(safe-area-inset-top)`・背景 `var(--theme-bar)`・`aria-hidden="true"` で、`z-index` はヘッダー（`z-10`）より大きくトースト（`z-[60]`）より小さい
+- **THEN** `status-bar-backdrop` の要素があり、`fixed`・`top-0`・高さ `env(safe-area-inset-top)`・背景 `var(--theme-bar)`・`aria-hidden="true"` で、`z-index` はボトムシート・確認の幕（`z-50`）より大きくトースト（`z-[60]`）より小さい（`z-[55]`）
 
 ### Requirement: タブの画面と下の画面のヘッダー
 
