@@ -127,7 +127,7 @@ describe("globals.css のフェードイン（#295）", () => {
     // @media の中の上書き（animation: none）は外して、ふだんの指定だけを見る
     const reduceMedia = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g
     const plain = cssBody.replace(reduceMedia, "")
-    const decl = [...plain.matchAll(/(?:^|\})\s*\.animate-app-fade-in\s*\{([^{}]*)\}/g)].map((m) => m[1]).join("\n")
+    const decl = [...plain.matchAll(/(?:^|\})\s*\.animate-app-fade-in\s*>\s*:not\(header\)\s*\{([^{}]*)\}/g)].map((m) => m[1]).join("\n")
     const animation = decl.match(/animation\s*:\s*([^;]+);/)?.[1] ?? ""
     expect(animation).toContain("app-fade-in")
     const ms = durationMs(animation)
@@ -141,7 +141,7 @@ describe("globals.css のフェードイン（#295）", () => {
   it("視差効果を減らす設定ではフェードインしない", () => {
     const media = nestedBlockOf(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/)
     expect(media).toBeDefined()
-    const m = media!.match(/\.animate-app-fade-in\s*\{([^{}]*)\}/)
+    const m = media!.match(/\.animate-app-fade-in\s*>\s*:not\(header\)\s*\{([^{}]*)\}/)
     expect(m?.[1]).toMatch(/animation\s*:\s*none/)
   })
 })

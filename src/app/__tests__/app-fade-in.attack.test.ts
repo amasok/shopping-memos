@@ -45,8 +45,10 @@ function parseRules(src: string): Rule[] {
 }
 
 const rules = parseRules(css);
+// main の直下の子のうち header 以外にだけ付ける（ヘッダーは動かさない）
+const FADE_SELECTOR = ".animate-app-fade-in > :not(header)";
 const fadeRules = rules.filter((r) =>
-  r.selector.split(",").some((s) => s.trim() === ".animate-app-fade-in"),
+  r.selector.split(",").some((s) => s.trim() === FADE_SELECTOR),
 );
 const reduce = (r: Rule) =>
   r.media.some((m) => /prefers-reduced-motion\s*:\s*reduce/.test(m));
@@ -98,13 +100,14 @@ describe("app-fade-in の CSS（別の解析）", () => {
       const targetsAll = r.selector
         .split(",")
         .some((s) =>
-          /^(\*|html|body|main|\.animate-app-fade-in)$/.test(s.trim()),
+          /^(\*|html|body|main|\.animate-app-fade-in)$/.test(s.trim()) ||
+            s.trim() === FADE_SELECTOR,
         );
       if (!targetsAll) continue;
       expect(r.body, r.selector).not.toMatch(
         /animation-(fill-mode|iteration-count|delay|direction|play-state)/,
       );
-      if (r.selector.trim() !== ".animate-app-fade-in")
+      if (r.selector.trim() !== FADE_SELECTOR)
         expect(r.body, r.selector).not.toMatch(
           /(^|[;\s])animation(-name|-duration)?\s*:/,
         );
@@ -143,7 +146,7 @@ describe("app-fade-in の CSS（別の解析）", () => {
   it("globals.css の別の場所で app-fade-in を animation に使っていない", () => {
     const users = rules.filter((r) => /animation[^;]*app-fade-in/.test(r.body));
     expect(
-      users.every((r) => r.selector.trim() === ".animate-app-fade-in"),
+      users.every((r) => r.selector.trim() === FADE_SELECTOR),
     ).toBe(true);
   });
 });

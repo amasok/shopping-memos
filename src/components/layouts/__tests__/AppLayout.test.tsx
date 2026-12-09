@@ -91,9 +91,22 @@ describe("AppLayout のフェードイン（#295）", () => {
   })
 
   it("ヘッダーと下のナビは動かさない（中身だけ）", () => {
-    render(<AppLayout>本文</AppLayout>)
+    // globals.css でフェードインを当てるセレクタ（globals-css.test.ts で同じものを確かめる）
+    const FADE_SELECTOR = ".animate-app-fade-in > :not(header)"
+    render(
+      <AppLayout>
+        <header data-testid="header">見出し</header>
+        <div data-testid="content">本文</div>
+      </AppLayout>
+    )
+    const header = screen.getByTestId("header")
     const nav = screen.getByTestId("bottom-nav")
-    expect(nav).not.toHaveClass("animate-app-fade-in")
-    expect(nav.parentElement).not.toHaveClass("animate-app-fade-in")
+    expect(screen.getByTestId("content").matches(FADE_SELECTOR)).toBe(true)
+    // ヘッダー・下のナビとその祖先には、フェードインが当たらない
+    for (const el of [header, nav]) {
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        expect(cur.matches(FADE_SELECTOR)).toBe(false)
+      }
+    }
   })
 })

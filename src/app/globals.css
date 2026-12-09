@@ -140,7 +140,9 @@ textarea,
 /*
  * 画面を開いたときの中身のフェードイン（#295。AppLayout の main に付ける）。
  * opacity だけを変える（transform は main の中の固定の部品の基準を変えるので使わない）。
- * fill-mode は none（終わったあとに opacity を残さない）
+ * fill-mode は none（終わったあとに opacity を残さない）。
+ * ヘッダーは動かさない（ステータスバーの裏の帯と色がずれないよう）ので、
+ * main の直下の子のうち header 以外にだけ付ける
  */
 @keyframes app-fade-in {
   from {
@@ -151,12 +153,12 @@ textarea,
   }
 }
 
-.animate-app-fade-in {
+.animate-app-fade-in > :not(header) {
   animation: app-fade-in 150ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-app-fade-in {
+  .animate-app-fade-in > :not(header) {
     animation: none;
   }
 }
