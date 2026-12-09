@@ -68,7 +68,7 @@ export function LoginPromotionBanner() {
               ログインしてデバイス間で同期
             </p>
             <p className="text-sm text-blue-100">
-              Googleアカウントで簡単ログイン
+              メールアドレスやパスキーでログイン
             </p>
           </div>
         </Link>
