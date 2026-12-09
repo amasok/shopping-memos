@@ -47,12 +47,12 @@
 ## 段階 2: 読み込みとフェードイン
 
 ### 2.1 読み込み中
-- [ ] 2.1.1 テスト: 「読み込み中は読み込み中と伝わるスケルトンが出る」「視差効果を減らす設定では帯が点滅しない」
-- [ ] 2.1.2 `src/components/ui/LoadingSpinner.tsx` の `LoadingPage` をスケルトンにする
+- [x] 2.1.1 テスト: 「読み込み中は読み込み中と伝わるスケルトンが出る」「視差効果を減らす設定では帯が点滅しない」
+- [x] 2.1.2 `src/components/ui/LoadingSpinner.tsx` の `LoadingPage` をスケルトンにする
 
 ### 2.2 フェードイン
-- [ ] 2.2.1 テスト: 「画面の中身はフェードインする」「視差効果を減らす設定ではフェードインしない」
-- [ ] 2.2.2 `src/app/globals.css` にアニメーションを足し、`AppLayout` の `main` に付ける
+- [x] 2.2.1 テスト: 「画面の中身はフェードインする」「視差効果を減らす設定ではフェードインしない」
+- [x] 2.2.2 `src/app/globals.css` にアニメーションを足し、`AppLayout` の `main` に付ける
 
 ### 2.3 確認
-- [ ] 2.3.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` が通る
+- [x] 2.3.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local` が通る
