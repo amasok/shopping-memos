@@ -18,10 +18,10 @@ function mainOf(ui: React.ReactElement) {
 }
 
 describe("AppLayout の下の余白", () => {
-  it("下のナビと FAB がある画面では、FAB の上端 (136px) より広い pb-36 を付ける", () => {
+  it("下のナビと FAB がある画面では、下のナビの高さ（safe-area を含む）に FAB の分を足した余白を付ける（#295）", () => {
     const main = mainOf(<AppLayout hasFab>本文</AppLayout>)
-    expect(main).toHaveClass("pb-36")
-    expect(main).not.toHaveClass("pb-16")
+    expect(main).toHaveClass("pb-[calc(var(--bottom-nav-h)+5rem)]")
+    expect(main).not.toHaveClass("pb-36")
   })
 
   it("下のナビが無く FAB がある画面では、FAB の上端 (80px) より広い pb-24 を付ける", () => {
@@ -34,8 +34,10 @@ describe("AppLayout の下の余白", () => {
     expect(screen.queryByTestId("bottom-nav")).toBeNull()
   })
 
-  it("FAB の無い画面では、下のナビの分の pb-16 だけを付ける", () => {
-    expect(mainOf(<AppLayout>本文</AppLayout>)).toHaveClass("pb-16")
+  it("FAB の無い画面では、下のナビの高さ（safe-area を含む）の分だけ空ける（#295）", () => {
+    const main = mainOf(<AppLayout>本文</AppLayout>)
+    expect(main).toHaveClass("pb-[var(--bottom-nav-h)]")
+    expect(main).not.toHaveClass("pb-16")
   })
 
   it("下のナビも FAB も無い画面では、下の余白を付けない", () => {
@@ -69,5 +71,14 @@ describe("AppLayout の下の余白", () => {
       </AppLayout>
     )
     expect(main).toHaveClass("pb-24")
+  })
+})
+
+describe("AppLayout の画面の高さ（#295）", () => {
+  it("画面の高さは dvh で決める", () => {
+    const { container } = render(<AppLayout>本文</AppLayout>)
+    const outer = container.firstElementChild!
+    expect(outer).toHaveClass("min-h-dvh")
+    expect(outer).not.toHaveClass("min-h-screen")
   })
 })

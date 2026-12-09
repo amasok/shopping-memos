@@ -46,7 +46,7 @@ export function LoginPromotionBanner() {
   return (
     <div
       className={cn(
-        "fixed bottom-36 left-0 right-0 z-10",
+        "fixed bottom-[calc(var(--bottom-nav-h)+5rem)] left-0 right-0 z-10",
         "mx-4"
       )}
     >

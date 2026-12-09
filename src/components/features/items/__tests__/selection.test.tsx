@@ -198,3 +198,12 @@ describe("useItemSelection", () => {
     expect(result.current.isSelecting).toBe(false)
   })
 })
+
+describe("SelectionActionBar の位置（#295）", () => {
+  it("選ぶモードのバーは下のナビ（下の safe-area を含む）の上に置く", () => {
+    render(<SelectionActionBar {...barProps} />)
+    const bar = screen.getByTestId("selection-count").closest(".fixed")!
+    expect(bar).toHaveClass("bottom-[var(--bottom-nav-h)]")
+    expect(bar).not.toHaveClass("bottom-16")
+  })
+})

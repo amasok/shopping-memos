@@ -492,7 +492,8 @@ export default function HomePage() {
           type="button"
           onClick={handleOpenAdd}
           className={cn(
-            "fixed bottom-20 right-4 z-20",
+            // 下のナビ（下の safe-area を含む）の上（#295）
+            "fixed bottom-[calc(var(--bottom-nav-h)+1rem)] right-4 z-20",
             "flex h-14 w-14 items-center justify-center",
             "rounded-full bg-blue-600 text-white shadow-lg",
             "transition-transform hover:scale-105 active:scale-95",

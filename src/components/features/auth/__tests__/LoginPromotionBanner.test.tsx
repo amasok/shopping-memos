@@ -24,3 +24,16 @@ describe("LoginPromotionBanner", () => {
     expect(container.textContent).not.toMatch(/Google/)
   })
 })
+
+describe("LoginPromotionBanner の位置（#295）", () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it("ログインの案内は追加のボタンの上で下のナビに重ならない", () => {
+    render(<LoginPromotionBanner />)
+    const banner = screen.getByRole("link").closest(".fixed")!
+    expect(banner).toHaveClass("bottom-[calc(var(--bottom-nav-h)+5rem)]")
+    expect(banner).not.toHaveClass("bottom-36")
+  })
+})
