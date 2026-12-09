@@ -1,17 +1,20 @@
 "use client"
 
 import { cn } from "@/lib/utils"
-import { ClipboardList, FolderInput, Tag as TagIcon, Trash2, X } from "lucide-react"
+import { ClipboardList, FolderInput, ListPlus, Tag as TagIcon, Trash2, X } from "lucide-react"
 import type { ReactNode } from "react"
 
 interface SelectionActionBarProps {
   count: number
   /** 「グループを移動」を出すか（サーバーファーストで移動先があるときだけ） */
   canMove: boolean
+  /** 「リストに追加」を出すか（表示中のスコープに進行中のリストがあるときだけ。#293） */
+  canAddToList: boolean
   /** 処理中はすべてのボタンを押せなくする */
   disabled: boolean
   onDelete: () => void
   onCreateList: () => void
+  onAddToList: () => void
   onMove: () => void
   onTag: () => void
   onCancel: () => void
@@ -54,9 +57,11 @@ function ActionButton({
 export function SelectionActionBar({
   count,
   canMove,
+  canAddToList,
   disabled,
   onDelete,
   onCreateList,
+  onAddToList,
   onMove,
   onTag,
   onCancel,
@@ -99,6 +104,15 @@ export function SelectionActionBar({
           label="リストを作る"
           testId="bulk-create-list"
         />
+        {canAddToList && (
+          <ActionButton
+            onClick={onAddToList}
+            disabled={disabled}
+            icon={<ListPlus className="h-5 w-5" />}
+            label="リストに追加"
+            testId="bulk-add-to-list"
+          />
+        )}
         {canMove && (
           <ActionButton
             onClick={onMove}

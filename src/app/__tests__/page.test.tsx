@@ -8,6 +8,7 @@ import type { ReactNode } from "react"
  *
  * データのフックはモックにし、一括の操作の中身は useBulkItemActions のテストで確かめる
  */
+type List = { id: string; name: string; groupId?: string; status: "in_progress" | "completed" }
 type Item = { id: string; name: string; quantity: number; memo?: string; tagIds: string[]; groupId?: string; createdAt: Date }
 const h = vi.hoisted(() => ({
   user: null as null | { id: string },
@@ -20,6 +21,9 @@ const h = vi.hoisted(() => ({
   deleteItems: vi.fn(),
   addTags: vi.fn(),
   moveItems: vi.fn(),
+  addToList: vi.fn(),
+  lists: [] as List[],
+  listItems: [] as Array<{ id: string; listId: string; name: string; quantity: number; tagIds: string[]; checked: boolean }>,
   createTag: vi.fn(),
   push: vi.fn(),
   showError: vi.fn(),
@@ -54,11 +58,21 @@ vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: h.groups, isLoading: false }),
   useItems: ({ groupId }: { groupId?: string }) => ({ items: h.items.filter((i) => i.groupId === groupId), isLoading: false }),
   useTags: ({ groupId }: { groupId?: string }) => ({ tags: h.tags.filter((t) => t.groupId === groupId), isLoading: false }),
-  useListsWithItems: () => ({ lists: [], listItems: [], isLoading: false }),
+  // 本物のフックと同じく、渡されたスコープ（groupId）と status で絞る（#293）
+  useListsWithItems: (options: { groupId?: string; status?: string; includeCompleted?: boolean } = {}) => {
+    if (!("groupId" in options)) throw new Error("useListsWithItems には表示中のスコープを渡す")
+    const lists = h.lists.filter(
+      (l) =>
+        l.groupId === options.groupId &&
+        (options.status ? l.status === options.status : options.includeCompleted || l.status === "in_progress")
+    )
+    return { lists, listItems: h.listItems.filter((li) => lists.some((l) => l.id === li.listId)), isLoading: false }
+  },
   useBulkItemActions: () => ({
     deleteItems: h.deleteItems,
     addTags: h.addTags,
     moveItems: h.moveItems,
+    addToList: h.addToList,
     canMove: h.canMove,
     isRunning: h.isRunning,
   }),
@@ -131,6 +145,9 @@ beforeEach(() => {
   h.deleteItems.mockReset().mockResolvedValue({ failed: 0 })
   h.addTags.mockReset().mockResolvedValue({ failed: 0 })
   h.moveItems.mockReset().mockResolvedValue({ failed: 0, leftBehind: 0 })
+  h.addToList.mockReset().mockImplementation(async (_listId: string, ids: string[]) => ({ done: ids, failed: false }))
+  h.lists = []
+  h.listItems = []
   h.createTag.mockReset()
   h.push.mockReset()
   h.showError.mockReset()
@@ -513,6 +530,201 @@ describe("選んだ商品からリストを作る", () => {
     longPress("a")
     fireEvent.click(screen.getByTestId("bulk-create-list"))
     expect(h.push).toHaveBeenCalledWith("/lists/new?itemIds=a&groupId=g1")
+  })
+})
+
+describe("選んだ商品を進行中のリストに追加する（#293）", () => {
+  const sheetOpen = () => screen.queryByTestId("add-to-list-targets") !== null
+  const targetNames = () =>
+    within(screen.getByTestId("add-to-list-targets"))
+      .getAllByRole("button")
+      .map((b) => b.textContent)
+  function closeAnimation() {
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+  }
+
+  beforeEach(() => {
+    h.lists = [
+      { id: "p1", name: "個人の買い物", status: "in_progress" },
+      { id: "pd", name: "個人の完了", status: "completed" },
+      { id: "q1", name: "家族の買い物", groupId: "g1", status: "in_progress" },
+      { id: "qd", name: "家族の完了", groupId: "g1", status: "completed" },
+      { id: "s1", name: "ほかのグループ", groupId: "g2", status: "in_progress" },
+    ]
+    h.listItems = [
+      { id: "li1", listId: "p1", name: "牛乳", quantity: 1, tagIds: [], checked: false },
+      { id: "li2", listId: "p1", name: "卵", quantity: 1, tagIds: [], checked: false },
+    ]
+  })
+
+  it("進行中のリストがあればリストに追加の操作を出す", () => {
+    render(<HomePage />)
+    longPress("a")
+    expect(screen.getByTestId("bulk-add-to-list")).toBeTruthy()
+  })
+
+  it("進行中のリストがなければリストに追加の操作を出さない（完了したリストやほかのスコープのリストだけ）", () => {
+    h.lists = h.lists.filter((l) => l.id !== "p1")
+    render(<HomePage />)
+    longPress("a")
+    expect(screen.queryByTestId("bulk-add-to-list")).toBeNull()
+    expect(screen.getByTestId("bulk-create-list")).toBeTruthy()
+  })
+
+  it("追加先のシートには表示中のスコープの進行中のリストだけを、名前と件数で出す", () => {
+    render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    expect(targetNames()).toEqual(["個人の買い物2 件"])
+  })
+
+  it("グループを表示しているときはそのグループの進行中のリストだけを出す", () => {
+    h.user = { id: "u" }
+    h.initialGroupId = "g1"
+    h.items = [item("a", { groupId: "g1" })]
+    render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    expect(targetNames()).toEqual(["家族の買い物0 件"])
+  })
+
+  it("選んだ商品を選んだリストに追加する: 選んだ順に渡し、シートを閉じて選ぶモードを抜ける", async () => {
+    render(<HomePage />)
+    longPress("b")
+    tap("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(h.addToList).toHaveBeenCalledWith("p1", ["b", "a"])
+    expect(count()).toBeNull()
+    closeAnimation()
+    expect(sheetOpen()).toBe(false)
+    expect(h.showError).not.toHaveBeenCalled()
+    expect(h.showToast).not.toHaveBeenCalled()
+  })
+
+  it("1 件だけ選んでもリストに追加できる", async () => {
+    render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(h.addToList).toHaveBeenCalledWith("p1", ["a"])
+    expect(count()).toBeNull()
+  })
+
+  it("追加先を選ばずにシートを閉じると何も変えない", () => {
+    render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }))
+    closeAnimation()
+    expect(sheetOpen()).toBe(false)
+    expect(h.addToList).not.toHaveBeenCalled()
+    expect(count()).toBe("1 件を選択中")
+  })
+
+  it("追加先のシートが開いているときの Esc はシートを閉じるだけ", () => {
+    render(<HomePage />)
+    longPress("a")
+    tap("b")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.keyDown(window, { key: "Escape" })
+    closeAnimation()
+    expect(sheetOpen()).toBe(false)
+    expect(count()).toBe("2 件を選択中")
+  })
+
+  it("処理中は追加先のシートを閉じられない", () => {
+    const view = render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    h.isRunning = true
+    view.rerender(<HomePage />)
+    fireEvent.keyDown(window, { key: "Escape" })
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }))
+    closeAnimation()
+    expect(sheetOpen()).toBe(true)
+    expect(count()).toBe("1 件を選択中")
+    expect((screen.getByTestId("add-to-list-target-p1") as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it("リストへの追加が途中で失敗すると残りを選んだままシートを開いておく", async () => {
+    h.addToList.mockResolvedValue({ done: ["a"], failed: true })
+    render(<HomePage />)
+    longPress("a")
+    tap("b")
+    tap("c")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(h.showError).toHaveBeenCalledWith("リストに追加できませんでした")
+    expect(sheetOpen()).toBe(true)
+    expect(count()).toBe("2 件を選択中")
+    expect(pressed("a")).toBe("false")
+    expect(pressed("b")).toBe("true")
+    expect(pressed("c")).toBe("true")
+  })
+
+  it("押し直すと残りの商品だけを追加する", async () => {
+    h.addToList.mockResolvedValueOnce({ done: ["a"], failed: true })
+    render(<HomePage />)
+    longPress("a")
+    tap("b")
+    tap("c")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(h.addToList.mock.calls.map((c) => c[1])).toEqual([
+      ["a", "b", "c"],
+      ["b", "c"],
+    ])
+    expect(count()).toBeNull()
+    closeAnimation()
+    expect(sheetOpen()).toBe(false)
+  })
+
+  it("最初の商品で失敗したら選んだ商品はそのまま残る", async () => {
+    h.addToList.mockResolvedValue({ done: [], failed: true })
+    render(<HomePage />)
+    longPress("a")
+    tap("b")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(h.showError).toHaveBeenCalledWith("リストに追加できませんでした")
+    expect(sheetOpen()).toBe(true)
+    expect(count()).toBe("2 件を選択中")
+  })
+
+  it("シートを開いている間に選んだ商品が一覧から消えたら、シートも閉じて次に選んでも開かない", () => {
+    const view = render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    h.items = [item("b"), item("c")]
+    view.rerender(<HomePage />)
+    closeAnimation()
+    expect(count()).toBeNull()
+    expect(sheetOpen()).toBe(false)
+    longPress("b")
+    closeAnimation()
+    expect(sheetOpen()).toBe(false)
+  })
+
+  it("走っている操作に断られたら（null）、何も変えず何も知らせない", async () => {
+    h.addToList.mockResolvedValue(null)
+    render(<HomePage />)
+    longPress("a")
+    fireEvent.click(screen.getByTestId("bulk-add-to-list"))
+    fireEvent.click(screen.getByTestId("add-to-list-target-p1"))
+    await flush()
+    expect(count()).toBe("1 件を選択中")
+    expect(sheetOpen()).toBe(true)
+    expect(h.showError).not.toHaveBeenCalled()
   })
 })
 

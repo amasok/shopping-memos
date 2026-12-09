@@ -1,6 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { seedTable, setupCleanPage } from "./fixtures/test-helpers"
-import { createItem, createTag, resetIdCounter } from "./fixtures/test-data"
+import { createItem, createList, createTag, resetIdCounter } from "./fixtures/test-data"
 
 /**
  * 商品の長押しで選ぶモードと一括の操作（#256。ゲスト）
@@ -130,6 +130,36 @@ test.describe("商品を選ぶモード（ゲスト）", () => {
     await page.getByTestId("bulk-create-list").click()
     await expect(page).toHaveURL(/\/lists\/new\?itemIds=item-milk,item-bread/)
     await expect(page.getByTestId("item-selector-submit")).toContainText("2件")
+  })
+
+  test("選んだ商品を既存の進行中のリストに追加すると、一覧から消えてリストに出る（#293）", async ({ page }, testInfo) => {
+    const open = createList({ id: "list-open", name: "週末の買い物" })
+    const done = createList({ id: "list-done", name: "先週の買い物", status: "completed" })
+    await seedTable(page, "lists", [open, done])
+    await page.reload()
+    await expect(page.getByTestId("item-list")).toContainText("パン")
+
+    await longPress(page, milk.id, testInfo)
+    await cardButton(page, bread.id).click()
+    await page.getByTestId("bulk-add-to-list").click()
+    // 進行中のリストだけが出る
+    const targets = page.getByTestId("add-to-list-targets")
+    await expect(targets.getByRole("button")).toHaveCount(1)
+    await expect(targets).toContainText("週末の買い物")
+    await expect(targets).toContainText("0 件")
+    await page.getByTestId("add-to-list-target-list-open").click()
+
+    await expect(bar(page)).toBeHidden()
+    await expect(page.getByTestId("bottom-sheet")).toBeHidden()
+    await expect(page.getByTestId(`item-card-${milk.id}`)).toHaveCount(0)
+    await expect(page.getByTestId(`item-card-${bread.id}`)).toHaveCount(0)
+    await expect(page.getByTestId(`item-card-${egg.id}`)).toBeVisible()
+
+    await page.goto(`/lists/detail?id=${open.id}`)
+    const unchecked = page.getByTestId("unchecked-list")
+    await expect(unchecked).toContainText("牛乳")
+    await expect(unchecked).toContainText("パン")
+    await expect(unchecked).not.toContainText("卵")
   })
 
   test("ゲストにはグループを移動の操作を出さない", async ({ page }, testInfo) => {
