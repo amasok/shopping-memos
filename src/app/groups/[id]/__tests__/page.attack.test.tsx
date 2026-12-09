@@ -27,6 +27,11 @@ const h = vi.hoisted(() => ({
 }))
 
 // オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),

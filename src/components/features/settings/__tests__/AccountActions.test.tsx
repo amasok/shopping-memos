@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { render, screen, act, fireEvent } from "@testing-library/react"
 
 /**
@@ -13,6 +13,11 @@ const state = vi.hoisted(() => ({
   mutateAsync: vi.fn(async (input: { name: string }) => ({ name: input.name })),
 }))
 
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: { identity: { updateProfile: { useMutation: () => ({ mutateAsync: state.mutateAsync, isPending: false }) } } },
@@ -95,5 +100,29 @@ describe("設定画面のアカウント欄", () => {
     fireEvent.click(screen.getByTestId("logout-all-devices-button"))
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }))
     expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
+  })
+})
+
+describe("オフラインのときのアカウントの操作（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("オフラインでは表示名の変更とすべての端末からのログアウトが押せず、オンラインのときに使えますが出る", () => {
+    onlineOnly.disabled = true
+    render(<AccountActions />)
+    const hint = screen.getByTestId("online-only-hint")
+    expect(hint).toHaveTextContent("オンラインのときに使えます")
+    for (const id of ["change-display-name-button", "logout-all-devices-button"]) {
+      expect(screen.getByTestId(id)).toBeDisabled()
+      expect(screen.getByTestId(id)).toHaveAttribute("aria-describedby", hint.id)
+    }
+  })
+
+  it("オンラインなら押せて、添え書きは出ない", () => {
+    render(<AccountActions />)
+    expect(screen.getByTestId("change-display-name-button")).not.toBeDisabled()
+    expect(screen.getByTestId("logout-all-devices-button")).not.toBeDisabled()
+    expect(screen.queryByTestId("online-only-hint")).toBeNull()
   })
 })

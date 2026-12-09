@@ -15,7 +15,7 @@
 - [x] 1.3 `DataMergeContext` のテストを先に書き、`"offline"` の間は merge を始めないようにする（auth「offline の間は merge を始めない」「offline から authenticated に戻ると merge する」）
 - [x] 1.4 `src/hooks/__tests__/useConnectivity.test.ts` を先に書き、`useConnectivity` を作る（sync「navigator.onLine が false ならオフライン」「navigator.onLine が true でも同期が通信のエラーならオフライン」「セッションが offline ならオフライン」）
 - [x] 1.5 `src/components/features/sync/__tests__/ConnectionBanner.test.tsx` を先に書き、オフラインの知らせを作って `Header` とリストの詳細・グループの詳細のヘッダーに置く（sync「ローカルファーストでオフラインになるとバナーが出る」「オンラインに戻るとバナーが消える」「ゲストとサーバーファーストではバナーを出さない」「リストの詳細でもバナーが出る」）
-- [ ] 1.6 `useOnlineOnly` と `OnlineOnlyHint` のテストを先に書き、グループの一覧・グループの詳細・設定画面のボタンに入れる（sync「オフラインではグループの作成と参加が押せない」「オフラインではグループの詳細のメンバーと招待の操作が押せない」「オフラインでは設定画面のアカウントの操作が押せない」「オンラインに戻るとグループの作成が押せる」「オフラインでも商品の追加は押せる」）
+- [x] 1.6 `useOnlineOnly` と `OnlineOnlyHint` のテストを先に書き、グループの一覧・グループの詳細・設定画面のボタンに入れる（sync「オフラインではグループの作成と参加が押せない」「オフラインではグループの詳細のメンバーと招待の操作が押せない」「オフラインでは設定画面のアカウントの操作が押せない」「オンラインに戻るとグループの作成が押せる」「オフラインでも商品の追加は押せる」）
 
 ## 段階 2: 同期の状態と送れなかった変更
 

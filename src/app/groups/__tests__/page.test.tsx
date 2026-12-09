@@ -12,6 +12,11 @@ const h = vi.hoisted(() => ({
   refetch: vi.fn(),
 }))
 
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/contexts/AuthContext", () => ({
@@ -32,12 +37,16 @@ vi.mock("@/infrastructure/trpc/client", () => ({
 import GroupsPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
 
-function renderPage() {
-  return render(
+function GroupsPageForRerender() {
+  return (
     <ToastProvider>
       <GroupsPage />
     </ToastProvider>
   )
+}
+
+function renderPage() {
+  return render(<GroupsPageForRerender />)
 }
 
 beforeEach(() => {
@@ -72,5 +81,43 @@ describe("グループの一覧の書き込みの失敗（#259）", () => {
 
     expect(await screen.findByTestId("group-join-error")).toHaveTextContent("招待コードが無効です")
     expect(screen.queryByTestId("toast")).toBeNull()
+  })
+})
+
+describe("オフラインのときのグループの作成と参加（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("オフラインではグループの作成と参加が押せず、オンラインのときに使えますが出る", () => {
+    onlineOnly.disabled = true
+    renderPage()
+    const create = screen.getByTestId("group-create-button")
+    const join = screen.getByTestId("group-join-button")
+    expect(create).toBeDisabled()
+    expect(join).toBeDisabled()
+    const hint = screen.getByTestId("online-only-hint")
+    expect(hint).toHaveTextContent("オンラインのときに使えます")
+    expect(create).toHaveAttribute("aria-describedby", hint.id)
+    expect(join).toHaveAttribute("aria-describedby", hint.id)
+  })
+
+  it("オンラインに戻るとグループの作成が押せる", () => {
+    onlineOnly.disabled = true
+    const { rerender } = renderPage()
+    expect(screen.getByTestId("group-create-button")).toBeDisabled()
+    onlineOnly.disabled = false
+    rerender(<GroupsPageForRerender />)
+    expect(screen.getByTestId("group-create-button")).not.toBeDisabled()
+    expect(screen.queryByTestId("online-only-hint")).toBeNull()
+  })
+
+  it("シートを開いたあとにオフラインになると作成を送れない", () => {
+    const { rerender } = renderPage()
+    fireEvent.click(screen.getByTestId("group-create-button"))
+    fireEvent.change(screen.getByTestId("group-create-name-input"), { target: { value: "家族" } })
+    onlineOnly.disabled = true
+    rerender(<GroupsPageForRerender />)
+    expect(screen.getByTestId("group-create-submit")).toBeDisabled()
   })
 })
