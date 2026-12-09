@@ -28,5 +28,5 @@
 ## 5. 確認
 
 - [x] 5.1 `npm run lint`・`npm run typecheck`・`npm run spec:validate`
-- [ ] 5.2 `npm run test:run`・`npm run build`
-- [ ] 5.3 `npm run test:e2e:local`（リストの詳細の追加を含む全部）
+- [x] 5.2 `npm run test:run`・`npm run build`
+- [x] 5.3 `npm run test:e2e:local`（リストの詳細の追加を含む全部）
