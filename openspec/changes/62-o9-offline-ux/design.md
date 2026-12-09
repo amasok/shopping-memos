@@ -57,7 +57,7 @@
 `AuthContext` の effect で、状態の変化ごとに次を行う。ログアウト・すべての端末からのログアウトの途中は、ref（`loggingOut`）でこの effect を止める（`signOut()` のあとすぐ `unauthenticated` が確かになり、後始末と同時に走って、消した DB を作り直すため）。
 
 - **authenticated になった**: `lastKnownUser` が別の ID なら、先に前の ID で `cleanupUserDevice(prevId)` をしてから、新しいユーザーを保存する（後始末の完了を待つ。途中で閉じても、次の起動でまた前の ID が見える）。同じ ID なら `name`・`email` が変わっていれば上書きする。`pendingUserDbDeletion` からこの ID を外す
-- **unauthenticated が確か（sessionKnown が true）で `lastKnownUser` がある**: `Dexie.exists(userDbName(prev.id))` が false なら `clearLastKnownUser()` だけ。DB があれば `countQueue(prev.id)`（キューの全件）を見る。0 件なら `cleanupUserDevice(prev.id)`。1 件以上なら `expiredUser` の状態にして、`ConnectionBanner` にセッション切れの知らせを出す（数は出さない。家族の別の人がゲストで見ても、前の人の変更の中身は見えない）。再ログインのボタンは `login()`
+- **unauthenticated が確か（sessionKnown が true）で `lastKnownUser` がある**: `Dexie.exists(userDbName(prev.id))` が false なら `clearLastKnownUser()` だけ。DB があれば `countQueue(prev.id)`（キューの全件）を見る。0 件なら `cleanupUserDevice(prev.id)`。1 件以上なら `expiredUser` の状態にして、`ConnectionBanner` にセッション切れの知らせを出す（数は出さない。家族の別の人がゲストで見ても、前の人の変更の中身は見えない）。再ログインのボタンは `login()`。この場合だけ「消す」ボタンも置く。押したら `ConfirmDialog`（見出し「送っていない変更を捨てますか」、本文「前にログインしていた人の、送っていない変更を捨てます。元に戻せません。」、確かめるボタン「捨てる」・danger）を出し、確かめたら `cleanupUserDevice(prev.id)` をして `expiredUser` を空にする（知らせが閉じる）
 - **同期が 401**（`SyncEngine` の `sessionExpired`。full でも drain でも）: ログイン中のまま `ConnectionBanner` にセッション切れの知らせを出す。キューは残る。`SyncContext` の値を `ConnectionBanner` が直接読む（`AuthContext` は介さない）
 - セッション切れの知らせは、オフラインの知らせより先に出す（両方当たるときは 1 つだけ）。セッション切れの知らせはモードに関わらず出す（ゲストの表示・フラグ false でも）。オフラインの知らせは D5 のとおり `local` だけ
 
@@ -135,4 +135,4 @@
 - `Dexie.delete` がほかのタブで止まる: D3 の 3 秒と、次の起動での消し直し
 - B がログインした直後に、前に A でいた別のタブのエンジンが B の Cookie で同期する隙: D3 の Web Lock と `versionchange` での読み込み直しで、ほぼ防ぐ。サーバー側で期待するユーザーを確かめる仕組みは別の Issue
 - `navigator.onLine` が false なのに通信できる（まれ）: バナーが出て、オンラインの操作が押せないだけ。同期は止めない
-- セッション切れのまま別の人がログインすると、前の人の未送信の変更が消える（「ユーザーに確認すること」）
+- セッション切れのまま別の人がログインすると、前の人の未送信の変更が消える（proposal の「決まったこと」）
