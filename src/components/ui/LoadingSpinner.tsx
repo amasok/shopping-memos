@@ -23,10 +23,22 @@ export function LoadingSpinner({ size = "md", className }: LoadingSpinnerProps) 
   )
 }
 
+/**
+ * 画面のデータの読み込み中の表示（#295）。
+ * スピナーではなく、カードの形に似た灰色の帯（スケルトン）を出す。
+ * 支援技術には「読み込み中」とだけ伝え、帯そのものは隠す。
+ * 「視差効果を減らす」設定のときは帯を点滅させない
+ */
 export function LoadingPage() {
   return (
-    <div className="flex items-center justify-center py-12">
-      <LoadingSpinner />
+    <div role="status" aria-label="読み込み中" className="space-y-3 px-4 py-6">
+      {[0, 1, 2].map((i) => (
+        <div
+          key={i}
+          aria-hidden="true"
+          className="h-16 animate-pulse rounded-xl bg-gray-200 motion-reduce:animate-none"
+        />
+      ))}
     </div>
   )
 }

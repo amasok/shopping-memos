@@ -134,8 +134,21 @@ describe("LoadingSpinner", () => {
     expect((container.firstChild as HTMLElement).className).toContain("h-12")
   })
 
-  it("LoadingPage はスピナーを含む", () => {
+})
+
+describe("LoadingPage（#295 読み込み中の表示）", () => {
+  it("読み込み中は読み込み中と伝わるスケルトンが出る", () => {
     const { container } = render(<LoadingPage />)
-    expect(container.querySelector(".animate-spin")).toBeInTheDocument()
+    const status = screen.getByRole("status", { name: "読み込み中" })
+    const bars = status.querySelectorAll('[aria-hidden="true"]')
+    expect(bars.length).toBeGreaterThanOrEqual(1)
+    expect(container.querySelector(".animate-spin")).not.toBeInTheDocument()
+  })
+
+  it("視差効果を減らす設定では帯が点滅しない", () => {
+    const { container } = render(<LoadingPage />)
+    const pulsing = container.querySelectorAll(".animate-pulse")
+    expect(pulsing.length).toBeGreaterThanOrEqual(1)
+    pulsing.forEach((el) => expect(el).toHaveClass("motion-reduce:animate-none"))
   })
 })
