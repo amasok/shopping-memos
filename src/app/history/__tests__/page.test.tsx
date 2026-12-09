@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   replace: vi.fn(),
   search: "",
   selectedGroupId: undefined as string | undefined,
-  history: [] as Array<{ id: string; name: string; purchasedAt: Date; listItems: Array<{ id: string; name: string; quantity: number; tagIds: string[] }> }>,
+  history: [] as Array<{ id: string; name: string; purchasedAt: Date; listItems: Array<{ id: string; name: string; quantity: number; tagIds: string[]; memo?: string }> }>,
   revertHistory: vi.fn(),
   deleteHistory: vi.fn(),
 }))
@@ -244,5 +244,20 @@ describe("購入履歴の用語と数量（#264）", () => {
     renderPage()
     expect(screen.getByTestId("history-item-h1")).toHaveTextContent("×3")
     expect(screen.getByTestId("history-item-h1")).not.toHaveTextContent("x3")
+  })
+})
+
+describe("購入履歴の商品のメモ（#295）", () => {
+  it("購入履歴の商品のメモは選べる", () => {
+    h.history = [
+      {
+        id: "h1",
+        name: "買い物",
+        purchasedAt: new Date(2026, 11, 1),
+        listItems: [{ id: "li1", name: "牛乳", quantity: 1, tagIds: [], memo: "特売の日に" }],
+      },
+    ]
+    renderPage()
+    expect(screen.getByText("特売の日に").closest(".selectable")).not.toBeNull()
   })
 })
