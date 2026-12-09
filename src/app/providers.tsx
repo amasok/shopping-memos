@@ -20,19 +20,20 @@ export function Providers({ children }: { children: ReactNode }) {
       <TRPCProvider>
         <AuthProvider>
           <DataMergeProvider>
-            <SyncProvider>
-              <SessionRecovery />
-              <GroupProvider>
-                <DBProvider>
-                  <ToastProvider>
+            {/* 同期の競合の知らせを SyncProvider から出すため、ToastProvider を外側に置く（#62 O9 の D9） */}
+            <ToastProvider>
+              <SyncProvider>
+                <SessionRecovery />
+                <GroupProvider>
+                  <DBProvider>
                     {children}
                     <DataMergeStatus />
                     <OnboardingGate />
                     <PasskeyPrompt />
-                  </ToastProvider>
-                </DBProvider>
-              </GroupProvider>
-            </SyncProvider>
+                  </DBProvider>
+                </GroupProvider>
+              </SyncProvider>
+            </ToastProvider>
           </DataMergeProvider>
         </AuthProvider>
       </TRPCProvider>
