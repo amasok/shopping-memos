@@ -13,8 +13,8 @@
 - [x] 1.1 `src/lib/auth/__tests__/lastKnownUser.test.ts` を先に書き、`lastKnownUser.ts`（保存・読み出し・形の確かめ・消去）を作る。ログアウト・すべての端末からのログアウトの成功のあとに `clearLastKnownUser` を呼ぶところまで入れる（段階の間の develop で前の人が `"offline"` で出ないように。design の「段階の間の develop」）（auth「ログインを確かめると lastKnownUser を保存する」「形の合わない lastKnownUser は使わずに消す」）
 - [x] 1.2 `src/contexts/__tests__/AuthContext.test.tsx` に D1 の表のテストを先に書き、`AuthContext` に `"offline"` と `lastKnownUser` の保存、`online` での取り直しを入れる（auth「オフラインで開き直しても lastKnownUser のユーザーとしてログイン中の表示になる」「セッションの取得が 5xx でも offline になる」「lastKnownUser がなければ offline にならない」「最後に確かめてから 30 日を過ぎた lastKnownUser では offline にならない」「フラグが false なら offline にならない」「オンラインに戻るとセッションを取り直してログイン中に戻る」「offline の間の取り直しでは loading にならない」）。`SessionRecovery` を Sync の下に置く（auth「5xx で offline になったあと同期が成功するとセッションを取り直す」）
 - [x] 1.3 `DataMergeContext` のテストを先に書き、`"offline"` の間は merge を始めないようにする（auth「offline の間は merge を始めない」「offline から authenticated に戻ると merge する」）
-- [ ] 1.4 `src/hooks/__tests__/useConnectivity.test.ts` を先に書き、`useConnectivity` を作る（sync「navigator.onLine が false ならオフライン」「navigator.onLine が true でも同期が通信のエラーならオフライン」「セッションが offline ならオフライン」）
-- [ ] 1.5 `src/components/features/sync/__tests__/ConnectionBanner.test.tsx` を先に書き、オフラインの知らせを作って `Header` とリストの詳細・グループの詳細のヘッダーに置く（sync「ローカルファーストでオフラインになるとバナーが出る」「オンラインに戻るとバナーが消える」「ゲストとサーバーファーストではバナーを出さない」「リストの詳細でもバナーが出る」）
+- [x] 1.4 `src/hooks/__tests__/useConnectivity.test.ts` を先に書き、`useConnectivity` を作る（sync「navigator.onLine が false ならオフライン」「navigator.onLine が true でも同期が通信のエラーならオフライン」「セッションが offline ならオフライン」）
+- [x] 1.5 `src/components/features/sync/__tests__/ConnectionBanner.test.tsx` を先に書き、オフラインの知らせを作って `Header` とリストの詳細・グループの詳細のヘッダーに置く（sync「ローカルファーストでオフラインになるとバナーが出る」「オンラインに戻るとバナーが消える」「ゲストとサーバーファーストではバナーを出さない」「リストの詳細でもバナーが出る」）
 - [ ] 1.6 `useOnlineOnly` と `OnlineOnlyHint` のテストを先に書き、グループの一覧・グループの詳細・設定画面のボタンに入れる（sync「オフラインではグループの作成と参加が押せない」「オフラインではグループの詳細のメンバーと招待の操作が押せない」「オフラインでは設定画面のアカウントの操作が押せない」「オンラインに戻るとグループの作成が押せる」「オフラインでも商品の追加は押せる」）
 
 ## 段階 2: 同期の状態と送れなかった変更

@@ -3,6 +3,7 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -348,6 +349,8 @@ export default function GroupDetailPage() {
             )}
           </div>
         </div>
+        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        <ConnectionBanner />
       </header>
 
       <PageContainer>

@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   selectorOnSubmit: null as null | ((data: { selectedItemIds: string[]; newItems: Array<{ name: string; quantity: number; tagIds: string[] }> }) => Promise<void>),
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: state.push, replace: state.replace }),
   useSearchParams: () => new URLSearchParams("id=list-1"),

@@ -1,6 +1,7 @@
 "use client"
 
 import { ArrowLeft } from "lucide-react"
+import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { headerIconButtonClass, headerShellClass } from "./headerStyles"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -17,6 +18,7 @@ export interface HeaderProps {
  * 画面の上のヘッダー（#295）。
  * - タブの画面（showBackButton なし）: 見出しを左に大きく
  * - 下の画面（showBackButton あり）: 左に戻る、中央に見出し、右に rightAction（左右は同じ幅の列）
+ * - どちらも、バーの下にオフラインの知らせ（ConnectionBanner。#62 O9）
  */
 export function Header({
   title,
@@ -41,6 +43,7 @@ export function Header({
           <h1 className="truncate text-xl font-bold text-white">{title}</h1>
           {rightAction && <div className="flex shrink-0 items-center">{rightAction}</div>}
         </div>
+        <ConnectionBanner />
       </header>
     )
   }
@@ -65,6 +68,7 @@ export function Header({
         <h1 className="max-w-[min(60vw,20rem)] truncate text-center text-lg font-bold text-white">{title}</h1>
         <div className="flex items-center justify-end">{rightAction}</div>
       </div>
+      <ConnectionBanner />
     </header>
   )
 }

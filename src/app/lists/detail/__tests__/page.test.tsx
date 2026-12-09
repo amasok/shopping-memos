@@ -24,6 +24,10 @@ const state = vi.hoisted(() => ({
   selectorOnSubmit: null as null | ((data: { selectedItemIds: string[]; newItems: Array<{ name: string; quantity: number; tagIds: string[] }> }) => Promise<void>),
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({
+  ConnectionBanner: () => <div data-testid="connection-banner-slot" />,
+}))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: state.push, replace: state.replace }),
   useSearchParams: () => new URLSearchParams("id=list-1"),
@@ -88,6 +92,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+})
+
+describe("オフラインの知らせの置き場所（#62 O9）", () => {
+  it("リストの詳細でもヘッダーのバーの下にバナーを置く", async () => {
+    render(<ShoppingListPage />)
+    await screen.findByTestId("complete-button")
+    const header = screen.getByRole("banner")
+    expect(header.lastElementChild).toBe(screen.getByTestId("connection-banner-slot"))
+  })
 })
 
 describe("チェック 0 件の完了（179b）", () => {

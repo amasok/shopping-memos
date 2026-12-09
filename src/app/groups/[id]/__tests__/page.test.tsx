@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   },
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),
   useRouter: () => ({ push: h.push }),
