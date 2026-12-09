@@ -13,6 +13,11 @@
   --theme-accent-light: #fef3c7;
   --theme-surface: #fef7ee;
   --theme-card: #ffffff;
+  /* ヘッダーとステータスバーの裏の色。白い文字と 4.5:1 以上（#295） */
+  --theme-bar: #c2410c;
+
+  /* 下のナビの高さ（中身 4rem + ホームバー）。下のナビの上に置く部品の基準（#295） */
+  --bottom-nav-h: calc(4rem + env(safe-area-inset-bottom));
 }
 
 /* Orange Theme (Default) */
@@ -25,6 +30,7 @@
   --theme-accent-light: #fef3c7;
   --theme-surface: #fef7ee;
   --theme-card: #ffffff;
+  --theme-bar: #c2410c;
 }
 
 /* Terracotta Theme */
@@ -37,6 +43,7 @@
   --theme-accent-light: #fff1f2;
   --theme-surface: #faf6f0;
   --theme-card: #fffefa;
+  --theme-bar: #b45309;
 }
 
 /* Coral Theme */
@@ -49,6 +56,7 @@
   --theme-accent-light: #ffedd5;
   --theme-surface: #fef5f5;
   --theme-card: #ffffff;
+  --theme-bar: #e11d48;
 }
 
 /* Blue Theme (Classic) */
@@ -61,6 +69,7 @@
   --theme-accent-light: #f5f3ff;
   --theme-surface: #f0f5ff;
   --theme-card: #ffffff;
+  --theme-bar: #2563eb;
 }
 
 @theme inline {
@@ -93,4 +102,37 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* ブラウザらしいタッチの挙動を止める（#295） */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+html {
+  background: var(--theme-surface);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+/* 入力欄と選べるようにした本文は、選択・コピー・貼り付けができる */
+input,
+textarea,
+[contenteditable],
+.selectable,
+.selectable * {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
 }
