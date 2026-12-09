@@ -42,7 +42,8 @@ describe("AppLayout の下の余白", () => {
 
   it("下のナビも FAB も無い画面では、下の余白を付けない", () => {
     const main = mainOf(<AppLayout showBottomNav={false}>本文</AppLayout>)
-    expect(main.className).toBe("")
+    // フェードインのクラス（#295）のほかに class を付けない
+    expect([...main.classList]).toEqual(["animate-app-fade-in"])
   })
 
   it("下に固定したバーと FAB がある画面では、FAB の上端 (112px + 56px + safe area) より広い余白を付ける（#262）", () => {
@@ -80,5 +81,19 @@ describe("AppLayout の画面の高さ（#295）", () => {
     const outer = container.firstElementChild!
     expect(outer).toHaveClass("min-h-dvh")
     expect(outer).not.toHaveClass("min-h-screen")
+  })
+})
+
+describe("AppLayout のフェードイン（#295）", () => {
+  it("画面の中身はフェードインする", () => {
+    const main = mainOf(<AppLayout>本文</AppLayout>)
+    expect(main).toHaveClass("animate-app-fade-in")
+  })
+
+  it("ヘッダーと下のナビは動かさない（中身だけ）", () => {
+    render(<AppLayout>本文</AppLayout>)
+    const nav = screen.getByTestId("bottom-nav")
+    expect(nav).not.toHaveClass("animate-app-fade-in")
+    expect(nav.parentElement).not.toHaveClass("animate-app-fade-in")
   })
 })

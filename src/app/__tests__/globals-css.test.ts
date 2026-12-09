@@ -100,3 +100,48 @@ describe("globals.css のタッチの抑止", () => {
     }
   })
 })
+
+/** `@keyframes name { ... }` や `@media (...) { ... }` のように 1 段入れ子のブロックの中身を返す */
+function nestedBlockOf(header: RegExp): string | undefined {
+  const m = cssBody.match(new RegExp(`${header.source}\\s*\\{((?:[^{}]*\\{[^{}]*\\})*[^{}]*)\\}`))
+  return m?.[1]
+}
+
+function durationMs(value: string): number | undefined {
+  const m = value.match(/(\d*\.?\d+)(ms|s)\b/)
+  if (!m) return undefined
+  return m[2] === "s" ? Number(m[1]) * 1000 : Number(m[1])
+}
+
+describe("globals.css のフェードイン（#295）", () => {
+  it("画面の中身はフェードインする（200ms 以下・opacity だけ・fill-mode は forwards / both でない）", () => {
+    const keyframes = nestedBlockOf(/@keyframes\s+app-fade-in/)
+    expect(keyframes).toBeDefined()
+    expect(keyframes).toMatch(/opacity\s*:\s*0\b/)
+    expect(keyframes).toMatch(/opacity\s*:\s*1\b/)
+    expect(keyframes).not.toMatch(/transform/)
+    // opacity 以外のプロパティを変えない
+    const props = [...(keyframes ?? "").matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1])
+    expect(props.every((p) => p === "opacity")).toBe(true)
+
+    // @media の中の上書き（animation: none）は外して、ふだんの指定だけを見る
+    const reduceMedia = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g
+    const plain = cssBody.replace(reduceMedia, "")
+    const decl = [...plain.matchAll(/(?:^|\})\s*\.animate-app-fade-in\s*\{([^{}]*)\}/g)].map((m) => m[1]).join("\n")
+    const animation = decl.match(/animation\s*:\s*([^;]+);/)?.[1] ?? ""
+    expect(animation).toContain("app-fade-in")
+    const ms = durationMs(animation)
+    expect(ms).toBeDefined()
+    expect(ms!).toBeGreaterThan(0)
+    expect(ms!).toBeLessThanOrEqual(200)
+    expect(decl).not.toMatch(/\b(forwards|both)\b/)
+    expect(decl).not.toMatch(/animation-duration/)
+  })
+
+  it("視差効果を減らす設定ではフェードインしない", () => {
+    const media = nestedBlockOf(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/)
+    expect(media).toBeDefined()
+    const m = media!.match(/\.animate-app-fade-in\s*\{([^{}]*)\}/)
+    expect(m?.[1]).toMatch(/animation\s*:\s*none/)
+  })
+})

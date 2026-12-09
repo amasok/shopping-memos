@@ -27,7 +27,9 @@ describe("AppLayout: showBottomNav と hasFab の組み合わせ (#258)", () => 
         本文
       </AppLayout>
     )
-    expect(screen.getByRole("main").className).toBe(cls)
+    // フェードインのクラス（#295）を除いた、余白の class だけを比べる
+    const padding = [...screen.getByRole("main").classList].filter((c) => c !== "animate-app-fade-in")
+    expect(padding.join(" ")).toBe(cls)
     expect(!!screen.queryByTestId("bottom-nav")).toBe(nav !== false)
   })
 })

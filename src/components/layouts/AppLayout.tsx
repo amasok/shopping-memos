@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils"
 import { BottomNav } from "./BottomNav"
 
 export interface AppLayoutProps {
@@ -37,7 +38,10 @@ export function AppLayout({
 }: AppLayoutProps) {
   return (
     <div className="min-h-dvh bg-surface">
-      <main className={mainPaddingClass(showBottomNav, hasFab, hasBottomBar)}>{children}</main>
+      {/* 中身だけを短くフェードインさせる（#295。下のナビは動かさない） */}
+      <main className={cn("animate-app-fade-in", mainPaddingClass(showBottomNav, hasFab, hasBottomBar))}>
+        {children}
+      </main>
       {showBottomNav && <BottomNav />}
     </div>
   )

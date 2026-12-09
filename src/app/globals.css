@@ -136,3 +136,27 @@ textarea,
   -webkit-user-select: text;
   user-select: text;
 }
+
+/*
+ * 画面を開いたときの中身のフェードイン（#295。AppLayout の main に付ける）。
+ * opacity だけを変える（transform は main の中の固定の部品の基準を変えるので使わない）。
+ * fill-mode は none（終わったあとに opacity を残さない）
+ */
+@keyframes app-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-app-fade-in {
+  animation: app-fade-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-app-fade-in {
+    animation: none;
+  }
+}
