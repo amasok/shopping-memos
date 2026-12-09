@@ -11,7 +11,7 @@ export function UpdateAvailableToast({ onUpdate }: UpdateAvailableToastProps) {
     <div
       role="status"
       data-testid="update-available-toast"
-      className="fixed inset-x-4 bottom-20 z-50 flex items-center justify-between gap-3 rounded-lg bg-gray-900 px-4 py-3 text-sm text-white shadow-lg"
+      className="fixed inset-x-4 bottom-[calc(var(--bottom-nav-h)+1rem)] z-50 flex items-center justify-between gap-3 rounded-lg bg-gray-900 px-4 py-3 text-sm text-white shadow-lg"
     >
       <span>新しいバージョンがあります</span>
       <Button

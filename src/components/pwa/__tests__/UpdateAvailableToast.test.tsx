@@ -11,3 +11,12 @@ describe("UpdateAvailableToast", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("UpdateAvailableToast の位置（#295）", () => {
+  it("下のナビの上の知らせは下のナビに重ならない", () => {
+    render(<UpdateAvailableToast onUpdate={() => {}} />)
+    const toast = screen.getByText("新しいバージョンがあります").closest(".fixed")!
+    expect(toast).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    expect(toast).not.toHaveClass("bottom-20")
+  })
+})

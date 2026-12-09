@@ -6,13 +6,17 @@ import { AppLayout } from "../AppLayout"
 
 afterEach(cleanup)
 
+// 下のナビの高さ（下の safe-area を含む）に合わせる（#295）
+const NAV = "pb-[var(--bottom-nav-h)]"
+const NAV_FAB = "pb-[calc(var(--bottom-nav-h)+5rem)]"
+
 const cases: [boolean | undefined, boolean | undefined, string][] = [
-  [undefined, undefined, "pb-16"],
-  [true, false, "pb-16"],
-  [true, true, "pb-36"],
+  [undefined, undefined, NAV],
+  [true, false, NAV],
+  [true, true, NAV_FAB],
   [false, true, "pb-24"],
   [false, false, ""],
-  [undefined, true, "pb-36"],
+  [undefined, true, NAV_FAB],
   [false, undefined, ""],
 ]
 
@@ -23,7 +27,9 @@ describe("AppLayout: showBottomNav と hasFab の組み合わせ (#258)", () => 
         本文
       </AppLayout>
     )
-    expect(screen.getByRole("main").className).toBe(cls)
+    // フェードインのクラス（#295）を除いた、余白の class だけを比べる
+    const padding = [...screen.getByRole("main").classList].filter((c) => c !== "animate-app-fade-in")
+    expect(padding.join(" ")).toBe(cls)
     expect(!!screen.queryByTestId("bottom-nav")).toBe(nav !== false)
   })
 })

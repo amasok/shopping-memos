@@ -2,6 +2,7 @@
 
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -230,12 +231,12 @@ export default function GroupDetailPage() {
   return (
     <AppLayout showBottomNav={false}>
       {/* カスタムヘッダー */}
-      <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
+      <header className={headerShellClass}>
+        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-2">
           <button
             type="button"
             onClick={() => router.push("/groups")}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+            className={headerIconButtonClass}
             aria-label="戻る"
           >
             <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -252,7 +253,7 @@ export default function GroupDetailPage() {
                 autoFocus
                 data-testid="group-name-input"
                 className={cn(
-                  "flex-1 rounded-lg border-2 border-blue-500 px-3 py-1.5",
+                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
                   "text-base font-semibold text-gray-900",
                   "focus:outline-none"
                 )}
@@ -276,14 +277,14 @@ export default function GroupDetailPage() {
               type="button"
               onClick={() => isOwner && setIsEditingName(true)}
               className={cn(
-                "flex items-center gap-1 text-lg font-semibold text-gray-900",
-                isOwner && "hover:text-blue-600"
+                "flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white",
+                isOwner && "active:bg-white/20"
               )}
               disabled={!isOwner}
               data-testid="group-name"
             >
-              {group.name}
-              {isOwner && <Pencil className="h-4 w-4 text-gray-400" />}
+              <span className="truncate">{group.name}</span>
+              {isOwner && <Pencil className="h-4 w-4 shrink-0 text-white/80" />}
             </button>
           )}
 
@@ -291,7 +292,7 @@ export default function GroupDetailPage() {
             <button
               type="button"
               onClick={() => setShowMenu(!showMenu)}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+              className={headerIconButtonClass}
               aria-label="メニュー"
               data-testid="group-menu-button"
             >
@@ -444,7 +445,7 @@ export default function GroupDetailPage() {
               </div>
               <div className={cn("rounded-xl bg-white p-4 shadow-sm", !inviteEnabled && "opacity-50")}>
                 <div className="mb-3 flex items-center justify-between">
-                  <code className={cn("text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
+                  <code className={cn("selectable text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
                     {group.inviteCode}
                   </code>
                   <div className="flex gap-1">
@@ -535,7 +536,7 @@ export default function GroupDetailPage() {
             <>
               <div className="rounded-lg bg-gray-50 p-4 text-center">
                 <p className="mb-2 text-sm text-gray-500">招待コード</p>
-                <code className="text-3xl font-bold tracking-widest text-gray-900">
+                <code className="selectable text-3xl font-bold tracking-widest text-gray-900">
                   {group.inviteCode}
                 </code>
                 {expiryLabel && (

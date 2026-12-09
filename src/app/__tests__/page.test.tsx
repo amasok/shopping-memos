@@ -762,3 +762,16 @@ describe("「買いたいもの」の用語と数量（#264）", () => {
     expect(screen.getByTestId("item-card-a")).not.toHaveTextContent("x3")
   })
 })
+
+describe("ホームの下に浮かぶ部品の位置（#295）", () => {
+  it("ホームの追加のボタンと選ぶモードのバーは下の safe-area の上に置く", () => {
+    render(<HomePage />)
+    const fab = screen.getByTestId("fab-add-item")
+    expect(fab).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    expect(fab).not.toHaveClass("bottom-20")
+
+    longPress("a")
+    const bar = screen.getByTestId("selection-count").closest(".fixed")!
+    expect(bar).toHaveClass("bottom-[var(--bottom-nav-h)]")
+  })
+})

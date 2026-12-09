@@ -10,7 +10,7 @@ import type { ReactNode } from "react"
  * 端末の DB・サーバーでの結果は E2E（e2e/shopping.spec.ts・e2e/auth/）で確かめる
  */
 const state = vi.hoisted(() => ({
-  items: [] as Array<{ id: string; name: string; checked: boolean; quantity: number }>,
+  items: [] as Array<{ id: string; name: string; checked: boolean; quantity: number; memo?: string }>,
   push: vi.fn(),
   replace: vi.fn(),
   refetch: vi.fn(),
@@ -691,11 +691,13 @@ describe("画面の下に固定した購入完了のボタン（#262）", () => 
     expect(state.appLayoutProps).toMatchObject({ hasFab: true, hasBottomBar: true })
   })
 
-  it("商品がないときは追加のボタンをいつもの位置に置く", async () => {
+  it("商品がないリストの詳細の追加のボタンはホームバーの上に置く", async () => {
     state.items = []
     render(<ShoppingListPage />)
     await screen.findByText("商品がありません")
-    expect(screen.getByTestId("fab-add-item")).toHaveClass("bottom-6")
+    // ホームバーの上に置く（#295）
+    expect(screen.getByTestId("fab-add-item")).toHaveClass("bottom-[calc(1.5rem+env(safe-area-inset-bottom))]")
+    expect(screen.getByTestId("fab-add-item")).not.toHaveClass("bottom-6")
     expect(state.appLayoutProps).toMatchObject({ hasFab: true, hasBottomBar: false })
   })
 })
@@ -751,5 +753,46 @@ describe("進み具合・チェックボックス・用語（#264）", () => {
     fireEvent.click(await screen.findByRole("button", { name: "商品を追加" }))
     expect(await screen.findByTestId("bottom-sheet-title")).toHaveTextContent("商品を追加")
     expect(screen.queryByText(/アイテム/)).toBeNull()
+  })
+})
+
+describe("リストの詳細のヘッダーとメモ（#295）", () => {
+  it("リストの詳細のヘッダーも下の画面の形にそろう", async () => {
+    const { container } = render(<ShoppingListPage />)
+    await screen.findByTestId("back-button")
+    const header = container.querySelector("header")!
+    expect(header).toHaveClass("bg-[var(--theme-bar)]")
+    expect(header.className).toMatch(/pt-\[env\(safe-area-inset-top\)\]/)
+    expect(header.className).not.toMatch(/(^|\s)border-b(\s|$)/)
+    expect(screen.getByTestId("back-button")).toHaveClass("h-11", "w-11")
+
+    // リストの名前を押すと今までどおり名前の入力に変わる
+    fireEvent.click(screen.getByTestId("list-name"))
+    expect(screen.getByTestId("list-name-input")).toHaveValue("買い物")
+  })
+
+  it("リストの詳細の戻るとメニューは押すと反応する", async () => {
+    render(<ShoppingListPage />)
+    const back = await screen.findByTestId("back-button")
+    const menu = screen.getByTestId("list-menu-button")
+    for (const button of [back, menu]) {
+      expect(button.className).toMatch(/active:/)
+      expect(button.className).toMatch(/focus-visible:ring/)
+    }
+    expect(menu).toHaveClass("h-11", "w-11")
+  })
+
+  it("リストの詳細の商品のメモは選べる", async () => {
+    state.items = [
+      { ...entry("a", "牛乳", false), memo: "特売の日に" },
+      { ...entry("b", "卵", true), memo: "特売の日に" },
+    ]
+    render(<ShoppingListPage />)
+    await screen.findByTestId("unchecked-section")
+    const memos = screen.getAllByText("特売の日に")
+    expect(memos).toHaveLength(2)
+    for (const memo of memos) {
+      expect(memo.closest(".selectable")).not.toBeNull()
+    }
   })
 })

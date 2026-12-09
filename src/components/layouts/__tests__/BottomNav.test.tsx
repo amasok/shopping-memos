@@ -65,3 +65,24 @@ describe("BottomNav のリストのバッジ", () => {
     expect(screen.getByTestId("nav-lists-badge")).toHaveTextContent("1")
   })
 })
+
+describe("BottomNav の safe-area と押したときの反応（#295）", () => {
+  it("下のナビは下の safe-area の分だけ余白を持つ", () => {
+    render(<BottomNav />)
+    const nav = screen.getByTestId("bottom-nav")
+    expect(nav.className).toMatch(/pb-\[env\(safe-area-inset-bottom\)\]/)
+    for (const link of screen.getAllByRole("link")) {
+      expect(link).toHaveClass("min-h-[56px]")
+    }
+  })
+
+  it("下のナビのタブは押すと反応する", () => {
+    render(<BottomNav />)
+    const links = screen.getAllByRole("link")
+    expect(links).toHaveLength(4)
+    for (const link of links) {
+      expect(link.className).toMatch(/(^|\s)active:/)
+      expect(link.className).toMatch(/focus-visible:ring/)
+    }
+  })
+})

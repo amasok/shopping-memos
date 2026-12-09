@@ -115,3 +115,17 @@ describe("表示名の設定の画面", () => {
     expect(state.auth.logout).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("表示名の設定の画面の外枠（#295）", () => {
+  it("初回の表示名の画面の高さは dvh で決める", () => {
+    const { container } = render(<OnboardingView callbackUrl={null} />)
+    const outer = container.firstElementChild!
+    expect(outer).toHaveClass("min-h-dvh")
+    expect(outer).not.toHaveClass("min-h-screen")
+  })
+
+  it("初回の表示名の画面は上の safe-area の分だけ余白を持つ", () => {
+    const { container } = render(<OnboardingView callbackUrl={null} />)
+    expect(container.firstElementChild!.className).toMatch(/pt-\[[^\]]*env\(safe-area-inset-top\)[^\]]*\]/)
+  })
+})

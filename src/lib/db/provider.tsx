@@ -23,7 +23,7 @@ export function DbBlockedNotice() {
     <div
       role="alert"
       data-testid="db-blocked-notice"
-      className="fixed inset-x-0 top-0 z-50 bg-amber-100 px-4 py-3 text-center text-sm text-amber-900"
+      className="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 bg-amber-100 px-4 py-3 text-center text-sm text-amber-900"
     >
       アプリを更新しています。このアプリを開いているほかのタブを閉じてください。
     </div>

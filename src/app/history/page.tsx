@@ -251,7 +251,7 @@ function HistoryContent() {
                                 )}
                               </div>
                               {item.memo && (
-                                <p className="mt-0.5 text-xs text-gray-400">{item.memo}</p>
+                                <p className="selectable mt-0.5 text-xs text-gray-400">{item.memo}</p>
                               )}
                               {item.tagIds.length > 0 && (
                                 <div className="mt-1 flex flex-wrap gap-1">

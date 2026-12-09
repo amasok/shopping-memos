@@ -35,3 +35,13 @@ describe("DbBlockedNotice", () => {
     expect(screen.queryByTestId("db-blocked-notice")).toBeNull()
   })
 })
+
+describe("DbBlockedNotice の位置（#295）", () => {
+  it("画面の上の DB の知らせはステータスバーの下に出る", () => {
+    state.blocked = true
+    render(<DbBlockedNotice />)
+    const notice = screen.getByTestId("db-blocked-notice")
+    expect(notice).toHaveClass("top-[env(safe-area-inset-top)]")
+    expect(notice).not.toHaveClass("top-0")
+  })
+})

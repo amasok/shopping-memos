@@ -68,7 +68,7 @@ export function SelectionActionBar({
 }: SelectionActionBarProps) {
   return (
     <div
-      className="fixed inset-x-0 bottom-16 z-30 mx-auto max-w-lg border-t border-gray-200 bg-white px-3 pb-2 pt-2 shadow-lg"
+      className="fixed inset-x-0 bottom-[var(--bottom-nav-h)] z-30 mx-auto max-w-lg border-t border-gray-200 bg-white px-3 pb-2 pt-2 shadow-lg"
       role="toolbar"
       aria-label="選んだ商品の操作"
       data-testid="selection-bar"

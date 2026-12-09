@@ -7,7 +7,7 @@ export default function PrivacyPolicyPage() {
     <AppLayout showBottomNav={false}>
       <Header title="プライバシーポリシー" showBackButton backHref="/settings" />
       <PageContainer>
-        <div className="prose prose-sm max-w-none">
+        <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
             <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月9日</p>
 

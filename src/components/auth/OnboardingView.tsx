@@ -22,7 +22,7 @@ export function OnboardingView({ callbackUrl }: { callbackUrl: string | null }) 
   }, [done, callbackUrl, router])
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-blue-50 to-white px-4">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-gradient-to-b from-blue-50 to-white px-4 pt-[env(safe-area-inset-top)]">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center">
           <h1 className="text-2xl font-bold text-gray-900">表示名を決めてください</h1>

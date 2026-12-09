@@ -293,3 +293,16 @@ describe("パスキーの登録を勧めるボトムシート", () => {
     expect(screen.getByText(TITLE)).toBeInTheDocument()
   })
 })
+
+describe("PasskeyPrompt の登録の知らせの位置（#295）", () => {
+  it("下のナビの上の知らせは下のナビに重ならない", async () => {
+    loginAs(taro)
+    await renderPrompt()
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("passkey-prompt-register"))
+    })
+    const notice = screen.getByTestId("passkey-prompt-registered")
+    expect(notice).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    expect(notice).not.toHaveClass("bottom-20")
+  })
+})
