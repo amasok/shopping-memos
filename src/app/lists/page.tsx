@@ -4,6 +4,7 @@ import { listDetailHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { SyncHeaderActions } from "@/components/features/sync/SyncHeaderActions"
 import { Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
@@ -36,7 +37,7 @@ export default function ListsPage() {
   if (isLoading) {
     return (
       <AppLayout>
-        <Header title="買い物リスト" />
+        <Header title="買い物リスト" rightAction={<SyncHeaderActions />} />
         <PageContainer>
           <LoadingPage />
         </PageContainer>
@@ -48,7 +49,7 @@ export default function ListsPage() {
 
   return (
     <AppLayout>
-      <Header title="買い物リスト" />
+      <Header title="買い物リスト" rightAction={<SyncHeaderActions />} />
       <PageContainer>
         {/* グループ選択（ログイン時のみ） */}
         {user && (
