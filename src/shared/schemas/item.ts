@@ -42,6 +42,8 @@ export const getItemsQuerySchema = z.object({
     .transform((s) => s.replace(/[%_]/g, "\\$&")) // LIKE特殊文字をエスケープ
     .optional(),
   includePurchased: z.boolean().default(false),
+  // true なら、進行中のリストに入っている商品も除かずに返す (タグに紐付く商品の数え上げ用。#263)
+  includeInActiveLists: z.boolean().default(false),
 })
 
 export type GetItemsQuery = z.infer<typeof getItemsQuerySchema>

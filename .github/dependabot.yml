@@ -28,10 +28,6 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
-      # 1.62 以降（Chromium 151 以降）で offline の E2E が落ちるので 1.61 系に留める（#208。直ったら外す）
-      - dependency-name: "@playwright/test"
-        versions:
-          - ">= 1.62.0"
 
   - package-ecosystem: "github-actions"
     directory: "/"

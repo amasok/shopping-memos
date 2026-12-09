@@ -113,7 +113,7 @@ export default function ListsPage() {
                               {list.name}
                             </p>
                             <p className="text-sm text-gray-500">
-                              {stat.checked}/{stat.total} 完了
+                              カゴに入れた {stat.checked}/{stat.total}
                             </p>
                           </div>
                         </div>

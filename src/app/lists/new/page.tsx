@@ -1,6 +1,6 @@
 "use client"
 
-import { TEXT_LIMITS } from "@/shared/schemas/limits"
+import { REQUEST_LIMITS, TEXT_LIMITS } from "@/shared/schemas/limits"
 import { listDetailHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { ItemSelector } from "@/components/features/items/ItemSelector"
@@ -17,6 +17,15 @@ function NewListPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const urlGroupId = searchParams.get("groupId")
+  // 初めから選んでおく商品（#256。「買いたいもの」の選ぶモードの itemIds と、前からの itemId）
+  // 並びのまま重なりを除き、サーバーの上限（createListSchema の itemIds）の件数で切る（#260）
+  const initialItemIds = [
+    ...new Set(
+      [...(searchParams.get("itemIds") ?? "").split(","), searchParams.get("itemId") ?? ""]
+        .map((id) => id.trim())
+        .filter((id) => id !== "")
+    ),
+  ].slice(0, REQUEST_LIMITS.itemIds)
   const { user } = useAuth()
   const { selectedGroupId: contextGroupId, setSelectedGroupId: setContextGroupId } = useGroup()
 
@@ -126,6 +135,9 @@ function NewListPageContent() {
             onSubmit={handleSubmit}
             submitLabel="リストを作成"
             submittingLabel="作成中..."
+            failurePhrase="リストを作成できませんでした"
+            emptySubmitLabel="空のリストを作成"
+            initialSelectedIds={initialItemIds}
           />
           </div>
         </div>

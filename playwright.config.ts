@@ -34,15 +34,16 @@ export default defineConfig({
       testMatch: /auth\/auth\.setup\.ts/,
     },
     // 既存ゲストモードテスト（変更なし）
+    // testIgnore は絶対パスに当たるので、e2e/ から書く（worktree のフォルダ名に offline などが入っても外れないように）
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: [/auth\//, /offline\//],
+      testIgnore: [/e2e\/auth\//, /e2e\/offline\//],
     },
     {
       name: "Mobile Chrome",
       use: { ...devices["Pixel 5"] },
-      testIgnore: [/auth\//, /offline\//],
+      testIgnore: [/e2e\/auth\//, /e2e\/offline\//],
     },
     // ログイン済みテスト
     {

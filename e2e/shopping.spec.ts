@@ -71,6 +71,27 @@ test.describe("買い物中", () => {
     await expect(uncheckedSection).toContainText("パン")
   })
 
+  test("E-1b: キーボードでチェックボックスにフォーカスするとリングが見え、進み具合は progressbar で伝わる（#264）", async ({ page }) => {
+    await createListWithItems(page, ["牛乳", "パン"])
+
+    const milk = page.getByRole("checkbox", { name: "牛乳" })
+    const box = milk.locator("xpath=following-sibling::div[1]")
+    await expect(box).toHaveCSS("box-shadow", "none")
+
+    // キーボードの操作でフォーカスを移す（:focus-visible が効く）
+    await page.keyboard.press("Tab")
+    await milk.focus()
+    await expect(milk).toBeFocused()
+    await expect(box).not.toHaveCSS("box-shadow", "none")
+
+    // スペースでチェックできる
+    await page.keyboard.press("Space")
+    const bar = page.getByRole("progressbar", { name: "カゴに入れた" })
+    await expect(bar).toHaveAttribute("aria-valuenow", "1")
+    await expect(bar).toHaveAttribute("aria-valuetext", "2 件中 1 件")
+    await expect(page.locator("[data-testid='progress-bar']")).toContainText("1/2")
+  })
+
   test("E-2: アイテムをチェックするとカゴに入れたセクションに移動する", async ({ page }) => {
     await createListWithItems(page, ["牛乳", "パン"])
 
@@ -139,8 +160,9 @@ test.describe("買い物中", () => {
     await uncheckedList.locator("label").filter({ hasText: "牛乳" }).click()
     await expect(page.locator("[data-testid='checked-list']")).toContainText("牛乳")
 
-    // 部分購入完了ボタン
-    await page.locator("[data-testid='partial-complete-button']").click()
+    // 購入完了のボタン（全部でも一部でも同じ。#262）
+    await expect(page.locator("[data-testid='complete-unchecked-note']")).toHaveText("未チェックの 1 件は「買いたいもの」に戻ります")
+    await page.locator("[data-testid='complete-button']").click()
 
     // /history に遷移
     await expect(page).toHaveURL(/\/history/, { timeout: 10000 })
@@ -179,21 +201,21 @@ test.describe("買い物中", () => {
 
   test.describe("チェック 0 件の完了（179b）", () => {
     async function openNoCheckedDialog(page: import("@playwright/test").Page) {
-      await page.locator("[data-testid='partial-complete-button']").click()
+      await page.locator("[data-testid='complete-button']").click()
       await page.locator("[data-testid='no-checked-dialog']").waitFor({ state: "visible" })
     }
 
     test("E-9: チェック 0 件で完了を押すと確認ダイアログを出す", async ({ page }) => {
       await createListWithItems(page, ["牛乳", "パン"])
 
-      const button = page.locator("[data-testid='partial-complete-button']")
-      await expect(button).toHaveText("買い物を完了")
+      const button = page.locator("[data-testid='complete-button']")
+      await expect(button).toHaveText("購入完了 (0件)")
       await expect(button).toBeEnabled()
       await openNoCheckedDialog(page)
 
       await expect(page.locator("[data-testid='bottom-sheet-title']")).toHaveText("カゴに入れたものがありません")
-      await expect(page.locator("[data-testid='no-checked-delete-with-items']")).toHaveText("リストの商品ごと消す")
-      await expect(page.locator("[data-testid='no-checked-delete-list-only']")).toHaveText("リストだけ消して商品は元に戻す")
+      await expect(page.locator("[data-testid='no-checked-delete-with-items']")).toHaveText("リストの商品ごと削除")
+      await expect(page.locator("[data-testid='no-checked-delete-list-only']")).toHaveText("リストだけ削除して商品は元に戻す")
       await expect(page.locator("[data-testid='no-checked-cancel']")).toHaveText("キャンセル")
     })
 
@@ -280,6 +302,89 @@ test.describe("買い物中", () => {
       await expect(itemList).toContainText("牛乳")
       await expect(itemList).toContainText("パン")
       expect((await catalogItems(page)).every((i) => !i.purchasedAt)).toBe(true)
+    })
+  })
+  /** 外すと完了の「元に戻す」（#257・#262。openspec の list-detail） */
+  test.describe("元に戻す（#257・#262）", () => {
+    /** ゲスト DB のリストの商品の名前 */
+    async function listItemNames(page: import("@playwright/test").Page) {
+      return page.evaluate(
+        () =>
+          new Promise<string[]>((resolve, reject) => {
+            const request = indexedDB.open("ShoppingMemosDB")
+            request.onsuccess = () => {
+              const db = request.result
+              const all = db.transaction("listItems", "readonly").objectStore("listItems").getAll()
+              all.onsuccess = () => {
+                db.close()
+                resolve(all.result.map((i: { name: string }) => i.name).sort())
+              }
+              all.onerror = () => reject(all.error)
+            }
+            request.onerror = () => reject(request.error)
+          })
+      )
+    }
+
+    test("E-15: 外すと一覧から消えて知らせが出て、元に戻すと何も書かずに戻る", async ({ page }) => {
+      await createListWithItems(page, ["牛乳", "パン"])
+
+      await page.getByRole("button", { name: "「牛乳」をリストから外す" }).click()
+
+      await expect(page.locator("[data-testid='unchecked-list']")).not.toContainText("牛乳")
+      await expect(page.getByRole("status")).toContainText("「牛乳」をリストから外しました")
+      expect(await listItemNames(page)).toEqual(["パン", "牛乳"])
+
+      await page.locator("[data-testid='toast-action']").click()
+      await expect(page.locator("[data-testid='unchecked-list']")).toContainText("牛乳")
+      // 知らせの時間を過ぎても、リストの商品は消えない
+      await page.waitForTimeout(6000)
+      expect(await listItemNames(page)).toEqual(["パン", "牛乳"])
+    })
+
+    test("E-16: 外して知らせが消えるとリストから外し、買いたいものに戻る", async ({ page }) => {
+      await createListWithItems(page, ["牛乳", "パン"])
+
+      await page.getByRole("button", { name: "「牛乳」をリストから外す" }).click()
+
+      await expect.poll(() => listItemNames(page), { timeout: 10000 }).toEqual(["パン"])
+      await expect(page.locator("[data-testid='toast']")).toBeHidden()
+      await page.goto("/")
+      await expect(page.locator("[data-testid='item-list']")).toContainText("牛乳")
+    })
+
+    test("E-17: 外すボタンはキーボードで押せる", async ({ page }) => {
+      await createListWithItems(page, ["牛乳"])
+
+      const button = page.getByRole("button", { name: "「牛乳」をリストから外す" })
+      await button.focus()
+      await page.keyboard.press("Enter")
+
+      await expect(page.getByRole("status")).toContainText("「牛乳」をリストから外しました")
+      // 最後の商品でもダイアログは出さず、空の表示から消せる
+      await expect(page.locator("[data-testid='empty-list-delete-button']")).toBeVisible()
+      await expect(page.getByText("リストが空になりました")).toHaveCount(0)
+    })
+
+    test("E-18: 購入完了を元に戻すとリストが進行中に戻り、未チェックの商品は買いたいものに残る", async ({ page }) => {
+      await createListWithItems(page, ["牛乳", "パン"])
+      await page.locator("[data-testid='unchecked-list']").locator("label").filter({ hasText: "牛乳" }).click()
+      await expect(page.locator("[data-testid='checked-list']")).toContainText("牛乳")
+      const listUrl = page.url()
+
+      await page.locator("[data-testid='complete-button']").click()
+
+      await expect(page).toHaveURL(/\/history$/, { timeout: 10000 })
+      await expect(page.getByRole("status")).toContainText("購入完了にしました")
+      await page.locator("[data-testid='toast-action']").click()
+
+      await expect(page).toHaveURL(listUrl, { timeout: 10000 })
+      await expect(page.locator("[data-testid='checked-list']")).toContainText("牛乳")
+      await expect(page.locator("[data-testid='unchecked-section']")).toHaveCount(0)
+      await page.goto("/history")
+      await expect(page.locator("[data-testid='history-empty-state']")).toBeVisible()
+      await page.goto("/")
+      await expect(page.locator("[data-testid='item-list']")).toContainText("パン")
     })
   })
 })

@@ -23,6 +23,11 @@ export function hasReachedPasskeyLimit(passkeyCount: number): boolean {
   return passkeyCount >= PASSKEY_POLICY.maxPasskeysPerUser
 }
 
+/** 登録した後の件数が上限を超えたか（同時の登録の数え直し。#250） */
+export function exceedsPasskeyLimit(passkeyCount: number): boolean {
+  return passkeyCount > PASSKEY_POLICY.maxPasskeysPerUser
+}
+
 /** 直近 24 時間の登録の回数（ユーザー・IP）から、もう 1 回受け付けるかを決める */
 export function decidePasskeyRegistration(counts: { userCount: number; ipCount: number }): PasskeyRegistrationDecision {
   if (counts.userCount >= PASSKEY_POLICY.registrationsPerUserPerWindow) return { kind: "reject", reason: "user-limit" }

@@ -110,9 +110,11 @@ export const boundedRecordSchema = z
     message: `1 件のデータは ${REQUEST_LIMITS.recordBytes} バイト以内です`,
   })
 
+/** タグの ID の配列。重なった ID は 1 つにする（item_tags の主キーの違反で 500 にしない。#285） */
 export const tagIdsSchema = z
   .array(z.string().uuid())
   .max(REQUEST_LIMITS.tagIds, `タグは${REQUEST_LIMITS.tagIds}件までです`)
+  .transform((ids) => [...new Set(ids)])
 
 export const quantitySchema = z
   .number()

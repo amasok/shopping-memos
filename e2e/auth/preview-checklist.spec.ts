@@ -263,7 +263,7 @@ test.describe("Preview 確認項目（ログイン中）", () => {
     const listUrl = page.url()
     await page.getByTestId("fab-add-item").click()
     await page.getByTestId("tab-new").click()
-    await page.locator("#item-name").fill(added)
+    await page.getByTestId("bottom-sheet").getByLabel("商品名").fill(added)
     await page.getByTestId("bottom-sheet").getByRole("button", { name: tag, exact: true }).click()
     await page.getByRole("button", { name: "リストに追加" }).click()
     await page.getByTestId("item-selector-submit").click()

@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
+import { test, expect } from "../fixtures/offline-browser"
 import { createList, createListItem } from "../fixtures/test-data"
 import { seedTable } from "../fixtures/test-helpers"
 import { collectCspViolations, getCspViolations } from "../fixtures/csp"

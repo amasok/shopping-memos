@@ -3,12 +3,13 @@
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { Badge, Button, LoadingSpinner } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
+import { useToast } from "@/contexts/ToastContext"
 import { type ShoppingItem } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { extractFirstUrl } from "@/lib/url"
 import { OGPPreview } from "./OGPPreview"
-import { Minus, Plus, Trash2, Users, X } from "lucide-react"
-import { useState } from "react"
+import { Check, Minus, Plus, Trash2, Users, X } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
 
 export interface ItemFormProps {
@@ -22,11 +23,23 @@ export interface ItemFormProps {
 
 export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = false, defaultGroupId }: ItemFormProps) {
   const { user } = useAuth()
+  // 入力の id は ItemSelector と重ならないよう useId で作る（#264）
+  const fieldId = useId()
+  const nameInputId = `${fieldId}-name`
+  const memoInputId = `${fieldId}-memo`
+  // 数量・タグは入力が 1 つではないので、見出しを span にして group から指す（#284）
+  const quantityLabelId = `${fieldId}-quantity-label`
+  const tagsLabelId = `${fieldId}-tags-label`
   const [name, setName] = useState("")
   const [quantity, setQuantity] = useState(1)
   const [memo, setMemo] = useState("")
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(defaultGroupId)
+  // タグの作成を待つ間に共有先が変わったかを見るため、今の共有先を控える (#263)
+  const selectedGroupIdRef = useRef(selectedGroupId)
+  useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId
+  }, [selectedGroupId])
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -36,6 +49,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
   const { createItem, updateItem, deleteItem, isCreating, isUpdating, isDeleting } = useItemMutations()
+  const { showError } = useToast()
   const { createTag } = useTagMutations()
 
   const isEditing = !!item
@@ -69,6 +83,18 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     setQuantity((prev) => Math.min(TEXT_LIMITS.quantityMax, Math.max(1, prev + delta)))
   }
 
+  // 共有先のグループを変えたら、前のグループのタグを外す。
+  // タグはグループ (または個人) ごとのもので、選んでいたタグは前のグループのものだけ。
+  // 残すと、画面に出ない別のグループのタグを付けたまま保存してしまう (#263)
+  // 編集では共有先を変えられない (サーバー・ローカルファーストの更新は groupId を受け取らない) ので、切り替えさせない
+  const handleGroupChange = (groupId: string | undefined) => {
+    if (isEditing || groupId === selectedGroupId) return
+    setSelectedGroupId(groupId)
+    setSelectedTagIds([])
+    setIsAddingTag(false)
+    setNewTagName("")
+  }
+
   const handleTagToggle = (tagId: string) => {
     setSelectedTagIds((prev) =>
       prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
@@ -87,7 +113,18 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       }
     } else {
       // 新しいタグを作成（同じグループに紐付け）
-      const newTag = await createTag({ name: trimmed, groupId: selectedGroupId })
+      const groupIdAtCreate = selectedGroupId
+      let newTag: Awaited<ReturnType<typeof createTag>>
+      try {
+        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする (#259)
+        console.error("Failed to create tag:", error)
+        showError("タグを追加できませんでした")
+        return
+      }
+      // 作っている間に共有先を切り替えたら、前のグループのタグは選ばない (#263)
+      if (selectedGroupIdRef.current !== groupIdAtCreate) return
       setSelectedTagIds((prev) => [...prev, newTag.id])
     }
 
@@ -136,6 +173,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       }
     } catch (error) {
       console.error("Failed to save item:", error)
+      showError("保存できませんでした")
       setIsSubmitting(false)
     }
   }
@@ -150,6 +188,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       onClose()
     } catch (error) {
       console.error("Failed to delete item:", error)
+      showError("削除できませんでした")
       setIsSubmitting(false)
     }
   }
@@ -166,16 +205,16 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6" data-testid="item-form">
-      {/* アイテム名 */}
+      {/* 商品名 */}
       <div>
         <label
-          htmlFor="item-name"
+          htmlFor={nameInputId}
           className="mb-2 block text-base font-semibold text-gray-900"
         >
-          アイテム名
+          商品名
         </label>
         <input
-          id="item-name"
+          id={nameInputId}
           type="text"
           maxLength={TEXT_LIMITS.itemName}
           value={name}
@@ -195,10 +234,14 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
       {/* 数量 */}
       <div>
-        <label className="mb-2 block text-base font-semibold text-gray-900">
+        <span id={quantityLabelId} className="mb-2 block text-base font-semibold text-gray-900">
           数量
-        </label>
-        <div className="flex items-center gap-4">
+        </span>
+        <div
+          role="group"
+          aria-labelledby={quantityLabelId}
+          className="flex items-center gap-4"
+        >
           <button
             type="button"
             onClick={() => handleQuantityChange(-1)}
@@ -214,7 +257,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           >
             <Minus className="h-5 w-5" strokeWidth={2.5} />
           </button>
-          <span className="min-w-[56px] text-center text-3xl font-bold text-gray-900" data-testid="quantity-display">
+          <span className="min-w-[56px] text-center text-3xl font-bold text-gray-900" aria-live="polite" data-testid="quantity-display">
             {quantity}
           </span>
           <button
@@ -236,13 +279,13 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       {/* メモ */}
       <div>
         <label
-          htmlFor="item-memo"
+          htmlFor={memoInputId}
           className="mb-2 block text-base font-semibold text-gray-900"
         >
           メモ（任意）
         </label>
         <textarea
-          id="item-memo"
+          id={memoInputId}
           maxLength={TEXT_LIMITS.memo}
           value={memo}
           onChange={(e) => setMemo(e.target.value)}
@@ -268,13 +311,20 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           <label className="mb-2 block text-base font-semibold text-gray-900">
             共有先グループ
           </label>
+          {isEditing && (
+            <p className="mb-2 text-sm text-gray-500" data-testid="item-group-locked-note">
+              共有先は追加するときだけ選べます
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setSelectedGroupId(undefined)}
+              onClick={() => handleGroupChange(undefined)}
+              disabled={isEditing && selectedGroupId !== undefined}
               className={cn(
                 "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                 "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
+                "disabled:cursor-not-allowed disabled:opacity-50",
                 selectedGroupId === undefined
                   ? "bg-gray-900 text-white"
                   : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -286,10 +336,12 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
               <button
                 key={group.id}
                 type="button"
-                onClick={() => setSelectedGroupId(group.id)}
+                onClick={() => handleGroupChange(group.id)}
+                disabled={isEditing && selectedGroupId !== group.id}
                 className={cn(
                   "flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                   "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
+                  "disabled:cursor-not-allowed disabled:opacity-50",
                   selectedGroupId === group.id
                     ? "bg-purple-600 text-white"
                     : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -305,10 +357,14 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
 
       {/* タグ選択 */}
       <div>
-        <label className="mb-2 block text-base font-semibold text-gray-900">
+        <span id={tagsLabelId} className="mb-2 block text-base font-semibold text-gray-900">
           タグ
-        </label>
-        <div className="flex flex-wrap gap-2">
+        </span>
+        <div
+          role="group"
+          aria-labelledby={tagsLabelId}
+          className="flex flex-wrap gap-2"
+        >
           {tags?.map((tag) => {
             const isSelected = selectedTagIds.includes(tag.id)
             return (
@@ -316,14 +372,17 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
                 key={tag.id}
                 type="button"
                 onClick={() => handleTagToggle(tag.id)}
+                aria-pressed={isSelected}
                 className={cn(
-                  "rounded-full px-4 py-2 text-sm font-medium transition-colors",
+                  "inline-flex items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors",
                   "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
                   isSelected
                     ? "bg-blue-600 text-white"
                     : "bg-gray-100 text-gray-700 hover:bg-gray-200"
                 )}
               >
+                {/* 色だけに頼らず、選んでいる印を出す（#284） */}
+                {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
                 {tag.name}
               </button>
             )

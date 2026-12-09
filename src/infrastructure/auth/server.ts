@@ -6,10 +6,11 @@ import { nextCookies } from "better-auth/next-js"
 import { emailOTP } from "better-auth/plugins/email-otp"
 import { passkey } from "@better-auth/passkey"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
-import { and, count, eq, gt } from "drizzle-orm"
+import { and, count, eq, gt, sql } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { OTP_POLICY, requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
+import { exceedsPasskeyLimit } from "@/modules/identity/domain/services/passkeyPolicy"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
@@ -39,6 +40,13 @@ export const IP_LIMITS = {
 
 /** Turnstile のヘッダ（ログイン画面が付ける。2.4） */
 export const TURNSTILE_TOKEN_HEADER = "x-turnstile-token"
+/**
+ * どちらのウィジェットのトークンか（#248）。対話型のチャレンジのトークンなら "challenge"（なければ非表示のウィジェット）。
+ * 先に Turnstile を確かめ、通った要求だけアドレスの回数を DB で数えるため、どちらの secret で確かめるかを要求から決める。
+ * 偽っても、その secret で siteverify が通らなければ断るだけ
+ */
+export const TURNSTILE_WIDGET_HEADER = "x-turnstile-widget"
+export const TURNSTILE_WIDGET_CHALLENGE = "challenge"
 
 /** Better Auth の既定の API のうち、A3a で使わないもの（route の許可リスト（3.2）と重ねてかける。D4） */
 export const DISABLED_PATHS = [
@@ -171,7 +179,7 @@ export function createAuth(deps: AuthDeps) {
   async function checkSendVolume(): Promise<void> {
     const { alert, sentLast24h } = await deps.otpEvents.checkAlert(now())
     if (!alert) return
-    console.warn(`[auth] 直近 24 時間のログインコードの送信が ${sentLast24h} 通になりました（しきい値 ${OTP_POLICY.alertSendsAbove} 通）`)
+    console.warn(`[auth] 直近 24 時間のログインコードと通知のメールの送信が ${sentLast24h} 通になりました（しきい値 ${OTP_POLICY.alertSendsAbove} 通）`)
     const to = deps.alertEmail
     if (!to) return
     await runDetached("送信数の知らせの送信", () =>
@@ -194,6 +202,18 @@ export function createAuth(deps: AuthDeps) {
     async countPasskeys(userId) {
       const [row] = await deps.db.select({ n: count() }).from(schema.passkeys).where(eq(schema.passkeys.userId, userId))
       return row?.n ?? 0
+    },
+    async removeIfOverLimit(userId, passkeyId) {
+      // ユーザーごとの advisory lock の中で数え、上限を超えていたら、いま登録した行を消す（同時の登録でも 10 件を超えない。#250）
+      return deps.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`passkey-limit:${userId}`}, 0))`)
+        const [row] = await tx.select({ n: count() }).from(schema.passkeys).where(eq(schema.passkeys.userId, userId))
+        if (!exceedsPasskeyLimit(row?.n ?? 0)) return false
+        await tx
+          .delete(schema.passkeys)
+          .where(and(eq(schema.passkeys.id, passkeyId), eq(schema.passkeys.userId, userId)))
+        return true
+      })
     },
     async deleteOwnPasskey(id, userId) {
       // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
@@ -225,8 +245,13 @@ export function createAuth(deps: AuthDeps) {
     // 追加・削除の通知（応答と切り離す。送信数の監視に数える）
     notify: (email, notice) =>
       runDetached("パスキーの通知の送信", async () => {
-        await deps.otpEvents.recordPasskeyNotified(email, now())
-        await checkSendVolume()
+        // 本人への通知を、送信数の記録・監視より優先する（記録か確認が DB のエラーで失敗しても送る。#250）
+        try {
+          await deps.otpEvents.recordPasskeyNotified(email, now())
+          await checkSendVolume()
+        } catch (error) {
+          console.error("[auth] パスキーの通知の記録か送信数の確認に失敗しました", error)
+        }
         await deps.emailSender.sendNotice({ to: email, notice })
       }),
   })
@@ -247,23 +272,31 @@ export function createAuth(deps: AuthDeps) {
 
       const headers = ctx.headers ?? new Headers()
       const ip = clientIpKey(headers)
-      // 狙われたアドレス（送信 20 通・失敗 30 回。IP を問わず、登録の有無も見ない）は、対話型のチャレンジの段階（A3b）。
-      // 止めずに、チャレンジ用のウィジェットの secret でだけ確かめる。本人に通知する
-      const challenge = requiresChallenge(await deps.otpEvents.addressCounts(email, now()))
-      if (challenge) await notifyRestricted(email)
+      // 先に Turnstile を確かめる（#248）。通らない要求（bot）では、アドレスの回数を DB で数えず、本人への通知もしない。
+      // どちらの secret で確かめるかは、要求の示すウィジェットで決める（アドレスの状態は見ない）。
       // アドレスに依存しない理由（Turnstile・IP の上限）は、その旨を返してよい（specs「送信の結果でアドレスの存在が分からない」）。
-      // チャレンジの段階かどうかは登録の有無によらないので、TURNSTILE_CHALLENGE_REQUIRED も登録の有無を明かさない
       // Cloudflare には丸める前の訪問者の IP を渡す（/64 に丸めたキーではなく）
+      const challengeToken = headers.get(TURNSTILE_WIDGET_HEADER) === TURNSTILE_WIDGET_CHALLENGE
       const turnstileOk = await deps.verifyTurnstile({
         token: headers.get(TURNSTILE_TOKEN_HEADER),
         remoteIp: clientIpForTurnstile(headers),
-        challenge,
+        challenge: challengeToken,
       })
       if (!turnstileOk) {
-        if (challenge) {
+        // チャレンジのトークンが通らないときは、今までどおりチャレンジが要る旨を返す（要求だけで決まり、登録の有無を明かさない）
+        if (challengeToken) {
           throw new APIError("FORBIDDEN", { code: "TURNSTILE_CHALLENGE_REQUIRED", message: "Interactive challenge required" })
         }
         throw new APIError("FORBIDDEN", { code: "TURNSTILE_FAILED", message: "Bot check failed" })
+      }
+      // 狙われたアドレス（送信 20 通・失敗 30 回。IP を問わず、登録の有無も見ない）は、対話型のチャレンジの段階（A3b）。
+      // 止めずに、チャレンジ用のウィジェットのトークンでだけ送る。本人に通知する。
+      // チャレンジの段階かどうかは登録の有無によらないので、TURNSTILE_CHALLENGE_REQUIRED も登録の有無を明かさない
+      if (requiresChallenge(await deps.otpEvents.addressCounts(email, now()))) {
+        await notifyRestricted(email)
+        if (!challengeToken) {
+          throw new APIError("FORBIDDEN", { code: "TURNSTILE_CHALLENGE_REQUIRED", message: "Interactive challenge required" })
+        }
       }
       if ((await sentFromIpToday(ip)) >= IP_LIMITS.sendPerDay) {
         throw new APIError("TOO_MANY_REQUESTS", { code: "RATE_LIMITED", message: "Too many requests" })

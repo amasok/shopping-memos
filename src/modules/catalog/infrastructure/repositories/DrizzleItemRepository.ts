@@ -27,6 +27,11 @@ import type {
 /** field_modified_at に記録するアイテムのフィールド（API のフィールド名） */
 const ITEM_FIELDS = ["name", "quantity", "memo", "tagIds", "purchasedAt"] as const
 
+/** 重なりを除いた ID（順は最初に出た順） */
+function uniqueIds(ids: readonly string[] | undefined): string[] {
+  return [...new Set(ids ?? [])]
+}
+
 /** 更新・削除の対象: 論理削除されておらず、操作したユーザーが使えるアイテム（#73-1） */
 function writableItem(id: string, actorUserId: string) {
   return and(eq(items.id, id), notDeleted(items), accessibleByUser(items, actorUserId))
@@ -39,9 +44,19 @@ function writableItem(id: string, actorUserId: string) {
  * DB の now() で更新し、WHERE に操作したユーザーのスコープを付ける（#62 O3b）
  */
 export class DrizzleItemRepository implements ItemRepository {
-  async create(input: CreateItemInput): Promise<Item> {
+  async create(input: CreateItemInput, executor?: DbExecutor): Promise<Item> {
+    // 行の INSERT とタグの関連付けを 1 つのトランザクションにする。
+    // 関連付けだけが失敗したとき、タグのない商品を残さない（#279）
+    // executor を渡すと、そのトランザクションの中で行う（同期ログと同じトランザクション。#285）
+    if (executor) {
+      return this.insertWithTags(executor, input)
+    }
+    return db.transaction((tx) => this.insertWithTags(tx, input))
+  }
+
+  private async insertWithTags(tx: DbExecutor, input: CreateItemInput): Promise<Item> {
     // created_at / updated_at は DB の既定値（now()）にする
-    const [item] = await db
+    const [item] = await tx
       .insert(items)
       .values({
         id: input.id,
@@ -55,10 +70,11 @@ export class DrizzleItemRepository implements ItemRepository {
       .returning()
       .catch((error: unknown) => rethrowDuplicateId(error, "items", "アイテム"))
 
-    // タグを関連付け
-    if (input.tagIds && input.tagIds.length > 0) {
-      await db.insert(itemTags).values(
-        input.tagIds.map((tagId) => ({
+    // タグを関連付け（重なった ID は 1 つにする。主キーの違反にしない。#285）
+    const tagIds = uniqueIds(input.tagIds)
+    if (tagIds.length > 0) {
+      await tx.insert(itemTags).values(
+        tagIds.map((tagId) => ({
           itemId: input.id,
           tagId,
         }))
@@ -166,7 +182,7 @@ export class DrizzleItemRepository implements ItemRepository {
     return result
   }
 
-  async update(input: UpdateItemInput, actorUserId: string): Promise<Item> {
+  async update(input: UpdateItemInput, actorUserId: string, executor?: DbExecutor): Promise<Item> {
     const updateData: PgUpdateSetSource<typeof items> = {
       ...touchFields(items, definedFields(input, ["name", "quantity", "memo", "tagIds"])),
     }
@@ -183,7 +199,8 @@ export class DrizzleItemRepository implements ItemRepository {
 
     // 行の更新とタグの入れ替えを 1 つのトランザクションにする。
     // 行の UPDATE で行ロックを取るので、間に削除が入って削除済みのアイテムにタグが付き直ることはない
-    return db.transaction(async (tx) => {
+    // executor を渡すと、そのトランザクションの中で行う（同期ログと同じトランザクション。#285）
+    const run = async (tx: DbExecutor): Promise<Item> => {
       const [updated] = await tx
         .update(items)
         .set(updateData)
@@ -198,10 +215,11 @@ export class DrizzleItemRepository implements ItemRepository {
         // 既存のタグを削除
         await tx.delete(itemTags).where(eq(itemTags.itemId, input.id))
 
-        // 新しいタグを追加
-        if (input.tagIds.length > 0) {
+        // 新しいタグを追加（重なった ID は 1 つにする。#285）
+        const tagIds = uniqueIds(input.tagIds)
+        if (tagIds.length > 0) {
           await tx.insert(itemTags).values(
-            input.tagIds.map((tagId) => ({
+            tagIds.map((tagId) => ({
               itemId: input.id,
               tagId,
             }))
@@ -210,7 +228,11 @@ export class DrizzleItemRepository implements ItemRepository {
       }
 
       return updated
-    })
+    }
+    if (executor) {
+      return run(executor)
+    }
+    return db.transaction(run)
   }
 
   async delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void> {
@@ -234,16 +256,21 @@ export class DrizzleItemRepository implements ItemRepository {
     await executor.delete(itemTags).where(eq(itemTags.itemId, id))
   }
 
-  async markAsPurchased(id: string, actorUserId: string): Promise<Item> {
-    return this.setPurchasedAt(id, actorUserId, new Date())
+  async markAsPurchased(id: string, actorUserId: string, executor?: DbExecutor): Promise<Item> {
+    return this.setPurchasedAt(id, actorUserId, new Date(), executor)
   }
 
-  async markAsUnpurchased(id: string, actorUserId: string): Promise<Item> {
-    return this.setPurchasedAt(id, actorUserId, null)
+  async markAsUnpurchased(id: string, actorUserId: string, executor?: DbExecutor): Promise<Item> {
+    return this.setPurchasedAt(id, actorUserId, null, executor)
   }
 
-  private async setPurchasedAt(id: string, actorUserId: string, purchasedAt: Date | null): Promise<Item> {
-    const [updated] = await db
+  private async setPurchasedAt(
+    id: string,
+    actorUserId: string,
+    purchasedAt: Date | null,
+    executor: DbExecutor = db
+  ): Promise<Item> {
+    const [updated] = await executor
       .update(items)
       .set({ purchasedAt, ...touchFields(items, ["purchasedAt"]) })
       .where(writableItem(id, actorUserId))

@@ -1,12 +1,12 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 /**
  * 狙われたアドレスへのチャレンジ・制限の通知と解除・送信数の監視（#61 A3b）を実 DB で確かめるテスト
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  * Turnstile は、非表示のウィジェットのトークンを "ok"、対話型のウィジェットのトークンを "challenge-ok" として、
- * それぞれの secret でだけ通るように差し替える（チャレンジの段階では challenge が true で呼ばれる）
+ * それぞれの secret でだけ通るように差し替える（対話型のトークンは x-turnstile-widget: challenge を付けて送り、challenge が true で呼ばれる）
  */
 const TEST_DB_URL = process.env.DB_TEST_URL
 
@@ -76,6 +76,13 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
     const mails: { to: string; otp: string }[] = []
     const notices: Notice[] = []
     let clock = options.startAt ?? Date.now()
+    // 呼んだ順（#248: Turnstile を確かめてから、アドレスの回数を数える）
+    const calls: string[] = []
+    const addressCounts = repo.addressCounts.bind(repo)
+    vi.spyOn(repo, "addressCounts").mockImplementation(async (...args) => {
+      calls.push("addressCounts")
+      return addressCounts(...args)
+    })
     const auth = server.createAuth({
       db,
       env,
@@ -88,16 +95,25 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
         },
       },
       otpEvents: repo,
-      verifyTurnstile: async ({ token, challenge }) => (challenge ? token === "challenge-ok" : token === "ok"),
+      verifyTurnstile: async ({ token, challenge }) => {
+        calls.push("verifyTurnstile")
+        return challenge ? token === "challenge-ok" : token === "ok"
+      },
       alertEmail: ADMIN,
       now: () => new Date(clock),
     })
 
+    /** 対話型のチャレンジのトークン（challenge- で始まるもの）には、ログイン画面と同じくウィジェットのヘッダを付ける */
+    function turnstileHeaders(token: string): Record<string, string> {
+      return token.startsWith("challenge-")
+        ? { "x-turnstile-token": token, "x-turnstile-widget": "challenge" }
+        : { "x-turnstile-token": token }
+    }
     async function apiSend(email: string, ip: string, token = "ok") {
       return auth.api
         .sendVerificationOTP({
           body: { email, type: "sign-in" },
-          headers: new Headers({ "x-real-ip": ip, "x-turnstile-token": token }),
+          headers: new Headers({ "x-real-ip": ip, ...turnstileHeaders(token) }),
         })
         .then(() => "ok" as const)
         .catch((e: { body?: { code?: string } }) => e.body?.code ?? "error")
@@ -112,7 +128,7 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
       return auth.handler(
         new Request(`${BASE}/api/auth${server.SEND_OTP_PATH}`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-real-ip": ip, "x-turnstile-token": token },
+          headers: { "content-type": "application/json", "x-real-ip": ip, ...turnstileHeaders(token) },
           body: JSON.stringify({ email, type: "sign-in" }),
         })
       )
@@ -146,7 +162,7 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
       await db.insert(schema.otpEvents).values(rows)
     }
 
-    return { auth, repo, mails, notices, apiSend, apiSignIn, send, lastOtp, advance, now, failTenTimes, seed }
+    return { auth, repo, calls, mails, notices, apiSend, apiSignIn, send, lastOtp, advance, now, failTenTimes, seed }
   }
 
   describe("狙われたアドレスへの対話型のチャレンジ", () => {
@@ -230,6 +246,45 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
     })
   })
 
+  describe("Turnstile を確かめてから、アドレスの回数を数える（#248）", () => {
+    it("Turnstile を通らない要求では、アドレスの回数を数えず、本人にも知らせない", async () => {
+      const t = setup()
+      const email = newEmail()
+      await register(email)
+      await t.seed(email, "sent", 20)
+      expect(await t.apiSend(email, newIp(), "bad")).toBe("TURNSTILE_FAILED")
+      expect(await t.apiSend(email, newIp(), "challenge-bad")).toBe("TURNSTILE_CHALLENGE_REQUIRED")
+      expect(t.calls).toEqual(["verifyTurnstile", "verifyTurnstile"])
+      expect(t.notices).toEqual([])
+      expect(t.mails).toHaveLength(0)
+    })
+
+    it("Turnstile を通った要求だけ、そのあとでアドレスの回数を数え、チャレンジの段階なら知らせる", async () => {
+      const t = setup()
+      const email = newEmail()
+      await register(email)
+      await t.seed(email, "sent", 20)
+      expect(await t.apiSend(email, newIp(), "ok")).toBe("TURNSTILE_CHALLENGE_REQUIRED")
+      expect(t.calls).toEqual(["verifyTurnstile", "addressCounts"])
+      expect(t.notices).toEqual([{ to: email, kind: "otp-locked" }])
+      expect(t.mails).toHaveLength(0)
+    })
+
+    it("Turnstile の失敗の応答は、チャレンジの段階かどうか・登録の有無で変わらない", async () => {
+      const t = setup()
+      const challenged = newEmail()
+      const fresh = newEmail()
+      await register(challenged)
+      await t.seed(challenged, "sent", 20)
+      for (const token of ["bad", "challenge-bad"]) {
+        const a = await t.send(challenged, newIp(), token)
+        const b = await t.send(fresh, newIp(), token)
+        expect(a.status).toBe(403)
+        expect([a.status, await a.text()]).toEqual([b.status, await b.text()])
+      }
+    })
+  })
+
   describe("制限の通知と解除", () => {
     it("ロックされると本人に 1 通だけ知らせる", async () => {
       const t = setup()
@@ -301,8 +356,15 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
       await db.insert(schema.otpEvents).values(filler)
 
       // 71 通目と 72 通目
-      expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
-      expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      try {
+        expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+        expect(await t.apiSend(newEmail(), newIp())).toBe("ok")
+        // ログはパスキーの通知も数えた送信数だと書く（#250）
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ログインコードと通知のメールの送信が \d+ 通/))
+      } finally {
+        warn.mockRestore()
+      }
       expect(t.notices.filter((n) => n.to === ADMIN)).toEqual([{ to: ADMIN, kind: "otp-alert" }])
 
       const alerted = await db

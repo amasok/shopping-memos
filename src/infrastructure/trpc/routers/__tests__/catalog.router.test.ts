@@ -65,6 +65,21 @@ describe("catalog.getItems", () => {
     expect(svc.getItems).toHaveBeenCalledWith(expect.objectContaining({ userId: "user-1", groupId: undefined }))
   })
 
+  it("includeInActiveLists なら、進行中のリストに入っているアイテムも除かずに返す (#263)", async () => {
+    svc.getItems.mockResolvedValue([{ id: "1", name: "牛乳" }, { id: "2", name: "卵" }])
+    activeRows.rows = [{ name: "牛乳" }]
+    expect(await caller().getItems({ includeInActiveLists: true })).toEqual([
+      { id: "1", name: "牛乳" },
+      { id: "2", name: "卵" },
+    ])
+  })
+
+  it("includeInActiveLists でも、メンバーでないグループは FORBIDDEN", async () => {
+    isMember.mockResolvedValue(false)
+    await expect(caller().getItems({ groupId: GID, includeInActiveLists: true })).rejects.toMatchObject({ code: "FORBIDDEN" })
+    expect(svc.getItems).not.toHaveBeenCalled()
+  })
+
   it("グループ指定のとき、メンバーでなければ FORBIDDEN でアイテムを取らない", async () => {
     isMember.mockResolvedValue(false)
     await expect(caller().getItems({ groupId: GID })).rejects.toMatchObject({ code: "FORBIDDEN" })

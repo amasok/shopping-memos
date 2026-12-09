@@ -86,6 +86,79 @@ describe("SwipeToRemove", () => {
     expect(content.style.transform).toBe("translateX(0px)")
   })
 
+  it("左へ横にスワイプすると外す", () => {
+    const onRemove = vi.fn()
+    render(<SwipeToRemove onRemove={onRemove}><div>牛乳</div></SwipeToRemove>)
+    const content = screen.getByText("牛乳").parentElement as HTMLElement
+    fireEvent.touchStart(content, { touches: [{ clientX: 300, clientY: 200 }] })
+    fireEvent.touchMove(content, { touches: [{ clientX: 250, clientY: 205 }] })
+    fireEvent.touchMove(content, { touches: [{ clientX: 200, clientY: 210 }] })
+    fireEvent.touchEnd(content)
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(onRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it("縦の動きが大きいときは外さない", () => {
+    const onRemove = vi.fn()
+    render(<SwipeToRemove onRemove={onRemove}><div>牛乳</div></SwipeToRemove>)
+    const content = screen.getByText("牛乳").parentElement as HTMLElement
+    fireEvent.touchStart(content, { touches: [{ clientX: 300, clientY: 200 }] })
+    // 最初の動きが縦 → この指を離すまでスワイプとして扱わない
+    fireEvent.touchMove(content, { touches: [{ clientX: 295, clientY: 230 }] })
+    fireEvent.touchMove(content, { touches: [{ clientX: 210, clientY: 320 }] })
+    expect(content.style.transform).toBe("translateX(0px)")
+    fireEvent.touchEnd(content)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(onRemove).not.toHaveBeenCalled()
+    expect(content.style.transform).toBe("translateX(0px)")
+  })
+
+  it("縦と横が同じ量なら縦として扱う", () => {
+    const onRemove = vi.fn()
+    render(<SwipeToRemove onRemove={onRemove}><div>牛乳</div></SwipeToRemove>)
+    const content = screen.getByText("牛乳").parentElement as HTMLElement
+    fireEvent.touchStart(content, { touches: [{ clientX: 300, clientY: 200 }] })
+    fireEvent.touchMove(content, { touches: [{ clientX: 200, clientY: 300 }] })
+    fireEvent.touchEnd(content)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(onRemove).not.toHaveBeenCalled()
+  })
+
+  it("10px までの動きでは向きを決めず、その後の横の動きでスワイプする", () => {
+    const onRemove = vi.fn()
+    render(<SwipeToRemove onRemove={onRemove}><div>牛乳</div></SwipeToRemove>)
+    const content = screen.getByText("牛乳").parentElement as HTMLElement
+    fireEvent.touchStart(content, { touches: [{ clientX: 300, clientY: 200 }] })
+    fireEvent.touchMove(content, { touches: [{ clientX: 298, clientY: 206 }] })
+    expect(content.style.transform).toBe("translateX(0px)")
+    fireEvent.touchMove(content, { touches: [{ clientX: 180, clientY: 210 }] })
+    expect(content.style.transform).toBe("translateX(-120px)")
+    fireEvent.touchEnd(content)
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(onRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it("touchcancel で位置を戻し、外さない", () => {
+    const onRemove = vi.fn()
+    render(<SwipeToRemove onRemove={onRemove}><div>牛乳</div></SwipeToRemove>)
+    const content = screen.getByText("牛乳").parentElement as HTMLElement
+    swipe(content, 300, 100)
+    fireEvent.touchCancel(content)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(onRemove).not.toHaveBeenCalled()
+    expect(content.style.transform).toBe("translateX(0px)")
+  })
+
   it("外すラベルを指定でき、引っ張ると表示される", () => {
     const { container } = render(<SwipeToRemove onRemove={() => {}} removeLabel="戻す"><div>牛乳</div></SwipeToRemove>)
     const action = container.querySelector(".bg-orange-500") as HTMLElement

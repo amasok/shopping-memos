@@ -46,4 +46,18 @@ describe("パスキーの名前の検証（#61 A5 D4）", () => {
   it("文字列でない名前は受け付けない", () => {
     expect(passkeyNameSchema.safeParse(123).success).toBe(false)
   })
+
+  it.each([
+    ["ハングルの埋め字（U+3164）", "ㅤ"],
+    ["ハングルの埋め字の並び", "ᅟᅠﾠ"],
+    ["ブライユの空白", "⠀⠀"],
+    ["異体字セレクタ", "️"],
+    ["見えない文字と空白", "ㅤ ㅤ"],
+  ])("見えない文字（%s）だけの名前は「パスキー」になる（#271）", (_label, input) => {
+    expect(passkeyNameSchema.parse(input)).toBe("パスキー")
+  })
+
+  it("見えない文字が普通の文字に混ざっている名前はそのまま残す", () => {
+    expect(passkeyNameSchema.parse("iPhone️")).toBe("iPhone️")
+  })
 })

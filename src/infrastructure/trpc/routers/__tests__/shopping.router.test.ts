@@ -21,7 +21,11 @@ const existingListItems = vi.hoisted(() => ({ rows: [] as { id: string }[] }))
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
-  db: { select: () => ({ from: () => ({ where: () => Promise.resolve(existingListItems.rows) }) }) },
+  db: {
+    select: () => ({ from: () => ({ where: () => Promise.resolve(existingListItems.rows) }) }),
+    // addNewItemToList は、カタログのアイテムの作成とリストへの追加を 1 つのトランザクションで行う（#289）
+    transaction: (cb: (tx: unknown) => Promise<unknown>) => cb("tx"),
+  },
 }))
 vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository", () => ({ shoppingListRepository: {} }))
 vi.mock("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository", () => ({ itemRepository: itemRepo }))
@@ -152,11 +156,12 @@ describe("shopping.createList", () => {
   it("itemIds: 見つからないアイテムは飛ばし、見つかったものをスナップショットで追加する", async () => {
     itemRepo.findById.mockResolvedValueOnce(null).mockResolvedValueOnce(catalogItem({ id: ID2 }))
     await caller().createList({ name: "週末", itemIds: [ID, ID2] })
-    expect(sync.createList).toHaveBeenCalledWith(expect.objectContaining({ name: "週末" }), "user-1")
+    expect(sync.createList).toHaveBeenCalledWith(expect.objectContaining({ name: "週末" }), "user-1", "tx")
     expect(sync.addItem).toHaveBeenCalledTimes(1)
     expect(sync.addItem).toHaveBeenCalledWith(
       expect.objectContaining({ name: "牛乳", quantity: 2, memo: "m", tagIds: [TAG], groupId: null }),
-      "user-1"
+      "user-1",
+      "tx"
     )
   })
 
@@ -165,13 +170,13 @@ describe("shopping.createList", () => {
     await caller().createList({ name: "x", tagIds: [TAG], groupId: GID })
     expect(itemRepo.findMany).toHaveBeenCalledWith({ tagIds: [TAG], groupId: GID, userId: "user-1", includePurchased: false })
     expect(sync.addItem).toHaveBeenCalledTimes(2)
-    expect(sync.addItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GID }), "user-1")
+    expect(sync.addItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GID }), "user-1", "tx")
   })
 
   it("クライアントで採番した id があれば、その id でリストを作る（#62 O3b）", async () => {
     sync.getList.mockResolvedValue({ id: ID2, items: [] })
     await caller().createList({ name: "x", id: ID2 })
-    expect(sync.createList).toHaveBeenCalledWith(expect.objectContaining({ id: ID2 }), "user-1")
+    expect(sync.createList).toHaveBeenCalledWith(expect.objectContaining({ id: ID2 }), "user-1", "tx")
     expect(sync.getList).toHaveBeenCalledWith(ID2)
   })
 
@@ -290,7 +295,7 @@ describe("shopping.addNewItemToList", () => {
     sync.addItem.mockResolvedValue({ id: "li" })
     await caller().addNewItemToList({ ...input, tagIds: [TAG] })
     expect(areTagsInScope).toHaveBeenCalledWith([TAG], { userId: "user-1", groupId: GID })
-    expect(catalog.createItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GID }), "user-1")
+    expect(catalog.createItem).toHaveBeenCalledWith(expect.objectContaining({ groupId: GID }), "user-1", "tx")
   })
 
   it("使用済みのリストのアイテムの id は CONFLICT で、カタログのアイテムも作らない（#62 O3b）", async () => {
@@ -305,7 +310,7 @@ describe("shopping.addNewItemToList", () => {
     sync.getList.mockResolvedValue(list)
     sync.addItem.mockResolvedValue({ id: ID2 })
     await caller().addNewItemToList({ ...input, id: ID2 })
-    expect(sync.addItem).toHaveBeenCalledWith(expect.objectContaining({ id: ID2 }), "user-1")
+    expect(sync.addItem).toHaveBeenCalledWith(expect.objectContaining({ id: ID2 }), "user-1", "tx")
   })
 
   it("カタログとリストの両方にアイテムを作る（数量の既定は 1）", async () => {
@@ -315,9 +320,15 @@ describe("shopping.addNewItemToList", () => {
     expect(areTagsInScope).toHaveBeenCalledWith(undefined, { userId: "user-1", groupId: null })
     expect(catalog.createItem).toHaveBeenCalledWith(
       expect.objectContaining({ name: "パン", quantity: 1, userId: "user-1", groupId: undefined, tagIds: [] }),
-      "user-1"
+      "user-1",
+      "tx"
     )
-    expect(sync.addItem).toHaveBeenCalledWith(expect.objectContaining({ listId: ID, name: "パン", quantity: 1, tagIds: [] }), "user-1")
+    // カタログのアイテムの作成とリストへの追加は、同じトランザクションで行う（#289）
+    expect(sync.addItem).toHaveBeenCalledWith(
+      expect.objectContaining({ listId: ID, name: "パン", quantity: 1, tagIds: [] }),
+      "user-1",
+      "tx"
+    )
   })
 })
 
@@ -459,15 +470,14 @@ describe("shopping の履歴", () => {
           deleteCatalogItems("tx")
       )
 
-    it("対応するカタログアイテムを消し、delete の同期ログを残して履歴を削除する", async () => {
+    it("対応するカタログアイテムを、履歴の削除のトランザクションで消す", async () => {
       sync.getHistoryById.mockResolvedValue({ items: [{ name: "牛乳" }] })
       scope.getListScope.mockResolvedValue({ userId: "user-1", groupId: null })
       scope.deleteScopedItemsByName.mockResolvedValue(["c1"])
       runDeleteCallback()
       expect(await caller().deleteHistory({ id: ID })).toEqual({ success: true })
-      expect(syncRepo.createOperation).toHaveBeenCalledWith(
-        expect.objectContaining({ entityId: "c1", operation: "delete", payload: { id: "c1" } })
-      )
+      // 同期ログは deleteHistory が同じトランザクションで書く（router はコミットの後に書かない。#289）
+      expect(syncRepo.createOperation).not.toHaveBeenCalled()
       expect(sync.deleteHistory).toHaveBeenCalledWith(ID, "user-1", expect.any(Function))
       // カタログのアイテムの削除は、履歴の削除のトランザクションの中で行う
       expect(scope.getListScope).toHaveBeenCalledWith("tx", ID)
