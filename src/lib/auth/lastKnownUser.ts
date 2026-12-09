@@ -83,7 +83,8 @@ export function readOfflineUser(now: number = Date.now()): LastKnownUser | null 
 }
 
 /**
- * ログイン中だと確かめたユーザーを保存する（verifiedAt は今）。形が合わなければ保存せず false を返す
+ * ログイン中だと確かめたユーザーを保存する（verifiedAt は今）。形が合わなければ保存せず false を返し、
+ * 前の記録も消す（前の別のユーザーが "offline" で出ないように）
  */
 export function saveLastKnownUser(
   user: { id: string; name: string; email: string },
@@ -91,7 +92,11 @@ export function saveLastKnownUser(
 ): boolean {
   const record = parse({ id: user.id, name: user.name, email: user.email, verifiedAt: now }, now)
   const store = storage()
-  if (!record || !store) return false
+  if (!store) return false
+  if (!record) {
+    clearLastKnownUser()
+    return false
+  }
   try {
     store.setItem(LAST_KNOWN_USER_KEY, JSON.stringify(record))
     return true

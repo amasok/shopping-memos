@@ -300,7 +300,8 @@ export default function SettingsPage() {
       </PageContainer>
 
       <ConfirmDialog
-        isOpen={isLogoutDialogOpen}
+        // 開いたあとにオフラインになったら閉じる（ログアウトはサーバーに送るため。#62 O9 の D6）
+        isOpen={isLogoutDialogOpen && !onlineOnly.disabled}
         onClose={() => setIsLogoutDialogOpen(false)}
         onConfirm={handleLogoutConfirm}
         title="ログアウト"

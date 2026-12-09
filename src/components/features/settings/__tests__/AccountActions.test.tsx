@@ -126,3 +126,28 @@ describe("オフラインのときのアカウントの操作（#62 O9 の D6）
     expect(screen.queryByTestId("online-only-hint")).toBeNull()
   })
 })
+
+describe("開いたあとにオフラインになったとき（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("すべての端末からのログアウトの確認を閉じ、ログアウトを送らない", () => {
+    const { rerender } = render(<AccountActions />)
+    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    expect(screen.getByText("ログアウトする")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(<AccountActions />)
+    expect(screen.queryByText("ログアウトする")).toBeNull()
+    expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
+  })
+
+  it("表示名の入力を閉じる", () => {
+    const { rerender } = render(<AccountActions />)
+    fireEvent.click(screen.getByTestId("change-display-name-button"))
+    expect(screen.getByTestId("display-name-input")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(<AccountActions />)
+    expect(screen.queryByTestId("display-name-input")).toBeNull()
+  })
+})

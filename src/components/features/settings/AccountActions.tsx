@@ -58,14 +58,15 @@ export function AccountActions() {
         </p>
       )}
 
-      <BottomSheet isOpen={isEditing} onClose={() => setIsEditing(false)} title="表示名を変更">
-        {isEditing && (
+      {/* 開いたあとにオフラインになったら閉じる（送れないため。#62 O9 の D6） */}
+      <BottomSheet isOpen={isEditing && !onlineOnly.disabled} onClose={() => setIsEditing(false)} title="表示名を変更">
+        {isEditing && !onlineOnly.disabled && (
           <DisplayNameForm initialName={user?.name ?? ""} submitLabel="保存" onSaved={() => setIsEditing(false)} />
         )}
       </BottomSheet>
 
       <ConfirmDialog
-        isOpen={isConfirmingLogoutAll}
+        isOpen={isConfirmingLogoutAll && !onlineOnly.disabled}
         onClose={() => setIsConfirmingLogoutAll(false)}
         onConfirm={() => {
           setIsConfirmingLogoutAll(false)

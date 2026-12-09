@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -33,6 +33,17 @@ vi.mock("@/components/pwa/InstallPrompt", () => ({ InstallPrompt: () => null }))
 
 import SettingsPage from "../page"
 
+// jsdom の <dialog> は showModal / close を持たないことがあるので、開閉だけを再現する（ConfirmDialog 用）
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void }
+  proto.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "")
+  }
+  proto.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open")
+  }
+})
+
 afterEach(() => {
   cleanup()
   onlineOnly.disabled = false
@@ -45,6 +56,15 @@ describe("設定画面のログアウト（#62 O9 の D6）", () => {
     const logout = screen.getByTestId("logout-button")
     expect(logout).toBeDisabled()
     expect(logout).toHaveAttribute("aria-describedby", "account-online-only-hint")
+  })
+
+  it("ログアウトの確認を開いたあとにオフラインになると、確認を閉じる", () => {
+    const { rerender } = render(<SettingsPage />)
+    fireEvent.click(screen.getByTestId("logout-button"))
+    expect(screen.getByText("ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(<SettingsPage />)
+    expect(screen.queryByText("ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。")).toBeNull()
   })
 
   it("オンラインならログアウトが押せる", () => {

@@ -6,9 +6,6 @@ import { headerIconButtonClass, headerShellClass } from "@/components/layouts/he
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-
-/** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
-const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
 import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -33,6 +30,9 @@ import {
 } from "lucide-react"
 import { useParams, useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
+
+/** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
+const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
 
 export default function GroupDetailPage() {
   const params = useParams()
@@ -111,7 +111,8 @@ export default function GroupDetailPage() {
   }, [group])
 
   const handleSaveName = async () => {
-    if (!editName.trim()) return
+    // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
+    if (!editName.trim() || offlineDisabled) return
     try {
       await updateGroupMutation.mutateAsync({ id: groupId, name: editName.trim() })
       setIsEditingName(false)
