@@ -88,7 +88,7 @@ const DataMergeContext = createContext<DataMergeContextValue | null>(null)
  * ログイン時にローカルデータをサーバーにマージする
  */
 export function DataMergeProvider({ children }: { children: ReactNode }) {
-  const { user, isLoading: isAuthLoading, sessionKnown } = useAuth()
+  const { user, isLoading: isAuthLoading, sessionKnown, status: authStatus } = useAuth()
   const [isMerging, setIsMerging] = useState(false)
   const [isMergeCompleted, setIsMergeCompleted] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -300,12 +300,13 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
   }, [user, mergeMutation])
 
   // ログイン後に自動でマージを実行
+  // "offline"（#62 O9 の D1）の間は始めず、試みの印も立てない（authenticated に戻ったら merge する）
   useEffect(() => {
-    if (isAuthLoading || !user || mergeAttempted.current) return
+    if (isAuthLoading || !user || authStatus === "offline" || mergeAttempted.current) return
 
     mergeAttempted.current = true
     executeMerge()
-  }, [isAuthLoading, user, executeMerge])
+  }, [isAuthLoading, user, authStatus, executeMerge])
 
   const retryMerge = useCallback(() => {
     if (user) {

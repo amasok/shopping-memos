@@ -9,6 +9,7 @@ import { ToastProvider } from "@/contexts/ToastContext"
 import { DBProvider } from "@/lib/db/provider"
 import { TRPCProvider } from "@/infrastructure/trpc/provider"
 import { DataMergeStatus } from "@/components/features/sync/DataMergeStatus"
+import { SessionRecovery } from "@/components/features/sync/SessionRecovery"
 import { OnboardingGate } from "@/components/auth/OnboardingGate"
 import { PasskeyPrompt } from "@/components/auth/PasskeyPrompt"
 import { type ReactNode } from "react"
@@ -20,6 +21,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <AuthProvider>
           <DataMergeProvider>
             <SyncProvider>
+              <SessionRecovery />
               <GroupProvider>
                 <DBProvider>
                   <ToastProvider>
