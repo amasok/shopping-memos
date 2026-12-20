@@ -27,6 +27,9 @@ export function SyncStatusBadge() {
     setShowSynced(prevPending > 0 && pendingCount === 0 && failedCount === 0)
   }
 
+  // 送信できない変更が外から（別のタブの破棄など）0 件になったら、シートを閉じる（あとで新しい failed が出ても勝手に開かない）
+  if (sheetOpen && failedCount === 0) setSheetOpen(false)
+
   useEffect(() => {
     if (!showSynced) return
     const timer = setTimeout(() => setShowSynced(false), SYNCED_DISPLAY_MS)
