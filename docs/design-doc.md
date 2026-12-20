@@ -69,6 +69,7 @@ flowchart LR
 | ローカル | 作業ブランチ | — | Docker の postgres | `npm run db:migrate`。E2E は実行ごとの DB（`npm run test:e2e:local`） |
 
 - Vercel は main と develop だけデプロイする（`vercel.json`）
+- 列の暗号化の鍵（`FIELD_ENCRYPTION_KEYS`・`EMAIL_LOOKUP_KEY` など。#297）は Vercel の Sensitive の環境変数に置き、Production と Preview は同じ値にする（Preview がつながる Neon の develop ブランチは本番から作られ、`DATABASE_URL` の項目も共通のため）。ローカル・テストは固定のテスト用の鍵。既存の値の書き戻しと鍵の入れ替えは保守用の API（`/api/maintenance/encryption`。`MAINTENANCE_TOKEN` が無ければ 404）と `scripts/encryption-maintenance.sh` で行う。手順は `docs/operations/encryption-keys.md`
 - CI: PR と main への push で lint・typecheck・unit test・coverage・build。E2E は main への PR と push だけ（develop への PR はローカルの E2E の件数を本文に書く）
 - 運用の細かい規則は `.claude/rules/team-operation.md`
 
@@ -206,6 +207,8 @@ sequenceDiagram
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
+- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。移行の間（段階 4 の前）は、`FIELD_ENCRYPTION_WRITE=on` のときだけ書き込みを暗号化し、読み出しは平文と暗号文の両方を受け付ける
+- メールでユーザーを探すときは `users.email_hash`（正規化したアドレスの HMAC-SHA256、一意のインデックス）で引く（`findUserIdByEmail`）。既存の行の `email_hash` と平文の値は、書き戻し（`src/infrastructure/crypto/backfill.ts`）で埋める・暗号化する
 - items・tags・shopping_lists・list_items には同期用の列 `updated_at`（pull のカーソル）・`field_modified_at`（LWW）・`deleted_at`（論理削除・tombstone）がある
 - migration は expand（足すだけ）を先に出し、contract は別のリリースにする（team-operation.md「DB の変更を含むリリース」）
 
