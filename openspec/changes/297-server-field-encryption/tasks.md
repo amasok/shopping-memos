@@ -17,12 +17,12 @@
 
 ## 段階 2: メールアドレス（expand）
 
-- [ ] 2.1 Better Auth の adapter に来る呼び出し（メールの OTP の送信とログイン・パスキーの登録とログイン・セッション）を記録する `*.db.test.ts` を書き、`email` を where 以外で使っていないことを確かめる。使っていたら止めてリーダーに相談する
-- [ ] 2.2 `schema.ts` に `users.emailHash`（NULL 可・一意のインデックス）を足し、`npm run db:generate` で migration を作る（expand だけであることを確かめる）
-- [ ] 2.3 `emailLookup.ts` のテストを先に書いて作る（`EMAIL_LOOKUP_KEY`、正規化してから HMAC、生の SQL で引く `findUserIdByEmail`）
-- [ ] 2.4 `encryptingAdapter.ts` のテストを先に書いて作り、`server.ts` の `drizzleAdapter` を包み、`user.additionalFields` に `emailHash` を足す。`users.email` を `encryptedText` にする（data-protection「メールのコードでログインすると、暗号化されたメールのユーザーが見つかる」「大文字の入ったアドレスでも同じユーザーが見つかる」「新しいユーザーを作ると email_hash も書く」「移行の間は email_hash のないユーザーもログインできる」「同じアドレスの HMAC を持つユーザーは 2 人作れない」。どれも書き込みの暗号化を有効にして流す）
-- [ ] 2.5 `OtpEventRepository.notifyOnce` と `route.e2e.ts`（`like(users.email, …)`・345 行目の `eq(users.email, …)`）のメールでの検索を、`findUserIdByEmail`・ID での検索に替える。CI の E2E のワークフローに `EMAIL_LOOKUP_KEY` を入れる（data-protection「OTP の制限の通知は暗号化されたメールのユーザーにも 1 回だけ届く」）
-- [ ] 2.6 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 2.1 Better Auth の adapter に来る呼び出し（メールの OTP の送信とログイン・パスキーの登録とログイン・セッション）を記録する `*.db.test.ts` を書き、`email` を where 以外で使っていないことを確かめる。使っていたら止めてリーダーに相談する
+- [x] 2.2 `schema.ts` に `users.emailHash`（NULL 可・一意のインデックス）を足し、`npm run db:generate` で migration を作る（expand だけであることを確かめる）
+- [x] 2.3 `emailLookup.ts` のテストを先に書いて作る（`EMAIL_LOOKUP_KEY`、正規化してから HMAC、生の SQL で引く `findUserIdByEmail`）
+- [x] 2.4 `encryptingAdapter.ts` のテストを先に書いて作り、`server.ts` の `drizzleAdapter` を包み、`user.additionalFields` に `emailHash` を足す。`users.email` を `encryptedText` にする（data-protection「メールのコードでログインすると、暗号化されたメールのユーザーが見つかる」「大文字の入ったアドレスでも同じユーザーが見つかる」「新しいユーザーを作ると email_hash も書く」「移行の間は email_hash のないユーザーもログインできる」「同じアドレスの HMAC を持つユーザーは 2 人作れない」。どれも書き込みの暗号化を有効にして流す）
+- [x] 2.5 `OtpEventRepository.notifyOnce` と `route.e2e.ts`（`like(users.email, …)`・345 行目の `eq(users.email, …)`）のメールでの検索を、`findUserIdByEmail`・ID での検索に替える。CI の E2E のワークフローに `EMAIL_LOOKUP_KEY` を入れる（data-protection「OTP の制限の通知は暗号化されたメールのユーザーにも 1 回だけ届く」）
+- [x] 2.6 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 3: 書き戻しのバッチと保守用の API
 

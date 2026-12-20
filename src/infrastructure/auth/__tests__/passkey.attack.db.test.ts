@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup";
 import {
   createSoftAuthenticator,
   type SoftAuthenticator,
@@ -93,7 +94,7 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB・攻撃）", () => {
     if (emails.length) {
       await db
         .delete(schema.users)
-        .where(drizzle.inArray(schema.users.email, emails));
+        .where(drizzle.inArray(schema.users.emailHash, emails.map((e) => emailLookupHash(e)!)));
       const repo = new Repo(db, resolveAuthEnv({}).otpEventHmacKey);
       await db.delete(schema.otpEvents).where(
         drizzle.inArray(

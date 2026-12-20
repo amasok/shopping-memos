@@ -138,7 +138,7 @@ function refPattern(ref: string): RegExp {
 describe("暗号化する列", () => {
   const encrypted = collectEncryptedColumns()
 
-  it("schema から暗号化する列を集められる（メールを除く 11 列）", () => {
+  it("schema から暗号化する列を集められる（段階 2 でメールを足して 12 列）", () => {
     expect(encrypted.map((e) => e.ref).sort()).toEqual(
       [
         "groups.name",
@@ -151,6 +151,7 @@ describe("暗号化する列", () => {
         "shoppingLists.name",
         "syncOperations.payload",
         "tags.name",
+        "users.email",
         "users.name",
       ].sort()
     )

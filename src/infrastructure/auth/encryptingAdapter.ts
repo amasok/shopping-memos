@@ -1,0 +1,145 @@
+import type { BetterAuthOptions, DBAdapter, DBAdapterInstance, Where } from "better-auth/types"
+import { registerSchemaCheck, runtimeSchemaCheckFor, schemaCheckFor } from "@better-auth/core/db/internal"
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+
+/**
+ * Better Auth の DB の adapter を包む層（#297 の design D5b）
+ *
+ * users.email は暗号文（毎回違う）なので、Better Auth が組み立てる `email = x` の where は一致しない。そこで
+ * - user の where に email の等号があれば、先に findUserIdByEmail（HMAC で引く）で ID を引き、`id = <ID>` に置き換える。
+ *   見つからなければ、内側を呼ばずに「なし」を返す
+ * - email を等号以外（部分一致・IN・OR など）や並びに使う呼び出しは、拾えないので例外にする（黙って 0 件にしない）
+ * - user の create・update で email があれば、emailHash（正規化したアドレスの HMAC）を足す
+ * - それ以外のモデル・where はそのまま内側に渡す
+ *
+ * 2026-12 の Better Auth（1.7）で、メールの OTP・パスキー・セッションが email を where の等号にだけ使うことを
+ * adapter-calls.db.test.ts で確かめている
+ */
+
+export interface EncryptingAdapterDeps {
+  /** メールアドレスでユーザーの ID を引く（emailLookup.ts の findUserIdByEmail を DB に結び付けたもの） */
+  findUserIdByEmail(email: string): Promise<string | null>
+}
+
+const USER_MODELS = new Set(["user", "users"])
+const EMAIL_FIELD = "email"
+const EMAIL_HASH_FIELD = "emailHash"
+
+class UnsupportedEmailQueryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "UnsupportedEmailQueryError"
+  }
+}
+
+const NOT_FOUND = Symbol("not-found")
+
+/** user の where の email を ID に置き換える。見つからなければ NOT_FOUND */
+async function rewriteWhere(
+  deps: EncryptingAdapterDeps,
+  model: string,
+  where: Where[] | undefined
+): Promise<Where[] | undefined | typeof NOT_FOUND> {
+  if (!where || !USER_MODELS.has(model)) return where
+  const emailConds = where.filter((w) => w.field === EMAIL_FIELD)
+  if (emailConds.length === 0) return where
+  // email は暗号文なので、等号 1 つを AND でつないだものだけ置き換えられる
+  if (where.some((w) => w.connector === "OR")) {
+    throw new UnsupportedEmailQueryError("ユーザーの email を OR の条件に使えません")
+  }
+  if (emailConds.length > 1) {
+    throw new UnsupportedEmailQueryError("ユーザーの email の条件は 1 つだけにしてください")
+  }
+  const [cond] = emailConds
+  if ((cond.operator ?? "eq") !== "eq" || typeof cond.value !== "string") {
+    throw new UnsupportedEmailQueryError("ユーザーの email は等号でだけ探せます")
+  }
+  const id = await deps.findUserIdByEmail(cond.value)
+  if (id === null) return NOT_FOUND
+  return where.map((w) => (w === cond ? { field: "id", value: id, operator: "eq" as const } : w))
+}
+
+/** user の書き込みで email があれば emailHash を足す */
+function withEmailHash<T extends Record<string, unknown>>(model: string, data: T): T {
+  if (!USER_MODELS.has(model) || !(EMAIL_FIELD in data)) return data
+  const email = data[EMAIL_FIELD]
+  const hash = typeof email === "string" ? emailLookupHash(email) : null
+  if (hash === null) {
+    throw new UnsupportedEmailQueryError("正規化できないメールアドレスのユーザーは書けません")
+  }
+  return { ...data, [EMAIL_HASH_FIELD]: hash }
+}
+
+function assertSortable(model: string, sortBy: { field: string } | undefined) {
+  if (sortBy && USER_MODELS.has(model) && sortBy.field === EMAIL_FIELD) {
+    throw new UnsupportedEmailQueryError("ユーザーの email では並べられません")
+  }
+}
+
+function wrap<A extends DBAdapter>(inner: A, deps: EncryptingAdapterDeps): A {
+  const adapter: DBAdapter = {
+    ...inner,
+    create: async (args) => inner.create({ ...args, data: withEmailHash(args.model, args.data) }),
+    async findOne(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return null
+      return inner.findOne({ ...args, where: where! })
+    },
+    async findMany(args) {
+      assertSortable(args.model, args.sortBy)
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return []
+      return inner.findMany({ ...args, where })
+    },
+    async count(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return 0
+      return inner.count({ ...args, where })
+    },
+    async update(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return null
+      return inner.update({ ...args, where: where!, update: withEmailHash(args.model, args.update) })
+    },
+    async updateMany(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return 0
+      return inner.updateMany({ ...args, where: where!, update: withEmailHash(args.model, args.update) })
+    },
+    async delete(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return
+      return inner.delete({ ...args, where: where! })
+    },
+    async deleteMany(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return 0
+      return inner.deleteMany({ ...args, where: where! })
+    },
+    async consumeOne(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return null
+      return inner.consumeOne({ ...args, where: where! })
+    },
+    async incrementOne(args) {
+      const where = await rewriteWhere(deps, args.model, args.where)
+      if (where === NOT_FOUND) return null
+      const set = args.set ? withEmailHash(args.model, args.set) : args.set
+      return inner.incrementOne({ ...args, where: where!, set })
+    },
+    transaction: (callback) => inner.transaction((trx) => callback(wrap(trx as DBAdapter, deps) as typeof trx)),
+  }
+  return adapter as A
+}
+
+/** drizzleAdapter(...) が返すもの（options → adapter）を包む */
+export function encryptingAdapter(inner: DBAdapterInstance, deps: EncryptingAdapterDeps): DBAdapterInstance {
+  return (options: BetterAuthOptions) => {
+    const instance = inner(options)
+    const wrapped = wrap(instance, deps)
+    // 内側の adapter に結び付いた schema の確かめ（Better Auth が adapter の同一性で引く）を、包んだ adapter にも結び付ける
+    const check = schemaCheckFor(instance)
+    if (check) registerSchemaCheck(wrapped, check, { runtimeEnabled: runtimeSchemaCheckFor(instance) !== undefined })
+    return wrapped
+  }
+}

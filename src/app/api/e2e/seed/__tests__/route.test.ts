@@ -5,8 +5,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
  * drizzle のクエリビルダーの代わり。select() の結果を呼び出し順に返す。
  * insert / delete は呼ばれたことだけを記録する
  */
-const { selectResults, inserts, deletes } = vi.hoisted(() => ({
+const { selectResults, executeResults, inserts, deletes } = vi.hoisted(() => ({
   selectResults: [] as unknown[][],
+  /** db.execute（findUserIdByEmail の生の SQL）の結果 */
+  executeResults: [] as unknown[][],
   inserts: [] as unknown[],
   deletes: [] as unknown[],
 }))
@@ -21,6 +23,7 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
   }
   return {
     db: {
+      execute: async () => executeResults.shift() ?? [],
       select: () =>
         chain(async () => {
           const next = selectResults.shift()
@@ -47,6 +50,11 @@ import { groupMembers, groups } from "@/infrastructure/db/drizzle/schema"
 const TOKEN = "t".repeat(64)
 const E2E_USER = [{ email: "user-a@e2e-test.local" }]
 const REAL_USER = [{ email: "someone@example.com" }]
+/** cleanup が読むユーザーの一覧（users.email は暗号文なので、読んで復号したアドレスをアプリで比べる。#297） */
+const E2E_USERS = [
+  { id: "u1", email: "user-a@e2e-test.local" },
+  { id: "real", email: "someone@example.com" },
+]
 /** グループのオーナーを引く select の結果 */
 const owner = (groupId: string, email: string) => [{ groupId, email }]
 
@@ -68,6 +76,7 @@ beforeEach(() => {
   vi.stubEnv("E2E_SEED_TOKEN", TOKEN)
   vi.stubEnv("VERCEL_ENV", "")
   selectResults.length = 0
+  executeResults.length = 0
   inserts.length = 0
   deletes.length = 0
   vi.spyOn(console, "error").mockImplementation(() => {})
@@ -119,12 +128,26 @@ describe("POST /api/e2e/seed のアクション", () => {
   })
 
   it("get-user は id・email・name だけを返す", async () => {
+    executeResults.push([{ id: "u1" }])
     selectResults.push([{ id: "u1", email: "user-a@e2e-test.local", name: "A" }])
     const res = await post({ action: "get-user", data: { email: "user-a@e2e-test.local" } })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       user: { id: "u1", email: "user-a@e2e-test.local", name: "A" },
     })
+  })
+
+  it("get-user はメールの HMAC で見つからなければ 404", async () => {
+    executeResults.push([])
+    const res = await post({ action: "get-user", data: { email: "user-a@e2e-test.local" } })
+    expect(res.status).toBe(404)
+  })
+
+  it("cleanup は E2E 用ドメインのユーザーだけを消す（ほかのユーザーの ID を渡さない）", async () => {
+    selectResults.push([{ id: "real", email: "someone@example.com" }])
+    const res = await post({ action: "cleanup" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ success: true, deletedUsers: 0 })
   })
 
   it("get-user は E2E 用ドメイン以外のメールアドレスを拒否する", async () => {
@@ -220,7 +243,7 @@ describe("POST /api/e2e/seed のアクション", () => {
 
   it("cleanup は E2E ユーザーが参加しているだけのほかのユーザーのグループを消さない", async () => {
     // e2e ユーザー → 所属グループ → オーナー（E2E ではない）→ リスト・アイテム
-    selectResults.push([{ id: "u1" }], [{ groupId: "real-group" }], owner("real-group", "someone@example.com"))
+    selectResults.push(E2E_USERS, [{ groupId: "real-group" }], owner("real-group", "someone@example.com"))
     const res = await post({ action: "cleanup" })
     expect(res.status).toBe(200)
     expect(deletes).not.toContain(groups)
@@ -228,14 +251,14 @@ describe("POST /api/e2e/seed のアクション", () => {
   })
 
   it("cleanup は E2E ユーザーがオーナーのグループを消す", async () => {
-    selectResults.push([{ id: "u1" }], [{ groupId: "g1" }], owner("g1", "user-a@e2e-test.local"))
+    selectResults.push(E2E_USERS, [{ groupId: "g1" }], owner("g1", "user-a@e2e-test.local"))
     const res = await post({ action: "cleanup" })
     expect(res.status).toBe(200)
     expect(deletes).toContain(groups)
   })
 
   it("cleanup-groups はほかのユーザーのグループを消さず、E2E ユーザーのメンバーシップだけを外す", async () => {
-    selectResults.push([{ id: "u1" }], [{ groupId: "real-group" }], owner("real-group", "someone@example.com"))
+    selectResults.push(E2E_USERS, [{ groupId: "real-group" }], owner("real-group", "someone@example.com"))
     const res = await post({ action: "cleanup-groups" })
     expect(res.status).toBe(200)
     expect(deletes).not.toContain(groups)
@@ -243,7 +266,7 @@ describe("POST /api/e2e/seed のアクション", () => {
   })
 
   it("cleanup-groups は E2E ユーザーがオーナーのグループを消す", async () => {
-    selectResults.push([{ id: "u1" }], [{ groupId: "g1" }], owner("g1", "user-a@e2e-test.local"))
+    selectResults.push(E2E_USERS, [{ groupId: "g1" }], owner("g1", "user-a@e2e-test.local"))
     const res = await post({ action: "cleanup-groups" })
     expect(res.status).toBe(200)
     expect(deletes).toContain(groups)

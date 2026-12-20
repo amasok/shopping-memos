@@ -37,21 +37,29 @@ const syncColumns = () => ({
  * ユーザー
  * NextAuthから同期
  */
-export const users = pgTable("users", {
-  id: text("id").primaryKey(),
-  name: encryptedText("users", "name"),
-  email: text("email").notNull().unique(),
-  // Auth.js 用（timestamp）。contract（#61 A6）で削除する
-  emailVerified: timestamp("email_verified"),
-  // Better Auth 用（boolean。#61 A2 の expand で追加し、email_verified から写した）
-  emailVerifiedFlag: boolean("email_verified_flag").default(false).notNull(),
-  image: text("image"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at")
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-})
+export const users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    name: encryptedText("users", "name"),
+    // 暗号文（#297 の D5b）。暗号文は毎回違うので、この一意の制約は効かない（段階 4 の contract で外す）。一意性は emailHash で守る
+    email: encryptedText("users", "email").notNull().unique(),
+    // 正規化したアドレスの HMAC-SHA256（EMAIL_LOOKUP_KEY。src/infrastructure/crypto/emailLookup.ts）。
+    // メールでユーザーを探すときはこの列で引く。書き戻し（段階 3）が済むまでは NULL の行がある（段階 4 で NOT NULL）
+    emailHash: text("email_hash"),
+    // Auth.js 用（timestamp）。contract（#61 A6）で削除する
+    emailVerified: timestamp("email_verified"),
+    // Better Auth 用（boolean。#61 A2 の expand で追加し、email_verified から写した）
+    emailVerifiedFlag: boolean("email_verified_flag").default(false).notNull(),
+    image: text("image"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [uniqueIndex("users_email_hash_idx").on(table.emailHash)]
+)
 
 /**
  * アカウント（OAuth連携）

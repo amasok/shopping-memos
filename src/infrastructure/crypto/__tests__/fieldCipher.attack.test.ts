@@ -103,7 +103,8 @@ describe("列の取り違え", () => {
         aads.push(fieldAad(info.table, info.column))
       }
     }
-    expect(aads.length).toBe(11)
+    // 段階 2 で users.email を足して 12 列（data-protection の Requirement の一覧）
+    expect(aads.length).toBe(12)
     expect(new Set(aads).size).toBe(aads.length)
   })
 })

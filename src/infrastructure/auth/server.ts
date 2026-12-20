@@ -17,6 +17,8 @@ import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email
 import { resolveAuthEnv, type AuthEnv } from "./env"
 import { clientIpForTurnstile, clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "./ip"
 import { readOtpEmail } from "./otpEmail"
+import { encryptingAdapter } from "./encryptingAdapter"
+import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
@@ -361,18 +363,27 @@ export function createAuth(deps: AuthDeps) {
     secret: env.secret,
     baseURL: env.baseURL,
     trustedOrigins: env.trustedOrigins,
-    database: drizzleAdapter(deps.db, {
-      provider: "pg",
-      schema: {
-        users: schema.users,
-        authSessions: schema.authSessions,
-        authAccounts: schema.authAccounts,
-        authVerifications: schema.authVerifications,
-        rateLimits: schema.rateLimits,
-        passkeys: schema.passkeys,
-      },
-    }),
-    user: { modelName: "users", fields: { emailVerified: "emailVerifiedFlag" } },
+    // users.email は暗号文なので、メールでの検索を HMAC（email_hash）に置き換える層で包む（#297 の D5b）
+    database: encryptingAdapter(
+      drizzleAdapter(deps.db, {
+        provider: "pg",
+        schema: {
+          users: schema.users,
+          authSessions: schema.authSessions,
+          authAccounts: schema.authAccounts,
+          authVerifications: schema.authVerifications,
+          rateLimits: schema.rateLimits,
+          passkeys: schema.passkeys,
+        },
+      }),
+      { findUserIdByEmail: (email) => findUserIdByEmail(deps.db, email) }
+    ),
+    user: {
+      modelName: "users",
+      fields: { emailVerified: "emailVerifiedFlag" },
+      // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
+      additionalFields: { emailHash: { type: "string", required: false, input: false, returned: false } },
+    },
     account: { modelName: "authAccounts" },
     verification: { modelName: "authVerifications" },
     session: {

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 
 /**
  * 狙われたアドレスへのチャレンジ・制限の通知と解除・送信数の監視（#61 A3b）を実 DB で確かめるテスト
@@ -46,7 +47,7 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
   afterAll(async () => {
     if (!db) return
     if (emails.length) {
-      await db.delete(schema.users).where(drizzle.inArray(schema.users.email, emails))
+      await db.delete(schema.users).where(drizzle.inArray(schema.users.emailHash, emails.map((e) => emailLookupHash(e)!)))
       const repo = new Repo(db, resolveAuthEnv({}).otpEventHmacKey)
       await db
         .delete(schema.otpEvents)
@@ -67,7 +68,9 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
     return email
   }
   async function register(email: string) {
-    await db.insert(schema.users).values({ id: crypto.randomUUID(), email, name: "家族", emailVerifiedFlag: true })
+    await db
+      .insert(schema.users)
+      .values({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true })
   }
 
   function setup(options: { startAt?: number } = {}) {

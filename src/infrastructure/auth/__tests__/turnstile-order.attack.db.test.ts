@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 
 /**
  * Turnstile を確かめてからアドレスの回数を数える（#248）を壊しにいくテスト（実 DB）
@@ -42,7 +43,7 @@ describe.skipIf(!TEST_DB_URL)("Turnstile と回数の順番・ヘッダの偽り
   afterAll(async () => {
     if (!db) return
     if (emails.length) {
-      await db.delete(schema.users).where(drizzle.inArray(schema.users.email, emails))
+      await db.delete(schema.users).where(drizzle.inArray(schema.users.emailHash, emails.map((e) => emailLookupHash(e)!)))
       const repo = new Repo(db, resolveAuthEnv({}).otpEventHmacKey)
       await db
         .delete(schema.otpEvents)
@@ -63,7 +64,9 @@ describe.skipIf(!TEST_DB_URL)("Turnstile と回数の順番・ヘッダの偽り
     return email
   }
   async function register(email: string) {
-    await db.insert(schema.users).values({ id: crypto.randomUUID(), email, name: "家族", emailVerifiedFlag: true })
+    await db
+      .insert(schema.users)
+      .values({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true })
   }
 
   function setup() {

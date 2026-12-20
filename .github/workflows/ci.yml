@@ -309,6 +309,8 @@ jobs:
       # 列の暗号化（#297）。CI 専用の鍵（"e2e-ci-only-field-key-v1-0000000" の base64。Vercel では断られる）
       FIELD_ENCRYPTION_KEYS: "1:ZTJlLWNpLW9ubHktZmllbGQta2V5LXYxLTAwMDAwMDA="
       FIELD_ENCRYPTION_ACTIVE_KEY: "1"
+      # メールの照合の鍵（#297 の D5b。"e2e-ci-only-email-lookup-key-000" の base64。Vercel では断られる）
+      EMAIL_LOOKUP_KEY: "ZTJlLWNpLW9ubHktZW1haWwtbG9va3VwLWtleS0wMDA="
       FIELD_ENCRYPTION_WRITE: "on"
       # Cloudflare の Turnstile のテスト用のキー（常に成功）
       TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
