@@ -19,6 +19,13 @@ vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
+// ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
+const queue = vi.hoisted(() => ({ count: 0 }))
+vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
+  countQueue: async () => queue.count,
+}))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: { identity: { updateProfile: { useMutation: () => ({ mutateAsync: state.mutateAsync, isPending: false }) } } },
 }))
@@ -70,7 +77,9 @@ describe("設定画面のアカウント欄", () => {
 
   it("すべての端末からログアウトの前に確認する", async () => {
     render(<AccountActions />)
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     expect(
       screen.getByText("すべての端末からログアウトしますか？この端末も含めて、もう一度メールのコードでログインが必要になります")
     ).toBeInTheDocument()
@@ -86,7 +95,9 @@ describe("設定画面のアカウント欄", () => {
     state.auth.logoutAllDevices.mockRejectedValue(new Error("revoke failed"))
     render(<AccountActions />)
     expect(screen.queryByTestId("logout-all-devices-error")).toBeNull()
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "ログアウトする" }))
     })
@@ -97,7 +108,9 @@ describe("設定画面のアカウント欄", () => {
 
   it("確認でキャンセルすると、すべての端末からログアウトしない", async () => {
     render(<AccountActions />)
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }))
     expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
   })
@@ -132,9 +145,11 @@ describe("開いたあとにオフラインになったとき（#62 O9 の D6）
     onlineOnly.disabled = false
   })
 
-  it("すべての端末からのログアウトの確認を閉じ、ログアウトを送らない", () => {
+  it("すべての端末からのログアウトの確認を閉じ、ログアウトを送らない", async () => {
     const { rerender } = render(<AccountActions />)
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     expect(screen.getByText("ログアウトする")).toBeInTheDocument()
     onlineOnly.disabled = true
     rerender(<AccountActions />)

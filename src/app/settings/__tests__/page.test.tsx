@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -18,6 +18,13 @@ vi.mock("@/contexts/AuthContext", () => ({
     logout: vi.fn(),
   }),
 }))
+// ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
+const queue = vi.hoisted(() => ({ count: 0 }))
+vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
+  countQueue: async () => queue.count,
+}))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 vi.mock("@/contexts/ThemeContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/ThemeContext")>()),
   useTheme: () => ({ theme: "default", setTheme: vi.fn(), isHydrated: true }),
@@ -58,9 +65,11 @@ describe("設定画面のログアウト（#62 O9 の D6）", () => {
     expect(logout).toHaveAttribute("aria-describedby", "account-online-only-hint")
   })
 
-  it("ログアウトの確認を開いたあとにオフラインになると、確認を閉じる", () => {
+  it("ログアウトの確認を開いたあとにオフラインになると、確認を閉じる", async () => {
     const { rerender } = render(<SettingsPage />)
-    fireEvent.click(screen.getByTestId("logout-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-button"))
+    })
     expect(screen.getByText("ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。")).toBeInTheDocument()
     onlineOnly.disabled = true
     rerender(<SettingsPage />)
