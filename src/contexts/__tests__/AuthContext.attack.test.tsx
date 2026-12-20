@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, act } from "@testing-library/react"
+import { render, screen, act, waitFor } from "@testing-library/react"
 import { StrictMode } from "react"
 
 /**
@@ -235,7 +235,7 @@ describe("offline の遷移", () => {
     expect(userText()).toBe("none")
   })
 
-  it("offline → 取り直しがユーザーを返す → またオフライン、で前の offline のユーザーではなく今の lastKnownUser が出る", () => {
+  it("offline → 取り直しがユーザーを返す → またオフライン、で前の offline のユーザーではなく今の lastKnownUser が出る", async () => {
     storeUser() // A
     setSession({ data: null, isPending: false, error: NETWORK_ERROR })
     const { rerender } = render(ui())
@@ -244,6 +244,8 @@ describe("offline の遷移", () => {
     rerender(ui())
     expect(status()).toBe("authenticated")
     expect(userText()).toBe(`${OTHER}:次郎`)
+    // 前のユーザーの後始末を終えてから lastKnownUser が新しいユーザーになる（#62 O9 段階 3 の D2）
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("lastKnownUser")!).id).toBe(OTHER))
     setSession({ data: null, isPending: false, error: NETWORK_ERROR })
     rerender(ui())
     expect(status()).toBe("offline")

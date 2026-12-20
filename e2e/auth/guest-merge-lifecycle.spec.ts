@@ -72,8 +72,8 @@ async function serverItemCount(page: Page, name: string): Promise<number> {
 async function logout(page: Page) {
   await page.goto("/settings")
   await page.getByTestId("logout-button").click()
-  // 確認ダイアログの「ログアウト」
-  await page.getByRole("button", { name: "ログアウト" }).last().click()
+  // 確認ダイアログの「ログアウト」。ダイアログは送っていない変更を数えてから開く（#62 O9 の D4）ので、ダイアログの中のボタンを押す
+  await page.getByRole("dialog").getByRole("button", { name: "ログアウト", exact: true }).click()
   await page.waitForURL("/")
   await page.waitForLoadState("networkidle")
 }

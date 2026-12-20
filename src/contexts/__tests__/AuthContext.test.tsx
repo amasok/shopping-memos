@@ -74,6 +74,12 @@ function LogoutAllProbe() {
   )
 }
 
+/** logout の失敗（例外）を受け取る */
+function LogoutProbe() {
+  const { logout } = useAuth()
+  return <button onClick={() => void logout().catch(() => state.calls.push("rejected"))}>logout-catch</button>
+}
+
 function renderProbe() {
   return render(
     <AuthProvider>
@@ -426,12 +432,18 @@ describe("オフラインのときのセッションの保持（#62 O9 の D1）
     expect(localStorage.getItem("lastKnownUser")).toBeNull()
   })
 
-  it("ログアウトの API がエラーを返したら lastKnownUser を残す", async () => {
+  it("ログアウトの API がエラーを返したら lastKnownUser を残し、ホームに移らず例外にする", async () => {
     state.signOut.mockImplementation(async () => ({ error: { status: 500 } }) as never)
     setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com" } }, isPending: false, error: null })
-    renderOffline()
-    await act(async () => screen.getByText("logout").click())
+    render(
+      <AuthProvider>
+        <LogoutProbe />
+      </AuthProvider>
+    )
+    await act(async () => screen.getByText("logout-catch").click())
     expect(localStorage.getItem("lastKnownUser")).not.toBeNull()
+    expect(state.calls).toContain("rejected")
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it("すべての端末からのログアウトが成功したら lastKnownUser を消し、失敗したら残す", async () => {

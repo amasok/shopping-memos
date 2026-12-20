@@ -30,6 +30,8 @@ describe("useDataSource ロジック", () => {
         logout: vi.fn(),
         logoutAllDevices: vi.fn(),
         refresh: vi.fn(),
+        expiredUserId: null,
+        discardExpiredUser: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: "group-1",
@@ -62,6 +64,8 @@ describe("useDataSource ロジック", () => {
         logout: vi.fn(),
         logoutAllDevices: vi.fn(),
         refresh: vi.fn(),
+        expiredUserId: null,
+        discardExpiredUser: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: undefined,
@@ -94,6 +98,8 @@ describe("useDataSource ロジック", () => {
         logout: vi.fn(),
         logoutAllDevices: vi.fn(),
         refresh: vi.fn(),
+        expiredUserId: null,
+        discardExpiredUser: vi.fn(),
       })
       mockUseGroup.mockReturnValue({
         selectedGroupId: "group-1", // グループが選択されていても
@@ -124,6 +130,8 @@ describe("useDataSource ロジック", () => {
         logout: vi.fn(),
         logoutAllDevices: vi.fn(),
         refresh: vi.fn(),
+        expiredUserId: null,
+        discardExpiredUser: vi.fn(),
       })
 
       const { isLoading } = mockUseAuth()

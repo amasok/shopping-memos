@@ -1,9 +1,25 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { authClient } from "@/infrastructure/auth/client"
 import { loginUrl } from "@/lib/auth/callbackUrl"
-import { clearLastKnownUser, readOfflineUser, saveLastKnownUser } from "@/lib/auth/lastKnownUser"
+import {
+  addPendingUserDbDeletion,
+  cleanupUserDevice,
+  countQueue,
+  forgetPendingUserDbDeletion,
+  readPendingUserDbDeletion,
+  retryPendingUserDbDeletion,
+  UnsentChangesError,
+  userDbExists,
+} from "@/lib/auth/deviceCleanup"
+import {
+  clearLastKnownUser,
+  markSessionEnded,
+  readLastKnownUser,
+  readOfflineUser,
+  saveLastKnownUser,
+} from "@/lib/auth/lastKnownUser"
 import { isLocalFirstEnabled } from "@/lib/featureFlags"
 import { clearLoginScopedState, ensureGuestDataMigrated } from "@/lib/db/guestData"
 
@@ -20,6 +36,13 @@ export interface User {
  */
 export type AuthStatus = "authenticated" | "unauthenticated" | "loading" | "offline"
 
+export { UnsentChangesError }
+
+export interface LogoutOptions {
+  /** 送っていない変更を捨ててログアウトする（後始末でユーザー DB ごと消える） */
+  discard?: boolean
+}
+
 interface AuthContextType {
   user: User | null
   status: AuthStatus
@@ -34,9 +57,20 @@ interface AuthContextType {
   sessionCreatedAt: Date | null
   /** ログイン画面へ移る（今いる画面を戻り先にする） */
   login: () => Promise<void>
-  logout: () => Promise<void>
-  /** この端末を含む、すべての端末のセッションを無効にする（#61 A4） */
-  logoutAllDevices: () => Promise<void>
+  /**
+   * ログアウトする。成功したら端末の後始末（ユーザー DB・ランタイムキャッシュ・lastKnownUser）をしてホームを読み込み直す。
+   * 送っていない変更があり discard が true でなければ UnsentChangesError、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
+   */
+  logout: (options?: LogoutOptions) => Promise<void>
+  /** この端末を含む、すべての端末のセッションを無効にする（#61 A4）。確かめと後始末は logout と同じ */
+  logoutAllDevices: (options?: LogoutOptions) => Promise<void>
+  /**
+   * セッションがないと確かめたが、前のユーザー（lastKnownUser）の送っていない変更を残したときの、そのユーザーの ID（#62 O9 の D2）。
+   * ゲストの表示に「ログインの有効期限が切れました」を出す。ログイン中・offline の間は null
+   */
+  expiredUserId: string | null
+  /** expiredUserId のユーザーの端末のデータを消して、知らせを閉じる（D2 の「消す」） */
+  discardExpiredUser: () => Promise<void>
   /** セッションを取り直す（表示名を保存した後に、user.name を新しい値にする。#61 A4） */
   refresh: () => Promise<void>
 }
@@ -75,8 +109,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (offlineUser) {
         heldUser = offlineUser
       } else {
+        // 違うユーザーへの切り替えで消すことにした前のユーザー（pendingUserDbDeletion）は、"offline" で出さない（D2）
         const stored = readOfflineUser()
-        heldUser = stored ? { id: stored.id, name: stored.name, email: stored.email } : null
+        heldUser =
+          stored && !readPendingUserDbDeletion().includes(stored.id)
+            ? { id: stored.id, name: stored.name, email: stored.email }
+            : null
       }
     }
   }
@@ -98,11 +136,96 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // "offline" も「わからない」のまま（D1）
   const sessionKnown = !isPending && (!!sessionUser || !error || errorStatus === 401)
 
-  // ログイン中だと確かめたら、lastKnownUser を保存する（フラグに関わらず。取り直しのたびに verifiedAt を書き直す。D1）
+  // ログアウト・すべての端末からのログアウトの途中は、違うユーザー・セッション切れの判定を止める（D2。
+  // signOut() のあとの unauthenticated で後始末が二重に走り、消した DB を作り直さないように）
+  const loggingOut = useRef(false)
+  // 違うユーザー・セッション切れの判定と後始末を、1 つずつ順に流す（同じ前のユーザーを二重に消さない）
+  const cleanupChain = useRef<Promise<void>>(Promise.resolve())
+  const enqueue = useCallback((task: () => Promise<void>) => {
+    cleanupChain.current = cleanupChain.current
+      .then(task)
+      .catch((cause) => console.error("Device cleanup failed:", cause))
+    return cleanupChain.current
+  }, [])
+  const [expiredId, setExpiredId] = useState<string | null>(null)
+  // 今のセッションのユーザー（非同期の後始末の途中で、ユーザーが入れ替わったかを確かめる）
+  const sessionIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    sessionIdRef.current = sessionId ?? null
+  }, [sessionId])
+
+  // 前の起動で消せなかったユーザー DB を消し直す（lastKnownUser のユーザーの DB は除く。D3）
+  useEffect(() => {
+    void enqueue(() => retryPendingUserDbDeletion())
+  }, [enqueue])
+
+  // ログイン中だと確かめたら、lastKnownUser を保存する（フラグに関わらず。取り直しのたびに verifiedAt を書き直す。D1）。
+  // 前と違うユーザーなら、前のユーザーの端末の後始末を終えてから保存する（D2）
   useEffect(() => {
     if (!data?.user?.id) return
-    saveLastKnownUser({ id: data.user.id, name: data.user.name ?? "", email: data.user.email ?? "" })
-  }, [data])
+    const next = { id: data.user.id, name: data.user.name ?? "", email: data.user.email ?? "" }
+    if (loggingOut.current) return
+    const known = readLastKnownUser()
+    if (!known || known.id === next.id) {
+      saveLastKnownUser(next)
+      forgetPendingUserDbDeletion(next.id)
+      return
+    }
+    // 先に消す記録（pendingUserDbDeletion）に入れる。後始末の途中で閉じても次の起動で消し直し、
+    // その間に前のユーザーが "offline" で出ることもない
+    const prevId = known.id
+    addPendingUserDbDeletion(prevId)
+    void enqueue(async () => {
+      // 前のユーザーが入り直した（ログアウトの途中も）なら、消さない
+      const abortIf = () => loggingOut.current || sessionIdRef.current === prevId
+      if (abortIf()) return
+      await cleanupUserDevice(prevId, { abortIf })
+      // 後始末のあいだに別のユーザーに替わっていたら、そのユーザーの effect に任せる
+      // （オフラインでセッションがわからなくなっただけなら、新しいユーザーを保存する）
+      const current = sessionIdRef.current
+      if (loggingOut.current || (current !== null && current !== next.id)) return
+      saveLastKnownUser(next)
+      forgetPendingUserDbDeletion(next.id)
+    })
+  }, [data, enqueue])
+
+  // セッションがないと確かめたら（正常な応答でユーザーなし・401）、前のユーザーの端末のデータを見る（D2）。
+  // 送っていない変更がなければ後始末をし、あれば残して知らせる
+  useEffect(() => {
+    if (status !== "unauthenticated" || !sessionKnown) return
+    let cancelled = false
+    void enqueue(async () => {
+      if (loggingOut.current || cancelled) return
+      const prev = readLastKnownUser()
+      if (!prev) {
+        setExpiredId(null)
+        return
+      }
+      const exists = await userDbExists(prev.id)
+      if (loggingOut.current || cancelled) return
+      if (!exists) {
+        clearLastKnownUser(prev.id)
+        setExpiredId(null)
+        return
+      }
+      const count = await countQueue(prev.id)
+      if (loggingOut.current || cancelled) return
+      if (count === 0) {
+        await cleanupUserDevice(prev.id)
+        setExpiredId(null)
+      } else {
+        // 変更は残すが、そのユーザーをもう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）
+        markSessionEnded(prev.id)
+        setExpiredId(prev.id)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [status, sessionKnown, enqueue])
+
+  // ログイン中・offline の間は、前のユーザーのセッション切れの知らせを出さない
+  const expiredUserId = status === "unauthenticated" ? expiredId : null
 
   // "offline" の間は、オンラインに戻ったとき・前面に戻ったときにセッションを取り直す（D1）
   useEffect(() => {
@@ -125,35 +248,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.assign(loginUrl(`${window.location.pathname}${window.location.search}`))
   }, [])
 
-  const logoutAllDevices = useCallback(async () => {
-    // 今の logout と同じく、ログイン中だけの状態を消してから、すべてのセッションを無効にする
-    // authClient はエラーで例外を投げず { error } を返すので、結果を見る。失敗したらホームに移らず例外にし、画面で知らせる
-    // （端末をなくしたときに使う操作なので、黙って失敗させない）
-    if (await ensureGuestDataMigrated()) clearLoginScopedState()
-    const result = await authClient.revokeSessions()
-    if (result?.error) throw new Error(`すべての端末からのログアウトに失敗しました: ${result.error.status ?? ""}`)
-    // 段階の間の develop で、前の人が "offline" で出ないように（design の「段階の間の develop」）
-    clearLastKnownUser()
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/")
-  }, [])
-
   const refresh = useCallback(async () => {
     await refetch()
   }, [refetch])
 
-  const logout = useCallback(async () => {
-    // ログイン中だけの状態（merge 済みの印・選んでいたグループ）を消してからログアウトする。
-    // ゲストのデータは merge が全部成功したときに空になっているので、ログアウト後は空のゲストになる
-    // 以前の印は移行の判定に使うので、移行が終わってから消す（失敗したら残し、次の読み込みでやり直す）
-    if (await ensureGuestDataMigrated()) clearLoginScopedState()
-    const result = await authClient.signOut()
-    // ログアウトが成功したら lastKnownUser を消す（前の人が "offline" で出ないように。design の「段階の間の develop」）
-    if (!(result as { error?: unknown } | undefined)?.error) clearLastKnownUser()
-    // 画面の状態（React Query のキャッシュなど）を残さないよう、ホームを読み込み直す（router.push では残る）
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/")
-  }, [])
+  const userId = user?.id ?? null
+
+  /**
+   * ログアウトとすべての端末からのログアウトの共通の流れ（D3）。
+   * キューの確かめ → loggingOut → ログイン中だけの状態の消去 → サーバー → 端末の後始末 → ホームを読み込み直す
+   */
+  const signOutWith = useCallback(
+    async (serverSignOut: () => Promise<unknown>, failure: string, { discard = false }: LogoutOptions = {}) => {
+      if (userId && !discard) {
+        const count = await countQueue(userId)
+        if (count > 0) throw new UnsentChangesError(count)
+      }
+      loggingOut.current = true
+      try {
+        // ログイン中だけの状態（merge 済みの印・選んでいたグループ）を消してからログアウトする。
+        // 以前の印は移行の判定に使うので、移行が終わってから消す（失敗したら残し、次の読み込みでやり直す）
+        if (await ensureGuestDataMigrated()) clearLoginScopedState()
+        // authClient はエラーで例外を投げず { error } を返すので、結果を見る。失敗したら後始末をせず、ホームに移らず例外にする
+        const result = (await serverSignOut()) as { error?: { status?: number } | null } | undefined
+        if (result?.error) throw new Error(`${failure}: ${result.error.status ?? ""}`)
+      } catch (cause) {
+        loggingOut.current = false
+        throw cause
+      }
+      // 後始末を待ってから移る（途中で閉じても、lastKnownUser が残るので次の起動でセッション切れとして片付く）
+      try {
+        if (userId) await cleanupUserDevice(userId)
+        else clearLastKnownUser()
+      } catch (cause) {
+        // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない
+        if (userId) {
+          addPendingUserDbDeletion(userId)
+          // lastKnownUser の ID は次の起動の消し直しから外れるので、ここで消しておく
+          clearLastKnownUser(userId)
+        }
+        loggingOut.current = false
+        throw cause
+      }
+      // 画面の状態（React Query のキャッシュなど）を残さないよう、ホームを読み込み直す（router.push では残る）
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/")
+    },
+    [userId]
+  )
+
+  const logout = useCallback(
+    (options?: LogoutOptions) => signOutWith(() => authClient.signOut(), "ログアウトに失敗しました", options),
+    [signOutWith]
+  )
+
+  // 端末をなくしたときに使う操作なので、黙って失敗させない（#61 A4）
+  const logoutAllDevices = useCallback(
+    (options?: LogoutOptions) =>
+      signOutWith(() => authClient.revokeSessions(), "すべての端末からのログアウトに失敗しました", options),
+    [signOutWith]
+  )
+
+  const discardExpiredUser = useCallback(async () => {
+    const id = expiredId
+    if (!id) return
+    await enqueue(() => cleanupUserDevice(id))
+    setExpiredId(null)
+  }, [expiredId, enqueue])
 
   return (
     <AuthContext.Provider
@@ -167,6 +328,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         logoutAllDevices,
         refresh,
+        expiredUserId,
+        discardExpiredUser,
       }}
     >
       {children}

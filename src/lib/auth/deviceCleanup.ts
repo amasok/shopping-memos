@@ -1,0 +1,192 @@
+import Dexie from "dexie"
+import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
+import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
+import { clearLastKnownUser, isValidUserId, readLastKnownUser } from "./lastKnownUser"
+
+/**
+ * 端末の後始末（#62 O9 の D3）。ログアウト・すべての端末からのログアウト・違うユーザーのログイン・
+ * セッション切れのときに、そのユーザーの DB・SW のランタイムキャッシュ・lastKnownUser を消す。
+ * ゲスト DB・プリキャッシュ・フォントのキャッシュ・ほかのアカウントの pendingMerge には触れない
+ */
+
+/**
+ * ログアウトの前に、ユーザー DB のキューに送っていない変更があった（#62 O9 の D3・D4）。
+ * 破棄の指定（discard: true）なしのログアウトは、サーバーのログアウトも端末の後始末もせずに止まる
+ */
+export class UnsentChangesError extends Error {
+  constructor(readonly count: number) {
+    super(`送っていない変更が ${count} 件あります`)
+    this.name = "UnsentChangesError"
+  }
+}
+
+/** 消せなかったユーザー DB の ID（次の起動で消し直す） */
+export const PENDING_USER_DB_DELETION_KEY = "pendingUserDbDeletion"
+
+/** ほかのタブが DB を閉じるのを待つ長さ（blocked のまま過ぎたら、待つのをやめて次の起動に回す） */
+export const USER_DB_DELETE_TIMEOUT_MS = 3_000
+
+/** 記録に残す ID の上限（壊れた値で localStorage を膨らませない） */
+const MAX_PENDING_IDS = 20
+
+interface LockManagerLike {
+  request(name: string, callback: () => Promise<void>): Promise<unknown>
+}
+
+/** 同期エンジンと同じ Web Lock の名前（src/contexts/SyncContext.tsx） */
+export function syncLockName(userId: string): string {
+  return `shopping-memos-sync-${userId}`
+}
+
+function storage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
+
+/** 消せなかったユーザー DB の ID の一覧（形の合わない値は捨てる） */
+export function readPendingUserDbDeletion(): string[] {
+  const store = storage()
+  if (!store) return []
+  try {
+    const raw = store.getItem(PENDING_USER_DB_DELETION_KEY)
+    if (raw === null) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.filter(isValidUserId))].slice(-MAX_PENDING_IDS)
+  } catch {
+    return []
+  }
+}
+
+function writePendingUserDbDeletion(ids: string[]): void {
+  const store = storage()
+  if (!store) return
+  try {
+    if (ids.length === 0) store.removeItem(PENDING_USER_DB_DELETION_KEY)
+    else store.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(ids.slice(-MAX_PENDING_IDS)))
+  } catch {
+    // ストレージが使えないときは記録しない
+  }
+}
+
+/** 消すべきユーザー DB の ID を記録する（消し終わるまで。途中で閉じても次の起動で消し直す） */
+export function addPendingUserDbDeletion(userId: string): void {
+  const ids = readPendingUserDbDeletion()
+  // 上限を超えたら古いものから落とす（新しく消せなかった ID を残す）
+  if (!ids.includes(userId)) writePendingUserDbDeletion([...ids, userId].slice(-MAX_PENDING_IDS))
+}
+
+/** 記録からこの ID を外す（そのユーザーがログインを確かめたとき・消せたとき。D2・D3） */
+export function forgetPendingUserDbDeletion(userId: string): void {
+  const ids = readPendingUserDbDeletion()
+  if (ids.includes(userId)) writePendingUserDbDeletion(ids.filter((id) => id !== userId))
+}
+
+/**
+ * ユーザー DB を消す。ほかのタブが開いていて（blocked）3 秒を過ぎたら、待つのをやめて false を返す。
+ * 消す要求そのものは残るので、ほかのタブが閉じたあとに消えることもある
+ */
+async function deleteUserDbWithin(userId: string, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs)
+  })
+  try {
+    return await Promise.race([
+      deleteUserDb(userId).then(
+        () => true,
+        () => false
+      ),
+      timeout,
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function defaultLocks(): LockManagerLike | null {
+  return typeof navigator !== "undefined" && navigator.locks ? (navigator.locks as unknown as LockManagerLike) : null
+}
+
+export interface CleanupOptions {
+  /** 既定は navigator.locks（null で使わない） */
+  locks?: LockManagerLike | null
+  timeoutMs?: number
+  /**
+   * ロックを取ったあと、消す直前に確かめる。true なら何も消さずに戻る
+   * （違うユーザーへの切り替えの後始末の途中で、前のユーザーが入り直したとき。D2）
+   */
+  abortIf?: () => boolean
+}
+
+/**
+ * ユーザーの端末の後始末（D3）。
+ * 1. 同期エンジンと同じ Web Lock を取り、同期の途中（ほかのタブを含む）が終わるのを待つ
+ * 2. ロックの中でユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
+ *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）
+ * 3. ランタイムキャッシュ（pages・rsc・images）を消す
+ * 4. lastKnownUser がこの ID なら消す
+ */
+export async function cleanupUserDevice(userId: string, options: CleanupOptions = {}): Promise<void> {
+  let aborted = false
+  if (isValidUserId(userId)) {
+    const timeoutMs = options.timeoutMs ?? USER_DB_DELETE_TIMEOUT_MS
+    const deleteDb = async () => {
+      if (options.abortIf?.()) {
+        aborted = true
+        return
+      }
+      const deleted = await deleteUserDbWithin(userId, timeoutMs)
+      if (deleted) forgetPendingUserDbDeletion(userId)
+      else addPendingUserDbDeletion(userId)
+    }
+    const locks = options.locks !== undefined ? options.locks : defaultLocks()
+    if (locks) {
+      try {
+        await locks.request(syncLockName(userId), deleteDb)
+      } catch (cause) {
+        console.error("Failed to lock the user DB for cleanup:", cause)
+        addPendingUserDbDeletion(userId)
+      }
+    } else {
+      await deleteDb()
+    }
+  } else if (options.abortIf?.()) {
+    aborted = true
+  }
+  if (aborted) return
+  await clearRuntimeCaches()
+  clearLastKnownUser(userId)
+}
+
+/**
+ * 消せなかったユーザー DB を消し直す（AuthProvider の最初の effect。D3）。
+ * lastKnownUser のユーザーの DB は消さない（そのユーザーが再ログインして残した未送信の変更を消さないため）
+ */
+export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DELETE_TIMEOUT_MS): Promise<void> {
+  const ids = readPendingUserDbDeletion()
+  if (ids.length === 0) return
+  const keep = readLastKnownUser()?.id
+  for (const id of ids) {
+    if (id === keep) continue
+    if (await deleteUserDbWithin(id, timeoutMs)) forgetPendingUserDbDeletion(id)
+  }
+}
+
+/** ユーザー DB があるか（無ければ作らずに false。IndexedDB のない環境では DB もないので false） */
+export async function userDbExists(userId: string): Promise<boolean> {
+  if (!isValidUserId(userId) || typeof indexedDB === "undefined") return false
+  return Dexie.exists(userDbName(userId))
+}
+
+/**
+ * ユーザー DB のキューの全件（pending・inflight・failed。D4）。
+ * 同期エンジンの状態ではなく DB を直接数える。DB が無ければ作らずに 0
+ */
+export async function countQueue(userId: string): Promise<number> {
+  if (!(await userDbExists(userId))) return 0
+  return getUserDb(userId).syncQueue.count()
+}

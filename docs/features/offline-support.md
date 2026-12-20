@@ -414,6 +414,13 @@ output: {
   - 進行中のリストを消すときは、リストの商品ごとの `delete` も積む（送る前の create を圧縮で一緒に消す）。完了したリスト（履歴の削除を含む）では、リストの `delete` だけを積む（サーバーは完了したリストの商品の削除を `list_completed` で断る）
   - ゲストで残す振る舞い: チェック 0 件の完了はエラー、完了の照合は未購入だけ（`179b-finish-empty-list-dialog` で決める）。リストとリストの商品の並びは今のまま（`62-o8b-shopping-guest-order` で決める）。ローカルファーストはサーバーと同じ（作成の古い順、0 件でも完了でき、購入済みも更新する）
   - 完了・取り消しがサーバーで conflict / rejected になると、端末で変えたカタログの商品は全件の取り直しまでずれが残る（まれ。O9 の失敗の表示で見直す）
+- **O9 での細部（2026-12-20）**（`src/contexts/AuthContext.tsx`、`src/lib/auth/lastKnownUser.ts`・`deviceCleanup.ts`、`src/lib/sw/clearRuntimeCaches.ts`、`src/components/features/sync/`。仕様は `openspec/specs/auth`・`openspec/specs/sync`、設計は `openspec/changes/archive/2026-12-20-62-o9-offline-ux/design.md`）:
+  - `lastKnownUser` は `{ id, name, email, verifiedAt }` だけ（形を確かめ、壊れていたら消す）。フラグが true で、セッションの取得が 401 以外のエラー（通信のエラー・5xx）、30 日以内に確かめた `lastKnownUser` があれば `status: "offline"`（ログイン中として扱う。merge は始めない）。`online`・前面に戻ったとき・同期の成功（`SessionRecovery`）でセッションを取り直す
+  - オフラインの知らせ（`ConnectionBanner`）・同期の状態（`SyncStatusBadge`）・更新（`SyncRefreshButton`）・送信できない変更（`FailedOperationsSheet`）・オンライン限定の無効化（`useOnlineOnly`）は、`useCatalogSource().mode === "local"` のときだけ働く。オフラインは `navigator.onLine`・同期の通信のエラー・`"offline"` のどれか
+  - ログアウト・すべての端末からのログアウト: ボタンを押したらユーザー DB のキュー（`pending`・`inflight`・`failed`）を直接数え、1 件以上なら「同期してからログアウト」「破棄してログアウト」「キャンセル」を選ばせる。`logout({ discard })` は破棄の指定なしでキューが残っていれば止まる。サーバーのログアウトが成功したときだけ、端末の後始末（同期と同じ Web Lock を取ってユーザー DB を消す → ランタイムキャッシュ `sm-v1-pages`・`rsc`・`images` を消す → `lastKnownUser` を消す）をする。プリキャッシュ・フォント・ゲスト DB は残す。ほかのタブが開いていて 3 秒で消せなければ `pendingUserDbDeletion` に残し、次の起動で消し直す（`lastKnownUser` のユーザーの DB は消し直さない）
+  - 違うユーザーのログイン: 前のユーザーの ID を `pendingUserDbDeletion` に入れ、前のユーザーの後始末を終えてから `lastKnownUser` を新しいユーザーにする（途中で閉じても次の起動で消し直す。消す記録に入ったユーザーは `"offline"` で出さない。途中で前のユーザーが入り直したら消さない）
+  - セッション切れ: 同期が 401 なら、ログイン中のまま「ログインの有効期限が切れました」と再ログインを出す（キューは残す）。オンラインでセッションがないと確かめたら、`lastKnownUser` のユーザー DB のキューが空なら後始末をし、残っていればゲストの表示に同じ知らせと「消す」（確認のあと前の人のデータを消す）を出す。残すときは `lastKnownUser` の `verifiedAt` を 0 にして、そのユーザーを `"offline"` に使わない（機内モードで開き直しても前の人のデータを見せない。同じユーザーのログインで戻る）。どちらもフラグに関わらない。ログアウトの途中はこの判定をしない
+  - E2E は `NEXT_PUBLIC_LOCAL_FIRST=true` のビルドで回す（`playwright.config.ts`・CI の E2E・`scripts/e2e-local.sh`）。false の経路（切り戻し）はユニットテストで守る。ログイン中のオフラインは `e2e/offline/local-first.spec.ts`
 
 **オフライン時のセッション（#61 に依存）**
 
@@ -514,13 +521,23 @@ develop に PR をマージ
 - [ ] 買い物完了・履歴の取り消しが従来どおり動く
 
 **R3（ローカルファースト）**
+
+R3 のフラグの有効化の手順（O9 まで develop に入ったあと。環境変数を入れるのはユーザー本人。Claude は Vercel の環境変数を変えない）:
+
+1. ユーザーが Vercel の Preview の環境変数に `NEXT_PUBLIC_LOCAL_FIRST=true` を入れる（ビルドのときに埋め込むので、入れたあとの develop のデプロイから効く。リーダーが develop に次の PR をマージするか、ユーザーが Vercel の画面で Redeploy する）
+2. ユーザーが Preview で下のチェックリストを確かめる
+3. すべて OK なら、main への PR をマージする前に、ユーザーが Production の環境変数にも `NEXT_PUBLIC_LOCAL_FIRST=true` を入れる
+4. 戻すときは「ロールバック」の R3 のとおり、`NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイする
+
 - [ ] ログイン中に機内モードにしても、ゲストの表示に切り替わらず、自分のデータが見える（オフラインのバナーが出る）
 - [ ] 機内モードでアイテムを追加・編集・削除し、リストを作成してチェックし、買い物を完了できる。未同期の件数が表示される
 - [ ] 機内モードを解除すると、未同期の件数が 0 になり、家族の端末（または別のブラウザ）に反映される
 - [ ] 自分がオフラインでアイテムをチェックしている間に、家族がオンラインで同じアイテムのメモを編集 → 復帰後、チェックとメモの両方が残る
 - [ ] 家族がオンラインで削除したアイテムを、自分がオフラインで編集 → 復帰後、削除されている
 - [ ] オフラインの間、グループの作成・参加のボタンが押せない
-- [ ] 未送信の変更があるままログアウトしようとすると、確認ダイアログが出る
+- [ ] 未送信の変更があるままログアウトしようとすると、件数を示した確認ダイアログが出る（「同期してからログアウト」「破棄してログアウト」「キャンセル」）
+- [ ] ログアウトしたあと、機内モードで開いてもゲストの表示になり、前の人のデータが見えない
+- [ ] 別のアカウントでログインし直すと、前のアカウントのデータが見えない
 - [ ] （切り戻しの予行）Preview で `NEXT_PUBLIC_LOCAL_FIRST=false` にして再デプロイすると、未送信の変更が送られてから、従来の表示に戻る
 
 **R4**
@@ -568,7 +585,7 @@ develop に PR をマージ
 | O6 | `feat: クライアント同期エンジン（push/pull/キュー圧縮）を実装` | 2 つの PR に分ける。**O6a**: Dexie v10（`versionchange` / `blocked` の処理）、ユーザーごとの DB、`meta`、時刻の補正、リポジトリ層の土台、キューの圧縮（`inflight` を除外、`fieldTimes` の統合）、使っていなかった旧 SyncEngine / SyncContext の削除。**O6b**: SyncEngine の push/pull/バックオフ/ロック/drain モード、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、SyncProvider の組み込み（O6b では hook はまだ tRPC 直呼びのまま。同期エンジンは「キューが空なら pull するだけ」で動く） | O4, O5 | ~500 |
 | O7 | `refactor: カタログ（items/tags）をローカルファーストに移行` | `useItems` / `useTags` / ミューテーションをリポジトリ経由に（フラグが false なら従来の tRPC の分岐）。初回の同期が終わるまでの読み込み中、`groups` のキャッシュ（「マージ後のゲスト DB 消去」は #144 で済み。初回の全件 pull は O6 の SyncEngine がカーソルなしで行う） | O6 | ~400 |
 | O8 | `refactor: 買い物（lists/listItems/history）をローカルファーストに移行` | `useLists` / `useListMutations` / `useHistory*` の移行（フラグで切り替え）、`finishShopping` / `revertHistory` の複合操作（`LocalShoppingRepository` が #179 の domain の関数で端末の DB を更新し、複合操作を 1 つ積む）。ゲストも同じリポジトリを通る | O7 | ~500 |
-| O9 | `feat: オフライン時のセッション保持と同期状態 UI を追加` | `lastKnownUser`、`status: "offline"`、セッション切れの処理、ログアウト時の消去と確認、OfflineBanner / SyncStatusBadge / FailedOperationsSheet / 手動更新、オンライン限定操作の無効化 | O8、#61 の A3（AuthContext の置き換え） | ~450 |
+| O9 | `feat: オフライン時のセッション保持と同期状態 UI を追加` | `lastKnownUser`、`status: "offline"`、セッション切れの処理、ログアウト時の消去と確認、OfflineBanner / SyncStatusBadge / FailedOperationsSheet / 手動更新、オンライン限定操作の無効化。**実装済み（2026-12-20。段階 1〜3 の PR。段階 2 は #305。細部は「O9 での細部」）** | O8、#61 の A3（AuthContext の置き換え） | ~450 |
 | O10 | `docs: ADR-004/005 と同期実装状況を更新` | ADR の更新、`sync-implementation-status.md` の更新 | O9 | ~150 |
 | O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除 | O10、R3 から 2 週間安定 | ~300（削除が中心） |
 

@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   requestSync: vi.fn(),
   sync: vi.fn(async () => {}),
   invalidateItems: vi.fn(async () => {}),
+  invalidateGroups: vi.fn(async () => {}),
   getItemsQuery: vi.fn(),
   getTagsQuery: vi.fn(),
   getGroupsQuery: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
     trpc: {
       useUtils: () => ({
         catalog: { getItems: { invalidate: state.invalidateItems }, getTags: { invalidate: vi.fn() } },
+        identity: { getGroups: { invalidate: state.invalidateGroups } },
         shopping: {
           getLists: { invalidate: vi.fn() },
           getList: { invalidate: vi.fn() },
@@ -487,6 +489,24 @@ describe("ローカルファーストのグループの一覧", () => {
     })
 
     expect(state.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it("refetch は同期の後に identity.getGroups のキャッシュも無効にする（グループの詳細が作ったグループを見つけられるように）", async () => {
+    loginLocalFirst()
+    const order: string[] = []
+    state.sync.mockImplementationOnce(async () => {
+      order.push("sync")
+    })
+    state.invalidateGroups.mockImplementationOnce(async () => {
+      order.push("invalidate")
+    })
+    const { result } = renderHook(() => useGroups())
+
+    await act(async () => {
+      await result.current.refetch()
+    })
+
+    expect(order).toEqual(["sync", "invalidate"])
   })
 
   it("フラグが false なら、ログイン中のグループの一覧は tRPC から", () => {
