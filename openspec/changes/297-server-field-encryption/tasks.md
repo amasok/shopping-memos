@@ -13,7 +13,7 @@
 - [x] 1.5 `nameSearch.ts`・`nameOrder.ts` のテストを先に書いて作り、`DrizzleItemRepository.findMany` の検索と `DrizzleTagRepository.findMany` の並びをアプリに移す（catalog「名前の一部で商品を探せる」「% と _ は文字そのものとして探す」「サーバーのタグの一覧も名前の文字コードの順に出す」）
 - [x] 1.6 `catalogItemScope.ts` の `findScopedCandidatesByNames`・`deleteScopedItemsByName` と `DataMergeService.findOwnTagIdByName` を、読んでからアプリで比べる形にする（`deleteScopedItemsByName` は `FOR UPDATE` で読む。`findOwnTagIdByName` の Map は作ったタグを足す）。既存のテストを暗号化ありで通す（data-protection「買い物を終えると同じスコープの同じ名前の商品が購入済みになる」「リストと一緒に同じスコープの同じ名前の商品を削除する」「ゲストのデータのマージで同じ名前の個人のタグを使い回す」「ゲストに同じ名前のタグが 2 つあるとサーバーのタグは 1 つになる」「名前で消す間に名前を変えた商品は消さない」）
 - [x] 1.7 `schema.ts` の対象の列（メールを除く）を `encryptedText` にする。`*.db.test.ts` で、insert・select・returning・sync.push・sync.pull・グループのメンバーの一覧・パスキーの一覧を通して確かめる（data-protection「商品の名前とメモは暗号文で保存され、読むと元の値が返る」「NULL のメモは NULL のまま保存する」「sync.push の操作の記録は暗号文で保存され、再送には最初の結果を返す」「sync.pull で返す行の名前は平文になる」「グループの名前とメンバーの表示名は暗号文で保存され、メンバーの一覧には平文で出る」「パスキーの名前は暗号文で保存され、設定画面の一覧には平文で出る」）。「鍵の設定がおかしいと書き込みを断る」も db テストで確かめる。1.4 が GREEN になる
-- [ ] 1.8 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 1.8 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 2: メールアドレス（expand）
 
