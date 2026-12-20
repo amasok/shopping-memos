@@ -28,27 +28,24 @@ Issue: #297（https://github.com/amasok/shopping-memos/issues/297）
 ## 影響するモード
 
 - **サーバーファースト・ローカルファースト（ログイン中）**: サーバーの DB に入る値が暗号文になる。画面の表示・同期の結果は変わらない（タグの一覧のサーバーの並びだけ、DB の照合順序の順から文字コードの順に変わる）
-- **ゲスト**: 変わらない。端末の IndexedDB は平文のまま（#299 の決定、2026-12-20）
+- **ゲスト**: 変わらない。端末の IndexedDB はこの change では平文のまま
 
 ## 対象外（Non-goals）
 
 - E2EE（#299・#300）。#299 のための列や鍵の仕組みは入れない。暗号文の先頭の方式（`s1`）で、あとから別の方式の値を同じ列に入れられる形にだけしておく
 - アプリのサーバーが乗っ取られたときの守り、DB に書き込める攻撃者による値の入れ替え（同じ列の別の行への付け替え）
-- Issue に挙げていない列: `auth_verifications.identifier`（`sign-in-otp-<メール>`。数分で消える）、`auth_sessions.ip_address`・`user_agent`、`otp_events.ip`、Auth.js の古いテーブル（#61 A6 の contract で消す）。扱うなら別の Issue にする
-- 端末の IndexedDB の暗号化（#299 で平文のままと決めた）
+- Issue に挙げていない列: `auth_verifications.identifier`（`sign-in-otp-<メール>`。数分で消える）、`auth_sessions.ip_address`・`user_agent`、`otp_events.ip`、Auth.js の古いテーブル（#61 A6 の contract で消す）。#306 で扱う
+- 端末の IndexedDB の暗号化（#299 の change で扱う）
 - 名前の HMAC での突き合わせ（#298 で突き合わせを端末に移す）
 - `sync_operations` の結果を SQL で数えること（payload が暗号文になるので、数えるときはアプリの関数で復号する。いまは作らない）
 
 ## ユーザーが決めたこと
 
 - サーバー側の暗号化を E2EE より先に進める（Issue の本文）
-- #299 の方針（2026-12-20）: 端末の IndexedDB は平文のまま。サーバーに残る古い平文は移行のあとで消し、バックアップは保存期間が過ぎるのを待つ
-
-## ユーザーに決めてほしいこと
-
-1. **列の持ち方**（design の D1）: 同じ列の値を暗号文に置き換える（推奨。列の追加・平文の列の削除・二重書きが要らない）か、Issue の案どおり暗号文の列を足して平文の列をあとで消すか
-2. **書き戻しのバッチを流す場所**（design の D6）: Vercel の上の保守用 API（推奨。鍵が Vercel の外に出ない）か、GitHub Actions の手動のワークフロー（鍵を GitHub の本番の環境の secret にも置く）か
-3. **Issue にない列のメール・IP**（`auth_verifications.identifier` など）: 別の Issue にする（推奨）か、#297 に入れるか
+- #299 の方針（2026-12-20）: サーバーに残る古い平文は移行のあとで消し、バックアップは保存期間が過ぎるのを待つ。端末の IndexedDB の暗号化は #299 の change で扱う（#297 の範囲外）
+- 列の持ち方（design の D1）: 同じ列の値を暗号文に置き換える（2026-12-20）
+- 書き戻しのバッチを流す場所（design の D6）: Vercel の上の保守用 API（2026-12-20）
+- Issue にない列のメール・IP（`auth_verifications.identifier` など）: 別の Issue にする（#306。2026-12-20）
 
 ## Impact
 
