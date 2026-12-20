@@ -32,6 +32,27 @@ test.describe("設定", () => {
     await expect(secondTheme.locator("svg")).toBeVisible()
   })
 
+  test("G-7: テーマを変えたあと別の画面に移ってもブラウザのテーマの色はそのまま（#295）", async ({ page }) => {
+    const themeColor = page.locator('meta[name="theme-color"]')
+    await expect(themeColor).toHaveCount(1)
+    await expect(themeColor).toHaveAttribute("content", "#c2410c")
+
+    await page.locator("[data-testid='theme-blue']").click()
+    await expect(themeColor).toHaveAttribute("content", "#2563eb")
+
+    // 下のナビで別の画面に移っても、meta は 1 つで色はそのまま
+    await page.locator("[data-testid='nav-home']").click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.locator("h1")).toBeVisible()
+    await expect(themeColor).toHaveCount(1)
+    await expect(themeColor).toHaveAttribute("content", "#2563eb")
+
+    await page.locator("[data-testid='nav-lists']").click()
+    await expect(page).toHaveURL(/\/lists/)
+    await expect(themeColor).toHaveCount(1)
+    await expect(themeColor).toHaveAttribute("content", "#2563eb")
+  })
+
   test("G-3: タグ管理へ遷移", async ({ page }) => {
     await page.locator("[data-testid='settings-tags-link']").click()
     await expect(page).toHaveURL(/\/tags/)

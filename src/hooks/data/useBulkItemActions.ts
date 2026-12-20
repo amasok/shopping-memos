@@ -4,8 +4,10 @@ import { useCallback, useRef, useState } from "react"
 import { trpc } from "@/infrastructure/trpc/client"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import { mapItemTagIds, planTagMapping, type TagRef } from "@/modules/catalog/domain/services/tagMapping"
+import { submitInOrder } from "@/lib/submitInOrder"
 import { useCatalogSource } from "./useCatalogSource"
 import { useItemMutations } from "./useItemMutations"
+import { useListMutations } from "./useListMutations"
 import { useTagMutations } from "./useTagMutations"
 
 /** 一括の操作に渡す商品（表示中のスコープの商品） */
@@ -27,6 +29,13 @@ export interface MoveResult extends BulkResult {
   leftBehind: number
 }
 
+export interface AddToListResult {
+  /** リストに足せた商品の ID（送った順） */
+  done: string[]
+  /** 途中で失敗したか（失敗したところで止め、残りは送らない） */
+  failed: boolean
+}
+
 export interface MoveOptions {
   /** 表示中のスコープのタグ（移動元のタグの名前を引く） */
   sourceTags: TagRef[]
@@ -41,6 +50,7 @@ export interface MoveOptions {
  * - 商品ごとに失敗を捕まえて数え、残りを続ける。成功した分は取り消さない
  * - 同時に 1 つだけ走らせる。走っている間に呼ばれた操作は何もせず null を返す
  * - グループの移動はサーバーファーストのときだけ（canMove）
+ * - リストへの追加（#293）は、リストの詳細の追加と同じく失敗したところで止め、足せた商品を返す
  * - グループの移動の作成には、クライアントで採番した ID を渡す。元の商品を消せるまで同じ ID を使い回し、
  *   作成のレスポンスだけが届かなかったあとの押し直しでも、移動先に二重に作らない（#277）
  */
@@ -48,6 +58,7 @@ export function useBulkItemActions() {
   const source = useCatalogSource()
   const { createItem, updateItem, deleteItem } = useItemMutations()
   const { createTag } = useTagMutations()
+  const { addItemToList } = useListMutations()
   const utils = trpc.useUtils()
   const running = useRef(false)
   // 移動元の商品と移動先ごとの、移動先に作る商品の ID（#277。元を消せたら外す）
@@ -109,6 +120,16 @@ export function useBulkItemActions() {
         return { failed }
       }),
     [exclusive, updateItem]
+  )
+
+  const addToList = useCallback(
+    (listId: string, itemIds: string[]) =>
+      exclusive(async (): Promise<AddToListResult> => {
+        const result = await submitInOrder(itemIds, (itemId) => addItemToList({ listId, itemId }))
+        if (result.failed) console.error("Failed to add item to list:", result.error)
+        return { done: result.done, failed: result.failed }
+      }),
+    [exclusive, addItemToList]
   )
 
   // 移動はサーバーファーストだけで出す（ローカルファーストでは作成が断られて削除だけが通りうる。design.md）
@@ -219,6 +240,7 @@ export function useBulkItemActions() {
     deleteItems,
     addTags,
     moveItems,
+    addToList,
     /** グループの移動を出してよいか（サーバーファーストだけ。catalog「商品を選ぶモード」） */
     canMove,
     isRunning,

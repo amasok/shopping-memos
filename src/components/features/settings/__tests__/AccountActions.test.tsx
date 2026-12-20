@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { render, screen, act, fireEvent } from "@testing-library/react"
 
 /**
@@ -13,7 +13,19 @@ const state = vi.hoisted(() => ({
   mutateAsync: vi.fn(async (input: { name: string }) => ({ name: input.name })),
 }))
 
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
+// ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
+const queue = vi.hoisted(() => ({ count: 0 }))
+vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
+  countQueue: async () => queue.count,
+}))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: { identity: { updateProfile: { useMutation: () => ({ mutateAsync: state.mutateAsync, isPending: false }) } } },
 }))
@@ -65,7 +77,9 @@ describe("設定画面のアカウント欄", () => {
 
   it("すべての端末からログアウトの前に確認する", async () => {
     render(<AccountActions />)
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     expect(
       screen.getByText("すべての端末からログアウトしますか？この端末も含めて、もう一度メールのコードでログインが必要になります")
     ).toBeInTheDocument()
@@ -81,7 +95,9 @@ describe("設定画面のアカウント欄", () => {
     state.auth.logoutAllDevices.mockRejectedValue(new Error("revoke failed"))
     render(<AccountActions />)
     expect(screen.queryByTestId("logout-all-devices-error")).toBeNull()
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "ログアウトする" }))
     })
@@ -92,8 +108,61 @@ describe("設定画面のアカウント欄", () => {
 
   it("確認でキャンセルすると、すべての端末からログアウトしない", async () => {
     render(<AccountActions />)
-    fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }))
     expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
+  })
+})
+
+describe("オフラインのときのアカウントの操作（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("オフラインでは表示名の変更とすべての端末からのログアウトが押せず、オンラインのときに使えますが出る", () => {
+    onlineOnly.disabled = true
+    render(<AccountActions />)
+    const hint = screen.getByTestId("online-only-hint")
+    expect(hint).toHaveTextContent("オンラインのときに使えます")
+    for (const id of ["change-display-name-button", "logout-all-devices-button"]) {
+      expect(screen.getByTestId(id)).toBeDisabled()
+      expect(screen.getByTestId(id)).toHaveAttribute("aria-describedby", hint.id)
+    }
+  })
+
+  it("オンラインなら押せて、添え書きは出ない", () => {
+    render(<AccountActions />)
+    expect(screen.getByTestId("change-display-name-button")).not.toBeDisabled()
+    expect(screen.getByTestId("logout-all-devices-button")).not.toBeDisabled()
+    expect(screen.queryByTestId("online-only-hint")).toBeNull()
+  })
+})
+
+describe("開いたあとにオフラインになったとき（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("すべての端末からのログアウトの確認を閉じ、ログアウトを送らない", async () => {
+    const { rerender } = render(<AccountActions />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
+    expect(screen.getByText("ログアウトする")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(<AccountActions />)
+    expect(screen.queryByText("ログアウトする")).toBeNull()
+    expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
+  })
+
+  it("表示名の入力を閉じる", () => {
+    const { rerender } = render(<AccountActions />)
+    fireEvent.click(screen.getByTestId("change-display-name-button"))
+    expect(screen.getByTestId("display-name-input")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(<AccountActions />)
+    expect(screen.queryByTestId("display-name-input")).toBeNull()
   })
 })

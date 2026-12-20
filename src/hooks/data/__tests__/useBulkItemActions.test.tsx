@@ -4,6 +4,7 @@ import { act, renderHook } from "@testing-library/react"
 import { ShoppingMemosDB, db as guestDb, type SyncQueueItem } from "@/lib/db"
 import { createClock } from "@/infrastructure/local/clock"
 import * as catalogRepository from "@/infrastructure/local/catalogRepository"
+import * as shoppingRepository from "@/infrastructure/local/shoppingRepository"
 import type { LocalStore } from "@/infrastructure/local/repository"
 
 /**
@@ -24,6 +25,7 @@ const state = vi.hoisted(() => ({
   createTag: vi.fn(),
   fetchTags: vi.fn(),
   fetchItem: vi.fn(),
+  addItemToList: vi.fn(),
 }))
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user, isLoading: false }) }))
@@ -45,6 +47,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
       getItem: { fetch: (...args: unknown[]) => state.fetchItem(...args) },
       getTags: { invalidate: vi.fn(), fetch: (...args: unknown[]) => state.fetchTags(...args) },
     },
+    shopping: { getList: { invalidate: vi.fn() }, getLists: { invalidate: vi.fn() } },
   }
   return {
     trpc: {
@@ -57,6 +60,14 @@ vi.mock("@/infrastructure/trpc/client", () => {
         updateTag: mutation(vi.fn()),
         deleteTag: mutation(vi.fn()),
       },
+      // useListMutations が使う。リストへの追加だけを state で見る（#293）
+      shopping: new Proxy(
+        {},
+        {
+          get: (_target, name) =>
+            name === "addItemToList" ? mutation((...a) => state.addItemToList(...a)) : mutation(vi.fn()),
+        }
+      ),
     },
   }
 })
@@ -95,9 +106,12 @@ beforeEach(async () => {
   state.createTag.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-tag-${input.name}` }))
   state.fetchTags.mockReset().mockResolvedValue([])
   state.fetchItem.mockReset().mockRejectedValue(trpcError("NOT_FOUND"))
+  state.addItemToList.mockReset().mockResolvedValue({ id: "li" })
   vi.spyOn(console, "error").mockImplementation(() => {})
   await guestDb.items.clear()
   await guestDb.tags.clear()
+  await guestDb.lists.clear()
+  await guestDb.listItems.clear()
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -466,6 +480,63 @@ describe("グループの移動のやり直し（#277。作成のレスポンス
   })
 })
 
+describe("選んだ商品のリストへの追加（サーバーファースト。#293）", () => {
+  beforeEach(asServer)
+
+  it("選んだ商品を選んだリストに追加する: 選んだ順に 1 件ずつ addItemToList を呼ぶ", async () => {
+    const { result } = renderHook(() => useBulkItemActions())
+    let res: unknown
+    await act(async () => {
+      res = await result.current.addToList("L", ["a", "b"])
+    })
+    expect(state.addItemToList.mock.calls.map((c) => c[0])).toEqual([
+      { listId: "L", itemId: "a" },
+      { listId: "L", itemId: "b" },
+    ])
+    expect(res).toEqual({ done: ["a", "b"], failed: false })
+    expect(result.current.isRunning).toBe(false)
+  })
+
+  it("リストへの追加が途中で失敗するとそこで止め、足せた商品だけを返す", async () => {
+    state.addItemToList.mockImplementation(async ({ itemId }: { itemId: string }) => {
+      if (itemId === "b") throw new Error("boom")
+      return { id: "li" }
+    })
+    const { result } = renderHook(() => useBulkItemActions())
+    let res: unknown
+    await act(async () => {
+      res = await result.current.addToList("L", ["a", "b", "c"])
+    })
+    expect(state.addItemToList.mock.calls.map((c) => c[0].itemId)).toEqual(["a", "b"])
+    expect(res).toEqual({ done: ["a"], failed: true })
+  })
+
+  it("処理中はリストに追加を二度押しても 1 回だけ足す", async () => {
+    let release!: () => void
+    state.addItemToList.mockImplementationOnce(() => new Promise((r) => (release = () => r({ id: "li" }))))
+    const { result } = renderHook(() => useBulkItemActions())
+    let first!: Promise<unknown>
+    let second: unknown
+    await act(async () => {
+      first = result.current.addToList("L", ["a"])
+      second = await result.current.addToList("L", ["a"])
+    })
+    expect(second).toBeNull()
+    // 走っている間は、別の一括の操作も始めない
+    let other: unknown
+    await act(async () => {
+      other = await result.current.deleteItems(["a"])
+    })
+    expect(other).toBeNull()
+    await act(async () => {
+      release()
+      await first
+    })
+    expect(state.addItemToList).toHaveBeenCalledTimes(1)
+    expect(state.deleteItem).not.toHaveBeenCalled()
+  })
+})
+
 describe("ゲスト（端末の DB）", () => {
   const guestStore = (): LocalStore => ({ db: guestDb, clock: createClock(0), queue: false })
 
@@ -488,6 +559,39 @@ describe("ゲスト（端末の DB）", () => {
       await result.current.addTags([{ ...a, memo: a.memo }], [tag.id])
     })
     expect(await guestDb.items.get(a.id)).toMatchObject({ name: "牛乳", quantity: 3, memo: "低脂肪", tagIds: [tag.id] })
+  })
+
+  it("ゲストは端末の DB のリストに追加する: 名前・数量・メモ・タグを写す", async () => {
+    const list = await shoppingRepository.createList(guestStore(), { name: "L" })
+    const a = await catalogRepository.createItem(guestStore(), { name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: ["t1"] })
+    const b = await catalogRepository.createItem(guestStore(), { name: "卵", quantity: 1, tagIds: [] })
+    const { result } = renderHook(() => useBulkItemActions())
+    let res: unknown
+    await act(async () => {
+      res = await result.current.addToList(list.id, [a.id, b.id])
+    })
+    expect(res).toEqual({ done: [a.id, b.id], failed: false })
+    const entries = await guestDb.listItems.where("listId").equals(list.id).toArray()
+    expect(entries.map((e) => ({ name: e.name, quantity: e.quantity, memo: e.memo, tagIds: e.tagIds, checked: e.checked }))).toEqual(
+      expect.arrayContaining([
+        { name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: ["t1"], checked: false },
+        { name: "卵", quantity: 1, memo: undefined, tagIds: [], checked: false },
+      ])
+    )
+    expect(entries).toHaveLength(2)
+  })
+
+  it("ゲストでも、完了したリストへの追加は失敗として返す", async () => {
+    const list = await shoppingRepository.createList(guestStore(), { name: "L" })
+    await guestDb.lists.update(list.id, { status: "completed" })
+    const a = await catalogRepository.createItem(guestStore(), { name: "A", quantity: 1, tagIds: [] })
+    const { result } = renderHook(() => useBulkItemActions())
+    let res: unknown
+    await act(async () => {
+      res = await result.current.addToList(list.id, [a.id])
+    })
+    expect(res).toEqual({ done: [], failed: true })
+    expect(await guestDb.listItems.count()).toBe(0)
   })
 
   it("選んだ商品を消し、ほかの商品は残す", async () => {
@@ -533,6 +637,26 @@ describe("ローカルファースト（ユーザー DB とキュー）", () => 
       ["item", "delete", a.id],
       ["item", "delete", b.id],
     ])
+  })
+
+  it("ローカルファーストではリストへの追加をキューに積む", async () => {
+    const list = await shoppingRepository.createList(store(), { name: "L" })
+    const a = await catalogRepository.createItem(store(), { name: "A", quantity: 1, tagIds: [] })
+    const b = await catalogRepository.createItem(store(), { name: "B", quantity: 1, tagIds: [] })
+    await userDb.syncQueue.clear()
+    const { result } = renderHook(() => useBulkItemActions())
+    await act(async () => {
+      await result.current.addToList(list.id, [a.id, b.id])
+    })
+    const entries = await userDb.listItems.where("listId").equals(list.id).toArray()
+    expect(entries.map((e) => e.name).sort()).toEqual(["A", "B"])
+    const ops = (await userDb.syncQueue.orderBy("seq").toArray()) as SyncQueueItem[]
+    expect(ops.map((o) => [o.entity, o.type])).toEqual([
+      ["listItem", "create"],
+      ["listItem", "create"],
+    ])
+    expect(ops.map((o) => o.entityId).sort()).toEqual(entries.map((e) => e.id).sort())
+    expect(state.addItemToList).not.toHaveBeenCalled()
   })
 
   it("タグを一括でつけても名前・数量・メモは変わらず、キューにはタグだけを積む", async () => {

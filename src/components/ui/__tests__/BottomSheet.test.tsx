@@ -63,3 +63,17 @@ describe("BottomSheet", () => {
     expect(screen.queryByTestId("bottom-sheet")).not.toBeInTheDocument()
   })
 })
+
+describe("BottomSheet の中身のスクロールと safe-area（#295）", () => {
+  it("ボトムシートの中のスクロールは後ろに伝わらない", () => {
+    render(<BottomSheet isOpen onClose={() => {}}>中身</BottomSheet>)
+    const content = screen.getByTestId("bottom-sheet-content")
+    expect(content).toHaveClass("overflow-y-auto", "overscroll-contain")
+  })
+
+  it("ボトムシートの中身は下の safe-area の分だけ余白を持つ", () => {
+    render(<BottomSheet isOpen onClose={() => {}}>中身</BottomSheet>)
+    const content = screen.getByTestId("bottom-sheet-content")
+    expect(content.className).toMatch(/pb-\[calc\(1rem\+env\(safe-area-inset-bottom\)\)\]/)
+  })
+})

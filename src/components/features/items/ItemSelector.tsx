@@ -93,22 +93,11 @@ export function ItemSelector({
     existingItems.length > 0 ? "select" : "new"
   )
   const [selectedIds, setSelectedIds] = useState<string[]>(() => pickExisting(initialSelectedIds ?? [], existingItems))
-
-  // 選んだ商品を一覧に合わせる（#256。shopping「リストの作成画面の初めの選択」）
-  // - 一覧が後から届くときは、初めて空でない一覧が届いたときに 1 回だけ初めの選択を当てる
-  // - 一覧が変わったら（グループを変えたなど）、一覧にない商品を選んだ状態から外す
-  const existingKey = existingItems.map((item) => item.id).join("\n")
-  const [prevExistingKey, setPrevExistingKey] = useState(existingKey)
-  const [initialApplied, setInitialApplied] = useState(existingItems.length > 0)
-  if (existingKey !== prevExistingKey) {
-    setPrevExistingKey(existingKey)
-    if (!initialApplied && existingItems.length > 0) {
-      setInitialApplied(true)
-      setSelectedIds(pickExisting(initialSelectedIds ?? [], existingItems))
-    } else {
-      const kept = pickExisting(selectedIds, existingItems)
-      if (kept.length !== selectedIds.length) setSelectedIds(kept)
-    }
+  // タブを自分で選んだか（選んでいなければ、一覧が後から届いたときに「買いたいものから」に移る）
+  const [modeChosen, setModeChosen] = useState(false)
+  const chooseMode = (next: "select" | "new") => {
+    setModeChosen(true)
+    setMode(next)
   }
   const [filterTagIds, setFilterTagIds] = useState<string[]>([])
   const [newItems, setNewItems] = useState<KeyedNewItem[]>([])
@@ -122,6 +111,26 @@ export function ItemSelector({
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // 選んだ商品を一覧に合わせる（#256。shopping「リストの作成画面の初めの選択」）
+  // - 一覧が後から届くときは、初めて空でない一覧が届いたときに 1 回だけ初めの選択を当てる。
+  //   そのとき、タブを自分で選んでおらず新規入力に何も入れていなければ「買いたいものから」に移る
+  //   （ローカルファーストでは、ログインの確認の間に空の一覧で一度描かれることがある。#62 O9）
+  // - 一覧が変わったら（グループを変えたなど）、一覧にない商品を選んだ状態から外す
+  const existingKey = existingItems.map((item) => item.id).join("\n")
+  const [prevExistingKey, setPrevExistingKey] = useState(existingKey)
+  const [initialApplied, setInitialApplied] = useState(existingItems.length > 0)
+  if (existingKey !== prevExistingKey) {
+    setPrevExistingKey(existingKey)
+    if (!initialApplied && existingItems.length > 0) {
+      setInitialApplied(true)
+      setSelectedIds(pickExisting(initialSelectedIds ?? [], existingItems))
+      if (!modeChosen && mode === "new" && name === "" && memo === "" && newItems.length === 0) setMode("select")
+    } else {
+      const kept = pickExisting(selectedIds, existingItems)
+      if (kept.length !== selectedIds.length) setSelectedIds(kept)
+    }
+  }
 
   const { createTag } = useTagMutations()
   const { showError } = useToast()
@@ -293,7 +302,7 @@ export function ItemSelector({
       <div className="flex rounded-lg bg-gray-100 p-1">
         <button
           type="button"
-          onClick={() => setMode("select")}
+          onClick={() => chooseMode("select")}
           data-testid="tab-select"
           className={cn(
             "flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors",
@@ -307,7 +316,7 @@ export function ItemSelector({
         </button>
         <button
           type="button"
-          onClick={() => setMode("new")}
+          onClick={() => chooseMode("new")}
           data-testid="tab-new"
           className={cn(
             "flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors",
@@ -328,7 +337,7 @@ export function ItemSelector({
               <p className="text-gray-500">買いたいものがありません</p>
               <button
                 type="button"
-                onClick={() => setMode("new")}
+                onClick={() => chooseMode("new")}
                 className="mt-2 text-sm font-medium text-blue-600"
               >
                 新規入力で追加する

@@ -3,6 +3,8 @@
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
@@ -11,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
+import { submitInOrder } from "@/lib/submitInOrder"
 import {
   ArrowLeft,
   CheckCircle,
@@ -335,16 +338,16 @@ function ShoppingListContent() {
     newItems: NewItemInput[]
   }) => {
     // 途中で失敗したときに、済んだ分を ItemSelector に返す（#259）
-    const doneItemIds: string[] = []
+    // 既存アイテムをリストに追加（スナップショットを作成）
+    // カタログアイテムは削除しない - リストから外した時に戻れるようにする
+    const added = await submitInOrder(data.selectedItemIds, (itemId) => addItemToList({ listId, itemId }))
+    if (added.failed) {
+      refetchList()
+      throw new PartialSubmitError(added.done, 0, added.error)
+    }
+    const doneItemIds = added.done
     let doneNewItemCount = 0
     try {
-      // 既存アイテムをリストに追加（スナップショットを作成）
-      // カタログアイテムは削除しない - リストから外した時に戻れるようにする
-      for (const itemId of data.selectedItemIds) {
-        await addItemToList({ listId, itemId })
-        doneItemIds.push(itemId)
-      }
-
       // 新規アイテムをリストに追加
       for (const item of data.newItems) {
         await addNewItemToList({
@@ -393,12 +396,12 @@ function ShoppingListContent() {
   return (
     <AppLayout showBottomNav={false} hasFab hasBottomBar={hasItems}>
       {/* カスタムヘッダー（編集可能） */}
-      <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
+      <header className={headerShellClass}>
+        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-2">
           <button
             type="button"
             onClick={handleBack}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+            className={headerIconButtonClass}
             aria-label="戻る"
             data-testid="back-button"
           >
@@ -415,7 +418,7 @@ function ShoppingListContent() {
                 autoFocus
                 data-testid="list-name-input"
                 className={cn(
-                  "flex-1 rounded-lg border-2 border-blue-500 px-3 py-1.5",
+                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
                   "text-base font-semibold text-gray-900",
                   "focus:outline-none"
                 )}
@@ -438,11 +441,11 @@ function ShoppingListContent() {
             <button
               type="button"
               onClick={() => setIsEditingName(true)}
-              className="flex items-center gap-1 text-lg font-semibold text-gray-900 hover:text-blue-600"
+              className="flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white active:bg-white/20"
               data-testid="list-name"
             >
-              {list.name || "買い物中"}
-              <Pencil className="h-4 w-4 text-gray-400" />
+              <span className="truncate">{list.name || "買い物中"}</span>
+              <Pencil className="h-4 w-4 shrink-0 text-white/80" />
             </button>
           )}
 
@@ -450,7 +453,7 @@ function ShoppingListContent() {
             <button
               type="button"
               onClick={() => setShowMenu(!showMenu)}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+              className={headerIconButtonClass}
               aria-label="メニュー"
               data-testid="list-menu-button"
             >
@@ -480,6 +483,8 @@ function ShoppingListContent() {
             )}
           </div>
         </div>
+        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        <ConnectionBanner />
       </header>
 
       {/* プログレスバー */}
@@ -536,7 +541,7 @@ function ShoppingListContent() {
                             label={withQuantity(item.name, item.quantity)}
                           />
                           {item.memo && (
-                            <div className="ml-7 mt-1">
+                            <div className="selectable ml-7 mt-1">
                               <MemoText
                                 memo={item.memo}
                                 className="text-sm text-gray-500"
@@ -576,7 +581,7 @@ function ShoppingListContent() {
                             label={withQuantity(item.name, item.quantity)}
                           />
                           {item.memo && (
-                            <div className="ml-7 mt-1">
+                            <div className="selectable ml-7 mt-1">
                               <MemoText
                                 memo={item.memo}
                                 className="text-sm text-gray-400 line-through"
@@ -676,7 +681,9 @@ function ShoppingListContent() {
         data-testid="fab-add-item"
         className={cn(
           "fixed right-4 z-20",
-          hasItems ? "bottom-[calc(7rem+env(safe-area-inset-bottom))]" : "bottom-6",
+          hasItems
+            ? "bottom-[calc(7rem+env(safe-area-inset-bottom))]"
+            : "bottom-[calc(1.5rem+env(safe-area-inset-bottom))]",
           "flex h-14 w-14 items-center justify-center",
           "rounded-full bg-blue-600 text-white shadow-lg",
           "transition-transform hover:scale-105 active:scale-95",

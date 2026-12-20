@@ -34,8 +34,8 @@ function nextTestIp(): string {
 
 type OtpState = { otp: string | null; sentAt: string | null; now: string }
 
-async function readOtp(page: Page, email: string): Promise<OtpState> {
-  const res = await page.request.get(`${E2E_ORIGIN}/api/test/otp?email=${encodeURIComponent(email)}`, {
+async function readOtp(page: Page, email: string, origin: string): Promise<OtpState> {
+  const res = await page.request.get(`${origin}/api/test/otp?email=${encodeURIComponent(email)}`, {
     headers: e2eHeaders(),
   })
   if (!res.ok()) throw new Error(`テスト用のルートに失敗しました: ${res.status()}`)
@@ -54,18 +54,20 @@ async function readOtp(page: Page, email: string): Promise<OtpState> {
 export async function loginWithOtp(
   page: Page,
   email: string,
-  options: { displayName?: string | null } = {}
+  options: { displayName?: string | null; origin?: string } = {}
 ): Promise<void> {
+  // offline のプロジェクト（別のポートの本番ビルド）では、そのサーバーでログインする（コードはサーバーごとのメモリに入る）
+  const origin = options.origin ?? E2E_ORIGIN
   const ip = nextTestIp()
-  const headers = { "content-type": "application/json", origin: E2E_ORIGIN, "x-real-ip": ip }
+  const headers = { "content-type": "application/json", origin, "x-real-ip": ip }
 
-  const before = await readOtp(page, email)
+  const before = await readOtp(page, email, origin)
   if (before.sentAt) {
     const elapsed = new Date(before.now).getTime() - new Date(before.sentAt).getTime()
     if (elapsed < RESEND_INTERVAL_MS) await page.waitForTimeout(RESEND_INTERVAL_MS - elapsed + 1000)
   }
 
-  const send = await page.request.post(`${E2E_ORIGIN}/api/auth/email-otp/send-verification-otp`, {
+  const send = await page.request.post(`${origin}/api/auth/email-otp/send-verification-otp`, {
     headers: { ...headers, "x-turnstile-token": TURNSTILE_DUMMY_TOKEN },
     data: { email, type: "sign-in" },
   })
@@ -75,7 +77,7 @@ export async function loginWithOtp(
   await expect
     .poll(
       async () => {
-        const after = await readOtp(page, email)
+        const after = await readOtp(page, email, origin)
         otp = after.sentAt && after.sentAt !== before.sentAt ? after.otp : null
         return otp
       },
@@ -83,7 +85,7 @@ export async function loginWithOtp(
     )
     .not.toBeNull()
 
-  const signIn = await page.request.post(`${E2E_ORIGIN}/api/auth/sign-in/email-otp`, {
+  const signIn = await page.request.post(`${origin}/api/auth/sign-in/email-otp`, {
     headers,
     data: { email, otp },
   })
@@ -93,8 +95,8 @@ export async function loginWithOtp(
   // tRPC の mutation なので、オリジンの確認（#61 A3a の D6）を通るよう Origin を付ける。null なら入れない（表示名の設定の E2E）
   const displayName = options.displayName === undefined ? `E2E ${email.split("@")[0].slice(0, 40)}` : options.displayName
   if (displayName !== null) {
-    const res = await page.request.post(`${E2E_ORIGIN}/api/trpc/identity.updateProfile`, {
-      headers: { "content-type": "application/json", origin: E2E_ORIGIN },
+    const res = await page.request.post(`${origin}/api/trpc/identity.updateProfile`, {
+      headers: { "content-type": "application/json", origin },
       data: { json: { name: displayName } },
     })
     if (!res.ok()) throw new Error(`表示名の保存に失敗しました: ${res.status()} ${await res.text()}`)

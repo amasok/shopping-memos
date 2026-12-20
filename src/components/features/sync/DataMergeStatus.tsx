@@ -32,7 +32,7 @@ export function DataMergeStatus() {
         <div
           role="status"
           data-testid="merge-skipped-notice"
-          className="fixed inset-x-4 bottom-20 z-50 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg ring-1 ring-amber-200"
+          className="fixed inset-x-4 bottom-[calc(var(--bottom-nav-h)+1rem)] z-50 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg ring-1 ring-amber-200"
         >
           <span>{skippedCount}件のデータは取り込めませんでした（次のログインでもう一度送ります）</span>
           <div className="flex shrink-0 gap-1">

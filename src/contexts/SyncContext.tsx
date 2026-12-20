@@ -1,8 +1,9 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { useDataMerge } from "@/contexts/DataMergeContext"
+import { useToast } from "@/contexts/ToastContext"
 import { trpc } from "@/infrastructure/trpc/client"
 import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastructure/sync/SyncEngine"
 import { getUserDb } from "@/lib/db/userDb"
@@ -19,6 +20,9 @@ import { isLocalFirstEnabled } from "@/lib/featureFlags"
 /** 前面に戻ったときに同期する、前回の同期からの間隔 */
 export const RESUME_SYNC_INTERVAL_MS = 30_000
 
+/** 競合でサーバーの値にしたときの知らせ（sync「競合の知らせ」。1 回の同期で 1 回） */
+export const CONFLICT_TOAST_TEXT = "他の端末の変更を反映しました"
+
 export interface SyncContextValue extends SyncEngineState {
   /** ログイン中の同期エンジン（ゲスト・merge の前は null） */
   engine: SyncEngine | null
@@ -26,6 +30,8 @@ export interface SyncContextValue extends SyncEngineState {
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
   requestSync: () => void
+  /** 送信できなかった変更を破棄する（#62 O9 の D8） */
+  discardFailed: (opId: string) => Promise<void>
 }
 
 const IDLE_STATE: SyncEngineState = {
@@ -48,6 +54,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const { isMergeCompleted } = useDataMerge()
   const utils = trpc.useUtils()
   const userId = user?.id ?? null
+  // エンジンを作り直さないよう、知らせの関数は ref で渡す
+  const { showToast } = useToast()
+  const showToastRef = useRef(showToast)
+  useEffect(() => {
+    showToastRef.current = showToast
+  }, [showToast])
 
   // エンジンの作成は副作用がない（DB を開くのも通信も start / sync から）。動かすのは effect で行う
   const engine = useMemo(() => {
@@ -63,6 +75,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       transport,
       mode: isLocalFirstEnabled() ? "full" : "drain",
       lockName: `shopping-memos-sync-${userId}`,
+      onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
   }, [userId, isMergeCompleted, utils.client])
 
@@ -104,8 +117,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     await engine?.sync()
   }, [engine])
   const requestSync = useCallback(() => engine?.requestSync(), [engine])
+  const discardFailed = useCallback(
+    async (opId: string) => {
+      await engine?.discardFailed(opId)
+    },
+    [engine]
+  )
 
-  return <SyncContext.Provider value={{ ...state, engine, sync, requestSync }}>{children}</SyncContext.Provider>
+  return (
+    <SyncContext.Provider value={{ ...state, engine, sync, requestSync, discardFailed }}>{children}</SyncContext.Provider>
+  )
 }
 
 export function useSync(): SyncContextValue {

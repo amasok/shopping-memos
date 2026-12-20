@@ -47,7 +47,10 @@ export function BottomNav() {
   ]
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-10 border-t border-gray-200 bg-white/95 backdrop-blur-sm" data-testid="bottom-nav">
+    <nav
+      className="fixed bottom-0 left-0 right-0 z-10 border-t border-gray-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
+      data-testid="bottom-nav"
+    >
       <div className="mx-auto max-w-lg">
         <ul className="flex items-center justify-around">
           {navItems.map((item) => {
@@ -58,8 +61,8 @@ export function BottomNav() {
                   href={item.href}
                   className={cn(
                     "relative flex min-h-[56px] min-w-[64px] flex-col items-center justify-center gap-1 px-3 py-2",
-                    "transition-colors",
-                    "focus:outline-none",
+                    "rounded-xl transition-[color,background-color,transform] active:scale-95 active:bg-gray-100",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]",
                     isActive
                       ? "text-[var(--theme-primary)]"
                       : "text-gray-400 hover:text-gray-600"

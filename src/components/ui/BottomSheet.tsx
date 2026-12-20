@@ -125,7 +125,11 @@ export function BottomSheet({
         </div>
 
         {/* コンテンツ */}
-        <div className="flex-1 overflow-y-auto p-4" data-testid="bottom-sheet-content">{children}</div>
+        {/* 中のスクロールを後ろの画面に伝えず、ホームバーの分を空ける（#295） */}
+        <div
+          className="flex-1 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+          data-testid="bottom-sheet-content"
+        >{children}</div>
       </div>
     </div>
   )

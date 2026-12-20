@@ -12,6 +12,7 @@ import {
 } from "@/shared/schemas/sync"
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
 import { TABLE_OF, applyServerChanges, removeGroupData } from "./applyServerRows"
+import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -69,8 +70,11 @@ export interface SyncEngineOptions {
   locks?: LockManagerLike | null
   setTimer?: (callback: () => void, ms: number) => unknown
   clearTimer?: (timer: unknown) => void
-  /** conflict でローカルをサーバーの値に戻したとき（トーストを出す） */
-  onConflict?: (result: SyncPushResult) => void
+  /**
+   * 1 回の sync() の間に、conflict でサーバーの行で端末の行を置き換えた件数（1 以上のときだけ、終わりに 1 回呼ぶ。
+   * サーバーの行のない conflict は数えない。#62 O9 の D9）
+   */
+  onConflictBatch?: (count: number) => void
 }
 
 export const BACKOFF_MIN_MS = 2_000
@@ -124,6 +128,8 @@ export class SyncEngine {
   private attempt = 0
   private retryTimer: unknown = null
   private debounceTimer: unknown = null
+  /** 今の sync() の間に置き換えた conflict の件数 */
+  private replacedConflicts = 0
 
   constructor(private readonly options: SyncEngineOptions) {
     this.clock = options.clock ?? createClock()
@@ -195,6 +201,7 @@ export class SyncEngine {
 
   private async loop(): Promise<void> {
     this.setState({ isSyncing: true })
+    this.replacedConflicts = 0
     try {
       do {
         this.rerun = false
@@ -207,6 +214,9 @@ export class SyncEngine {
       // 繰り返しの判定から running を空にするまでの間に await を挟まない（間に呼ばれた sync() が rerun だけ立てて消えないように）
       this.running = null
       this.setState({ isSyncing: false })
+      const replaced = this.replacedConflicts
+      this.replacedConflicts = 0
+      if (replaced > 0) this.options.onConflictBatch?.(replaced)
     }
   }
 
@@ -292,7 +302,8 @@ export class SyncEngine {
         if (kind === "invalid") {
           // 1 件だけで入力ごと拒否された操作は、送り直しても通らない。failed にして、残りを続けて送る
           console.error("Sync push rejected:", error)
-          await db.syncQueue.update(ids[0], { status: "failed", lastError: error instanceof Error ? error.message : String(error) })
+          // エラーの文そのもの（入力の検証の詳細）は保存しない。表示は固定の文言にする（failedOperations）
+          await db.syncQueue.update(ids[0], { status: "failed", lastError: INVALID_INPUT_ERROR })
           await deleteMeta(db, "cursor")
           limit = REQUEST_LIMITS.pushOperations
           continue
@@ -348,7 +359,7 @@ export class SyncEngine {
     // 未送信の間に pull が飛ばした行（applyServerRows）は、push が applied なら updated_at が上がって次の差分で届くが、
     // 再送・拒否ではサーバーの行が変わらず、カーソルの後ろに残ったままになるため（どちらもまれ）
     if (refetch) await deleteMeta(db, "cursor")
-    for (const result of rows) if (result.status === "conflict") this.options.onConflict?.(result)
+    this.replacedConflicts += rows.filter((result) => result.status === "conflict").length
     return batch.length - retried
   }
 
@@ -357,7 +368,10 @@ export class SyncEngine {
   private async pull(): Promise<void> {
     const { db } = this.options
     const previousGroups = await getMeta(db, "groupIds")
-    let cursor = await getMeta(db, "cursor")
+    // カーソルと印は同じトランザクションで読む（間に破棄が入ると、古いカーソルと新しい印の組になるため）
+    let [cursor, epoch] = await db.transaction("r", db.meta, () =>
+      Promise.all([getMeta(db, "cursor"), getMeta(db, "cursorEpoch")])
+    )
     let firstPage = true
     for (;;) {
       if (this.stopped) return
@@ -390,8 +404,18 @@ export class SyncEngine {
       firstPage = false
 
       await applyServerChanges(db, page.changes)
-      await setMeta(db, "cursor", page.nextCursor)
-      await setMeta(db, "groupIds", page.memberships.groupIds)
+      // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
+      const discarded = await db.transaction("rw", db.meta, async () => {
+        if ((await getMeta(db, "cursorEpoch")) !== epoch) return true
+        await setMeta(db, "cursor", page.nextCursor)
+        await setMeta(db, "groupIds", page.memberships.groupIds)
+        return false
+      })
+      if (discarded) {
+        epoch = await getMeta(db, "cursorEpoch")
+        cursor = undefined
+        continue
+      }
       cursor = page.nextCursor
       if (!page.hasMore) break
     }
@@ -432,6 +456,23 @@ export class SyncEngine {
         }))
       )
     })
+  }
+
+  // ---- 送信できなかった変更（#62 O9 の D8） ----
+
+  /** 送信できなかった変更の一覧（積んだ順） */
+  listFailed(): Promise<FailedOperationView[]> {
+    return listFailedOperations(this.options.db)
+  }
+
+  /**
+   * 送信できなかった変更を破棄し（端末の DB はオフラインでも先に変わる）、件数を数え直して同期する。
+   * 同期は待たない（オフラインのときに画面を待たせない）
+   */
+  async discardFailed(opId: string): Promise<void> {
+    await discardFailedOperation(this.options.db, opId)
+    await this.refreshCounts()
+    this.background(this.sync())
   }
 
   // ---- 補助 ----

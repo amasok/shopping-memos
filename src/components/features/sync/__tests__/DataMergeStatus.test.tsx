@@ -109,3 +109,13 @@ describe("DataMergeStatus: 取り込めなかったデータの通知 (#86)", ()
     expect(screen.getByText("データを同期中...")).toBeInTheDocument()
   })
 })
+
+describe("DataMergeStatus の位置（#295）", () => {
+  it("下のナビの上の知らせは下のナビに重ならない", () => {
+    state.value = { ...base, skippedCount: 2 }
+    render(<DataMergeStatus />)
+    const notice = screen.getByTestId("merge-skipped-notice")
+    expect(notice).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    expect(notice).not.toHaveClass("bottom-20")
+  })
+})

@@ -23,10 +23,18 @@ export function useGroups() {
   const { isAuthLoading, user } = useDataSource()
   const { mode, store, awaitingFirstSync } = useCatalogSource()
   const { sync } = useSync()
+  const utils = trpc.useUtils()
 
   // ログイン中かどうか
   const isLoggedIn = !!user
   const useCache = mode === "local"
+
+  // 作成・参加などの後: 同期して所属グループのキャッシュを新しくし、identity.getGroups のキャッシュも無効にする
+  // （グループの詳細・GroupContext は getGroups を読むので、古いままだと作ったグループが「見つかりません」になる。#62 O9）
+  const refetchCache = useCallback(async () => {
+    await sync()
+    await utils.identity.getGroups.invalidate()
+  }, [sync, utils])
 
   // ローカル（Dexie）クエリ - 未ログイン時はグループなし、フラグ true ならユーザー DB のキャッシュ
   const localGroups = useLiveQuery(
@@ -62,7 +70,7 @@ export function useGroups() {
       groups: localGroups ?? [],
       isLoading: localGroups === undefined || awaitingFirstSync || isAuthLoading,
       error: null,
-      refetch: sync,
+      refetch: refetchCache,
     }
   }
 

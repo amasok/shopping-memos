@@ -9,6 +9,7 @@ import { ToastProvider } from "@/contexts/ToastContext"
 import { DBProvider } from "@/lib/db/provider"
 import { TRPCProvider } from "@/infrastructure/trpc/provider"
 import { DataMergeStatus } from "@/components/features/sync/DataMergeStatus"
+import { SessionRecovery } from "@/components/features/sync/SessionRecovery"
 import { OnboardingGate } from "@/components/auth/OnboardingGate"
 import { PasskeyPrompt } from "@/components/auth/PasskeyPrompt"
 import { type ReactNode } from "react"
@@ -19,18 +20,20 @@ export function Providers({ children }: { children: ReactNode }) {
       <TRPCProvider>
         <AuthProvider>
           <DataMergeProvider>
-            <SyncProvider>
-              <GroupProvider>
-                <DBProvider>
-                  <ToastProvider>
+            {/* 同期の競合の知らせを SyncProvider から出すため、ToastProvider を外側に置く（#62 O9 の D9） */}
+            <ToastProvider>
+              <SyncProvider>
+                <SessionRecovery />
+                <GroupProvider>
+                  <DBProvider>
                     {children}
                     <DataMergeStatus />
                     <OnboardingGate />
                     <PasskeyPrompt />
-                  </ToastProvider>
-                </DBProvider>
-              </GroupProvider>
-            </SyncProvider>
+                  </DBProvider>
+                </GroupProvider>
+              </SyncProvider>
+            </ToastProvider>
           </DataMergeProvider>
         </AuthProvider>
       </TRPCProvider>

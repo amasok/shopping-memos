@@ -26,6 +26,13 @@ const h = vi.hoisted(() => ({
   },
 }))
 
+// オフラインの知らせは ConnectionBanner.test.tsx で確かめる（#62 O9）
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
+vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),
   useRouter: () => ({ push: h.push }),
@@ -148,5 +155,82 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
     expect(h.push).not.toHaveBeenCalled()
     expect(screen.getByTestId("group-delete-confirm")).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
+  })
+})
+
+describe("グループの詳細のヘッダーと招待コード（#295）", () => {
+  it("グループの詳細のヘッダーも下の画面の形にそろう", () => {
+    const { container } = renderPage()
+    const header = container.querySelector("header")!
+    expect(header).toHaveClass("bg-[var(--theme-bar)]")
+    expect(header.className).toMatch(/pt-\[env\(safe-area-inset-top\)\]/)
+    expect(header.className).not.toMatch(/(^|\s)border-b(\s|$)/)
+    const back = screen.getByRole("button", { name: "戻る" })
+    expect(back).toHaveClass("h-11", "w-11")
+    expect(back.className).toMatch(/active:/)
+  })
+
+  it("グループの名前を押すと今までどおり名前の入力に変わる", () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    expect(screen.getByTestId("group-name-input")).toHaveValue("家族")
+  })
+
+  it("招待コードは選べる", () => {
+    renderPage()
+    expect(screen.getByTestId("group-invite-code")).toHaveClass("selectable")
+  })
+})
+
+describe("オフラインのときのグループの詳細の操作（#62 O9 の D6）", () => {
+  const ui = () => (
+    <ToastProvider>
+      <GroupDetailPage />
+    </ToastProvider>
+  )
+
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("開いたあとにオフラインになると、名前の変更・メンバーの削除・削除・招待の切り替え・再発行が押せない", () => {
+    const { rerender } = renderPage()
+    expect(screen.getByTestId("group-name")).not.toBeDisabled()
+    onlineOnly.disabled = true
+    rerender(ui())
+    const hint = screen.getByTestId("online-only-hint")
+    expect(hint).toHaveTextContent("オンラインのときに使えます")
+    for (const id of ["group-name", "group-member-remove", "group-invite-toggle", "group-invite-regenerate"]) {
+      expect(screen.getByTestId(id)).toBeDisabled()
+      expect(screen.getByTestId(id)).toHaveAttribute("aria-describedby", hint.id)
+    }
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    expect(screen.getByTestId("group-menu-delete")).toBeDisabled()
+  })
+
+  it("メンバーはオフラインで退出が押せない", () => {
+    h.userId = "member-1"
+    onlineOnly.disabled = true
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    expect(screen.getByTestId("group-menu-leave")).toBeDisabled()
+  })
+
+  it("確認を開いたあとにオフラインになると、削除を確かめられない", async () => {
+    const { rerender } = renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-delete"))
+    expect(await screen.findByTestId("group-delete-confirm")).not.toBeDisabled()
+    onlineOnly.disabled = true
+    rerender(ui())
+    expect(screen.getByTestId("group-delete-confirm")).toBeDisabled()
+  })
+
+  it("名前の入力を開いたあとにオフラインになると、保存が押せない", () => {
+    const { rerender } = renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    onlineOnly.disabled = true
+    rerender(ui())
+    expect(screen.getByTestId("group-name-save")).toBeDisabled()
   })
 })

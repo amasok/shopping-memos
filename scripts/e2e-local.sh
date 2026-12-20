@@ -158,6 +158,12 @@ main() {
   # Better Auth（#61 A3a）。BETTER_AUTH_URL は playwright.config.ts が webServer ごとに渡す。Turnstile は Cloudflare のテスト用のキー（常に成功）
   export BETTER_AUTH_SECRET="e2e-local-$(node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))')"
   export OTP_EVENT_HMAC_KEY="e2e-local-$(node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))')"
+  # 列の暗号化（#297）。"e2e-local-" ＋ 乱数で 32 バイトの鍵（Vercel では断られる印）。書き込みの暗号化を有効にして流す
+  export FIELD_ENCRYPTION_KEYS="1:$(node -e 'console.log(Buffer.from("e2e-local-"+require("crypto").randomBytes(11).toString("hex")).toString("base64"))')"
+  export FIELD_ENCRYPTION_ACTIVE_KEY="1"
+  export FIELD_ENCRYPTION_WRITE="on"
+  # メールの照合の鍵（#297 の D5b）。"e2e-local-" ＋ 乱数で 32 バイト（Vercel では断られる印）
+  export EMAIL_LOOKUP_KEY="$(node -e 'console.log(Buffer.from("e2e-local-"+require("crypto").randomBytes(11).toString("hex")).toString("base64"))')"
   export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
   export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
   export TURNSTILE_CHALLENGE_SECRET_KEY="1x0000000000000000000000000000000AA"
@@ -165,6 +171,8 @@ main() {
   # パスキー（#61 A5）。ビルドと起動の両方に効く。RP ID は webServer の BETTER_AUTH_URL（http://localhost:<port>）のホスト名
   export NEXT_PUBLIC_PASSKEY_ENABLED="true"
   export PASSKEY_RP_ID="localhost"
+  # ローカルファースト（#62 O9 の R3）。CI の E2E と同じく true のビルドで回す（false の経路はユニットテストで守る）
+  export NEXT_PUBLIC_LOCAL_FIRST="true"
   export E2E_SEED_TOKEN="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
   export E2E_PORT="$PORT"
   export E2E_OFFLINE_PORT="$OFFLINE_PORT"

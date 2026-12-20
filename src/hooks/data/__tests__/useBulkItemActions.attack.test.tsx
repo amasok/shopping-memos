@@ -36,6 +36,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
       getItems: { invalidate: vi.fn() },
       getTags: { invalidate: vi.fn(), fetch: (...args: unknown[]) => state.fetchTags(...args) },
     },
+    shopping: { getList: { invalidate: vi.fn() }, getLists: { invalidate: vi.fn() } },
   }
   return {
     trpc: {
@@ -48,6 +49,8 @@ vi.mock("@/infrastructure/trpc/client", () => {
         updateTag: mutation(vi.fn()),
         deleteTag: mutation(vi.fn()),
       },
+      // useListMutations が使う（#293）
+      shopping: new Proxy({}, { get: () => mutation(vi.fn()) }),
     },
   }
 })

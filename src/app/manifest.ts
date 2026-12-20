@@ -7,8 +7,9 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "家族で共有できる買い物メモアプリ",
     start_url: "/",
     display: "standalone",
-    background_color: "#ffffff",
-    theme_color: "#22c55e",
+    // 既定のテーマ（オレンジ）の背景とヘッダーの色（#295）
+    background_color: "#fef7ee",
+    theme_color: "#c2410c",
     icons: [
       {
         src: "/icons/icon-192x192.png",

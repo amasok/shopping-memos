@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { render, screen, act, fireEvent } from "@testing-library/react"
 
 /**
@@ -19,6 +19,11 @@ const state = vi.hoisted(() => ({
   signInPasskey: vi.fn<() => Promise<ApiResult>>(),
 }))
 
+// オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
+const onlineOnly = vi.hoisted(() => ({ disabled: false }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/lib/featureFlags", () => ({ isPasskeyEnabled: () => state.enabled }))
 vi.mock("@/lib/auth/webauthnSupport", () => ({ supportsWebAuthn: () => state.webauthn }))
 vi.mock("@/infrastructure/auth/client", () => ({
@@ -254,5 +259,30 @@ describe("設定画面のパスキーの欄", () => {
     await click(screen.getAllByTestId("delete-passkey-button")[0])
     await click(screen.getByRole("button", { name: "削除する" }))
     expect(screen.getByRole("alert")).toHaveTextContent("パスキーを削除できませんでした")
+  })
+})
+
+describe("オフラインのときのパスキーの操作（#62 O9 の D6）", () => {
+  afterEach(() => {
+    onlineOnly.disabled = false
+  })
+
+  it("オフラインではパスキーの追加と削除が押せず、オンラインのときに使えますが出る", () => {
+    onlineOnly.disabled = true
+    state.list.data = TWO
+    render(<PasskeySection />)
+    const hint = screen.getByTestId("online-only-hint")
+    expect(hint).toHaveTextContent("オンラインのときに使えます")
+    const add = screen.getByTestId("add-passkey-button")
+    expect(add).toBeDisabled()
+    expect(add).toHaveAttribute("aria-describedby", hint.id)
+    for (const button of screen.getAllByTestId("delete-passkey-button")) expect(button).toBeDisabled()
+  })
+
+  it("オンラインなら押せて、添え書きは出ない", () => {
+    state.list.data = TWO
+    render(<PasskeySection />)
+    expect(screen.getByTestId("add-passkey-button")).not.toBeDisabled()
+    expect(screen.queryByTestId("online-only-hint")).toBeNull()
   })
 })

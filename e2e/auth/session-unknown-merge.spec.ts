@@ -10,6 +10,9 @@ import { trpcQuery } from "./fixtures/trpc-helpers"
  * セッションが確かになったときに merge で送られ、ログイン中の画面から見える（Auth.js のころと同じ）。
  * オフラインは get-session の失敗で再現する。Playwright のオフラインは Service Worker の通信に効かず、SW 経由の
  * get-session が成功してしまうので、このテストでは SW を止める（SW のオフラインは e2e/offline で確かめる）
+ *
+ * ローカルファースト（#62 O9）では、最後に確かめたユーザー（lastKnownUser）があるとオフラインでもそのユーザーとして
+ * 開く（e2e/offline/local-first.spec.ts）。ゲストとして開くのは lastKnownUser がないときなので、開き直す前に消す
  */
 test.use({ storageState: { cookies: [], origins: [] }, serviceWorkers: "block" })
 
@@ -28,7 +31,8 @@ test("セッションを確かめられない間に作った商品は、セッ�
   await page.goto("/")
   await expect.poll(() => hasMergeMark(page), { timeout: 30_000 }).toBe(true)
 
-  // 2. セッションの取得が通信のエラーになる状態で開き直すと、ゲストとして表示される
+  // 2. lastKnownUser がない端末で、セッションの取得が通信のエラーになる状態で開き直すと、ゲストとして表示される
+  await page.evaluate(() => localStorage.removeItem("lastKnownUser"))
   await page.route("**/api/auth/get-session", (route) => route.abort("internetdisconnected"))
   await page.reload()
   await expect(page.getByTestId("fab-add-item")).toBeVisible()

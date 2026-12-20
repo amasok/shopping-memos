@@ -52,6 +52,29 @@ describe("ItemSelector: 初めの選択", () => {
     expect(submit()).toHaveTextContent("商品を選ぶか名前を入力")
   })
 
+  it("空の一覧で描いたあとに一覧が届いたら、買いたいものからのタブに移って一覧を出す（#62 O9）", () => {
+    const view = renderSelector([], ["b"])
+    expect(screen.queryByTestId("existing-items-list")).toBeNull()
+    view.rerender(<ItemSelector existingItems={[A, B]} tags={[]} onSubmit={onSubmit} submitLabel="作成" initialSelectedIds={["b"]} />)
+    expect(screen.getByTestId("existing-items-list")).toBeInTheDocument()
+    expect(submit()).toHaveTextContent("1件を作成")
+  })
+
+  it("新規入力のタブを自分で選んでいたら、一覧が届いてもタブを変えない", () => {
+    const view = renderSelector([])
+    fireEvent.click(screen.getByTestId("tab-new"))
+    view.rerender(<ItemSelector existingItems={[A, B]} tags={[]} onSubmit={onSubmit} submitLabel="作成" />)
+    expect(screen.queryByTestId("existing-items-list")).toBeNull()
+  })
+
+  it("新規入力に名前を入れていたら、一覧が届いてもタブを変えない", () => {
+    const view = renderSelector([])
+    fireEvent.change(screen.getByLabelText("商品名"), { target: { value: "バター" } })
+    view.rerender(<ItemSelector existingItems={[A, B]} tags={[]} onSubmit={onSubmit} submitLabel="作成" />)
+    expect(screen.queryByTestId("existing-items-list")).toBeNull()
+    expect(screen.getByLabelText("商品名")).toHaveValue("バター")
+  })
+
   it("一覧が変わると、一覧にない商品は選んだ状態から外れる", () => {
     const view = renderSelector([A, B], ["a", "b"])
     view.rerender(<ItemSelector existingItems={[B, C]} tags={[]} onSubmit={onSubmit} submitLabel="作成" initialSelectedIds={["a", "b"]} />)

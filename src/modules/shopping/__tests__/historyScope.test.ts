@@ -198,13 +198,20 @@ describe("履歴の差し戻し・削除のカタログアイテム更新範囲 
       await caller().deleteHistory({ id: LIST_ID })
 
       const qs = itemQueries()
-      expect(qs).toHaveLength(2)
-      for (const q of qs) {
-        // カタログアイテムの削除は論理削除（#62 O3b）
-        expect(q.kind).toBe("update")
+      // リストの商品ごとに、スコープの行をロックして読み（名前は暗号化されるのでアプリで比べる。#297）、
+      // 同じ名前があれば ID とスコープの条件で消す
+      const reads = qs.filter((q) => q.kind === "select")
+      const updates = qs.filter((q) => q.kind === "update")
+      expect(reads.length).toBeGreaterThan(0)
+      for (const q of reads) {
+        expect(q.forUpdate).toBe(true)
         expect(q.sql).toContain('"items"."group_id" is null')
-        expect(q.params[1]).toBe("user-A")
+        expect(q.params).toEqual(["user-A"])
       }
+      expect(updates).toHaveLength(1)
+      // カタログアイテムの削除は論理削除（#62 O3b）
+      expect(updates[0].sql).toContain('"items"."group_id" is null')
+      expect(updates[0].params).toEqual(["mine-milk", "user-A"])
       expect(state.deletedCatalogItemIds).toEqual(["mine-milk"])
       // 同期ログは deleteHistory がトランザクションの中で書く。router はコミットの後に書かない（#289）
       expect(state.syncOps).toHaveLength(0)
@@ -219,10 +226,12 @@ describe("履歴の差し戻し・削除のカタログアイテム更新範囲 
 
       await caller("user-B").deleteHistory({ id: LIST_ID })
 
-      for (const q of itemQueries()) {
-        expect(q.sql).toContain('"items"."group_id" = $2')
+      const qs = itemQueries()
+      expect(qs.some((q) => q.kind === "update")).toBe(true)
+      for (const q of qs) {
+        expect(q.sql).toMatch(/"items"\."group_id" = \$[12]/)
         expect(q.sql).not.toContain("user_id")
-        expect(q.params[1]).toBe("group-1")
+        expect(q.params).toContain("group-1")
       }
       expect(state.deletedCatalogItemIds).toEqual(["g-bread"])
     })

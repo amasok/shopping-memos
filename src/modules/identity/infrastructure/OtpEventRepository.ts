@@ -3,7 +3,8 @@ import { and, count, desc, eq, gt, inArray, isNull, lt, lte, sql } from "drizzle
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { normalizeEmail } from "@/shared/schemas/email"
 import * as schema from "@/infrastructure/db/drizzle/schema"
-import { otpEvents, users } from "@/infrastructure/db/drizzle/schema"
+import { otpEvents } from "@/infrastructure/db/drizzle/schema"
+import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import {
   OTP_POLICY,
   decideSend,
@@ -136,14 +137,15 @@ export class OtpEventRepository {
     const emailHash = this.hashEmail(email)
     return this.db.transaction(async (tx) => {
       await this.lock(tx, emailHash)
-      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
+      // users.email は暗号文なので、HMAC（email_hash）で引く（#297 の D5b）
+      const userId = await findUserIdByEmail(tx, email)
       const [last] = await tx
         .select({ createdAt: otpEvents.createdAt })
         .from(otpEvents)
         .where(and(eq(otpEvents.emailHash, emailHash), eq(otpEvents.kind, "notified")))
         .orderBy(desc(otpEvents.createdAt))
         .limit(1)
-      if (!shouldNotify({ registered: !!user, lastNotifiedAt: last?.createdAt, now })) return false
+      if (!shouldNotify({ registered: userId !== null, lastNotifiedAt: last?.createdAt, now })) return false
       await this.insert(tx, emailHash, UNKNOWN_IP_KEY, "notified", now)
       return true
     })

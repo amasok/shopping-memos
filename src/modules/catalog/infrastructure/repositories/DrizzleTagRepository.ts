@@ -1,4 +1,5 @@
 import { eq, and, sql, isNull, inArray } from "drizzle-orm"
+import { sortByName } from "../../domain/services/nameOrder"
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { accessibleByUser, canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
@@ -75,11 +76,13 @@ export class DrizzleTagRepository implements TagRepository {
     }
 
     // タグを取得
-    const tagsResult = await db
-      .select()
-      .from(tags)
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(tags.name)
+    // 名前は暗号化されるので、復号してからアプリで並べる（UTF-16 の比較。#297 の D5）
+    const tagsResult = sortByName(
+      await db
+        .select()
+        .from(tags)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+    )
 
     // 各タグの使用数を取得（論理削除済みのアイテムは数えない）
     const result: TagWithUsageCount[] = []

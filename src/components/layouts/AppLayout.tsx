@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils"
 import { BottomNav } from "./BottomNav"
 
 export interface AppLayoutProps {
@@ -6,8 +7,9 @@ export interface AppLayoutProps {
   /**
    * 右下に追加ボタン (FAB, 56px) を置く画面か。
    * true なら、一番下の項目やボタンが FAB に隠れないよう、FAB の分の下の余白を足す (#258)。
-   * - 下のナビあり: FAB は bottom-20 (80px) + 56px = 136px まで → pb-36 (144px)
-   * - 下のナビなし: FAB は bottom-6 (24px) + 56px = 80px まで → pb-24 (96px)
+   * - 下のナビあり: FAB は 下のナビ + 1rem + 56px まで → 下のナビ + 5rem（#295 で下の safe-area を含めた）
+   * - 下のナビなし: FAB は 1.5rem + 下の safe-area + 56px まで → pb-24 (96px)。
+   *   この組み合わせは商品がないリストの詳細だけで、FAB に隠れる行がないので safe-area は足していない
    */
   hasFab?: boolean
   /**
@@ -23,8 +25,9 @@ function mainPaddingClass(showBottomNav: boolean, hasFab: boolean, hasBottomBar:
   if (hasBottomBar) {
     return hasFab ? "pb-[calc(12rem+env(safe-area-inset-bottom))]" : "pb-[calc(7rem+env(safe-area-inset-bottom))]"
   }
-  if (hasFab) return showBottomNav ? "pb-36" : "pb-24"
-  return showBottomNav ? "pb-16" : ""
+  // 下のナビの高さ --bottom-nav-h は 4rem + 下の safe-area（globals.css。#295）
+  if (hasFab) return showBottomNav ? "pb-[calc(var(--bottom-nav-h)+5rem)]" : "pb-24"
+  return showBottomNav ? "pb-[var(--bottom-nav-h)]" : ""
 }
 
 export function AppLayout({
@@ -34,8 +37,11 @@ export function AppLayout({
   hasBottomBar = false,
 }: AppLayoutProps) {
   return (
-    <div className="min-h-screen bg-surface">
-      <main className={mainPaddingClass(showBottomNav, hasFab, hasBottomBar)}>{children}</main>
+    <div className="min-h-dvh bg-surface">
+      {/* 中身だけを短くフェードインさせる（#295。下のナビは動かさない） */}
+      <main className={cn("animate-app-fade-in", mainPaddingClass(showBottomNav, hasFab, hasBottomBar))}>
+        {children}
+      </main>
       {showBottomNav && <BottomNav />}
     </div>
   )

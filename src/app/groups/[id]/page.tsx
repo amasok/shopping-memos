@@ -2,6 +2,10 @@
 
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
+import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -27,6 +31,9 @@ import {
 import { useParams, useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 
+/** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
+const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
+
 export default function GroupDetailPage() {
   const params = useParams()
   const router = useRouter()
@@ -45,6 +52,11 @@ export default function GroupDetailPage() {
   const [copiedCode, setCopiedCode] = useState(false)
   const [removeMemberTarget, setRemoveMemberTarget] = useState<GroupMember | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
+  // 名前の変更・削除・退出・メンバーの削除・招待の切り替え・再発行はサーバーに送る操作なので、
+  // ローカルファーストでオフラインのときは押せない（開いたあとにオフラインになったとき。#62 O9 の D6）
+  const onlineOnly = useOnlineOnly()
+  const offlineDisabled = onlineOnly.disabled
+  const hintRef = offlineDisabled ? ONLINE_ONLY_HINT_ID : undefined
 
   // サーバーからグループとメンバーを取得
   const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups } = useGroup({ groupId })
@@ -99,7 +111,8 @@ export default function GroupDetailPage() {
   }, [group])
 
   const handleSaveName = async () => {
-    if (!editName.trim()) return
+    // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
+    if (!editName.trim() || offlineDisabled) return
     try {
       await updateGroupMutation.mutateAsync({ id: groupId, name: editName.trim() })
       setIsEditingName(false)
@@ -230,12 +243,12 @@ export default function GroupDetailPage() {
   return (
     <AppLayout showBottomNav={false}>
       {/* カスタムヘッダー */}
-      <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-4">
+      <header className={headerShellClass}>
+        <div className="mx-auto flex h-14 max-w-lg items-center justify-between px-2">
           <button
             type="button"
             onClick={() => router.push("/groups")}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+            className={headerIconButtonClass}
             aria-label="戻る"
           >
             <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -252,7 +265,7 @@ export default function GroupDetailPage() {
                 autoFocus
                 data-testid="group-name-input"
                 className={cn(
-                  "flex-1 rounded-lg border-2 border-blue-500 px-3 py-1.5",
+                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
                   "text-base font-semibold text-gray-900",
                   "focus:outline-none"
                 )}
@@ -267,7 +280,13 @@ export default function GroupDetailPage() {
                   }
                 }}
               />
-              <Button size="sm" onClick={handleSaveName} data-testid="group-name-save">
+              <Button
+                size="sm"
+                onClick={handleSaveName}
+                disabled={offlineDisabled}
+                aria-describedby={hintRef}
+                data-testid="group-name-save"
+              >
                 保存
               </Button>
             </div>
@@ -276,14 +295,15 @@ export default function GroupDetailPage() {
               type="button"
               onClick={() => isOwner && setIsEditingName(true)}
               className={cn(
-                "flex items-center gap-1 text-lg font-semibold text-gray-900",
-                isOwner && "hover:text-blue-600"
+                "flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white",
+                isOwner && "active:bg-white/20"
               )}
-              disabled={!isOwner}
+              disabled={!isOwner || offlineDisabled}
+              aria-describedby={isOwner ? hintRef : undefined}
               data-testid="group-name"
             >
-              {group.name}
-              {isOwner && <Pencil className="h-4 w-4 text-gray-400" />}
+              <span className="truncate">{group.name}</span>
+              {isOwner && <Pencil className="h-4 w-4 shrink-0 text-white/80" />}
             </button>
           )}
 
@@ -291,7 +311,7 @@ export default function GroupDetailPage() {
             <button
               type="button"
               onClick={() => setShowMenu(!showMenu)}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100"
+              className={headerIconButtonClass}
               aria-label="メニュー"
               data-testid="group-menu-button"
             >
@@ -322,7 +342,9 @@ export default function GroupDetailPage() {
                         setShowMenu(false)
                         setShowDeleteConfirm(true)
                       }}
-                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
+                      disabled={offlineDisabled}
+                      aria-describedby={hintRef}
+                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                       data-testid="group-menu-delete"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -335,7 +357,9 @@ export default function GroupDetailPage() {
                         setShowMenu(false)
                         setShowLeaveConfirm(true)
                       }}
-                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
+                      disabled={offlineDisabled}
+                      aria-describedby={hintRef}
+                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                       data-testid="group-menu-leave"
                     >
                       <LogOut className="h-4 w-4" />
@@ -347,10 +371,13 @@ export default function GroupDetailPage() {
             )}
           </div>
         </div>
+        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        <ConnectionBanner />
       </header>
 
       <PageContainer>
         <div className="space-y-6">
+          <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
           {/* メンバー一覧 */}
           <section data-testid="group-members-section">
             <div className="mb-3 flex items-center justify-between">
@@ -400,7 +427,9 @@ export default function GroupDetailPage() {
                       <button
                         type="button"
                         onClick={() => setRemoveMemberTarget(member as GroupMember)}
-                        className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500"
+                        disabled={offlineDisabled}
+                        aria-describedby={hintRef}
+                        className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50"
                         aria-label="メンバーを削除"
                         data-testid="group-member-remove"
                       >
@@ -425,13 +454,14 @@ export default function GroupDetailPage() {
                   role="switch"
                   aria-checked={inviteEnabled}
                   aria-label="招待を有効にする"
-                  disabled={isTogglingInvite}
+                  disabled={isTogglingInvite || offlineDisabled}
+                  aria-describedby={hintRef}
                   onClick={handleToggleInviteEnabled}
                   data-testid="group-invite-toggle"
                   className={cn(
                     "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out",
                     inviteEnabled ? "bg-blue-600" : "bg-gray-200",
-                    isTogglingInvite && "opacity-50"
+                    (isTogglingInvite || offlineDisabled) && "opacity-50"
                   )}
                 >
                   <span
@@ -444,7 +474,7 @@ export default function GroupDetailPage() {
               </div>
               <div className={cn("rounded-xl bg-white p-4 shadow-sm", !inviteEnabled && "opacity-50")}>
                 <div className="mb-3 flex items-center justify-between">
-                  <code className={cn("text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
+                  <code className={cn("selectable text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
                     {group.inviteCode}
                   </code>
                   <div className="flex gap-1">
@@ -469,7 +499,8 @@ export default function GroupDetailPage() {
                     <button
                       type="button"
                       onClick={handleRegenerateCode}
-                      disabled={isRegeneratingCode || !inviteEnabled}
+                      disabled={isRegeneratingCode || !inviteEnabled || offlineDisabled}
+                      aria-describedby={hintRef}
                       className={cn(
                         "flex h-9 w-9 items-center justify-center rounded-full",
                         "text-gray-500 hover:bg-gray-100 hover:text-gray-700",
@@ -535,7 +566,7 @@ export default function GroupDetailPage() {
             <>
               <div className="rounded-lg bg-gray-50 p-4 text-center">
                 <p className="mb-2 text-sm text-gray-500">招待コード</p>
-                <code className="text-3xl font-bold tracking-widest text-gray-900">
+                <code className="selectable text-3xl font-bold tracking-widest text-gray-900">
                   {group.inviteCode}
                 </code>
                 {expiryLabel && (
@@ -600,7 +631,7 @@ export default function GroupDetailPage() {
               variant="danger"
               className="flex-1"
               onClick={handleDeleteGroup}
-              disabled={isProcessing}
+              disabled={isProcessing || offlineDisabled}
               data-testid="group-delete-confirm"
             >
               {isProcessing ? "削除中..." : "削除する"}
@@ -632,7 +663,7 @@ export default function GroupDetailPage() {
               variant="danger"
               className="flex-1"
               onClick={handleLeaveGroup}
-              disabled={isProcessing}
+              disabled={isProcessing || offlineDisabled}
               data-testid="group-leave-confirm"
             >
               {isProcessing ? "退出中..." : "退出する"}
@@ -664,7 +695,7 @@ export default function GroupDetailPage() {
               variant="danger"
               className="flex-1"
               onClick={handleRemoveMember}
-              disabled={isProcessing}
+              disabled={isProcessing || offlineDisabled}
               data-testid="group-remove-member-confirm"
             >
               {isProcessing ? "削除中..." : "削除する"}

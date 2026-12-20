@@ -19,11 +19,16 @@ export const metadata: Metadata = {
   description: "家族で共有できる買い物メモアプリ",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "買い物メモ",
   },
   icons: {
     apple: "/apple-touch-icon.png",
+  },
+  // Next 16 の appleWebApp.capable は mobile-web-app-capable しか出さない。
+  // iOS が apple-mobile-web-app-status-bar-style を読むよう、こちらも出す（#295）
+  other: {
+    "apple-mobile-web-app-capable": "yes",
   },
 }
 
@@ -32,6 +37,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // ステータスバーの裏まで描く（#295）。themeColor は ThemeProvider が meta で描く
+  viewportFit: "cover",
 }
 
 export default function RootLayout({
@@ -44,6 +51,12 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        {/* ステータスバーの裏をテーマの色で塗る帯（#295）。ボトムシート（z-50）より前、トースト（z-[60]）より後ろ */}
+        <div
+          data-testid="status-bar-backdrop"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-[55] h-[env(safe-area-inset-top)] bg-[var(--theme-bar)]"
+        />
         <AppServiceWorker>
           <Providers>{children}</Providers>
         </AppServiceWorker>

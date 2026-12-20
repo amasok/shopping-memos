@@ -9,6 +9,7 @@ interface FakeEngine {
   stop: ReturnType<typeof vi.fn>
   requestSync: ReturnType<typeof vi.fn>
   setOnline: ReturnType<typeof vi.fn>
+  discardFailed: ReturnType<typeof vi.fn>
 }
 
 const state = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
     stop = vi.fn()
     requestSync = vi.fn()
     setOnline = vi.fn()
+    discardFailed = vi.fn(async () => {})
     constructor(public options: Record<string, unknown>) {
       state.engines.push(this as never)
     }
@@ -48,7 +50,8 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   },
 }))
 
-import { RESUME_SYNC_INTERVAL_MS, SyncProvider, useSync } from "../SyncContext"
+import { ToastProvider } from "../ToastContext"
+import { CONFLICT_TOAST_TEXT, RESUME_SYNC_INTERVAL_MS, SyncProvider, useSync } from "../SyncContext"
 
 function Probe() {
   const sync = useSync()
@@ -57,6 +60,7 @@ function Probe() {
       <span data-testid="counts">{`${sync.pendingCount}/${sync.failedCount}/${sync.engine ? "on" : "off"}`}</span>
       <button onClick={() => void sync.sync()}>sync</button>
       <button onClick={() => sync.requestSync()}>request</button>
+      <button onClick={() => void sync.discardFailed("op-1")}>discard</button>
     </div>
   )
 }
@@ -154,6 +158,19 @@ describe("SyncProvider", () => {
     view.rerender(<SyncProvider><Probe /></SyncProvider>)
     expect(engine.stop).toHaveBeenCalled()
     expect(screen.getByTestId("counts")).toHaveTextContent("0/0/off")
+  })
+
+  it("競合の件数が届くと「他の端末の変更を反映しました」を 1 回知らせる", () => {
+    render(<ToastProvider><SyncProvider><Probe /></SyncProvider></ToastProvider>)
+    const onConflictBatch = latest().options.onConflictBatch as (count: number) => void
+    act(() => onConflictBatch(3))
+    expect(screen.getAllByText(CONFLICT_TOAST_TEXT)).toHaveLength(1)
+  })
+
+  it("破棄をエンジンに渡す", async () => {
+    renderProvider()
+    act(() => screen.getByText("discard").click())
+    await vi.waitFor(() => expect(latest().discardFailed).toHaveBeenCalledWith("op-1"))
   })
 
   it("SyncProvider の外では useSync がエラーになる", () => {

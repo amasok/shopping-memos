@@ -5,10 +5,33 @@ import { USER_A_EMAIL } from "./fixtures/auth-helpers"
 /**
  * 書き込みに失敗したときの知らせ（#259。openspec の ui-feedback）
  *
- * ログイン中（サーバーファースト）に、商品の作成の tRPC を通信のエラーにして、トーストが出て
- * シートと入力が残ることを確かめる。page.route は Service Worker 経由の通信に効かないので SW を止める
+ * ログイン中に商品の作成が失敗したとき、トーストが出てシートと入力が残ることを確かめる。
+ * E2E はローカルファースト（NEXT_PUBLIC_LOCAL_FIRST=true。#62 O9）で動くので、商品の作成はユーザー DB への書き込みになる
+ * （通信のエラーでは失敗しない）。IndexedDB の書き込み（IDBObjectStore の add・put）を失敗させて再現する
  */
-test.use({ serviceWorkers: "block" })
+
+/** IndexedDB への書き込みを失敗させる（restore で戻す） */
+async function breakIndexedDbWrites(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __idbOriginal?: { add: unknown; put: unknown } }
+    const proto = IDBObjectStore.prototype
+    w.__idbOriginal = { add: proto.add, put: proto.put }
+    const fail = () => {
+      throw new DOMException("E2E: 書き込みを失敗させる", "QuotaExceededError")
+    }
+    proto.add = fail as typeof proto.add
+    proto.put = fail as typeof proto.put
+  })
+}
+
+async function restoreIndexedDbWrites(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __idbOriginal?: { add: IDBObjectStore["add"]; put: IDBObjectStore["put"] } }
+    if (!w.__idbOriginal) return
+    IDBObjectStore.prototype.add = w.__idbOriginal.add
+    IDBObjectStore.prototype.put = w.__idbOriginal.put
+  })
+}
 
 let userA: { id: string }
 
@@ -29,7 +52,9 @@ test.describe("書き込みの失敗の知らせ（ログイン中）", () => {
     const name = `失敗する商品-${Date.now().toString(36)}`
     await openPersonal(page, userA.id)
 
-    await page.route("**/api/trpc/**catalog.createItem**", (route) => route.abort("connectionfailed"))
+    // 一覧が出て（ユーザー DB の初回の同期が終わって）から、書き込みを失敗させる
+    await expect(page.getByTestId("item-list").or(page.getByTestId("home-empty-state"))).toBeVisible({ timeout: 15000 })
+    await breakIndexedDbWrites(page)
 
     await page.getByTestId("fab-add-item").click()
     await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
@@ -45,8 +70,8 @@ test.describe("書き込みの失敗の知らせ（ログイン中）", () => {
     await expect(page.getByTestId("item-memo-input")).toHaveValue("メモ")
     await expect(page.getByTestId("item-add-close")).toBeEnabled()
 
-    // 通信が戻れば、同じ入力のまま押し直して保存できる
-    await page.unroute("**/api/trpc/**catalog.createItem**")
+    // 書き込めるようになれば、同じ入力のまま押し直して保存できる
+    await restoreIndexedDbWrites(page)
     await page.getByTestId("item-add-close").click()
     await expect(page.getByTestId("item-list")).toContainText(name, { timeout: 15000 })
   })

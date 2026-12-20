@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 import { createSoftAuthenticator, type SoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
@@ -70,7 +71,7 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
   afterAll(async () => {
     if (!db) return
     if (emails.length) {
-      await db.delete(schema.users).where(drizzle.inArray(schema.users.email, emails))
+      await db.delete(schema.users).where(drizzle.inArray(schema.users.emailHash, emails.map((e) => emailLookupHash(e)!)))
       const repo = new Repo(db, resolveAuthEnv({}).otpEventHmacKey)
       await db
         .delete(schema.otpEvents)
@@ -397,6 +398,18 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       expect((await t.register(b.cookie, undefined, { name: "B" })).res.status).toBe(200)
       const list = await t.call("GET", "/passkey/list-user-passkeys", { cookie: a.cookie })
       expect((await list.json()).map((p: { name: string }) => p.name)).toEqual(["A"])
+    })
+
+    it("パスキーの名前は暗号文で保存され、設定画面の一覧には平文で出る（#297）", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      expect((await t.register(cookie, undefined, { name: "仕事のiPhone" })).res.status).toBe(200)
+      const raw = await client<{ name: string }[]>`SELECT name FROM passkeys WHERE user_id = ${userId}`
+      expect(raw).toHaveLength(1)
+      expect(raw[0].name).toMatch(/^s1\.1\./)
+      expect(raw[0].name).not.toContain("仕事")
+      const list = await t.call("GET", "/passkey/list-user-passkeys", { cookie })
+      expect((await list.json()).map((p: { name: string }) => p.name)).toEqual(["仕事のiPhone"])
     })
 
     it("10 分以内にログインしたセッションならパスキーを削除でき、本人に通知が届く", async () => {

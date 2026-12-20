@@ -8,13 +8,20 @@ import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroups } from "@/hooks/data"
+import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { ChevronRight, LogIn, Plus, UserPlus, Users } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
 
+/** オフラインで押せない作成・参加に添える文の id（#62 O9 の D6） */
+const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
+
 export default function GroupsPage() {
   const { user, isLoading: authLoading, login } = useAuth()
   const { showError } = useToast()
+  // グループの作成・参加はサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
+  const onlineOnly = useOnlineOnly()
   const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false)
   const [newGroupName, setNewGroupName] = useState("")
   const [isCreating, setIsCreating] = useState(false)
@@ -140,7 +147,13 @@ export default function GroupsPage() {
         <div className="space-y-4">
           {/* 作成・参加ボタン */}
           <div className="flex gap-3">
-            <Button className="flex-1" onClick={() => setIsCreateSheetOpen(true)} data-testid="group-create-button">
+            <Button
+              className="flex-1"
+              onClick={() => setIsCreateSheetOpen(true)}
+              disabled={onlineOnly.disabled}
+              aria-describedby={onlineOnly.disabled ? ONLINE_ONLY_HINT_ID : undefined}
+              data-testid="group-create-button"
+            >
               <Plus className="mr-2 h-5 w-5" />
               作成
             </Button>
@@ -148,12 +161,15 @@ export default function GroupsPage() {
               variant="secondary"
               className="flex-1"
               onClick={() => setIsJoinSheetOpen(true)}
+              disabled={onlineOnly.disabled}
+              aria-describedby={onlineOnly.disabled ? ONLINE_ONLY_HINT_ID : undefined}
               data-testid="group-join-button"
             >
               <UserPlus className="mr-2 h-5 w-5" />
               参加
             </Button>
           </div>
+          <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
 
           {/* グループ一覧 */}
           {!hasGroups ? (
@@ -192,7 +208,7 @@ export default function GroupsPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={!newGroupName.trim() || isCreating}
+            disabled={!newGroupName.trim() || isCreating || onlineOnly.disabled}
             data-testid="group-create-submit"
           >
             {isCreating ? "作成中..." : "作成"}
@@ -235,7 +251,7 @@ export default function GroupsPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={inviteCode.trim().length < 6 || isJoining}
+            disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
             data-testid="group-join-submit"
           >
             {isJoining ? "参加中..." : "参加"}

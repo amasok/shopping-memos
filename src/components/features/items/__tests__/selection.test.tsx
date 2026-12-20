@@ -26,9 +26,11 @@ const noop = () => {}
 const barProps = {
   count: 2,
   canMove: true,
+  canAddToList: true,
   disabled: false,
   onDelete: noop,
   onCreateList: noop,
+  onAddToList: noop,
   onMove: noop,
   onTag: noop,
   onCancel: noop,
@@ -55,7 +57,7 @@ describe("SelectionActionBar", () => {
 
   it("処理中はすべてのボタンを押せない", () => {
     render(<SelectionActionBar {...barProps} disabled />)
-    for (const id of ["bulk-delete", "bulk-create-list", "bulk-move", "bulk-tag", "selection-cancel"]) {
+    for (const id of ["bulk-delete", "bulk-create-list", "bulk-add-to-list", "bulk-move", "bulk-tag", "selection-cancel"]) {
       expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true)
     }
   })
@@ -194,5 +196,14 @@ describe("useItemSelection", () => {
     expect(result.current.selectedIds).toEqual(["a", "b"])
     act(() => result.current.clear())
     expect(result.current.isSelecting).toBe(false)
+  })
+})
+
+describe("SelectionActionBar の位置（#295）", () => {
+  it("選ぶモードのバーは下のナビ（下の safe-area を含む）の上に置く", () => {
+    render(<SelectionActionBar {...barProps} />)
+    const bar = screen.getByTestId("selection-count").closest(".fixed")!
+    expect(bar).toHaveClass("bottom-[var(--bottom-nav-h)]")
+    expect(bar).not.toHaveClass("bottom-16")
   })
 })

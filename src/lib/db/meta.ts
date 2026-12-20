@@ -10,6 +10,11 @@ export interface MetaValues {
   lastSyncAt: string
   /** 前回の pull の所属グループの一覧 */
   groupIds: string[]
+  /**
+   * カーソルを外から捨てた印（送信できなかった変更の破棄で変える。#62 O9 の D8）。
+   * 動いている pull は、始めと値が違えばカーソルを書かずに最初から取り直す（古いカーソルを書き戻さないため。別のタブでも効く）
+   */
+  cursorEpoch: string
 }
 
 export type MetaKey = keyof MetaValues

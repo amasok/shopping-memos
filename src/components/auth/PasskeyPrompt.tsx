@@ -95,7 +95,7 @@ export function PasskeyPrompt() {
       {registeredNotice && (
         <div
           role="status"
-          className="fixed inset-x-4 bottom-20 z-50 mx-auto max-w-sm rounded-lg bg-gray-900 px-4 py-3 text-center text-sm text-white shadow-lg"
+          className="fixed inset-x-4 bottom-[calc(var(--bottom-nav-h)+1rem)] z-50 mx-auto max-w-sm rounded-lg bg-gray-900 px-4 py-3 text-center text-sm text-white shadow-lg"
           data-testid="passkey-prompt-registered"
         >
           {PASSKEY_MESSAGES.registered}

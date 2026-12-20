@@ -3,10 +3,12 @@
 import { useState } from "react"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
-import { Button, ConfirmDialog, PageContainer } from "@/components/ui"
-import { AccountActions } from "@/components/features/settings/AccountActions"
+import { Button, PageContainer } from "@/components/ui"
+import { ACCOUNT_ONLINE_ONLY_HINT_ID, AccountActions } from "@/components/features/settings/AccountActions"
 import { PasskeySection } from "@/components/features/settings/PasskeySection"
+import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
 import { useAuth } from "@/contexts/AuthContext"
+import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
 import { InstallPrompt } from "@/components/pwa/InstallPrompt"
 import { cn } from "@/lib/utils"
@@ -38,19 +40,27 @@ const settingItems: SettingItem[] = [
 
 export default function SettingsPage() {
   const { user, isLoading, login, logout } = useAuth()
+  // ログアウトはサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
+  const onlineOnly = useOnlineOnly()
   const { theme, setTheme, isHydrated } = useTheme()
-  const [isLogoutDialogOpen, setIsLogoutDialogOpen] = useState(false)
+  const [logoutFailed, setLogoutFailed] = useState(false)
+  // 送っていない変更があれば件数を示して選ばせる（#62 O9 の D4）。開いたあとにオフラインになったら閉じる（D6）
+  const logoutFlow = useLogoutFlow({
+    title: "ログアウト",
+    message: "ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。",
+    confirmLabel: "ログアウト",
+    disabled: onlineOnly.disabled,
+    onLogout: (options) => logout(options),
+    onError: () => setLogoutFailed(true),
+  })
 
   const handleLogin = async () => {
     await login()
   }
 
   const handleLogoutClick = () => {
-    setIsLogoutDialogOpen(true)
-  }
-
-  const handleLogoutConfirm = async () => {
-    await logout()
+    setLogoutFailed(false)
+    void logoutFlow.start()
   }
 
   const handleThemeChange = (newTheme: ThemeType) => {
@@ -102,11 +112,18 @@ export default function SettingsPage() {
                 variant="ghost"
                 className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
                 data-testid="logout-button"
+                disabled={onlineOnly.disabled}
+                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
                 onClick={handleLogoutClick}
               >
                 <LogOut className="mr-2 h-5 w-5" />
                 ログアウト
               </Button>
+              {logoutFailed && (
+                <p role="alert" className="mt-2 text-sm text-red-600" data-testid="logout-error">
+                  ログアウトできませんでした。通信を確かめてもう一度お試しください
+                </p>
+              )}
             </div>
           ) : (
             <div
@@ -294,16 +311,7 @@ export default function SettingsPage() {
         </div>
       </PageContainer>
 
-      <ConfirmDialog
-        isOpen={isLogoutDialogOpen}
-        onClose={() => setIsLogoutDialogOpen(false)}
-        onConfirm={handleLogoutConfirm}
-        title="ログアウト"
-        message="ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。"
-        confirmLabel="ログアウト"
-        cancelLabel="キャンセル"
-        confirmVariant="danger"
-      />
+      {logoutFlow.dialogs}
     </AppLayout>
   )
 }
