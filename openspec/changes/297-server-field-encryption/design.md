@@ -42,28 +42,34 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
   - `FIELD_ENCRYPTION_KEYS`: `<版>:<base64 の 32 バイト>` をカンマで並べたもの（例: `1:...,2:...`）
   - `FIELD_ENCRYPTION_ACTIVE_KEY`: 書くときに使う版
   - `EMAIL_LOOKUP_KEY`: メールの HMAC の鍵（base64 の 32 バイト）。`OTP_EVENT_HMAC_KEY` とは分ける（`otp_events` と `users` の値を突き合わせられないように）
-- 鍵の確かめ: 最初に使うときに読み込み、形が違う・32 バイトでない・有効な版が一覧にない・同じ版が 2 回ある、のどれかなら例外にする（平文で書いて続けない）。値はログに出さない
-- テスト・E2E・ローカルは、`src/test/setup.ts` と `scripts/e2e-local.sh` で固定のテスト用の鍵を入れる。`.env.example` には作り方（`openssl rand -base64 32`）だけを書く
+- 鍵の確かめ: `src/infrastructure/auth/env.ts`・`startup.ts` の形に合わせて、起動時と最初に使うときに確かめる。形が違う・32 バイトでない・有効な版が一覧にない・同じ版が 2 回ある、のどれかなら例外にする（平文で書いて続けない）。書き込みの切り替え（D4）が off でも確かめる（on にした時に初めて誤りに気づかないように）。本番（`VERCEL_ENV=production`）では、テスト用・CI 用に決めた鍵を断る。値はログに出さない
+- テスト・E2E・ローカルは、`src/test/setup.ts`・`scripts/e2e-local.sh`・`scripts/test-db.sh` で固定のテスト用の鍵を入れる。CI の E2E（`.github/workflows/ci.yml` の main への PR の E2E・`sw-e2e.yml`）にも、`OTP_EVENT_HMAC_KEY` と同じように CI 用の鍵を直接書く。`.env.example` には作り方（`openssl rand -base64 32`）だけを書く
+- AAD の出どころは 1 つにする: `encryptedText(<SQL のテーブル名>, <SQL の列名>)` で列を作り、AAD・書き戻しの対象の一覧・D4 のソースの確かめは、どれも schema の `encryptedText` の列から集める。「すべての `encryptedText` の AAD が、その列の SQL のテーブル名・列名と同じ」をテストで確かめる
 
 ## D3: 読み出し — 移行の間だけ平文も受け付ける
 
 `encryptedText` の読み出しは、段階で次のように振る舞う（環境変数ではなく、コードで切り替える）。
 
+「暗号文の形か」は 1 つの関数 `isEnvelope(value)` で決め、読み出し・書き戻し・`status` のすべてで使う。形は `^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]+$` で、本体を base64url から戻すと 28 バイト（IV 12 ＋ タグ 16）以上のもの。
+
 | 値 | 移行の間（段階 1〜3） | 段階 4 から |
 |---|---|---|
-| `s1.` で始まり、復号できる | 平文を返す | 同じ |
-| `s1.` で始まらない | 古い平文としてそのまま返す | 例外（`EncryptedValueError`） |
-| `s1.` で始まるが、形が違う・鍵の版がない・タグが合わない | 古い平文としてそのまま返し、警告のログ（列の名前だけ。値は出さない） | 例外 |
+| 暗号文の形で、復号できる | 平文を返す | 同じ |
+| 暗号文の形でない（「s1.2」のような平文を含む） | 古い平文としてそのまま返す | 例外（`EncryptedValueError`） |
+| 暗号文の形だが、鍵の版がない・タグが合わない | **例外**（移行の間も平文として返さない） | 例外 |
 | NULL | NULL | NULL |
 
-移行の間に `s1.` で始まる名前（たとえば「s1.2」）をユーザーが平文で入れていても、表示は変わらない。段階 4 は、書き戻しで平文が 0 件になったのを確かめてから出す（D6）。例外は tRPC では 500 になり、値を出さない。
+- 暗号文の形なのに復号できない値を平文として返すと、鍵の設定の誤りのときに、端末がその暗号文の文字列を名前として写し（リストへの追加・マージ）、暗号化し直して元の値が失われる。そのため移行の間も例外にする
+- 例外のログには列の名前だけを出し、値は出さない。同じ列のログは 1 分に 1 回にまとめる
+- 例外は tRPC では 500 になり、値を出さない
+- 段階 4 は、書き戻しの `status` で「平文の件数」と「暗号文の形だが復号できない件数」の両方が 0 なのを確かめてから出す（D6）
 
 ## D4: 書き込み — 切り替えで暗号化を始める
 
 - 段階 1〜3 の `encryptedText` は、`FIELD_ENCRYPTION_WRITE=on` のときだけ暗号化して書く。off（既定）なら平文で書く
 - 本番の順番: リリース A を off で出す（読み出しだけ暗号文に対応）→ 動くのを確かめる → on にして再デプロイ → 書き戻し。問題が出たら off にして再デプロイすれば、新しく書く値は平文に戻る（読み出しは両方に対応したまま）
 - 段階 4 で切り替えを消し、いつも暗号化する
-- 比較の値の落とし穴: `eq(items.name, x)` のように暗号化する列を SQL の比較に使うと、Drizzle が `x` を列の型で暗号化する（IV が乱数なので、決して一致しない）。そのため **暗号化する列を WHERE・ORDER BY・JOIN の条件に使わない**。`src/infrastructure/db/__tests__/encryptedColumns.test.ts` で、`src/` の中の `eq|ne|like|ilike|inArray|notInArray|asc|desc|orderBy` の引数に暗号化する列（`items.name` など）が出てくるところがないことを、ソースを読んで確かめる（書き戻しのモジュールだけ除く）
+- 比較の値の落とし穴: `eq(items.name, x)` のように暗号化する列を SQL の比較に使うと、Drizzle が `x` を列の型で暗号化する（IV が乱数なので、決して一致しない）。生の `sql` テンプレート（`${items.name} = ${x}`）では逆に `x` が暗号化されず、やはり一致しない。そのため **暗号化する列を WHERE・ORDER BY・GROUP BY・DISTINCT・JOIN の条件と、生の `sql` の中に使わない**。`src/infrastructure/db/__tests__/encryptedColumns.test.ts` で、schema から集めた暗号化する列（`items.name` など）が、`src/` の中の `eq|ne|like|ilike|inArray|notInArray|asc|desc|orderBy|groupBy|selectDistinct` の引数と `sql\`` のテンプレートの中に出てこないことを、ソースを読んで確かめる（書き戻しのモジュールだけ除く）。別名の変数や `table[field]` は拾えないので、レビューで見る
 
 ## D5: SQL の中身を使っている所をアプリに移す
 
@@ -74,10 +80,10 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 | `DrizzleItemRepository.findMany` の `searchText` | `like(items.name, '%x%')` | スコープの行を読んだあと `nameSearch.matches(name, x)`（大文字・小文字を区別する部分一致。`%`・`_` は文字そのものとして扱う） |
 | `DrizzleTagRepository.findMany` | `orderBy(tags.name)`（DB の照合順序） | 読んだあと `nameOrder.compare`（UTF-16 の比較。端末の DB の並びと同じ） |
 | `catalogItemScope.findScopedCandidatesByNames` | `inArray(items.name, names)` | スコープの、論理削除されていない行を読み、`names` に入っている名前だけを返す |
-| `catalogItemScope.deleteScopedItemsByName` | `update ... where name = x` | スコープの行を読んで ID を選び、`where id in (...) and スコープの条件` で論理削除する（同じトランザクション） |
-| `DataMergeService.findOwnTagIdByName` | `eq(tags.name, name)` | このユーザーの、そのスコープのタグを読んで、名前で探す（マージの間、1 回だけ読んで Map にする） |
-| `OtpEventRepository`（139 行目）・`server.ts` の `userEmail` | `eq(users.email, email)` | `eq(users.emailHash, emailLookup(email))` |
-| `route.e2e.ts` の `like(users.email, '%@<E2E のドメイン>')` | E2E のユーザーをメールで探す | E2E のユーザーの ID を、作るときに決まった形（`e2e-` で始まる ID）にして、ID で探す |
+| `catalogItemScope.deleteScopedItemsByName` | `update ... where name = x`（行のロックのあとで条件を見直す） | 同じトランザクションで、スコープの論理削除されていない行を `SELECT … FOR UPDATE` で読んでロックし、復号した名前で ID を選んでから、`where id in (...) and スコープの条件` で論理削除する。読んだあとに別の要求が名前を変えた行は、ロックで待たされた側が新しい名前で選び直すので消さない |
+| `DataMergeService.findOwnTagIdByName` | `eq(tags.name, name)`（1 件ごとに引く） | マージの最初に、このユーザーのそのスコープのタグを読んで「名前 → ID」の Map にする。`insertTag`・`createTagWithNewId` が成功したら Map に足す（SAVEPOINT が巻き戻った分は足さない）。ゲストに同じ名前のタグが 2 つあっても、サーバーのタグは 1 つになる（今と同じ） |
+| `OtpEventRepository.notifyOnce`（139 行目） | `eq(users.email, email)` | `findUserIdByEmail`（D5b）で引く |
+| `route.e2e.ts` の `like(users.email, '%@<E2E のドメイン>')` と `eq(users.email, email)`（345 行目） | E2E のユーザーをメールで探す | E2E のユーザーの ID を、作るときに決まった形（`e2e-` で始まる ID）にして ID で探す。1 人を探す所は `findUserIdByEmail` |
 
 `listItems.name` を読んでアプリで比べている所（`routers/catalog.ts` の除外・`shoppingCompletion.ts`）は、読み出しで復号されるのでそのまま動く。
 
@@ -85,8 +91,9 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 - `users.email_hash`（`text`、一意のインデックス。リリース A では NULL を許す）を足す。値は `base64url(HMAC-SHA256(EMAIL_LOOKUP_KEY, normalizeEmail(email)))`
 - `users.email` は `encryptedText` にする（D4 の切り替えで暗号化が始まる）。暗号文は毎回違うので、`users.email` の一意の制約は意味がなくなり、一意性は `email_hash` で守る
-- Better Auth は、ユーザーを `email` で探す（`findOne({ model: "user", where: [{ field: "email", value }] })`）。暗号化した列では一致しないので、adapter を包む（`encryptingAdapter`）
-  - user の where の `email = x` を、`emailHash = emailLookup(x)` に置き換える。リリース A の間は、まだ `email_hash` のない行のために、`email = x` も OR でつなぐ（平文で入っている行だけに当たる）。段階 4 で OR を外す
+- メールでユーザーを探す所は、1 つの関数 `findUserIdByEmail(executor, email)`（`src/infrastructure/crypto/emailLookup.ts`）にまとめる。列の型を通らない生の SQL で、`WHERE email_hash = <HMAC> OR (email_hash IS NULL AND email = <正規化したアドレス>)` を引く（後ろの OR は、書き戻しの前の平文の行のため。生の SQL なので値は暗号化されず、`FIELD_ENCRYPTION_WRITE` が on でも平文の行に当たる）。段階 4 で OR を外す
+- Better Auth は、ユーザーを `email` で探す（`findOne({ model: "user", where: [{ field: "email", value }] })`。adapter は `eq(列, 値)` を組み立てるので、暗号化した列では一致しない）。そのため adapter を包む（`encryptingAdapter`）
+  - user の where に `email = x` があれば、先に `findUserIdByEmail(x)` で ID を引き、where を `id = <ID>` に置き換えて内側の adapter に渡す（見つからなければ、内側を呼ばずに「なし」を返す）
   - user の create・update で `email` があれば、`emailHash` を足す。Better Auth に `emailHash` を知らせるため、`user.additionalFields` に `emailHash`（入力に使わない・返さない）を足す
   - それ以外のモデル・where はそのまま内側の adapter に渡す
 - 既存の行の `email_hash` は書き戻しで埋める（D6）。正規化した値が同じになる行が 2 つあれば、一意のインデックスで書き戻しが止まるので、その行は手で直す（今は正規化の後の値しか入れていないので、起きない見込み）
@@ -94,17 +101,19 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 ## D6: 書き戻しのバッチと保守用の API
 
-- `backfill.ts` の処理（1 回の呼び出しで、テーブルごとに最大 `limit` 行。既定 200）
-  - `encrypt`: 対象の列に、`s1.` で始まらない値がある行を ID の順に読み、暗号化して書く。書くときは `WHERE id = ? AND <列> = <読んだときの値>` にして、その間にユーザーが書き換えた値を上書きしない（一致しなければ飛ばし、次の呼び出しで拾う）
-  - `email-hash`: `email_hash` が NULL の行を埋める
-  - `rekey`: 有効でない版（`s1.<版>.` が `FIELD_ENCRYPTION_ACTIVE_KEY` でない）の値を、有効な版で暗号化し直す
-  - `status`: 列ごとに、平文の件数・版ごとの件数・`email_hash` が NULL の件数を返す（値は返さない）
+- `backfill.ts` の処理（1 回の呼び出しで、テーブルごとに最大 `limit` 行。既定 200、上限 1000）
+  - **読み・比べ・書きのすべてを生の SQL で行い、Drizzle の `encryptedText` を通さない**（通すと、暗号文をもう一度暗号化するか、切り替えが off なら平文のまま書き戻してしまう）。暗号化は `fieldCipher` を直接呼び、切り替えに関係なく行う。ただし `encrypt` は、`FIELD_ENCRYPTION_WRITE` が off なら断る（新しく書く値が平文のままなので、終わらない）
+  - 1 行ごとに自動コミットで書く（多くの行を 1 つのトランザクションで更新すると、sync.push のロックの順番と逆になり、デッドロックが起きうる）
+  - `encrypt`: 対象の列に `isEnvelope` でない値がある行を ID の順に読み、暗号化して書く。書くときは `WHERE id = ? AND <列> = <読んだときの値>` にして、その間にユーザーが書き換えた値を上書きしない（一致しなければ飛ばし、件数で返す）
+  - `email-hash`: `email_hash` が NULL の行を埋める。一意の制約に当たった行は飛ばし、件数で返す（手で直す）
+  - `rekey`: 有効でない版の値を、有効な版で暗号化し直す
+  - `status`: 列ごとに、平文の件数・版ごとの件数・暗号文の形だが復号できない件数・`email_hash` が NULL の件数を返す（値は返さない）
   - どれも `updated_at`・`field_modified_at` を変えない（値の中身は変わらないので、端末に pull させない）。同じ処理を何回流してもよい
-  - この中だけ、暗号化する列を生の SQL（`sql` と列の名前）で比べる
 - 保守用の API `POST /api/maintenance/encryption`（本文 `{ "action": "encrypt" | "email-hash" | "rekey" | "status", "limit"?: number }`）
-  - `Authorization: Bearer <MAINTENANCE_TOKEN>` を `timingSafeEqual` で確かめる。`MAINTENANCE_TOKEN` が未設定・32 文字未満なら、どの要求にも 404 を返す。トークンが違えば 404（あることを知らせない）
-  - 応答は件数だけ。1 回の呼び出しを 30 秒以内に終える（`statement_timeout`）
-  - `scripts/encryption-maintenance.sh <base-url> <action>` が、トークンを標準入力から読み、残りが 0 になるまで呼び続ける
+  - `Authorization: Bearer <MAINTENANCE_TOKEN>` を、両方の SHA-256 の値どうしの `timingSafeEqual` で確かめる。`MAINTENANCE_TOKEN` が未設定・32 文字未満なら、どの要求にも 404 を返す。トークンが違えば 404（あることを知らせない）
+  - トークンが合ったうえで、知らない action・本文の形の誤り・`limit` が 1〜1000 でないときは 400
+  - 応答は件数だけ。route の `maxDuration` は 60 秒、SQL は `statement_timeout` 30 秒
+  - `scripts/encryption-maintenance.sh <base-url> <action>` が、トークンを標準入力から読み、curl の引数には置かず（`-K -` で渡し、ps に出さない）、残りが 0 になるまで呼び続ける。1 回の呼び出しで何も進まなければ止めて、残りと飛ばした件数を出す
 - **これはユーザーに決めてもらう点**（proposal の「ユーザーに決めてほしいこと」2）。GitHub Actions のワークフローにすると、鍵を GitHub の本番の環境にも置くことになり、DB の URL と鍵が同じ所にそろう。Vercel には元から両方がある
 
 ## D7: 鍵の入れ替え（版を上げる）
@@ -130,11 +139,14 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 1. Vercel の Production・Preview に鍵と `MAINTENANCE_TOKEN` を置く（`FIELD_ENCRYPTION_WRITE` は置かない＝off）
 2. リリース A（migrate を先に当ててからマージ）。Preview（develop）でも同じ順に確かめる
-3. `email-hash` を残り 0 まで流す
+3. `email-hash` を残り 0 まで流し、`status` で `email_hash` が NULL の件数が 0 なのを確かめる（4 の前に必ず。スクリプトは 0 でなければ止まる）
 4. `FIELD_ENCRYPTION_WRITE=on` にして再デプロイ
-5. `encrypt` を残り 0 まで流し、`status` で平文が 0 件なのを確かめる
-6. リリース B（段階 4。マージの後の main への push の migrate で contract が当たる）
-7. 後始末（下）
+5. `encrypt` を残り 0 まで流し、`status` で「平文」と「暗号文の形だが復号できない」の件数が両方 0 なのを確かめる
+6. Preview（Neon の develop ブランチ）でも 3〜5 を済ませる。各自のローカルの DB も、段階 4 を取り込む前に書き戻す
+7. リリース B（段階 4。マージの後の main への push の migrate で contract が当たる）
+8. 後始末（下）
+
+本番から作った Neon のブランチを、別の鍵の環境（Preview など）で使わない（復号できず、移行の間も例外になる）。
 
 ## 古い平文の後始末
 
@@ -150,6 +162,6 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 ## リスク
 
-- Better Auth の内部が `email` を where 以外（並び・部分一致）で使っていると、包む層で拾えない。段階 2 の最初に、使っている API（メールの OTP・パスキー・セッション）で adapter に来る呼び出しを記録して確かめる。拾えなければ止めてリーダーに相談する
+- Better Auth の内部が `email` を where の等号以外（並び・部分一致）で使っていると、包む層で拾えない。段階 2 の最初に、使っている API（メールの OTP・パスキー・セッション）で adapter に来る呼び出しを記録して確かめる。拾えなければ止めてリーダーに相談する
 - 暗号化した列を誤って SQL で比べると、黙って 0 件になる。D4 のソースの確かめで防ぐ
 - 復号の失敗（鍵の設定の誤り）で全部の読み出しが 500 になる。リリース A を off で出し、Preview で確かめてから on にする
