@@ -399,6 +399,18 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       expect((await list.json()).map((p: { name: string }) => p.name)).toEqual(["A"])
     })
 
+    it("パスキーの名前は暗号文で保存され、設定画面の一覧には平文で出る（#297）", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      expect((await t.register(cookie, undefined, { name: "仕事のiPhone" })).res.status).toBe(200)
+      const raw = await client<{ name: string }[]>`SELECT name FROM passkeys WHERE user_id = ${userId}`
+      expect(raw).toHaveLength(1)
+      expect(raw[0].name).toMatch(/^s1\.1\./)
+      expect(raw[0].name).not.toContain("仕事")
+      const list = await t.call("GET", "/passkey/list-user-passkeys", { cookie })
+      expect((await list.json()).map((p: { name: string }) => p.name)).toEqual(["仕事のiPhone"])
+    })
+
     it("10 分以内にログインしたセッションならパスキーを削除でき、本人に通知が届く", async () => {
       const t = setup()
       const { cookie, userId, email } = await t.login()

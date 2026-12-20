@@ -12,6 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
+import { encryptedText } from "./encryptedText"
 
 /**
  * 同期用の列（#62 O3。docs/features/offline-support.md「## 実装方針」）
@@ -38,7 +39,7 @@ const syncColumns = () => ({
  */
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
-  name: text("name"),
+  name: encryptedText("users", "name"),
   email: text("email").notNull().unique(),
   // Auth.js 用（timestamp）。contract（#61 A6）で削除する
   emailVerified: timestamp("email_verified"),
@@ -168,7 +169,7 @@ export const passkeys = pgTable(
   "passkeys",
   {
     id: text("id").primaryKey(),
-    name: text("name"),
+    name: encryptedText("passkeys", "name"),
     publicKey: text("public_key").notNull(),
     userId: text("user_id")
       .notNull()
@@ -235,7 +236,7 @@ export const groups = pgTable(
   "groups",
   {
     id: text("id").primaryKey(),
-    name: text("name").notNull(),
+    name: encryptedText("groups", "name").notNull(),
     inviteCode: text("invite_code").notNull().unique(), // 8文字の招待コード（旧形式は6文字）
     inviteEnabled: boolean("invite_enabled").default(true).notNull(),
     // 招待コードの有効期限。アプリは発行時に明示的に設定する。
@@ -320,9 +321,9 @@ export const items = pgTable(
   "items",
   {
     id: text("id").primaryKey(),
-    name: text("name").notNull(),
+    name: encryptedText("items", "name").notNull(),
     quantity: integer("quantity").notNull().default(1),
-    memo: text("memo"),
+    memo: encryptedText("items", "memo"),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     groupId: text("group_id").references(() => groups.id, { onDelete: "set null" }),
     purchasedAt: timestamp("purchased_at"),
@@ -348,7 +349,7 @@ export const tags = pgTable(
   "tags",
   {
     id: text("id").primaryKey(),
-    name: text("name").notNull(),
+    name: encryptedText("tags", "name").notNull(),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     groupId: text("group_id").references(() => groups.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -393,14 +394,14 @@ export const shoppingLists = pgTable(
   "shopping_lists",
   {
     id: text("id").primaryKey(),
-    name: text("name").notNull(),
+    name: encryptedText("shopping_lists", "name").notNull(),
     status: text("status").notNull().default("in_progress"), // 'in_progress' | 'completed'
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     groupId: text("group_id").references(() => groups.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     completedAt: timestamp("completed_at"),
     purchasedAt: timestamp("purchased_at"), // 購入日時（購入履歴として表示）
-    location: text("location"), // 購入場所
+    location: encryptedText("shopping_lists", "location"), // 購入場所
     ...syncColumns(),
   },
   (table) => [
@@ -425,9 +426,9 @@ export const listItems = pgTable(
     listId: text("list_id")
       .notNull()
       .references(() => shoppingLists.id, { onDelete: "cascade" }),
-    name: text("name").notNull(),
+    name: encryptedText("list_items", "name").notNull(),
     quantity: integer("quantity").notNull().default(1),
-    memo: text("memo"),
+    memo: encryptedText("list_items", "memo"),
     tagIds: text("tag_ids").array(), // スナップショット（正規化しない）
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
     groupId: text("group_id"),
@@ -462,7 +463,7 @@ export const syncOperations = pgTable(
     entity: text("entity").notNull(), // 'item' | 'tag' | 'list' | 'listItem' | 'history'
     entityId: text("entity_id").notNull(),
     operation: text("operation").notNull(), // 'create' | 'update' | 'delete'
-    payload: text("payload").notNull(), // JSON文字列
+    payload: encryptedText("sync_operations", "payload").notNull(), // JSON文字列
     localId: text("local_id"), // ローカルUUID（マージ時のマッピング用）
     syncedAt: timestamp("synced_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
