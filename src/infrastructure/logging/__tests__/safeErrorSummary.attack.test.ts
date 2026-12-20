@@ -58,8 +58,8 @@ describe("safeErrorSummary への攻撃", () => {
     expect(text).not.toContain("牛乳");
   });
 
-  // 不具合（低）: 連鎖の深さの上限（5）を超えた奥の DB エラーは見つからず、外側のメッセージが出る。直ったら it.fails を it にする
-  it.fails(
+  // 連鎖の深さの上限（5）を超えて cause が続くときは、奥を見ずに DB のエラーがあるものとして扱う
+  it(
     "cause の連鎖がとても深く、DB のエラーが奥にあっても、メッセージを出さない",
     () => {
       let error: unknown = pgError();

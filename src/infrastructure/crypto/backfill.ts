@@ -24,7 +24,8 @@ import { emailLookupHash } from "./emailLookup"
  * その間にユーザーが書き換えた行は上書きせずに飛ばす。updated_at・field_modified_at は変えない
  * （値の中身は変わらないので、端末に pull させない）。何回流しても結果は同じ。
  *
- * 1 回の呼び出しで書く（書いた・飛ばした）行は、全部の列を合わせて最大 limit 行。
+ * 1 回の呼び出しで書く（書いた・飛ばした）行は、全部の列を合わせて最大 limit 行。復号できない・正規化できない・
+ * 重複の行は limit に数えずに読み飛ばす（それらが先頭にたまっても、後ろの行まで進むように）。
  * 失敗したら BackfillError（列の名前とエラーの種類だけを持ち、値・メッセージ・cause は持たない）
  */
 
@@ -328,16 +329,17 @@ async function emailHashAll(db: BackfillDb, options: BackfillOptions): Promise<B
           continue
         }
         await options.afterRead?.({ table: "users", column: "email_hash", id: row.id })
-        left--
         try {
           const updated = await run(
             db,
             sql`UPDATE "users" SET "email_hash" = ${hash} WHERE "id" = ${row.id} AND "email_hash" IS NULL AND "email" = ${row.email} RETURNING "id"`
           )
+          left--
           if (updated.length > 0) result.processed++
           else result.skipped++
         } catch (error) {
           if (!isUniqueViolation(error)) throw error
+          // 重複は limit に数えない（先頭に重複がたまっても、後ろのユーザーまで進むように。復号できない行と同じ扱い）
           result.failed.duplicate++
         }
       }

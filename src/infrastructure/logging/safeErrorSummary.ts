@@ -18,14 +18,25 @@ function isDbError(error: unknown): boolean {
   return typeof e.message === "string" && e.message.startsWith("Failed query")
 }
 
+function nextCause(error: unknown): unknown {
+  return error && typeof error === "object" ? (error as { cause?: unknown }).cause : undefined
+}
+
 function chainOf(error: unknown): unknown[] {
   const chain: unknown[] = []
   let current: unknown = error
   for (let i = 0; i < MAX_DEPTH && current; i++) {
     chain.push(current)
-    current = typeof current === "object" ? (current as { cause?: unknown }).cause : undefined
+    current = nextCause(current)
   }
   return chain
+}
+
+/** 上限の深さより奥にも cause が続く（中を見ていないので、DB のエラーがあるものとして扱う） */
+function isTruncated(error: unknown): boolean {
+  let current: unknown = error
+  for (let i = 0; i < MAX_DEPTH && current; i++) current = nextCause(current)
+  return Boolean(current)
 }
 
 function nameOf(error: unknown): string {
@@ -54,7 +65,7 @@ export function errorKind(error: unknown): string {
 
 /** つながりに DB のエラーがあるか */
 export function hasDbError(error: unknown): boolean {
-  return chainOf(error).some(isDbError)
+  return chainOf(error).some(isDbError) || isTruncated(error)
 }
 
 /**
