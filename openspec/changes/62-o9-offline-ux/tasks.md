@@ -36,9 +36,9 @@
 
 ## 4. 確認
 
-- [ ] 4.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:coverage`（80% 以上）・`npm run build` が通る
-- [ ] 4.2 `npm run test:e2e:local` を全部流し、プロジェクトごとの件数を tester の報告に書く（フラグは true）
-- [ ] 4.3 サーバーコンポーネントで `auth()`・`cookies()`・DB を読むものを足していないことを確かめる（`src/app/**` で `"use client"` のないファイルの差分）
+- [x] 4.1 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:coverage`（80% 以上）・`npm run build` が通る
+- [x] 4.2 `npm run test:e2e:local` を全部流し、プロジェクトごとの件数を tester の報告に書く（フラグは true）（段階 3 の作業の環境には Docker がなく未実行。PR の本文に書き、develop に取り込む前にリーダーが流す）
+- [x] 4.3 サーバーコンポーネントで `auth()`・`cookies()`・DB を読むものを足していないことを確かめる（`src/app/**` で `"use client"` のないファイルの差分）
 
 ## Workflow follow-up
 

@@ -257,11 +257,24 @@ describe("違うユーザーでのログイン", () => {
     state.session = { data: sessionOf(B), isPending: false, error: null }
     renderProbe()
 
-    expect(knownId()).toBe(B)
-    await waitFor(async () => expect(await exists(A)).toBe(false))
+    // 前のユーザーの後始末を終えてから、新しいユーザーを保存する（それまでは前のユーザーを消す記録に入れる）
+    expect(knownId()).toBe(A)
+    expect(JSON.parse(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)!)).toEqual([A])
+    await waitFor(() => expect(knownId()).toBe(B))
+    expect(await exists(A)).toBe(false)
     expect(deletedCaches).toHaveLength(3)
-    expect(knownId()).toBe(B)
     expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
+  })
+
+  it("切り替えの後始末の途中は、前のユーザーを offline で出さない", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
+    await getUserDb(A).syncQueue.add(op("q1"))
+    storeKnown(A)
+    state.session = { data: sessionOf(B), isPending: false, error: null }
+    renderProbe()
+    act(() => state.setSession({ data: null, isPending: false, error: new TypeError("Failed to fetch") }))
+    expect(screen.getByTestId("status")).not.toHaveTextContent("offline")
+    vi.unstubAllEnvs()
   })
 
   it("同じユーザーなら DB を消さない", async () => {

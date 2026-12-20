@@ -8,6 +8,7 @@ import {
   cleanupUserDevice,
   countQueue,
   forgetPendingUserDbDeletion,
+  readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
   UnsentChangesError,
   userDbExists,
@@ -102,8 +103,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (offlineUser) {
         heldUser = offlineUser
       } else {
+        // 違うユーザーへの切り替えで消すことにした前のユーザー（pendingUserDbDeletion）は、"offline" で出さない（D2）
         const stored = readOfflineUser()
-        heldUser = stored ? { id: stored.id, name: stored.name, email: stored.email } : null
+        heldUser =
+          stored && !readPendingUserDbDeletion().includes(stored.id)
+            ? { id: stored.id, name: stored.name, email: stored.email }
+            : null
       }
     }
   }
@@ -137,6 +142,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return cleanupChain.current
   }, [])
   const [expiredId, setExpiredId] = useState<string | null>(null)
+  // 今のセッションのユーザー（非同期の後始末の途中で、ユーザーが入れ替わったかを確かめる）
+  const sessionIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    sessionIdRef.current = sessionId ?? null
+  }, [sessionId])
 
   // 前の起動で消せなかったユーザー DB を消し直す（lastKnownUser のユーザーの DB は除く。D3）
   useEffect(() => {
@@ -150,15 +160,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const next = { id: data.user.id, name: data.user.name ?? "", email: data.user.email ?? "" }
     if (loggingOut.current) return
     const known = readLastKnownUser()
-    if (known && known.id !== next.id) {
-      // 前のユーザーの後始末は待つが、その間に前のユーザーが "offline" で出ないよう、lastKnownUser は先に新しいユーザーにする。
-      // 先に消す記録（pendingUserDbDeletion）に入れるので、後始末の途中で閉じても次の起動で前のユーザーの DB を消し直す
-      const prevId = known.id
-      addPendingUserDbDeletion(prevId)
-      void enqueue(() => cleanupUserDevice(prevId))
+    if (!known || known.id === next.id) {
+      saveLastKnownUser(next)
+      forgetPendingUserDbDeletion(next.id)
+      return
     }
-    saveLastKnownUser(next)
-    forgetPendingUserDbDeletion(next.id)
+    // 先に消す記録（pendingUserDbDeletion）に入れる。後始末の途中で閉じても次の起動で消し直し、
+    // その間に前のユーザーが "offline" で出ることもない
+    const prevId = known.id
+    addPendingUserDbDeletion(prevId)
+    void enqueue(async () => {
+      // 前のユーザーが入り直した（ログアウトの途中も）なら、消さない
+      const abortIf = () => loggingOut.current || sessionIdRef.current === prevId
+      if (abortIf()) return
+      await cleanupUserDevice(prevId, { abortIf })
+      // 後始末のあいだに別のユーザーに替わっていたら、そのユーザーの effect に任せる
+      // （オフラインでセッションがわからなくなっただけなら、新しいユーザーを保存する）
+      const current = sessionIdRef.current
+      if (loggingOut.current || (current !== null && current !== next.id)) return
+      saveLastKnownUser(next)
+      forgetPendingUserDbDeletion(next.id)
+    })
   }, [data, enqueue])
 
   // セッションがないと確かめたら（正常な応答でユーザーなし・401）、前のユーザーの端末のデータを見る（D2）。
@@ -169,15 +191,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void enqueue(async () => {
       if (loggingOut.current || cancelled) return
       const prev = readLastKnownUser()
-      if (!prev) return
-      if (!(await userDbExists(prev.id))) {
+      if (!prev) {
+        setExpiredId(null)
+        return
+      }
+      const exists = await userDbExists(prev.id)
+      if (loggingOut.current || cancelled) return
+      if (!exists) {
         clearLastKnownUser(prev.id)
+        setExpiredId(null)
         return
       }
       const count = await countQueue(prev.id)
       if (loggingOut.current || cancelled) return
-      if (count === 0) await cleanupUserDevice(prev.id)
-      else setExpiredId(prev.id)
+      if (count === 0) {
+        await cleanupUserDevice(prev.id)
+        setExpiredId(null)
+      } else {
+        setExpiredId(prev.id)
+      }
     })
     return () => {
       cancelled = true
@@ -237,8 +269,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw cause
       }
       // 後始末を待ってから移る（途中で閉じても、lastKnownUser が残るので次の起動でセッション切れとして片付く）
-      if (userId) await cleanupUserDevice(userId)
-      else clearLastKnownUser()
+      try {
+        if (userId) await cleanupUserDevice(userId)
+        else clearLastKnownUser()
+      } catch (cause) {
+        // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない
+        if (userId) addPendingUserDbDeletion(userId)
+        loggingOut.current = false
+        throw cause
+      }
       // 画面の状態（React Query のキャッシュなど）を残さないよう、ホームを読み込み直す（router.push では残る）
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/")

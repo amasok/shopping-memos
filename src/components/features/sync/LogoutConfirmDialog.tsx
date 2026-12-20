@@ -67,8 +67,21 @@ export function LogoutConfirmDialog({ isOpen, count, onClose, onLogout, onError 
     if (!user) return
     setBusy(true)
     try {
-      await sync()
-      const left = await countQueue(user.id)
+      try {
+        await sync()
+      } catch (error) {
+        // 送れなかった分は、下で数え直した件数で知らせる
+        console.error("Sync before logout failed:", error)
+      }
+      let left: number
+      try {
+        left = await countQueue(user.id)
+      } catch {
+        setRemaining(null)
+        onClose()
+        onError()
+        return
+      }
       if (left > 0) {
         setRemaining(left)
         return

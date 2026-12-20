@@ -55,7 +55,7 @@ export function readPendingUserDbDeletion(): string[] {
     if (raw === null) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return [...new Set(parsed.filter(isValidUserId))].slice(0, MAX_PENDING_IDS)
+    return [...new Set(parsed.filter(isValidUserId))].slice(-MAX_PENDING_IDS)
   } catch {
     return []
   }
@@ -66,7 +66,7 @@ function writePendingUserDbDeletion(ids: string[]): void {
   if (!store) return
   try {
     if (ids.length === 0) store.removeItem(PENDING_USER_DB_DELETION_KEY)
-    else store.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(ids.slice(0, MAX_PENDING_IDS)))
+    else store.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(ids.slice(-MAX_PENDING_IDS)))
   } catch {
     // ストレージが使えないときは記録しない
   }
@@ -75,7 +75,8 @@ function writePendingUserDbDeletion(ids: string[]): void {
 /** 消すべきユーザー DB の ID を記録する（消し終わるまで。途中で閉じても次の起動で消し直す） */
 export function addPendingUserDbDeletion(userId: string): void {
   const ids = readPendingUserDbDeletion()
-  if (!ids.includes(userId)) writePendingUserDbDeletion([...ids, userId])
+  // 上限を超えたら古いものから落とす（新しく消せなかった ID を残す）
+  if (!ids.includes(userId)) writePendingUserDbDeletion([...ids, userId].slice(-MAX_PENDING_IDS))
 }
 
 /** 記録からこの ID を外す（そのユーザーがログインを確かめたとき・消せたとき。D2・D3） */
@@ -114,27 +115,49 @@ export interface CleanupOptions {
   /** 既定は navigator.locks（null で使わない） */
   locks?: LockManagerLike | null
   timeoutMs?: number
+  /**
+   * ロックを取ったあと、消す直前に確かめる。true なら何も消さずに戻る
+   * （違うユーザーへの切り替えの後始末の途中で、前のユーザーが入り直したとき。D2）
+   */
+  abortIf?: () => boolean
 }
 
 /**
  * ユーザーの端末の後始末（D3）。
  * 1. 同期エンジンと同じ Web Lock を取り、同期の途中（ほかのタブを含む）が終わるのを待つ
- * 2. ロックの中でユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す
+ * 2. ロックの中でユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
+ *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）
  * 3. ランタイムキャッシュ（pages・rsc・images）を消す
  * 4. lastKnownUser がこの ID なら消す
  */
 export async function cleanupUserDevice(userId: string, options: CleanupOptions = {}): Promise<void> {
+  let aborted = false
   if (isValidUserId(userId)) {
     const timeoutMs = options.timeoutMs ?? USER_DB_DELETE_TIMEOUT_MS
     const deleteDb = async () => {
+      if (options.abortIf?.()) {
+        aborted = true
+        return
+      }
       const deleted = await deleteUserDbWithin(userId, timeoutMs)
       if (deleted) forgetPendingUserDbDeletion(userId)
       else addPendingUserDbDeletion(userId)
     }
     const locks = options.locks !== undefined ? options.locks : defaultLocks()
-    if (locks) await locks.request(syncLockName(userId), deleteDb)
-    else await deleteDb()
+    if (locks) {
+      try {
+        await locks.request(syncLockName(userId), deleteDb)
+      } catch (cause) {
+        console.error("Failed to lock the user DB for cleanup:", cause)
+        addPendingUserDbDeletion(userId)
+      }
+    } else {
+      await deleteDb()
+    }
+  } else if (options.abortIf?.()) {
+    aborted = true
   }
+  if (aborted) return
   await clearRuntimeCaches()
   clearLastKnownUser(userId)
 }

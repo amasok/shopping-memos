@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, act, fireEvent } from "@testing-library/react"
+import { render, screen, act, fireEvent, within } from "@testing-library/react"
 
 /**
  * 表示名の設定の画面（#61 A4）
@@ -21,7 +21,23 @@ vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: { identity: { updateProfile: { useMutation: () => ({ mutateAsync: state.mutateAsync, isPending: false }) } } },
 }))
 
+// ログアウトの前の未送信の数え（#62 O9 の D4）
+const queue = vi.hoisted(() => ({ count: 0 }))
+vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
+  countQueue: async () => queue.count,
+}))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
+
 import { OnboardingView } from "../OnboardingView"
+
+const dialogProto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void }
+dialogProto.showModal ??= function (this: HTMLDialogElement) {
+  this.setAttribute("open", "")
+}
+dialogProto.close ??= function (this: HTMLDialogElement) {
+  this.removeAttribute("open")
+}
 
 beforeEach(() => {
   state.auth.user = { id: "u1", name: "", email: "a@example.com" }
@@ -107,12 +123,40 @@ describe("表示名の設定の画面", () => {
     expect(state.replace).not.toHaveBeenCalled()
   })
 
-  it("表示名の設定の画面からログアウトできる", async () => {
+  it("表示名の設定の画面からログアウトできる（確認のあとに）", async () => {
+    queue.count = 0
     render(<OnboardingView callbackUrl={null} />)
     await act(async () => {
       fireEvent.click(screen.getByTestId("onboarding-logout"))
     })
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "ログアウト" }))
+    })
     expect(state.auth.logout).toHaveBeenCalledTimes(1)
+  })
+
+  it("送っていない変更があれば件数を示して選ばせる（#62 O9 の D4）", async () => {
+    queue.count = 2
+    render(<OnboardingView callbackUrl={null} />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("onboarding-logout"))
+    })
+    expect(screen.getByText("送っていない変更が 2 件あります。ログアウトすると失われます。")).toBeInTheDocument()
+    expect(state.auth.logout).not.toHaveBeenCalled()
+    queue.count = 0
+  })
+
+  it("ログアウトに失敗したら知らせる", async () => {
+    queue.count = 0
+    state.auth.logout.mockRejectedValue(new Error("500"))
+    render(<OnboardingView callbackUrl={null} />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("onboarding-logout"))
+    })
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "ログアウト" }))
+    })
+    expect(screen.getByTestId("onboarding-logout-error")).toBeInTheDocument()
   })
 })
 
