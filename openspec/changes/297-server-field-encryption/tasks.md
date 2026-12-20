@@ -26,11 +26,11 @@
 
 ## 段階 3: 書き戻しのバッチと保守用の API
 
-- [ ] 3.1 `src/infrastructure/crypto/__tests__/backfill.db.test.ts` を先に書き、`backfill.ts`（encrypt・email-hash・rekey・status）を作る（data-protection「平文の値を暗号化し、残りの件数を返す」「書き戻しでは更新の時刻を変えない」「読んだ後にユーザーが書き換えた値は上書きしない」「古い版の暗号文を有効な版で暗号化し直す」「email_hash のないユーザーに email_hash を書く」「status は件数だけを返す」「s1. で始まる平文も暗号化される」「書き込みの暗号化が無効なら encrypt は断る」「rekey は読んだ後にユーザーが書き換えた値を上書きしない」「email-hash は読んだ後に書き換えられた行を上書きしない」）。生の SQL だけで読み書きし、1 行ごとに自動コミットする
-- [ ] 3.2 `src/app/api/maintenance/encryption/__tests__/route.test.ts` を先に書き、保守用の API を作る（data-protection「トークンが違えば 404 を返す」「トークンが設定されていなければ API はない」「形の誤った要求は 400 を返す」「書き戻しが失敗しても応答とログに値を出さない」）。`src/app/api/trpc/[trpc]/route.ts` の `onError` も、`error.cause` の params を出さない形にしてテストを足す
-- [ ] 3.3 `scripts/encryption-maintenance.sh`（トークンを標準入力から読んで `-K -` で渡し、残りが 0 になるまで呼ぶ。進まなければ止める。`<base-url>` が https でなければ（localhost を除く）止める。encrypt の前に email_hash が NULL の件数が 0 でなければ止める）とそのテストを作り、`npm run test:scripts` に足す
-- [ ] 3.4 `docs/operations/encryption-keys.md`（鍵の置き方（Vercel の Sensitive の環境変数）・本番の手順・Preview とローカルの書き戻し・本番から作った Neon のブランチを別の鍵の環境で使わないこと・鍵の入れ替え・後始末）を書き、`docs/design-doc.md` の「環境とデプロイ」「6. データモデル」を直す
-- [ ] 3.5 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 3.1 `src/infrastructure/crypto/__tests__/backfill.db.test.ts` を先に書き、`backfill.ts`（encrypt・email-hash・rekey・status）を作る（data-protection「平文の値を暗号化し、残りの件数を返す」「書き戻しでは更新の時刻を変えない」「読んだ後にユーザーが書き換えた値は上書きしない」「古い版の暗号文を有効な版で暗号化し直す」「email_hash のないユーザーに email_hash を書く」「status は件数だけを返す」「s1. で始まる平文も暗号化される」「書き込みの暗号化が無効なら encrypt は断る」「rekey は読んだ後にユーザーが書き換えた値を上書きしない」「email-hash は読んだ後に書き換えられた行を上書きしない」）。生の SQL だけで読み書きし、1 行ごとに自動コミットする
+- [x] 3.2 `src/app/api/maintenance/encryption/__tests__/route.test.ts` を先に書き、保守用の API を作る（data-protection「トークンが違えば 404 を返す」「トークンが設定されていなければ API はない」「形の誤った要求は 400 を返す」「書き戻しが失敗しても応答とログに値を出さない」）。`src/app/api/trpc/[trpc]/route.ts` の `onError` も、`error.cause` の params を出さない形にしてテストを足す
+- [x] 3.3 `scripts/encryption-maintenance.sh`（トークンを標準入力から読んで `-K -` で渡し、残りが 0 になるまで呼ぶ。進まなければ止める。`<base-url>` が https でなければ（localhost を除く）止める。encrypt の前に email_hash が NULL の件数が 0 でなければ止める）とそのテストを作り、`npm run test:scripts` に足す
+- [x] 3.4 `docs/operations/encryption-keys.md`（鍵の置き方（Vercel の Sensitive の環境変数）・本番の手順・Preview とローカルの書き戻し・本番から作った Neon のブランチを別の鍵の環境で使わないこと・鍵の入れ替え・後始末）を書き、`docs/design-doc.md` の「環境とデプロイ」「6. データモデル」を直す
+- [x] 3.5 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 4: 暗号化を必須にする（contract。リリース A の書き戻しが本番で済んでから）
 
