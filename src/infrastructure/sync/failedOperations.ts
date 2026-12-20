@@ -1,4 +1,5 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
+import { deleteMeta, setMeta } from "@/lib/db/meta"
 import type { SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
 
@@ -112,7 +113,9 @@ export async function discardFailedOperation(db: ShoppingMemosDB, opId: string):
       }
     }
 
-    await db.meta.delete("cursor")
+    await deleteMeta(db, "cursor")
+    // 動いている pull（ほかのタブも）が古いカーソルを書き戻さないよう、印を変える
+    await setMeta(db, "cursorEpoch", crypto.randomUUID())
     return true
   })
 }

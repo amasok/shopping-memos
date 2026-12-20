@@ -368,7 +368,10 @@ export class SyncEngine {
   private async pull(): Promise<void> {
     const { db } = this.options
     const previousGroups = await getMeta(db, "groupIds")
-    let cursor = await getMeta(db, "cursor")
+    // カーソルと印は同じトランザクションで読む（間に破棄が入ると、古いカーソルと新しい印の組になるため）
+    let [cursor, epoch] = await db.transaction("r", db.meta, () =>
+      Promise.all([getMeta(db, "cursor"), getMeta(db, "cursorEpoch")])
+    )
     let firstPage = true
     for (;;) {
       if (this.stopped) return
@@ -401,8 +404,18 @@ export class SyncEngine {
       firstPage = false
 
       await applyServerChanges(db, page.changes)
-      await setMeta(db, "cursor", page.nextCursor)
-      await setMeta(db, "groupIds", page.memberships.groupIds)
+      // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
+      const discarded = await db.transaction("rw", db.meta, async () => {
+        if ((await getMeta(db, "cursorEpoch")) !== epoch) return true
+        await setMeta(db, "cursor", page.nextCursor)
+        await setMeta(db, "groupIds", page.memberships.groupIds)
+        return false
+      })
+      if (discarded) {
+        epoch = await getMeta(db, "cursorEpoch")
+        cursor = undefined
+        continue
+      }
       cursor = page.nextCursor
       if (!page.hasMore) break
     }
