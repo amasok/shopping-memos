@@ -59,6 +59,7 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
    ```
 
    `status` の `emailHashMissing` が 0 になったのを確かめる。重複（`duplicate`）が出たら、同じアドレスのユーザーが 2 人いる。どちらを残すか決めて手で直す
+   正規化できない（`invalid`）が出たら、そのユーザーのメールがアドレスの形をしていない（今のログインの画面からは作れない、古い行の見込み）。Neon の SQL Editor で `SELECT id FROM users WHERE email_hash IS NULL` で ID を確かめ、使われていないユーザーなら消す、使われているなら正しいアドレスに直してから、もう一度 `email-hash` を流す
 4. `FIELD_ENCRYPTION_WRITE=on` を Production に足して Redeploy する。これから書く値は暗号文になる
 5. 既存の値を暗号化する
 
@@ -68,7 +69,7 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
    ```
 
    `status` の全部の列で `plaintext` と `undecryptable` が 0 なのを確かめる（段階 4 を出す条件）。スクリプトは、`emailHashMissing` が 0 でなければ `encrypt` を始めない
-6. Preview（Neon の develop ブランチ）でも 3〜5 を同じように流す（`<url>` は develop のデプロイの URL。`FIELD_ENCRYPTION_WRITE=on` は Preview にも足して Redeploy する）。Preview に Vercel の Deployment Protection が掛かっていると API に届かないので、そのときは一時的に外すか、ローカルの手順で develop ブランチにつないで流す
+6. Preview（Neon の develop ブランチ）でも 3〜5 を同じように流す（`<url>` は develop のデプロイの URL。`FIELD_ENCRYPTION_WRITE=on` は Preview にも足して Redeploy する）。Preview に Vercel の Deployment Protection が掛かっていて API に届かないときは、保護は外さずに、手元の開発サーバーを develop ブランチにつないで流す（4 の手順で、`.env` の `DATABASE_URL` を develop ブランチの接続文字列に、鍵を本番と同じ値にする。本番の鍵を手元に置くことになるので、終わったら `.env` から消す。5 も読む）
 7. 各自のローカルの DB も、段階 4 を取り込む前に書き戻す（下の 4）
 
 ### 書き戻しの振る舞い

@@ -38,7 +38,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
   - 鍵の版は**値ごとに**先頭に持つ（Issue の「鍵の版を行に持つ」を、列ではなく値で満たす）。1 つの行に暗号化した列が複数あり、入れ替えの途中で列ごとに版が違ってもよいため
   - #299 では、端末で暗号化した値を別の方式の名前（例: `e1`）で同じ列に入れられる。#297 では `s1` 以外を知らない方式として断る（D3）
 - AAD: `shopping-memos:<テーブル>.<列>`（例: `shopping-memos:items.memo`）。ある列の暗号文を別の列に移しても復号できない。行の ID は入れない（Drizzle の列の型は行の ID を知らない。同じ列の別の行への付け替えは、DB に書ける攻撃者の話なので対象外）
-- 鍵（Vercel の秘密の値。Production・Preview・Development で別の値）
+- 鍵（Vercel の秘密の値。Production と Preview は同じ値、Development・ローカルは別の値。段階 1 の後に決めた: Vercel の `DATABASE_URL` の項目が共通で、Preview がつながる Neon の develop ブランチは本番から作られているため。鍵を分けると Preview で本番の暗号文を読めない）
   - `FIELD_ENCRYPTION_KEYS`: `<版>:<base64 の 32 バイト>` をカンマで並べたもの（例: `1:...,2:...`）
   - `FIELD_ENCRYPTION_ACTIVE_KEY`: 書くときに使う版
   - `EMAIL_LOOKUP_KEY`: メールの HMAC の鍵（base64 の 32 バイト）。`OTP_EVENT_HMAC_KEY` とは分ける（`otp_events` と `users` の値を突き合わせられないように）
@@ -120,7 +120,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 ## D7: 鍵の入れ替え（版を上げる）
 
-1. 新しい鍵を作り、`FIELD_ENCRYPTION_KEYS` に `<新しい版>:<鍵>` を足す（古い鍵は残す）。Production の値を変えて再デプロイ
+1. 新しい鍵を作り、`FIELD_ENCRYPTION_KEYS` に `<新しい版>:<鍵>` を足す（古い鍵は残す）。Production と Preview の値を変えて再デプロイ
 2. `FIELD_ENCRYPTION_ACTIVE_KEY` を新しい版にして再デプロイ。新しく書く値は新しい版になる
 3. `encryption-maintenance.sh <url> rekey` を残りが 0 になるまで流し、`status` で古い版が 0 件なのを確かめる
 4. `FIELD_ENCRYPTION_KEYS` から古い鍵を消して再デプロイ
@@ -144,7 +144,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 3. `email-hash` を残り 0 まで流し、`status` で `email_hash` が NULL の件数が 0 なのを確かめる（4 の前に必ず。スクリプトは 0 でなければ止まる）
 4. `FIELD_ENCRYPTION_WRITE=on` にして再デプロイ
 5. `encrypt` を残り 0 まで流し、`status` で「平文」と「暗号文の形だが復号できない」の件数が両方 0 なのを確かめる
-6. Preview（Neon の develop ブランチ）でも 3〜5 を済ませる。各自のローカルの DB も、段階 4 を取り込む前に書き戻す
+6. Preview（Neon の develop ブランチ。鍵は本番と同じ）でも 3〜5 を済ませる。各自のローカルの DB も、段階 4 を取り込む前に書き戻す
 7. リリース B（段階 4。マージの後の main への push の migrate で contract が当たる）
 8. 後始末（下）
 
