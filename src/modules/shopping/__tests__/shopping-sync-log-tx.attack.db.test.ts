@@ -127,10 +127,9 @@ describe.skipIf(!TEST_DB_URL)("#289 買い物リストの書き込みと同期�
   }
   async function catalogItemsNamed(name: string) {
     const { db, schema, drizzle } = ctx
-    return db
-      .select()
-      .from(schema.items)
-      .where(drizzle.and(drizzle.eq(schema.items.userId, owner), drizzle.eq(schema.items.name, name)))
+    // 名前は暗号化されるので、読んでから比べる（#297）
+    const rows = await db.select().from(schema.items).where(drizzle.eq(schema.items.userId, owner))
+    return rows.filter((r) => r.name === name)
   }
   async function syncLogs(entityId: string) {
     const { db, schema, drizzle } = ctx

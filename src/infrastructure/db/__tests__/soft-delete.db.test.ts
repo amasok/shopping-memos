@@ -463,10 +463,13 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
         ],
       })
 
-      const rows = await db
-        .select({ id: schema.tags.id, deletedAt: schema.tags.deletedAt })
-        .from(schema.tags)
-        .where(drizzle.and(drizzle.eq(schema.tags.userId, owner), drizzle.eq(schema.tags.name, "取り込みタグ")))
+      // 名前は暗号化されるので、読んでから比べる（#297）
+      const rows = (
+        await db
+          .select({ id: schema.tags.id, name: schema.tags.name, deletedAt: schema.tags.deletedAt })
+          .from(schema.tags)
+          .where(drizzle.eq(schema.tags.userId, owner))
+      ).filter((r) => r.name === "取り込みタグ")
       const byId = new Map(rows.map((r) => [r.id, r.deletedAt]))
       expect(byId.get(deleted.id)).not.toBeNull()
       expect(byId.has(guestTagId)).toBe(true)

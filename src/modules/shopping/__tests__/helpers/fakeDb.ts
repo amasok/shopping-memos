@@ -27,7 +27,10 @@ export interface FakeDbOptions {
    * 渡すと、items の UPDATE は WHERE のパラメータに ID が含まれる候補を returning で返す
    */
   catalogItems?: Array<Record<string, unknown> & { id: string }>
-  /** items の UPDATE/DELETE の where パラメータに含まれる名前 → 返す ID（returning。deleteScopedItemsByName） */
+  /**
+   * 名前 → ID（deleteScopedItemsByName）。items の SELECT はこの行を全部返し（スコープでは絞らない）、
+   * UPDATE は WHERE のパラメータに含まれる ID を returning で返す
+   */
   itemIdsByName?: Record<string, string[]>
   /** shopping_lists の UPDATE の returning が返す行（既定は 1 行） */
   listUpdateRows?: Array<Record<string, unknown>>
@@ -69,7 +72,13 @@ export function createFakeDb(options: FakeDbOptions = {}) {
           if (kind === "select") return options.catalogItems
           return options.catalogItems.filter((c) => q.params.includes(c.id)).map((c) => ({ id: c.id }))
         }
-        return q.params.flatMap((p) => options.itemIdsByName?.[String(p)] ?? []).map((id) => ({ id }))
+        // 名前 → ID の行（deleteScopedItemsByName は SELECT … FOR UPDATE で読み、復号した名前で選んでから ID で消す。#297）
+        const named = Object.entries(options.itemIdsByName ?? {}).flatMap(([name, ids]) =>
+          ids.map((id) => ({ id, name }))
+        )
+        // スコープが特定できない（WHERE が false）なら、実際の DB と同じく何も返さない
+        if (kind === "select") return /\bfalse\b/.test(q.sql) ? [] : named
+        return named.filter((r) => q.params.includes(r.id)).map((r) => ({ id: r.id }))
       }
       return []
     }

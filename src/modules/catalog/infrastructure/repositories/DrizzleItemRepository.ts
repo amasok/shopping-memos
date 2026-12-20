@@ -1,4 +1,5 @@
-import { eq, and, inArray, isNull, like } from "drizzle-orm"
+import { eq, and, inArray, isNull } from "drizzle-orm"
+import { nameMatches } from "../../domain/services/nameSearch"
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { accessibleByUser, canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
@@ -135,17 +136,18 @@ export class DrizzleItemRepository implements ItemRepository {
       conditions.push(isNull(items.purchasedAt))
     }
 
-    // 検索テキスト
-    if (query.searchText) {
-      conditions.push(like(items.name, `%${query.searchText}%`))
-    }
-
     // アイテムを取得
-    const itemsResult = await db
+    const scopedItems = await db
       .select()
       .from(items)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(items.createdAt)
+
+    // 検索テキスト（名前は暗号化されるので、復号してからアプリで絞り込む。#297 の D5）
+    const searchText = query.searchText
+    const itemsResult = searchText
+      ? scopedItems.filter((item) => nameMatches(item.name, searchText))
+      : scopedItems
 
     // タグIDでフィルタリング（指定されたタグをすべて持つアイテム）
     let filteredItems = itemsResult
