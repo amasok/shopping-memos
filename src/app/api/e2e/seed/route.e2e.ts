@@ -10,10 +10,10 @@ import {
   shoppingLists,
   listItems,
 } from "@/infrastructure/db/drizzle/schema"
-import { and, eq, like, inArray } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
+import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { z } from "@/shared/schemas/z"
 import {
-  E2E_EMAIL_DOMAIN,
   isE2EEmail,
   isE2ERequestAllowed,
 } from "@/lib/e2e/guard"
@@ -60,6 +60,15 @@ const seedItemsSchema = z.object({
 })
 
 const getUserSchema = z.object({ email: z.string().max(254) })
+
+/**
+ * E2E 用ドメインのユーザーの ID。users.email は暗号文（#297 の D5b）なので SQL の like で探せない。
+ * 読んで復号したアドレスをアプリで比べる（E2E のビルドの、実行ごとの DB だけで動くので件数は小さい）
+ */
+async function findE2EUserIds(): Promise<string[]> {
+  const rows = await db.select({ id: users.id, email: users.email }).from(users)
+  return rows.filter((u) => isE2EEmail(u.email)).map((u) => u.id)
+}
 
 /** E2E 用ドメインのユーザーか */
 async function isE2EUserId(userId: string): Promise<boolean> {
@@ -110,12 +119,7 @@ export async function POST(request: Request) {
     switch (action) {
       case "cleanup": {
         // @e2e-test.local ドメインのユーザーに紐づくデータを削除
-        const e2eUsers = await db
-          .select({ id: users.id })
-          .from(users)
-          .where(like(users.email, `%${E2E_EMAIL_DOMAIN}`))
-
-        const userIds = e2eUsers.map((u) => u.id)
+        const userIds = await findE2EUserIds()
 
         if (userIds.length > 0) {
           // グループメンバーからe2eユーザーが所属するグループIDを取得
@@ -205,11 +209,7 @@ export async function POST(request: Request) {
 
       case "cleanup-groups": {
         // グループとグループメンバーのみ削除（ユーザーは残す）
-        const e2eUsersForGroups = await db
-          .select({ id: users.id })
-          .from(users)
-          .where(like(users.email, `%${E2E_EMAIL_DOMAIN}`))
-        const e2eUserIds = e2eUsersForGroups.map((u) => u.id)
+        const e2eUserIds = await findE2EUserIds()
 
         if (e2eUserIds.length > 0) {
           const memberRecs = await db
@@ -339,10 +339,14 @@ export async function POST(request: Request) {
         const email = parsed.data.email.toLowerCase()
         if (!isE2EEmail(email)) return forbidden()
         // テストに必要な列だけを返す
-        const [user] = await db
-          .select({ id: users.id, email: users.email, name: users.name })
-          .from(users)
-          .where(eq(users.email, email))
+        // users.email は暗号文なので、HMAC（email_hash）で ID を引いてから読む（#297 の D5b）
+        const userId = await findUserIdByEmail(db, email)
+        const [user] = userId
+          ? await db
+              .select({ id: users.id, email: users.email, name: users.name })
+              .from(users)
+              .where(eq(users.id, userId))
+          : []
         if (!user) {
           return NextResponse.json({ error: "User not found" }, { status: 404 })
         }

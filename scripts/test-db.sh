@@ -31,6 +31,8 @@ export DB_TEST_URL="${DATABASE_URL}"
 export FIELD_ENCRYPTION_KEYS="1:dGVzdC1vbmx5LWZpZWxkLWtleS12MS0wMDAwMDAwMDA="
 export FIELD_ENCRYPTION_ACTIVE_KEY="1"
 export FIELD_ENCRYPTION_WRITE="on"
+# メールの照合の鍵（"test-only-email-lookup-key-00000"）
+export EMAIL_LOOKUP_KEY="dGVzdC1vbmx5LWVtYWlsLWxvb2t1cC1rZXktMDAwMDA="
 npm run db:migrate
 # SQL ログ（開発用の logger）が多いので --silent で出さない
 npx vitest run --silent --testTimeout=30000 .db.test.ts "$@"

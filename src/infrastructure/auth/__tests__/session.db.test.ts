@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 
 /**
  * セッション・ログアウト・認証の route を通した流れ（#61 A3a 3.2・3.3）を実 DB で確かめるテスト
@@ -49,7 +50,7 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
   afterAll(async () => {
     if (!db) return
     if (emails.length) {
-      await db.delete(schema.users).where(drizzle.inArray(schema.users.email, emails))
+      await db.delete(schema.users).where(drizzle.inArray(schema.users.emailHash, emails.map((e) => emailLookupHash(e)!)))
       const repo = new Repo(db, resolveAuthEnv({}).otpEventHmacKey)
       await db
         .delete(schema.otpEvents)

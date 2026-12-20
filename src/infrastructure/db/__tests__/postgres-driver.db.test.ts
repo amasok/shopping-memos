@@ -127,11 +127,12 @@ describe.skipIf(!TEST_DB_URL)("DB ドライバー（実 DB）", () => {
     const { db, schema, drizzle } = ctx
     const first = id("tx-dup")
 
-    // 2 行目は email の一意制約に違反する
+    // 2 行目は email_hash の一意のインデックスに違反する（users.email は暗号文なので、一意性は email_hash で守る。#297）
+    const emailHash = `hash-${first}`
     await expect(
       db.transaction(async (tx) => {
-        await tx.insert(schema.users).values({ id: first, email: `${first}@example.test` })
-        await tx.insert(schema.users).values({ id: id("tx-dup2"), email: `${first}@example.test` })
+        await tx.insert(schema.users).values({ id: first, email: `${first}@example.test`, emailHash })
+        await tx.insert(schema.users).values({ id: id("tx-dup2"), email: `${first}@example.test`, emailHash })
       })
     ).rejects.toThrow()
 

@@ -162,6 +162,8 @@ main() {
   export FIELD_ENCRYPTION_KEYS="1:$(node -e 'console.log(Buffer.from("e2e-local-"+require("crypto").randomBytes(11).toString("hex")).toString("base64"))')"
   export FIELD_ENCRYPTION_ACTIVE_KEY="1"
   export FIELD_ENCRYPTION_WRITE="on"
+  # メールの照合の鍵（#297 の D5b）。"e2e-local-" ＋ 乱数で 32 バイト（Vercel では断られる印）
+  export EMAIL_LOOKUP_KEY="$(node -e 'console.log(Buffer.from("e2e-local-"+require("crypto").randomBytes(11).toString("hex")).toString("base64"))')"
   export TURNSTILE_SECRET_KEY="1x0000000000000000000000000000000AA"
   export NEXT_PUBLIC_TURNSTILE_SITE_KEY="1x00000000000000000000AA"
   export TURNSTILE_CHALLENGE_SECRET_KEY="1x0000000000000000000000000000000AA"
