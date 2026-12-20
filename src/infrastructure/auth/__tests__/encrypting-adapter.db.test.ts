@@ -168,7 +168,7 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
     // 暗号文は毎回違うので users.email の一意の制約では止まらない。email_hash の一意のインデックスで止まる
     await expect(
       db.insert(schema.users).values({ id: second, email, emailHash: emailLookupHash(email), name: "" })
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ cause: { constraint_name: "users_email_hash_idx" } })
     const rows = await db
       .select({ id: schema.users.id })
       .from(schema.users)

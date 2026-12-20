@@ -84,7 +84,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 | `catalogItemScope.deleteScopedItemsByName` | `update ... where name = x`（行のロックのあとで条件を見直す） | 同じトランザクションで、スコープの論理削除されていない行を `SELECT … FOR UPDATE` で読んでロックし、復号した名前で ID を選んでから、`where id in (...) and スコープの条件` で論理削除する。読んだあとに別の要求が名前を変えた行は、ロックで待たされた側が新しい名前で選び直すので消さない |
 | `DataMergeService.findOwnTagIdByName` | `eq(tags.name, name)`（1 件ごとに引く） | マージの最初に、このユーザーのそのスコープのタグを読んで「名前 → ID」の Map にする。`insertTag`・`createTagWithNewId` が成功したら Map に足す（SAVEPOINT が巻き戻った分は足さない）。ゲストに同じ名前のタグが 2 つあっても、サーバーのタグは 1 つになる（今と同じ） |
 | `OtpEventRepository.notifyOnce`（139 行目） | `eq(users.email, email)` | `findUserIdByEmail`（D5b）で引く |
-| `route.e2e.ts` の `like(users.email, '%@<E2E のドメイン>')` と `eq(users.email, email)`（345 行目） | E2E のユーザーをメールで探す | E2E のユーザーの ID を、作るときに決まった形（`e2e-` で始まる ID）にして ID で探す。1 人を探す所は `findUserIdByEmail` |
+| `route.e2e.ts` の `like(users.email, '%@<E2E のドメイン>')` と `eq(users.email, email)`（345 行目） | E2E のユーザーをメールで探す | ユーザーを読んで復号したアドレスを、アプリで E2E のドメインと比べて ID を集める（E2E のビルドの、実行ごとの DB だけで動くので件数は小さい。ユーザーはログインの画面から作られ、ID の形を決められないため）。1 人を探す所は `findUserIdByEmail` |
 
 `listItems.name` を読んでアプリで比べている所（`routers/catalog.ts` の除外・`shoppingCompletion.ts`）は、読み出しで復号されるのでそのまま動く。
 
