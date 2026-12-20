@@ -16,6 +16,13 @@ const IV_BYTES = 12
 const TAG_BYTES = 16
 const ENVELOPE_PATTERN = /^s1\.([1-9][0-9]*)\.([A-Za-z0-9_-]+)$/
 
+/**
+ * isEnvelope と同じ判定を PostgreSQL の正規表現（`~`）で書いたもの（書き戻しの絞り込み。backfill.ts）。
+ * 本体が base64url の 38 文字以上 ⇔ 戻すと 28 バイト（IV 12 ＋ タグ 16）以上。
+ * isEnvelope を変えたら、これも変える（__tests__ で両方が同じ答えになることを確かめる）
+ */
+export const ENVELOPE_SQL_PATTERN = "^s1\\.[1-9][0-9]*\\.[A-Za-z0-9_-]{38,}$"
+
 /** 暗号文の形なのに復号できない（鍵の版がない・タグが合わない）。値は持たない */
 export class FieldDecryptError extends Error {
   constructor(message: string) {

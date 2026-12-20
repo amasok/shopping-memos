@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { randomBytes } from "node:crypto"
-import { decryptField, encryptField, envelopeVersion, FieldDecryptError, fieldAad, isEnvelope } from "../fieldCipher"
+import {
+  decryptField,
+  encryptField,
+  ENVELOPE_SQL_PATTERN,
+  envelopeVersion,
+  FieldDecryptError,
+  fieldAad,
+  isEnvelope,
+} from "../fieldCipher"
 import { resolveFieldKeyring } from "../keyring"
 
 const k1 = randomBytes(32).toString("base64")
@@ -112,5 +120,36 @@ describe("isEnvelope", () => {
     ["s1.1." + "A".repeat(38), true],
   ])("%s → %s", (value, expected) => {
     expect(isEnvelope(value)).toBe(expected)
+  })
+})
+
+describe("ENVELOPE_SQL_PATTERN", () => {
+  // PostgreSQL の `~` と同じ書き方の正規表現を JS で評価し、isEnvelope と答えが同じことを確かめる（実 DB は backfill.db.test.ts）
+  const sqlLike = new RegExp(ENVELOPE_SQL_PATTERN)
+  const body = (n: number) => "A".repeat(n)
+
+  it("本体の長さの境目（37 文字と 38 文字）で isEnvelope と同じ答えになる", () => {
+    for (let n = 30; n <= 45; n++) {
+      const value = `s1.1.${body(n)}`
+      expect(sqlLike.test(value)).toBe(isEnvelope(value))
+    }
+    expect(isEnvelope(`s1.1.${body(37)}`)).toBe(false)
+    expect(isEnvelope(`s1.1.${body(38)}`)).toBe(true)
+  })
+
+  it("暗号文・平文・形の近い値で isEnvelope と同じ答えになる", () => {
+    const samples = [
+      encryptField("牛乳", NAME, ring1),
+      encryptField("", NAME, ring12),
+      "牛乳",
+      "s1.2",
+      "s1.0." + body(40),
+      "s2.1." + body(40),
+      "s1.1." + body(39) + "=",
+      "s1.1." + body(39) + "é",
+      "s1.12." + body(38),
+      " s1.1." + body(40),
+    ]
+    for (const value of samples) expect(sqlLike.test(value)).toBe(isEnvelope(value))
   })
 })
