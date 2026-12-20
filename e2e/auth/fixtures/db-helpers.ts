@@ -1,4 +1,4 @@
-import { type Page } from "@playwright/test"
+import { expect, type Page } from "@playwright/test"
 import { randomUUID } from "crypto"
 import { E2E_ORIGIN } from "../../ports"
 
@@ -124,4 +124,42 @@ export async function skipDataMerge(page: Page, userId: string): Promise<void> {
   await page.evaluate((uid) => {
     localStorage.setItem(`data-merge-completed-${uid}`, "true")
   }, userId)
+}
+
+/**
+ * ローカルファースト（#62 O9）で、そのユーザーの端末の変更がサーバーに送り終わるまで待つ。
+ * ユーザー DB（ShoppingMemosDB-u-<userId>）の syncQueue が空になるのを見る（ほかの端末・ユーザーから見えることを確かめる前に使う）
+ */
+export async function waitForSyncQueueEmpty(page: Page, userId: string, timeout = 15_000): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          (name) =>
+            new Promise<number>((resolve, reject) => {
+              const open = indexedDB.open(name)
+              open.onerror = () => reject(open.error)
+              open.onsuccess = () => {
+                const db = open.result
+                if (!db.objectStoreNames.contains("syncQueue")) {
+                  db.close()
+                  resolve(-1)
+                  return
+                }
+                const req = db.transaction("syncQueue", "readonly").objectStore("syncQueue").count()
+                req.onsuccess = () => {
+                  db.close()
+                  resolve(req.result)
+                }
+                req.onerror = () => {
+                  db.close()
+                  reject(req.error)
+                }
+              }
+            }),
+          `ShoppingMemosDB-u-${userId}`
+        ),
+      { timeout }
+    )
+    .toBe(0)
 }

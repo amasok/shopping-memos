@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test"
-import { seedGroup, seedItems, getUser, skipDataMerge, testUUID } from "./fixtures/db-helpers"
+import { seedGroup, seedItems, getUser, skipDataMerge, testUUID, waitForSyncQueueEmpty } from "./fixtures/db-helpers"
 import { USER_A_EMAIL, loginAndSaveState } from "./fixtures/auth-helpers"
 
 /**
@@ -269,6 +269,8 @@ test.describe("Preview 確認項目（ログイン中）", () => {
     await page.getByTestId("item-selector-submit").click()
     await expect(page.getByTestId("unchecked-list")).toContainText(added)
     await expect(page.getByTestId("unchecked-list")).toContainText(first)
+    // ローカルファースト（#62 O9）では端末の DB に書いてから送るので、送り終わるのを待つ
+    await waitForSyncQueueEmpty(page, userA.id)
 
     // グループのメンバーにも、同じリスト・アイテム・タグが見える
     const member = await newLoggedInContext(browser, "member")

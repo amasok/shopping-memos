@@ -104,6 +104,10 @@ test("表示名の設定の画面からログアウトできる", async ({ page 
   await loginFromScreen(page, email)
   await page.waitForURL(/\/onboarding/)
   await page.getByTestId("onboarding-logout").click()
+  // 送っていない変更がなければ、今の確認のダイアログが出る（#62 O9 の D4）
+  const confirm = page.getByRole("dialog").filter({ hasText: "ログアウトしますか？" })
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole("button", { name: "ログアウト" }).click()
   await page.waitForURL(`${E2E_ORIGIN}/`)
   expect(await sessionUser(page)).toBeNull()
   await expect(page.getByTestId("fab-add-item")).toBeVisible()
