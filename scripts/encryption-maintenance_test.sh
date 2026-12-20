@@ -80,6 +80,32 @@ grep -qx "header = \"Authorization: Bearer $TOKEN\"" "$tmp/config.log" || fail "
 grep -q -- "-K -" "$tmp/args.log" || fail "-K - を使っていない"
 grep -q "https://example.com/api/maintenance/encryption" "$tmp/args.log" || fail "URL が違う（末尾の / を除いていない）"
 
+# --- 合言葉がなければ x-vercel-protection-bypass を送らない。あれば -K - の設定で送り、引数には出さない
+grep -q "x-vercel-protection-bypass" "$tmp/config.log" && fail "合言葉がないのに x-vercel-protection-bypass を送った"
+BYPASS="bypass-secret-for-tests-0123456789"
+reset '200 {"action":"status","emailHashMissing":0,"columns":[]}'
+VERCEL_AUTOMATION_BYPASS_SECRET="$BYPASS" run "https://example.com" status
+[ "$code" -eq 0 ] || fail "合言葉ありの status が失敗: $out"
+grep -q -- "$BYPASS" "$tmp/args.log" && fail "合言葉が curl の引数に出ている"
+grep -qx "header = \"x-vercel-protection-bypass: $BYPASS\"" "$tmp/config.log" || fail "合言葉が -K - の設定で渡っていない"
+grep -qx "header = \"Authorization: Bearer $TOKEN\"" "$tmp/config.log" || fail "合言葉があるとトークンが渡らない"
+
+# --- 形の誤った合言葉は curl を呼ばずに止まる
+for bad in "short" 'with"quote-0123456789' 'with\backslash-0123456789'; do
+  reset '200 {}'
+  VERCEL_AUTOMATION_BYPASS_SECRET="$bad" run "https://example.com" status
+  [ "$code" -eq 2 ] || fail "形の誤った合言葉で止まらない: $bad"
+  [ "$(calls)" = "0" ] || fail "形の誤った合言葉で curl を呼んだ: $bad"
+done
+
+# --- 401・403 は Deployment Protection の案内を出して止まる
+for c in 401 403; do
+  reset "$c <html></html>"
+  run "https://example.com" status
+  [ "$code" -eq 1 ] || fail "HTTP $c で止まらない"
+  echo "$out" | grep -q "VERCEL_AUTOMATION_BYPASS_SECRET" || fail "HTTP $c で合言葉の案内が出ていない: $out"
+done
+
 # --- 形の誤ったトークン・短いトークンは curl を呼ばずに止まる
 for bad in "short" 'with"quote-0123456789-0123456789-0123' 'with\backslash-0123456789-0123456789-01' ""; do
   reset '200 {}'

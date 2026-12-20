@@ -69,7 +69,15 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
    ```
 
    `status` の全部の列で `plaintext` と `undecryptable` が 0 なのを確かめる（段階 4 を出す条件）。スクリプトは、`emailHashMissing` が 0 でなければ `encrypt` を始めない
-6. Preview（Neon の develop ブランチ）でも 3〜5 を同じように流す（`<url>` は develop のデプロイの URL。`FIELD_ENCRYPTION_WRITE=on` は Preview にも足して Redeploy する）。Preview に Vercel の Deployment Protection が掛かっていて API に届かないときは、保護は外さずに、手元の開発サーバーを develop ブランチにつないで流す（4 の手順で、`.env` の `DATABASE_URL` を develop ブランチの接続文字列に、鍵を本番と同じ値にする。本番の鍵を手元に置くことになるので、終わったら `.env` から消す。5 も読む）
+6. Preview（Neon の develop ブランチ）でも 3〜5 を同じように流す（`<url>` は develop のデプロイの URL。`FIELD_ENCRYPTION_WRITE=on` は Preview にも足して Redeploy する）。Preview は Vercel の Deployment Protection（Vercel Authentication）に守られていて、そのままでは 401 で止まる。保護は外さずに、Vercel の画面の Settings → Deployment Protection → Protection Bypass for Automation で合言葉を作り（パスワードマネージャーに保存する）、次のように環境変数で渡して流す（画面にもシェルの履歴にも出さない。スクリプトは x-vercel-protection-bypass のヘッダーを、トークンと同じく `-K -` で curl に渡す）
+
+   ```bash
+   read -rs VERCEL_AUTOMATION_BYPASS_SECRET && export VERCEL_AUTOMATION_BYPASS_SECRET   # 合言葉を貼り付けて Enter
+   pbpaste | bash scripts/encryption-maintenance.sh <develop の URL> status            # トークンをコピーしてから
+   unset VERCEL_AUTOMATION_BYPASS_SECRET                                               # 終わったら消す
+   ```
+
+   合言葉はプロジェクトの全部の保護されたデプロイに効くので、書き戻しが終わったら同じ画面で消す。合言葉が使えないときは、手元の開発サーバーを develop ブランチにつないで流す（4 の手順で、`.env` の `DATABASE_URL` を develop ブランチの接続文字列に、鍵を本番と同じ値にする。本番の鍵を手元に置くことになるので、終わったら `.env` から消す。5 も読む）
 7. 各自のローカルの DB も、段階 4 を取り込む前に書き戻す（下の 4）
 
 ### 書き戻しの振る舞い

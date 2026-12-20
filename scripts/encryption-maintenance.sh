@@ -10,6 +10,8 @@
 # - 1 回に書く件数は環境変数 LIMIT（既定 200、1〜1000）
 # - encrypt の前に status を見て、email_hash が NULL のユーザーが残っていれば止める（先に email-hash を流す）
 # - 1 回の呼び出しで何も進まなければ止め、残りと飛ばした件数を出す
+# - Vercel の Deployment Protection が掛かった Preview に流すときは、環境変数 VERCEL_AUTOMATION_BYPASS_SECRET に
+#   Protection Bypass for Automation の合言葉を入れる（x-vercel-protection-bypass のヘッダーで、トークンと同じく -K - で渡す）
 # - 手順は docs/operations/encryption-keys.md
 set -euo pipefail
 
@@ -52,6 +54,13 @@ if [[ ! "$token" =~ ^[A-Za-z0-9._~+/=-]{32,}$ ]]; then
   exit 2
 fi
 
+bypass="${VERCEL_AUTOMATION_BYPASS_SECRET:-}"
+bypass="${bypass//[[:space:]]/}"
+if [ -n "$bypass" ] && [[ ! "$bypass" =~ ^[A-Za-z0-9._~+/=-]{16,}$ ]]; then
+  echo "encryption-maintenance.sh: VERCEL_AUTOMATION_BYPASS_SECRET は 16 文字以上の英数字と ._~+/=- にしてください" >&2
+  exit 2
+fi
+
 url="${base}/api/maintenance/encryption"
 response="$(mktemp)"
 trap 'rm -f "$response"' EXIT
@@ -59,7 +68,12 @@ trap 'rm -f "$response"' EXIT
 # 1 回呼ぶ。応答の本文は $response に、HTTP のステータスは標準出力に出す
 call() {
   local payload="$1"
-  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+  {
+    printf 'header = "Authorization: Bearer %s"\n' "$token"
+    if [ -n "$bypass" ]; then
+      printf 'header = "x-vercel-protection-bypass: %s"\n' "$bypass"
+    fi
+  } |
     curl -sS --max-time 90 -o "$response" -w '%{http_code}' -X POST \
       -H 'Content-Type: application/json' --data "$payload" -K - "$url"
 }
@@ -69,6 +83,7 @@ check_status() {
   local code="$1"
   case "$code" in
     200) return 0 ;;
+    401 | 403) echo "encryption-maintenance.sh: HTTP ${code} です。Vercel の Deployment Protection に止められています。VERCEL_AUTOMATION_BYPASS_SECRET を入れて流し直してください（docs/operations/encryption-keys.md）" >&2 ;;
     404) echo "encryption-maintenance.sh: 404 です。トークンが違うか、MAINTENANCE_TOKEN が未設定（32 文字未満）です" >&2 ;;
     409) echo "encryption-maintenance.sh: 断られました: $(json_field message)" >&2 ;;
     400) echo "encryption-maintenance.sh: 要求の形が正しくありません（400）" >&2 ;;
