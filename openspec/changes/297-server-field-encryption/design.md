@@ -42,7 +42,8 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
   - `FIELD_ENCRYPTION_KEYS`: `<版>:<base64 の 32 バイト>` をカンマで並べたもの（例: `1:...,2:...`）
   - `FIELD_ENCRYPTION_ACTIVE_KEY`: 書くときに使う版
   - `EMAIL_LOOKUP_KEY`: メールの HMAC の鍵（base64 の 32 バイト）。`OTP_EVENT_HMAC_KEY` とは分ける（`otp_events` と `users` の値を突き合わせられないように）
-- 鍵の確かめ: `src/infrastructure/auth/env.ts`・`startup.ts` の形に合わせて、起動時と最初に使うときに確かめる。形が違う・32 バイトでない・有効な版が一覧にない・同じ版が 2 回ある、のどれかなら例外にする（平文で書いて続けない）。書き込みの切り替え（D4）が off でも確かめる（on にした時に初めて誤りに気づかないように）。本番（`VERCEL_ENV=production`）では、テスト用・CI 用に決めた鍵を断る。値はログに出さない
+- 鍵の確かめ: `src/infrastructure/auth/env.ts`・`startup.ts` の形に合わせて、起動時と最初に使うときに確かめる。形が違う・32 バイトでない・有効な版が一覧にない・同じ版が 2 回ある、のどれかなら例外にする（平文で書いて続けない）。書き込みの切り替え（D4）が off でも確かめる（on にした時に初めて誤りに気づかないように）。`VERCEL_ENV` が `production` か `preview` なら、テスト用・CI 用に決めた鍵を断る（Preview の DB は本番から作った Neon のブランチのことがあるため）。値はログに出さない
+- 鍵（`FIELD_ENCRYPTION_KEYS`・`EMAIL_LOOKUP_KEY`）と `MAINTENANCE_TOKEN` は、Vercel の Sensitive の環境変数にする（画面と API から値を読み戻せないように）
 - テスト・E2E・ローカルは、`src/test/setup.ts`・`scripts/e2e-local.sh`・`scripts/test-db.sh` で固定のテスト用の鍵を入れる。CI の E2E（`.github/workflows/ci.yml` の main への PR の E2E・`sw-e2e.yml`）にも、`OTP_EVENT_HMAC_KEY` と同じように CI 用の鍵を直接書く。`.env.example` には作り方（`openssl rand -base64 32`）だけを書く
 - AAD の出どころは 1 つにする: `encryptedText(<SQL のテーブル名>, <SQL の列名>)` で列を作り、AAD・書き戻しの対象の一覧・D4 のソースの確かめは、どれも schema の `encryptedText` の列から集める。「すべての `encryptedText` の AAD が、その列の SQL のテーブル名・列名と同じ」をテストで確かめる
 
@@ -66,10 +67,10 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 ## D4: 書き込み — 切り替えで暗号化を始める
 
-- 段階 1〜3 の `encryptedText` は、`FIELD_ENCRYPTION_WRITE=on` のときだけ暗号化して書く。off（既定）なら平文で書く
+- 段階 1〜3 の `encryptedText` は、`FIELD_ENCRYPTION_WRITE=on` のときだけ暗号化して書く。off（既定）なら平文で書く。**ただし off でも、`isEnvelope(value)` が真の値（暗号文の形をした入力）は暗号化して書く**。そのまま書くと、利用者が `s1.1.` ＋ base64url の名前を作るだけで「暗号文の形で復号できない値」が DB に残り、D3 のとおりそのスコープの一覧と sync.pull が例外で止まり続ける（グループなら 1 人で全員の同期を止められ、`status` も 0 にならない）
 - 本番の順番: リリース A を off で出す（読み出しだけ暗号文に対応）→ 動くのを確かめる → on にして再デプロイ → 書き戻し。問題が出たら off にして再デプロイすれば、新しく書く値は平文に戻る（読み出しは両方に対応したまま）
 - 段階 4 で切り替えを消し、いつも暗号化する
-- 比較の値の落とし穴: `eq(items.name, x)` のように暗号化する列を SQL の比較に使うと、Drizzle が `x` を列の型で暗号化する（IV が乱数なので、決して一致しない）。生の `sql` テンプレート（`${items.name} = ${x}`）では逆に `x` が暗号化されず、やはり一致しない。そのため **暗号化する列を WHERE・ORDER BY・GROUP BY・DISTINCT・JOIN の条件と、生の `sql` の中に使わない**。`src/infrastructure/db/__tests__/encryptedColumns.test.ts` で、schema から集めた暗号化する列（`items.name` など）が、`src/` の中の `eq|ne|like|ilike|inArray|notInArray|asc|desc|orderBy|groupBy|selectDistinct` の引数と `sql\`` のテンプレートの中に出てこないことを、ソースを読んで確かめる（書き戻しのモジュールだけ除く）。別名の変数や `table[field]` は拾えないので、レビューで見る
+- 比較の値の落とし穴: `eq(items.name, x)` のように暗号化する列を SQL の比較に使うと、Drizzle が `x` を列の型で暗号化する（IV が乱数なので、決して一致しない）。生の `sql` テンプレート（`${items.name} = ${x}`）では逆に `x` が暗号化されず、やはり一致しない。そのため **暗号化する列を WHERE・ORDER BY・GROUP BY・DISTINCT・JOIN の条件と、生の `sql` の中に使わない**。`src/infrastructure/db/__tests__/encryptedColumns.test.ts` で、schema から集めた暗号化する列（`items.name` など）が、`src/` の中の `eq|ne|like|ilike|inArray|notInArray|asc|desc|orderBy|groupBy|selectDistinct` の引数と `sql\`` のテンプレートの中に出てこないことを、ソースを読んで確かめる（書き戻しのモジュール `backfill.ts` と、メールで引く `emailLookup.ts` だけ除く。この 2 つも、値は `sql` テンプレートのプレースホルダで渡し、`sql.raw` は使わない）。別名の変数や `table[field]` は拾えないので、レビューで見る
 
 ## D5: SQL の中身を使っている所をアプリに移す
 
@@ -91,7 +92,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
 
 - `users.email_hash`（`text`、一意のインデックス。リリース A では NULL を許す）を足す。値は `base64url(HMAC-SHA256(EMAIL_LOOKUP_KEY, normalizeEmail(email)))`
 - `users.email` は `encryptedText` にする（D4 の切り替えで暗号化が始まる）。暗号文は毎回違うので、`users.email` の一意の制約は意味がなくなり、一意性は `email_hash` で守る
-- メールでユーザーを探す所は、1 つの関数 `findUserIdByEmail(executor, email)`（`src/infrastructure/crypto/emailLookup.ts`）にまとめる。列の型を通らない生の SQL で、`WHERE email_hash = <HMAC> OR (email_hash IS NULL AND email = <正規化したアドレス>)` を引く（後ろの OR は、書き戻しの前の平文の行のため。生の SQL なので値は暗号化されず、`FIELD_ENCRYPTION_WRITE` が on でも平文の行に当たる）。段階 4 で OR を外す
+- メールでユーザーを探す所は、1 つの関数 `findUserIdByEmail(executor, email)`（`src/infrastructure/crypto/emailLookup.ts`）にまとめる。列の型を通らない生の SQL（値は `sql` テンプレートのプレースホルダで渡し、`sql.raw` は使わない）で、`WHERE email_hash = <HMAC> OR (email_hash IS NULL AND email = <正規化したアドレス>)` を引く（後ろの OR は、書き戻しの前の平文の行のため。生の SQL なので値は暗号化されず、`FIELD_ENCRYPTION_WRITE` が on でも平文の行に当たる）。段階 4 で OR を外す
 - Better Auth は、ユーザーを `email` で探す（`findOne({ model: "user", where: [{ field: "email", value }] })`。adapter は `eq(列, 値)` を組み立てるので、暗号化した列では一致しない）。そのため adapter を包む（`encryptingAdapter`）
   - user の where に `email = x` があれば、先に `findUserIdByEmail(x)` で ID を引き、where を `id = <ID>` に置き換えて内側の adapter に渡す（見つからなければ、内側を呼ばずに「なし」を返す）
   - user の create・update で `email` があれば、`emailHash` を足す。Better Auth に `emailHash` を知らせるため、`user.additionalFields` に `emailHash`（入力に使わない・返さない）を足す
@@ -105,15 +106,16 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
   - **読み・比べ・書きのすべてを生の SQL で行い、Drizzle の `encryptedText` を通さない**（通すと、暗号文をもう一度暗号化するか、切り替えが off なら平文のまま書き戻してしまう）。暗号化は `fieldCipher` を直接呼び、切り替えに関係なく行う。ただし `encrypt` は、`FIELD_ENCRYPTION_WRITE` が off なら断る（新しく書く値が平文のままなので、終わらない）
   - 1 行ごとに自動コミットで書く（多くの行を 1 つのトランザクションで更新すると、sync.push のロックの順番と逆になり、デッドロックが起きうる）
   - `encrypt`: 対象の列に `isEnvelope` でない値がある行を ID の順に読み、暗号化して書く。書くときは `WHERE id = ? AND <列> = <読んだときの値>` にして、その間にユーザーが書き換えた値を上書きしない（一致しなければ飛ばし、件数で返す）
-  - `email-hash`: `email_hash` が NULL の行を埋める。一意の制約に当たった行は飛ばし、件数で返す（手で直す）
-  - `rekey`: 有効でない版の値を、有効な版で暗号化し直す
+  - `email-hash`: `email_hash` が NULL の行を埋める。書くときは `WHERE id = ? AND email_hash IS NULL AND email = <読んだ値>` にする（その間に書き換えられた行は飛ばす）。一意の制約に当たった行も飛ばし、それぞれ件数で返す（手で直す）
+  - `rekey`: 有効でない版の値を、有効な版で暗号化し直す。書くときは `WHERE id = ? AND <列> = <読んだ暗号文>` にして、その間にユーザーが書き換えた値を上書きしない（飛ばして件数で返す）
   - `status`: 列ごとに、平文の件数・版ごとの件数・暗号文の形だが復号できない件数・`email_hash` が NULL の件数を返す（値は返さない）
   - どれも `updated_at`・`field_modified_at` を変えない（値の中身は変わらないので、端末に pull させない）。同じ処理を何回流してもよい
 - 保守用の API `POST /api/maintenance/encryption`（本文 `{ "action": "encrypt" | "email-hash" | "rekey" | "status", "limit"?: number }`）
   - `Authorization: Bearer <MAINTENANCE_TOKEN>` を、両方の SHA-256 の値どうしの `timingSafeEqual` で確かめる。`MAINTENANCE_TOKEN` が未設定・32 文字未満なら、どの要求にも 404 を返す。トークンが違えば 404（あることを知らせない）
   - トークンが合ったうえで、知らない action・本文の形の誤り・`limit` が 1〜1000 でないときは 400
   - 応答は件数だけ。route の `maxDuration` は 60 秒、SQL は `statement_timeout` 30 秒
-  - `scripts/encryption-maintenance.sh <base-url> <action>` が、トークンを標準入力から読み、curl の引数には置かず（`-K -` で渡し、ps に出さない）、残りが 0 になるまで呼び続ける。1 回の呼び出しで何も進まなければ止めて、残りと飛ばした件数を出す
+  - 失敗したら、中身のない 500 を返す。Drizzle のエラーはメッセージと params に読んだ平文を含むので、ログにはエラーの種類とテーブル・列の名前だけを出し、メッセージ・params・`cause` は出さない。tRPC の `src/app/api/trpc/[trpc]/route.ts` の `onError` が `error.cause` をログに出している所も、同じく params を出さない形にする
+  - `scripts/encryption-maintenance.sh <base-url> <action>` が、`<base-url>` が `https://` でなければ（`http://localhost`・`http://127.0.0.1` を除く）止め、トークンを標準入力から読み、curl の引数には置かず（`-K -` で渡し、ps に出さない）、残りが 0 になるまで呼び続ける。1 回の呼び出しで何も進まなければ止めて、残りと飛ばした件数を出す
 - **これはユーザーに決めてもらう点**（proposal の「ユーザーに決めてほしいこと」2）。GitHub Actions のワークフローにすると、鍵を GitHub の本番の環境にも置くことになり、DB の URL と鍵が同じ所にそろう。Vercel には元から両方がある
 
 ## D7: 鍵の入れ替え（版を上げる）
