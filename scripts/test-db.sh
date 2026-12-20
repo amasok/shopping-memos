@@ -27,6 +27,10 @@ export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/${DB_NAME}"
 export OWNERSHIP_DB_TEST_URL="${DATABASE_URL}"
 # マイグレーションのテスト（#62 O3）は、このサーバーに専用の DB を作って消す
 export DB_TEST_URL="${DATABASE_URL}"
+# 列の暗号化（#297）。テスト用の鍵（"test-only-field-key-v1-000000000"）で、書き込みの暗号化を有効にして流す
+export FIELD_ENCRYPTION_KEYS="1:dGVzdC1vbmx5LWZpZWxkLWtleS12MS0wMDAwMDAwMDA="
+export FIELD_ENCRYPTION_ACTIVE_KEY="1"
+export FIELD_ENCRYPTION_WRITE="on"
 npm run db:migrate
 # SQL ログ（開発用の logger）が多いので --silent で出さない
 npx vitest run --silent --testTimeout=30000 .db.test.ts "$@"
