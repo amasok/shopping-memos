@@ -19,6 +19,43 @@ async function addItem(page: Page, name: string) {
   await expect(page.locator("[data-testid='item-list']")).toContainText(name)
 }
 
+/**
+ * ユーザー DB（ShoppingMemosDB-u-*）の送信待ち（syncQueue）が空になるまで待つ。
+ * 「未同期」の表示は送っている間に一度消えることがあるので、送り終えたことはキューで確かめる
+ */
+async function expectQueueDrained(page: Page) {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          let total = 0
+          for (const { name } of await indexedDB.databases()) {
+            if (!name?.startsWith("ShoppingMemosDB-u-")) continue
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const open = indexedDB.open(name)
+              open.onsuccess = () => resolve(open.result)
+              open.onerror = () => reject(open.error)
+            })
+            try {
+              if (!db.objectStoreNames.contains("syncQueue")) continue
+              total += await new Promise<number>((resolve, reject) => {
+                const req = db.transaction("syncQueue", "readonly").objectStore("syncQueue").count()
+                req.onsuccess = () => resolve(req.result)
+                req.onerror = () => reject(req.error)
+              })
+            } finally {
+              db.close()
+            }
+          }
+          return total
+        })
+          // オンラインに戻ったときに画面が読み直されることがある（読み直しの途中は数え直す）
+          .catch(() => -1),
+      { timeout: 30_000, message: "送信待ちが空にならない" }
+    )
+    .toBe(0)
+}
+
 test("ローカルファーストでログイン中にオフラインになっても使え、戻ると送られる", async ({ page, context }) => {
   test.setTimeout(180_000)
   const suffix = Date.now().toString(36)
@@ -46,6 +83,7 @@ test("ローカルファーストでログイン中にオフラインになっ�
 
   await test.step("オンラインで追加すると送られて未同期が消える", async () => {
     await addItem(page, online)
+    await expectQueueDrained(page)
     await expect(page.getByText(/未同期/)).toHaveCount(0, { timeout: 30_000 })
   })
 
@@ -71,15 +109,32 @@ test("ローカルファーストでログイン中にオフラインになっ�
 
   await test.step("オンラインに戻すと送られて未同期が消え、バナーも消える", async () => {
     await context.setOffline(false)
+    await expectQueueDrained(page)
     await expect(page.getByText(/未同期/)).toHaveCount(0, { timeout: 30_000 })
     await expect(page.getByTestId("connection-banner")).toHaveCount(0)
   })
 
   await test.step("未送信の変更があるときのログアウトは件数を示して確かめる", async () => {
-    // サーバーが受け付けない（503。オフラインとはみなさない）状態にして、変更を未送信のまま残す
+    // サーバーが受け付けない（tRPC の 503。オフラインとはみなさない）状態にして、変更を未送信のまま残す。
+    // 本文は tRPC のエラーの形にする（JSON でない本文は、同期エンジンが HTTP の状態を読めず、届かなかったとみなす）
     await page.route(
       (url) => url.pathname.includes("sync.push"),
-      (route) => route.fulfill({ status: 503, body: "unavailable" })
+      (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify([
+            {
+              error: {
+                json: {
+                  message: "unavailable",
+                  code: -32603,
+                  data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 503, path: "sync.push" },
+                },
+              },
+            },
+          ]),
+        })
     )
     await addItem(page, unsent)
     await expect(page.getByTestId("sync-status")).toHaveText("未同期 1", { timeout: 15_000 })
