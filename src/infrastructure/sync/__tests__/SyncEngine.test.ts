@@ -5,6 +5,7 @@ import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { getMeta, setMeta } from "@/lib/db/meta"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { applyServerChanges } from "../applyServerRows"
+import { discardFailedOperation } from "../failedOperations"
 import { BACKOFF_MAX_MS, PUSH_DEBOUNCE_MS, SyncEngine, classifySyncError, pushOutcome, type SyncEngineOptions } from "../SyncEngine"
 
 const SERVER_TIME = "2026-11-17T10:00:00.000Z"
@@ -113,15 +114,15 @@ describe("SyncEngine.push", () => {
   it("conflict は serverRow をローカルに反映し（tombstone なら消す）、通知する", async () => {
     await database.tags.add({ id: uuid(1001), name: "古い", createdAt: new Date(0), updatedAt: new Date(0) })
     await database.syncQueue.add(op(1))
-    const onConflict = vi.fn()
+    const onConflictBatch = vi.fn()
     const push = vi.fn(async () => ({
       serverTime: SERVER_TIME,
       results: [{ opId: uuid(1), status: "conflict" as const, reason: "deleted", serverRow: { id: uuid(1001), deletedAt: new Date() } }],
     }))
-    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflict })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
     await instance.sync()
     expect(await database.tags.get(uuid(1001))).toBeUndefined()
-    expect(onConflict).toHaveBeenCalledWith(expect.objectContaining({ status: "conflict" }))
+    expect(onConflictBatch).toHaveBeenCalledExactlyOnceWith(1)
     expect(await queue()).toEqual([])
   })
 
@@ -248,7 +249,7 @@ describe("SyncEngine.push", () => {
     })
     const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, mode: "drain" })
     await instance.sync()
-    expect((await queue()).map((q) => [q.id, q.status, q.lastError])).toEqual([[uuid(3), "failed", "invalid"]])
+    expect((await queue()).map((q) => [q.id, q.status, q.lastError])).toEqual([[uuid(3), "failed", "invalid_input"]])
     expect(push.mock.calls.map((c) => c[0].operations.length)).toEqual([5, 3, 2, 2, 1, 2])
   })
 
@@ -360,7 +361,7 @@ describe("SyncEngine.push", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
-    expect((await queue())[0]).toMatchObject({ status: "failed", lastError: "invalid" })
+    expect((await queue())[0]).toMatchObject({ status: "failed", lastError: "invalid_input" })
     expect(timers).toEqual([])
   })
 
@@ -717,5 +718,159 @@ describe("所属グループのキャッシュ（#62 O7）", () => {
 
     expect(getGroups).not.toHaveBeenCalled()
     expect(await database.groups.count()).toBe(0)
+  })
+})
+
+describe("競合の知らせ（#62 O9 の D9）", () => {
+  const conflictWithRow = (n: number) => ({
+    opId: uuid(n),
+    status: "conflict" as const,
+    reason: "stale",
+    serverRow: { id: uuid(1000 + n), name: `server${n}`, createdAt: SERVER_TIME, updatedAt: SERVER_TIME },
+  })
+
+  it("競合でサーバーの値にすると、件数を 1 回だけ知らせる", async () => {
+    await database.tags.add({ id: uuid(1001), name: "端末", createdAt: new Date(0), updatedAt: new Date(0) })
+    await database.syncQueue.add(op(1))
+    const onConflictBatch = vi.fn()
+    const push = vi.fn(async () => ({ serverTime: SERVER_TIME, results: [conflictWithRow(1)] }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await instance.sync()
+    expect((await database.tags.get(uuid(1001)))?.name).toBe("server1")
+    expect(onConflictBatch).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it("サーバーの行のない競合では知らせない", async () => {
+    await database.syncQueue.add(op(1))
+    const onConflictBatch = vi.fn()
+    const push = vi.fn(async () => ({ serverTime: SERVER_TIME, results: [{ opId: uuid(1), status: "conflict" as const, reason: "deleted" }] }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await instance.sync()
+    expect(onConflictBatch).not.toHaveBeenCalled()
+  })
+
+  it("partial でサーバーの行にしても競合としては知らせない", async () => {
+    await database.syncQueue.add(op(1))
+    const onConflictBatch = vi.fn()
+    const push = vi.fn(async () => ({ serverTime: SERVER_TIME, results: [{ ...conflictWithRow(1), status: "partial" as const }] }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await instance.sync()
+    expect(onConflictBatch).not.toHaveBeenCalled()
+  })
+
+  it("1 回の同期で競合が複数（バッチをまたいでも）知らせは 1 回", async () => {
+    await database.syncQueue.bulkAdd(Array.from({ length: 101 }, (_, i) => op(i + 1)))
+    const onConflictBatch = vi.fn()
+    // 1 つ目のバッチで 2 件、2 つ目のバッチで 1 件の競合
+    const push = vi.fn(async (input: SyncPushInput) => ({
+      serverTime: SERVER_TIME,
+      results: input.operations.map((o) =>
+        [uuid(1), uuid(2), uuid(101)].includes(o.opId)
+          ? conflictWithRow(Number(o.opId.slice(-12)))
+          : { opId: o.opId, status: "applied" as const }
+      ),
+    }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await instance.sync()
+    expect(push).toHaveBeenCalledTimes(2)
+    expect(onConflictBatch).toHaveBeenCalledExactlyOnceWith(3)
+  })
+
+  it("次の同期では件数を数え直す", async () => {
+    const onConflictBatch = vi.fn()
+    const push = vi.fn(async (input: SyncPushInput) => ({
+      serverTime: SERVER_TIME,
+      results: input.operations.map((o) => conflictWithRow(Number(o.opId.slice(-12)))),
+    }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await database.syncQueue.bulkAdd([op(1), op(2)])
+    await instance.sync()
+    await database.syncQueue.add(op(3))
+    await instance.sync()
+    expect(onConflictBatch.mock.calls).toEqual([[2], [1]])
+  })
+})
+
+describe("送信できなかった変更の破棄（#62 O9 の D8）", () => {
+  it("discardFailed は変更を破棄し、件数を数え直して同期する", async () => {
+    await database.items.add({ id: uuid(1001), name: "牛乳", quantity: 1, tagIds: [], createdAt: new Date(0), updatedAt: new Date(0) })
+    await database.syncQueue.add(op(1, { entity: "item", type: "create", patch: { name: "牛乳" }, status: "failed", lastError: "forbidden" }))
+    await setMeta(database, "cursor", "c0")
+    const { instance, transport } = engine()
+    await instance.start()
+    expect(instance.getState().failedCount).toBe(1)
+    expect(await instance.listFailed()).toEqual([{ opId: uuid(1), label: "牛乳 を追加", reason: "権限がありません" }])
+
+    await instance.discardFailed(uuid(1))
+    expect(instance.getState().failedCount).toBe(0)
+    expect(await database.items.get(uuid(1001))).toBeUndefined()
+    await instance.sync()
+    // カーソルを捨てたので、次の pull はカーソルなしで取る
+    expect(transport.pull).toHaveBeenCalledWith(expect.objectContaining({ cursor: undefined }))
+  })
+
+  it("更新の変更を破棄すると、カーソルを捨てた pull で端末の値がサーバーの値に戻る", async () => {
+    await database.items.add({ id: uuid(1001), name: "端末の名前", quantity: 1, tagIds: [], createdAt: new Date(0), updatedAt: new Date(0) })
+    await database.syncQueue.add(op(1, { entity: "item", type: "update", patch: { name: "端末の名前" }, status: "failed", lastError: "forbidden" }))
+    await setMeta(database, "cursor", "c0")
+    const pull = vi.fn(async (input: SyncPullInput) =>
+      input.cursor === undefined
+        ? pullPage({
+            changes: {
+              tags: [],
+              items: [{ id: uuid(1001), name: "サーバーの名前", quantity: 1, tagIds: [], createdAt: SERVER_TIME, updatedAt: SERVER_TIME, deletedAt: null }],
+              lists: [],
+              listItems: [],
+            },
+          })
+        : pullPage()
+    )
+    const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+    await instance.discardFailed(uuid(1))
+    await instance.sync()
+    expect(await queue()).toEqual([])
+    expect((await database.items.get(uuid(1001)))?.name).toBe("サーバーの名前")
+  })
+
+  it("pull の途中で（ほかのタブなどから）破棄されたら、古いカーソルを書き戻さず最初から取り直す", async () => {
+    await database.items.add({ id: uuid(1001), name: "端末の名前", quantity: 1, tagIds: [], createdAt: new Date(0), updatedAt: new Date(0) })
+    await database.syncQueue.add(op(1, { entity: "item", type: "update", patch: { name: "端末の名前" }, status: "failed", lastError: "forbidden" }))
+    await setMeta(database, "cursor", "c0")
+    const serverItem = { id: uuid(1001), name: "サーバーの名前", quantity: 1, tagIds: [], createdAt: SERVER_TIME, updatedAt: SERVER_TIME, deletedAt: null }
+    let discardedDuringPull = false
+    const pull = vi.fn(async (input: SyncPullInput) => {
+      if (!discardedDuringPull) {
+        // 1 ページ目を取っている間に、別のところから破棄される（カーソルが消える）
+        discardedDuringPull = true
+        expect(await discardFailedOperation(database, uuid(1))).toBe(true)
+        return pullPage({ nextCursor: "stale" })
+      }
+      return input.cursor === undefined
+        ? pullPage({ changes: { tags: [], items: [serverItem], lists: [], listItems: [] }, nextCursor: "fresh" })
+        : pullPage({ nextCursor: "after-fresh" })
+    })
+    const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+    await instance.sync()
+    expect(pull.mock.calls.map((c) => c[0].cursor)).toEqual(["c0", undefined])
+    expect(await getMeta(database, "cursor")).toBe("fresh")
+    expect((await database.items.get(uuid(1001)))?.name).toBe("サーバーの名前")
+  })
+
+  it("破棄されていなければ、pull はカーソルの印を変えずにカーソルを書く", async () => {
+    await setMeta(database, "cursorEpoch", "e1")
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(transport.pull).toHaveBeenCalledTimes(1)
+    expect(await getMeta(database, "cursor")).toBe("c1")
+    expect(await getMeta(database, "cursorEpoch")).toBe("e1")
+  })
+
+  it("止めたエンジンでも端末の DB は先に変わる（同期はしない）", async () => {
+    await database.syncQueue.add(op(1, { status: "failed" }))
+    const { instance, transport } = engine()
+    await instance.stop()
+    await instance.discardFailed(uuid(1))
+    expect(await queue()).toEqual([])
+    expect(transport.push).not.toHaveBeenCalled()
   })
 })

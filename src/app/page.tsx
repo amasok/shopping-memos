@@ -7,6 +7,7 @@ import { MemoText } from "@/components/features/items/MemoText"
 import { TagFilter } from "@/components/features/tags/TagFilter"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { SyncHeaderActions } from "@/components/features/sync/SyncHeaderActions"
 import { Badge, BottomSheet, ConfirmDialog, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { BulkTagSheet } from "@/components/features/items/BulkTagSheet"
 import { LongPressHint } from "@/components/features/items/LongPressHint"
@@ -270,7 +271,7 @@ export default function HomePage() {
   if (isLoading) {
     return (
       <AppLayout>
-        <Header title="買いたいもの" />
+        <Header title="買いたいもの" rightAction={<SyncHeaderActions />} />
         <PageContainer>
           <LoadingPage />
         </PageContainer>
@@ -280,7 +281,7 @@ export default function HomePage() {
 
   return (
     <AppLayout hasFab>
-      <Header title="買いたいもの" />
+      <Header title="買いたいもの" rightAction={<SyncHeaderActions />} />
       <PageContainer>
         {/* グループ選択（ログイン時のみ、常に表示） */}
         {user && (
