@@ -57,7 +57,9 @@ export async function findScopedCandidatesByNames(
   names: readonly string[]
 ): Promise<ScopedCatalogCandidate[]> {
   if (names.length === 0) return []
-  return executor
+  // 名前は暗号化されるので SQL では比べられない。スコープの行を読み、復号した名前で選ぶ（#297 の D5）
+  const wanted = new Set(names)
+  const rows = await executor
     .select({
       id: items.id,
       name: items.name,
@@ -67,7 +69,8 @@ export async function findScopedCandidatesByNames(
       deletedAt: items.deletedAt,
     })
     .from(items)
-    .where(and(inArray(items.name, [...names]), catalogItemScopeCondition(scope)))
+    .where(catalogItemScopeCondition(scope))
+  return rows.filter((row) => wanted.has(row.name))
 }
 
 /**
@@ -151,6 +154,11 @@ export async function deleteUnpurchasedItems(
 
 /**
  * スコープ内の同名カタログアイテムを論理削除する（タグの関連は消す。#62 O3b）
+ *
+ * 名前は暗号化されるので SQL では比べられない（#297 の D5）。スコープの論理削除されていない行を
+ * `SELECT … FOR UPDATE` で読んでロックし、復号した名前で ID を選んでから論理削除する。
+ * ロックを待つ間に別の要求が名前を変えた行は、ロックの後に読み直した新しい名前で選ぶので消さない。
+ * ロックを保つため、トランザクションの中で呼ぶ
  * @returns 削除したカタログアイテムID
  */
 export async function deleteScopedItemsByName(
@@ -158,10 +166,17 @@ export async function deleteScopedItemsByName(
   scope: ListScope,
   name: string
 ): Promise<string[]> {
+  const candidates = await executor
+    .select({ id: items.id, name: items.name })
+    .from(items)
+    .where(catalogItemScopeCondition(scope))
+    .for("update")
+  const targetIds = candidates.filter((row) => row.name === name).map((row) => row.id)
+  if (targetIds.length === 0) return []
   const rows = await executor
     .update(items)
     .set(softDeleteValues())
-    .where(and(eq(items.name, name), catalogItemScopeCondition(scope)))
+    .where(and(inArray(items.id, targetIds), catalogItemScopeCondition(scope)))
     .returning({ id: items.id })
   const ids = rows.map((r) => r.id)
   if (ids.length > 0) {

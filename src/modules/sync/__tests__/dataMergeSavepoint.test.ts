@@ -51,12 +51,13 @@ function createPgLikeDb(existing: Array<{ table: string; id: string }>) {
         from: (table: unknown) => ({
           where: (where: Parameters<typeof dialect.sqlToQuery>[0]) => {
             guard()
-            // tags を名前で探すクエリには、tagsByName に登録した ID を返す
+            // このユーザーのタグを読むクエリには、tagsByName に登録したタグを返す。
+            // 名前は暗号化されるので、名前を SQL の条件に入れていないことも確かめる（#297）
             let rows: unknown[] = []
             if (getTableName(table as Parameters<typeof getTableName>[0]) === "tags") {
-              const { params } = dialect.sqlToQuery(where)
-              const name = params.find((p) => typeof p === "string" && tagsByName.has(p)) as string | undefined
-              if (name) rows = [{ id: tagsByName.get(name) }]
+              const { sql } = dialect.sqlToQuery(where)
+              if (sql.includes('"tags"."name"')) throw new Error("tags.name を SQL の条件に使っている")
+              rows = [...tagsByName].map(([name, id]) => ({ id, name }))
             }
             const result = Promise.resolve<unknown[]>(rows) as Promise<unknown[]> & { limit: () => Promise<unknown[]> }
             result.limit = () => Promise.resolve(rows)
@@ -444,6 +445,46 @@ describe("DataMergeService.merge: タグは同じ名前の自分のタグにま�
     const result = await new DataMergeService().merge("user-me", { ...emptyData, tags: [tag("tag-done", "食品")] })
 
     expect(result).toMatchObject({ failedCount: 0, alreadyMergedCount: 1, idMappings: [] })
+  })
+
+  it("ゲストに同じ名前のタグが 2 つあると、サーバーのタグは 1 つになり、両方の商品がそれに付く（#297）", async () => {
+    owners.clear()
+    tagsByName.clear()
+    const fake = createPgLikeDb([])
+    state.db = fake.db
+
+    const result = await new DataMergeService().merge("user-me", {
+      ...emptyData,
+      tags: [tag("tag-a", "食品"), tag("tag-b", "食品")],
+      items: [item("item-1", "牛乳", ["tag-a"]), item("item-2", "卵", ["tag-b"])],
+    })
+
+    expect(result).toMatchObject({ failedCount: 0, mergedCounts: { tags: 1, items: 2 } })
+    expect(result.idMappings).toEqual([{ entity: "tag", localId: "tag-b", serverId: "tag-a" }])
+    expect(fake.committed.filter((r) => r.table === "tags").map((r) => r.values.id)).toEqual(["tag-a"])
+    expect(fake.committed.filter((r) => r.table === "item_tags").map((r) => r.values)).toEqual([
+      { itemId: "item-1", tagId: "tag-a" },
+      { itemId: "item-2", tagId: "tag-a" },
+    ])
+  })
+
+  it("作れなかった（SAVEPOINT が巻き戻った）タグには、同じ名前の後のタグをまとめない（#297）", async () => {
+    owners.clear()
+    tagsByName.clear()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    // tag-a の ID は既にあるが、持ち主が分からない（付け替えずに失敗にする）
+    const fake = createPgLikeDb([{ table: "tags", id: "tag-a" }])
+    state.db = fake.db
+
+    const result = await new DataMergeService().merge("user-me", {
+      ...emptyData,
+      tags: [tag("tag-a", "食品"), tag("tag-b", "食品")],
+    })
+
+    expect(result.failedCount).toBe(1)
+    expect(result.idMappings).toEqual([])
+    expect(fake.committed.filter((r) => r.table === "tags").map((r) => r.values.id)).toEqual(["tag-b"])
+    vi.restoreAllMocks()
   })
 })
 
