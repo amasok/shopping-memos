@@ -314,6 +314,9 @@ jobs:
       # パスキー（#61 A5）。ビルドと起動の両方に渡す。RP ID は webServer の BETTER_AUTH_URL（http://localhost:<port>）のホスト名
       NEXT_PUBLIC_PASSKEY_ENABLED: "true"
       PASSKEY_RP_ID: "localhost"
+      # ローカルファースト（#62 O9 の R3）。本番でフラグを true にするので、E2E も true のビルドで回す。
+      # false の経路（切り戻し）はユニットテストで守る
+      NEXT_PUBLIC_LOCAL_FIRST: "true"
 
     steps:
       - name: Checkout
