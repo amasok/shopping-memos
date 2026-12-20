@@ -106,6 +106,24 @@ export function saveLastKnownUser(
 }
 
 /**
+ * セッションが切れたと確かめたユーザーを、"offline" に使えないようにする（verifiedAt を 0 にする）。
+ * ID・名前・メールは残す（未送信の変更の持ち主の突き合わせと、セッション切れの知らせに使う）。
+ * 同じユーザーのログインを確かめたら、saveLastKnownUser で verifiedAt が今に戻る（#62 O9 の D2）
+ */
+export function markSessionEnded(userId: string): void {
+  const store = storage()
+  if (!store) return
+  const user = readLastKnownUser()
+  if (!user || user.id !== userId || user.verifiedAt === 0) return
+  try {
+    store.setItem(LAST_KNOWN_USER_KEY, JSON.stringify({ ...user, verifiedAt: 0 }))
+  } catch {
+    // 書けないときは消す（"offline" で出さないことを優先する）
+    clearLastKnownUser(userId)
+  }
+}
+
+/**
  * 保存したユーザーを消す。userId を渡したら、その ID のときだけ消す（壊れた値は消す）
  */
 export function clearLastKnownUser(userId?: string): void {

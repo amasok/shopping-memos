@@ -335,6 +335,26 @@ describe("セッション切れ（セッションがないと確かめたとき�
     expect(state.cleanupCalls).toEqual([])
   })
 
+  it("セッション切れで変更を残したユーザーは、そのあと通信のエラーになっても offline で出さない", async () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
+    await getUserDb(A).syncQueue.add(op("q1"))
+    storeKnown(A)
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
+
+    // 拾った人が機内モードにして開き直す
+    act(() => state.setSession({ data: null, isPending: false, error: new TypeError("Failed to fetch") }))
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    // 変更の持ち主の記録は残す
+    expect(knownId()).toBe(A)
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+
+    // 同じユーザーでログインし直すと、また offline に使える
+    act(() => state.setSession({ data: sessionOf(A), isPending: false, error: null }))
+    expect(JSON.parse(localStorage.getItem("lastKnownUser")!).verifiedAt).toBeGreaterThan(0)
+    vi.unstubAllEnvs()
+  })
+
   it("401 でも同じに扱う", async () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)

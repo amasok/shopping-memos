@@ -13,7 +13,13 @@ import {
   UnsentChangesError,
   userDbExists,
 } from "@/lib/auth/deviceCleanup"
-import { clearLastKnownUser, readLastKnownUser, readOfflineUser, saveLastKnownUser } from "@/lib/auth/lastKnownUser"
+import {
+  clearLastKnownUser,
+  markSessionEnded,
+  readLastKnownUser,
+  readOfflineUser,
+  saveLastKnownUser,
+} from "@/lib/auth/lastKnownUser"
 import { isLocalFirstEnabled } from "@/lib/featureFlags"
 import { clearLoginScopedState, ensureGuestDataMigrated } from "@/lib/db/guestData"
 
@@ -208,6 +214,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await cleanupUserDevice(prev.id)
         setExpiredId(null)
       } else {
+        // 変更は残すが、そのユーザーをもう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）
+        markSessionEnded(prev.id)
         setExpiredId(prev.id)
       }
     })
@@ -274,7 +282,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         else clearLastKnownUser()
       } catch (cause) {
         // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない
-        if (userId) addPendingUserDbDeletion(userId)
+        if (userId) {
+          addPendingUserDbDeletion(userId)
+          // lastKnownUser の ID は次の起動の消し直しから外れるので、ここで消しておく
+          clearLastKnownUser(userId)
+        }
         loggingOut.current = false
         throw cause
       }

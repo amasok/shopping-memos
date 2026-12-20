@@ -418,8 +418,8 @@ output: {
   - `lastKnownUser` は `{ id, name, email, verifiedAt }` だけ（形を確かめ、壊れていたら消す）。フラグが true で、セッションの取得が 401 以外のエラー（通信のエラー・5xx）、30 日以内に確かめた `lastKnownUser` があれば `status: "offline"`（ログイン中として扱う。merge は始めない）。`online`・前面に戻ったとき・同期の成功（`SessionRecovery`）でセッションを取り直す
   - オフラインの知らせ（`ConnectionBanner`）・同期の状態（`SyncStatusBadge`）・更新（`SyncRefreshButton`）・送信できない変更（`FailedOperationsSheet`）・オンライン限定の無効化（`useOnlineOnly`）は、`useCatalogSource().mode === "local"` のときだけ働く。オフラインは `navigator.onLine`・同期の通信のエラー・`"offline"` のどれか
   - ログアウト・すべての端末からのログアウト: ボタンを押したらユーザー DB のキュー（`pending`・`inflight`・`failed`）を直接数え、1 件以上なら「同期してからログアウト」「破棄してログアウト」「キャンセル」を選ばせる。`logout({ discard })` は破棄の指定なしでキューが残っていれば止まる。サーバーのログアウトが成功したときだけ、端末の後始末（同期と同じ Web Lock を取ってユーザー DB を消す → ランタイムキャッシュ `sm-v1-pages`・`rsc`・`images` を消す → `lastKnownUser` を消す）をする。プリキャッシュ・フォント・ゲスト DB は残す。ほかのタブが開いていて 3 秒で消せなければ `pendingUserDbDeletion` に残し、次の起動で消し直す（`lastKnownUser` のユーザーの DB は消し直さない）
-  - 違うユーザーのログイン: 前のユーザーの ID を `pendingUserDbDeletion` に入れ、`lastKnownUser` を新しいユーザーにしてから、前のユーザーの後始末をする（途中で閉じても次の起動で消し直す。前のユーザーが `"offline"` で出ない）
-  - セッション切れ: 同期が 401 なら、ログイン中のまま「ログインの有効期限が切れました」と再ログインを出す（キューは残す）。オンラインでセッションがないと確かめたら、`lastKnownUser` のユーザー DB のキューが空なら後始末をし、残っていればゲストの表示に同じ知らせと「消す」（確認のあと前の人のデータを消す）を出す。どちらもフラグに関わらない。ログアウトの途中はこの判定をしない
+  - 違うユーザーのログイン: 前のユーザーの ID を `pendingUserDbDeletion` に入れ、前のユーザーの後始末を終えてから `lastKnownUser` を新しいユーザーにする（途中で閉じても次の起動で消し直す。消す記録に入ったユーザーは `"offline"` で出さない。途中で前のユーザーが入り直したら消さない）
+  - セッション切れ: 同期が 401 なら、ログイン中のまま「ログインの有効期限が切れました」と再ログインを出す（キューは残す）。オンラインでセッションがないと確かめたら、`lastKnownUser` のユーザー DB のキューが空なら後始末をし、残っていればゲストの表示に同じ知らせと「消す」（確認のあと前の人のデータを消す）を出す。残すときは `lastKnownUser` の `verifiedAt` を 0 にして、そのユーザーを `"offline"` に使わない（機内モードで開き直しても前の人のデータを見せない。同じユーザーのログインで戻る）。どちらもフラグに関わらない。ログアウトの途中はこの判定をしない
   - E2E は `NEXT_PUBLIC_LOCAL_FIRST=true` のビルドで回す（`playwright.config.ts`・CI の E2E・`scripts/e2e-local.sh`）。false の経路（切り戻し）はユニットテストで守る。ログイン中のオフラインは `e2e/offline/local-first.spec.ts`
 
 **オフライン時のセッション（#61 に依存）**
