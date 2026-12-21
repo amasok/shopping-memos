@@ -25,12 +25,14 @@ function listSources(dir: string): string[] {
 }
 
 /** ソースの import・再エクスポート・動的 import のうち、名前の照合に当たるもの */
-function forbiddenImports(source: string): string[] {
+function forbiddenImports(raw: string): string[] {
+  // コメントの中の引用符や ; で import 文を読み落とさないよう、先にコメントを除く
+  const source = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
   const found: string[] = []
   for (const [, clause, from] of source.matchAll(/\b(?:import|export)\s+([^"';]*?)\s*from\s*["']([^"']+)["']/g)) {
     if (FORBIDDEN_MODULE.test(from)) found.push(from)
     const named = clause.match(/\{([^}]*)\}/)?.[1] ?? ""
-    for (const part of named.replace(/\/\/.*$/gm, "").split(",")) {
+    for (const part of named.split(",")) {
       const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]
       if (FORBIDDEN_NAMES.test(name)) found.push(name)
     }
@@ -62,6 +64,7 @@ describe("同期と取り込みのサーバーの処理", () => {
       "applyRevertPlan",
     ])
     expect(forbiddenImports(`import { selectItemsToPurchase } from "@/modules/shopping/domain/services/catalogMatch"`)).toHaveLength(2)
+    expect(forbiddenImports(`import {\n  // it's; "x"\n  applyFinishPlan, /* ' */\n} from "../x"`)).toEqual(["applyFinishPlan"])
     expect(forbiddenImports(`import * as c from "@/modules/shopping/application/services/catalogItemScope"`)).toHaveLength(1)
     expect(forbiddenImports(`const c = await import("@/modules/shopping/domain/services/catalogMatch")`)).toHaveLength(1)
     expect(forbiddenImports(`import { applyFinishPlanByIds, applyRevertPlanByIds, readListEntries } from "../x"`)).toEqual([])
