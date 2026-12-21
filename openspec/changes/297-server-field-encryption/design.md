@@ -110,6 +110,7 @@ Issue の案は「暗号文の列を足す → 書き戻す → 平文の列を�
   - `rekey`: 有効でない版の値を、有効な版で暗号化し直す。書くときは `WHERE id = ? AND <列> = <読んだ暗号文>` にして、その間にユーザーが書き換えた値を上書きしない（飛ばして件数で返す）
   - `status`: 列ごとに、平文の件数・版ごとの件数・暗号文の形だが復号できない件数・`email_hash` が NULL の件数を返す（値は返さない）
   - どれも `updated_at`・`field_modified_at` を変えない（値の中身は変わらないので、端末に pull させない）。同じ処理を何回流してもよい
+  - 段階 4 で決めたこと: `encrypt` は残す（平文が 0 件なら何もしない。書き戻す前のバックアップやブランチを戻したときの直しに使う。「切り替えが off なら断る」は切り替えを消したので外す）。`email-hash` は外す（`email_hash` が NOT NULL になり埋める行がなく、DB のテストでも試せない。migration の前の DB はリリース A のコードで流す）
 - 保守用の API `POST /api/maintenance/encryption`（本文 `{ "action": "encrypt" | "email-hash" | "rekey" | "status", "limit"?: number }`）
   - `Authorization: Bearer <MAINTENANCE_TOKEN>` を、両方の SHA-256 の値どうしの `timingSafeEqual` で確かめる。`MAINTENANCE_TOKEN` が未設定・32 文字未満なら、どの要求にも 404 を返す。トークンが違えば 404（あることを知らせない）
   - トークンが合ったうえで、知らない action・本文の形の誤り・`limit` が 1〜1000 でないときは 400

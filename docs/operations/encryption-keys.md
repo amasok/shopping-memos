@@ -9,25 +9,27 @@
 | `FIELD_ENCRYPTION_KEYS` | `<版>:<base64 の 32 バイト>` をカンマで並べたもの（例: `1:...,2:...`） | Sensitive |
 | `FIELD_ENCRYPTION_ACTIVE_KEY` | 書くときに使う版（例: `1`） | 秘密ではない（Sensitive でもよい） |
 | `EMAIL_LOOKUP_KEY` | メールの HMAC の鍵（base64 の 32 バイト）。`OTP_EVENT_HMAC_KEY` とは別の値 | Sensitive |
-| `FIELD_ENCRYPTION_WRITE` | `on` のときだけ新しく書く値を暗号化する（空・`off` なら平文で書く。読み出しはどちらでも両方に対応） | ふつう |
 | `MAINTENANCE_TOKEN` | 保守用の API（`/api/maintenance/encryption`）のトークン。32 文字以上。未設定・短ければ API は 404 になる | Sensitive |
 
 - Sensitive にすると、Vercel の画面と API から値を読み戻せない。値は自分のパスワードマネージャーにも控えておく（なくすと、その鍵で暗号化した値は二度と読めない）
 - 鍵の作り方: `FIELD_ENCRYPTION_KEYS` は `echo "1:$(openssl rand -base64 32)"`、`EMAIL_LOOKUP_KEY` は `openssl rand -base64 32`、`MAINTENANCE_TOKEN` は `openssl rand -base64 48 | tr -d '\n'`
 - アプリは起動時に鍵を確かめ、形が違う・32 バイトでない・有効な版が一覧にない・同じ版が 2 回ある、のどれかなら止まる。Vercel の Production と Preview では、テスト用・CI 用・開発用の鍵（`src/test/setup.ts` などに書いた値）も断る
 - ローカルの開発で鍵が空なら、開発用の鍵を使う。テスト（`npm run test:db`・`npm run test:e2e:local`）はスクリプトがテスト用の鍵を入れる
+- 段階 4（リリース B）から、アプリはいつも暗号化して書き、平文の値を読むとエラーにする。移行の間の切り替え `FIELD_ENCRYPTION_WRITE` は消した（Vercel に残っていても見ない。消すのは、段階 1〜3 のデプロイに戻すことがなくなってから。7 の後始末）
 
 ### Production と Preview は同じ鍵にする
 
-Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Preview（develop）がつながる Neon の develop ブランチは本番から作られている。鍵を分けると、本番で暗号化した値が Preview で復号できず、移行の間も読み出しがエラーになる。そのため **`FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` は Production と Preview で同じ値にする**。Development（`vercel dev` など）とローカルは別の鍵にする。
+Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Preview（develop）がつながる Neon の develop ブランチは本番から作られている。鍵を分けると、本番で暗号化した値が Preview で復号できず、読み出しがエラーになる。そのため **`FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` は Production と Preview で同じ値にする**。Development（`vercel dev` など）とローカルは別の鍵にする。
 
-### 今の状況（2026-12-20）
+### 今の状況（2026-12-21）
 
-| 名前 | Production | Preview |
+| 名前・作業 | Production | Preview |
 |------|-----------|---------|
 | `FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` | 置いた | 置いた（Production と同じ値） |
-| `FIELD_ENCRYPTION_WRITE` | まだ（＝off） | まだ（＝off） |
-| `MAINTENANCE_TOKEN` | まだ | まだ |
+| `FIELD_ENCRYPTION_WRITE` | `on`（段階 4 のコードは見ない） | `on`（同じ） |
+| `MAINTENANCE_TOKEN` | 置いた | 置いた |
+| 書き戻し（3 の 3〜5） | 済み（`status` で全部の列の `plaintext`・`undecryptable` が 0、`emailHashMissing` が 0） | 済み（同じ） |
+| 段階 4（リリース B）・7 の後始末 | まだ | まだ |
 
 ## 2. 環境変数の置き方（Vercel の CLI）
 
@@ -42,10 +44,12 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
 - 「The environment argument is deprecated」の警告は出るが、このまま動く（CLI 69 で確かめた）
 - Preview に足すときは、`printf ... | npx vercel env add` のように値をパイプで渡すと「Git branch?」の問いで止まる。対話で入れる
 - 値を直すときは `npx vercel env rm <名前> <環境> --yes` で消してから足し直す（同じ名前があると `add` は断られる）
-- 秘密でない値（`FIELD_ENCRYPTION_WRITE=on` など）は `--sensitive` を付けずに足す
+- 秘密でない値（`FIELD_ENCRYPTION_ACTIVE_KEY` など）は `--sensitive` を付けずに足してもよい
 - **環境変数を変えただけでは、動いているデプロイには入らない。** Vercel の画面の Deployments で、その環境の最新のデプロイを Redeploy する
 
-## 3. 本番の手順（リリース A の後の書き戻し）
+## 3. 本番の手順（リリース A の後の書き戻し。Production と Preview は 2026-12-21 に済んだ）
+
+ここに書いた `FIELD_ENCRYPTION_WRITE` は、リリース A（段階 1〜3）のコードの切り替え。段階 4 のコードはこれを見ず、いつも暗号化する。
 
 `<url>` は本番のドメイン（`https://...`）。スクリプトはトークンを標準入力から読む（端末に貼り付けるか、`pbpaste |` で渡す）。
 
@@ -85,21 +89,22 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
 - 1 回の呼び出しで書くのは、全部の列を合わせて最大 `LIMIT` 行（既定 200、上限 1000。`LIMIT=500 bash scripts/...` で変える）。スクリプトは残りが 0 になるまで呼び続け、1 回で何も書けなければ止まって、残りと飛ばした件数を出す
 - 1 行ずつ別のトランザクションで書き、`updated_at`・`field_modified_at` は変えない（端末の pull に出ない）。読んだ後に利用者が書き換えた行は上書きせず「飛ばした」に数える（次の呼び出しで拾う）
 - 何回流しても同じ結果になる。途中で止まっても、もう一度流せばよい
-- `encrypt` は `FIELD_ENCRYPTION_WRITE` が off なら断る（409）。off のままだと新しく書く値が平文のままで終わらないため
+- リリース A のコードの `encrypt` は `FIELD_ENCRYPTION_WRITE` が off なら断る（409）。段階 4 のコードはいつも暗号化して書くので断らない
+- 段階 4 の後も `encrypt` は残してある。アプリが平文を書かないので、ふつうは 0 件で何もしない（書き戻す前のバックアップやブランチを戻したときの直しに使う）。`email-hash` は段階 4 で外した（`email_hash` が NOT NULL になり、埋める行がないため）。`email_hash` が NULL の行のある DB は、段階 4 の migration の前に、リリース A のコードで `email-hash` を流す
 - 失敗したら API は中身のない 500 を返し、Vercel のログにはエラーの種類とテーブル・列の名前だけが出る（値は出ない）
 - `status` の `undecryptable`（暗号文の形だが復号できない）が 0 でないとき: 鍵の版が `FIELD_ENCRYPTION_KEYS` から消えている、別の鍵の環境の DB につないでいる、のどちらかが多い。どちらでもなければ、暗号化の前から「`s1.<数字>.<base64url の 38 文字以上>`」の形の平文が入っていた行の見込み（書き戻しは暗号文と区別できないので、暗号化しない。アプリでも読めない）。件数を Issue に書いて相談する
 
 ### 問題が出たとき
 
-- 書き込みの暗号化を止めるには、`FIELD_ENCRYPTION_WRITE` を消して（または `off` にして）Redeploy する。新しく書く値は平文に戻り、すでに暗号文の値もそのまま読める（段階 4 を出すまで）
-- コードを戻すとき（Instant Rollback など）は、戻し先が段階 1 より前だと暗号文を読めない（暗号文の文字列がそのまま画面に出る）。段階 1 以降のデプロイに戻す（`docs/operations/rollback.md`）
+- 段階 4 の後は、書き込みの暗号化を止める切り替えはない。止めるにはコードを戻す
+- コードを戻すとき（Instant Rollback など）は、戻し先が段階 1 より前だと暗号文を読めない（暗号文の文字列がそのまま画面に出る）。段階 1 以降のデプロイに戻す（`docs/operations/rollback.md`）。段階 4 の migration（`users.email` の一意の制約を外し、`users.email_hash` を NOT NULL）はリリース A のコードでも動くので、段階 4 から段階 1〜3 のデプロイに戻してよい（そのときは `FIELD_ENCRYPTION_WRITE=on` が残っていること）
 
 ## 4. ローカルと Preview の書き戻し
 
-ローカルの DB（Docker の postgres）は、ローカルの開発サーバーで書き戻す。
+ローカルの DB（Docker の postgres）は、ローカルの開発サーバーで書き戻す。段階 4 を取り込んだ後は、平文の値を読むとエラーになり、`email_hash` が NULL の行があると段階 4 の migration（NOT NULL）が失敗する。その前に、リリース A（段階 1〜3）のコード（段階 4 の前の commit を checkout した作業ツリー。スクリプトもそのもの）の開発サーバーで次を流す（段階 4 のコードとスクリプトには `email-hash` がない。中身の要らない DB なら、段階 4 を取り込んだ後に `npm run db:reset` で作り直してもよい）。
 
 ```bash
-# .env に MAINTENANCE_TOKEN（32 文字以上）と FIELD_ENCRYPTION_WRITE="on" を入れてから
+# リリース A のコードで、.env に MAINTENANCE_TOKEN（32 文字以上）と FIELD_ENCRYPTION_WRITE="on" を入れてから
 npm run dev
 # 別の端末で（http は localhost と 127.0.0.1 だけ受け付ける）
 bash scripts/encryption-maintenance.sh http://localhost:3000 email-hash
@@ -109,7 +114,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 ## 5. 本番から作った Neon のブランチを、別の鍵の環境で使わない
 
-本番の値は本番の鍵で暗号化されている。本番から作ったブランチ（develop ブランチ・調査用のブランチ）を、別の鍵の環境（ローカル・Development・新しく作る環境）につなぐと、暗号文を復号できず、移行の間も読み出しがエラーになる。つなぐなら、その環境に本番と同じ鍵を置く（鍵がその環境に広がることになるので、必要なときだけにする）か、ブランチを本番からではなく空から作る。
+本番の値は本番の鍵で暗号化されている。本番から作ったブランチ（develop ブランチ・調査用のブランチ）を、別の鍵の環境（ローカル・Development・新しく作る環境）につなぐと、暗号文を復号できず、読み出しがエラーになる。つなぐなら、その環境に本番と同じ鍵を置く（鍵がその環境に広がることになるので、必要なときだけにする）か、ブランチを本番からではなく空から作る。
 
 ## 6. 鍵の入れ替え（版を上げる）
 
@@ -125,5 +130,51 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 ## 7. 後始末
 
 - 書き戻しが Production と Preview で済んだら、`MAINTENANCE_TOKEN` を Vercel から消して Redeploy する（API は 404 になる）。次に書き戻しや rekey をするときに置き直す
-- 書き戻しの UPDATE で、古い平文は DB の死んだ行（dead tuple）として残る。段階 4（リリース B）の後に `VACUUM FULL` で消す（手順は段階 4 でここに足す）
-- Neon の PITR（履歴の保持）には、保持の期間が過ぎるまで古い平文が残る
+- 書き戻しの UPDATE で、古い平文は DB の死んだ行（dead tuple）として残る。段階 4（リリース B）の後に `VACUUM FULL` で消す（下）
+- Neon の PITR（履歴の保持）には、保持の期間が過ぎるまで古い平文が残る（#299 の決定どおり、期限切れを待つ）
+
+### `VACUUM FULL`（リリース B の後に 1 回）
+
+`VACUUM FULL` はテーブルを書き直し、死んだ行を物理的に消す。流している間、そのテーブルは読み書きできない（排他ロック）。どのテーブルも小さいので数秒で終わる見込みだが、利用の少ない時間に流す。
+
+1. リリース B（段階 4）が本番に出て、migrate が済んだのを確かめる（GitHub Actions の main への push のジョブ）
+2. 3 の `status` で、全部の列の `plaintext`・`undecryptable` が 0 なのを確かめる
+3. Neon の画面の SQL Editor で、本番のブランチ（production）・データベースを選び、次を 1 文ずつ流す（`VACUUM` はトランザクションの中では流せない。`BEGIN` で囲まず、まとめて流して失敗したら 1 文ずつにする）
+
+   ```sql
+   VACUUM (FULL, ANALYZE) users;
+   VACUUM (FULL, ANALYZE) groups;
+   VACUUM (FULL, ANALYZE) items;
+   VACUUM (FULL, ANALYZE) tags;
+   VACUUM (FULL, ANALYZE) shopping_lists;
+   VACUUM (FULL, ANALYZE) list_items;
+   VACUUM (FULL, ANALYZE) passkeys;
+   VACUUM (FULL, ANALYZE) sync_operations;
+   ```
+
+4. 次で、対象のテーブルの死んだ行が 0 に近いのを確かめる（値は出ない。件数だけ。`VACUUM FULL` だけでは `n_dead_tup` が更新されないことがあるので、上のように `ANALYZE` を付けて流す）
+
+   ```sql
+   SELECT relname, n_dead_tup FROM pg_stat_user_tables
+   WHERE relname IN ('users','groups','items','tags','shopping_lists','list_items','passkeys','sync_operations');
+   ```
+
+- Preview（Neon の develop ブランチ）でも同じように流す（下の「Neon のブランチの後始末」で、本番の `VACUUM FULL` の**後に** Reset from parent するなら要らない）
+- `VACUUM FULL` は古い行を消すだけで、値は変えない。アプリのデプロイも要らない
+
+### Neon のブランチの後始末
+
+本番から作ったブランチ（develop ブランチ・調査用のブランチ）は、作った時点の本番の中身を持つ。書き戻しの前に作ったブランチには、古い平文が残っている（生きている行か、死んだ行か、ブランチの履歴に）。
+
+1. Neon の画面の Branches で、本番（production）から作ったブランチの一覧と、それぞれを作った日時を確かめる
+2. 要らないブランチ（調査用など）は消す
+3. 使い続けるブランチ（develop ブランチ）は、次のどちらかにする
+   - 書き戻しの後の本番から作り直す（Neon の画面のそのブランチの「Reset from parent」。ブランチの中身は本番の今の中身になり、そのブランチだけの変更は消える。つないでいる接続文字列は変わらない）
+     - **本番の `VACUUM FULL` が済んでから** Reset する。ブランチは親のページをそのまま引き継ぐので、先に Reset すると本番の死んだ行（古い平文）も引き継ぐ。先に Reset してしまったら、そのブランチにも `VACUUM FULL` を流す
+     - Reset すると、develop ブランチにしかない migration の記録とデータも消える。Reset の後に develop の migrate を流し直す（develop の最新の CI を Re-run する）
+   - 作り直さないなら、そのブランチにも書き戻し（3 の 3〜5）と `VACUUM FULL` を流す（Preview は 2026-12-21 に書き戻し済み。`VACUUM FULL` は上の手順で流す）
+4. Reset from parent をしたブランチは、ブランチの履歴（PITR）にも古い平文を持たなくなるまで、保持の期間を待つ（本番と同じ）
+5. 済んだら、この文書の 1 の「今の状況」の表を直す
+
+- `MAINTENANCE_TOKEN` は、後始末が済んだら上のとおり消す
+- Vercel に残っている `FIELD_ENCRYPTION_WRITE` は、段階 4 のコードは見ない。段階 1〜3 のデプロイに戻すことがなくなったら（リリース B が落ち着いたら）、Production と Preview から消す（戻し先のリリース A のコードは、これがないと平文で書くため。消しただけでは動いているデプロイは変わらない）

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * OtpEventRepository（#61 A3a 1.3）を実 DB で確かめるテスト
@@ -182,7 +183,7 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
   it("同時に通知を判定しても、通知を送るのは 1 回だけ（#61 A3b）", async () => {
     const { repo, email } = setup()
     const id = crypto.randomUUID()
-    await ctx.db.insert(ctx.schema.users).values({ id, email, emailHash: emailLookupHash(email), name: "家族" })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "家族" }))
     const results = await Promise.all(Array.from({ length: 5 }, () => repo.notifyOnce(email)))
     expect(results.filter(Boolean)).toHaveLength(1)
     expect((await rows(repo, email)).filter((r) => r.kind === "notified")).toHaveLength(1)
@@ -192,7 +193,7 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
   it("OTP の制限の通知は暗号化されたメールのユーザーにも 1 回だけ届く（#297）", async () => {
     const { repo, email } = setup()
     const id = crypto.randomUUID()
-    await ctx.db.insert(ctx.schema.users).values({ id, email, emailHash: emailLookupHash(email), name: "家族" })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "家族" }))
     // users.email は暗号文で保存されている
     const [raw] = await ctx.db.execute<{ email: string }>(ctx.drizzle.sql`SELECT email FROM users WHERE id = ${id}`)
     expect(raw.email).toMatch(/^s1\.1\./)
@@ -202,12 +203,12 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     await ctx.db.delete(ctx.schema.users).where(ctx.drizzle.eq(ctx.schema.users.id, id))
   })
 
-  it("移行の間は email_hash のない平文のユーザーにも通知する（#297）", async () => {
+  it("平文の email だけが一致する行（email_hash が別の値）には通知しない（#297 段階 4）", async () => {
     const { repo, email } = setup()
     const id = crypto.randomUUID()
-    // 書き戻しの前の行（列の型を通さずに平文で入れる）
-    await ctx.db.execute(ctx.drizzle.sql`INSERT INTO users (id, email, name) VALUES (${id}, ${email}, '')`)
-    expect(await repo.notifyOnce(email)).toBe(true)
+    // 列の型を通さずに平文で入れる。email_hash は NOT NULL なので別の値
+    await ctx.db.execute(ctx.drizzle.sql`INSERT INTO users (id, email, email_hash, name) VALUES (${id}, ${email}, ${`other-${id}`}, '')`)
+    expect(await repo.notifyOnce(email)).toBe(false)
     await ctx.db.delete(ctx.schema.users).where(ctx.drizzle.eq(ctx.schema.users.id, id))
   })
 

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 商品の作成で、商品の INSERT とタグの関連付けが 1 つのトランザクションに入っていることを、
@@ -41,7 +42,7 @@ describe.skipIf(!TEST_DB_URL)("商品の作成とタグの関連付けのトラ�
       catalog: (await import("@/infrastructure/trpc/routers/catalog")).catalogRouter,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` })))
+    await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.tags).values([
       { id: ownTag, name: "食品", userId: owner },
       { id: strangerTag, name: "他人のタグ", userId: stranger },

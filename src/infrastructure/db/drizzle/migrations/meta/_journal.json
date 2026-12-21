@@ -64,6 +64,13 @@
       "when": 1797732109517,
       "tag": "0008_users_email_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797812182570,
+      "tag": "0009_297_email_hash_contract",
+      "breakpoints": true
     }
   ]
 }

@@ -14,7 +14,7 @@ import { errorKind } from "@/infrastructure/logging/safeErrorSummary"
  *
  * POST /api/maintenance/encryption
  *   Authorization: Bearer <MAINTENANCE_TOKEN>
- *   { "action": "encrypt" | "email-hash" | "rekey" | "status", "limit"?: 1〜1000 }
+ *   { "action": "encrypt" | "rekey" | "status", "limit"?: 1〜1000 }（email-hash は段階 4 で外した）
  *
  * - MAINTENANCE_TOKEN が未設定・32 文字未満なら、どの要求にも 404（API はないものとして振る舞う）
  * - トークンが違えば 404（あることを知らせない）。比べるのは両方の SHA-256 の値どうし（timingSafeEqual）
@@ -35,7 +35,7 @@ const MAX_BODY_BYTES = 1024
 
 const bodySchema = z
   .object({
-    action: z.enum(["encrypt", "email-hash", "rekey", "status"]),
+    action: z.enum(["encrypt", "rekey", "status"]),
     limit: z.number().int().min(1).max(BACKFILL_MAX_LIMIT).optional(),
   })
   .strict()

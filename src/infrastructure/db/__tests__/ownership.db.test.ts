@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * canAccess（Item / Tag / ShoppingList）を、実 DB で直接確かめるテスト（#151）
@@ -51,9 +52,9 @@ describe.skipIf(!TEST_DB_URL)("canAccess（実 DB）", () => {
     )
     ctx = { db, schema, itemRepository, tagRepository, listRepository: shoppingListRepository }
 
-    await db.insert(schema.users).values(
+    await db.insert(schema.users).values(withEmailHash(
       [owner, member, stranger, leaver].map((u) => ({ id: u, email: `${u}@example.com` }))
-    )
+    ))
     await db
       .insert(schema.groups)
       .values({ id: group, name: "g", inviteCode: run.toUpperCase() })

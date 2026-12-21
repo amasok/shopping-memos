@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 商品・タグの書き込みと同期ログ（sync_operations）が 1 つのトランザクションに入っていること、
@@ -42,7 +43,7 @@ describe.skipIf(!TEST_DB_URL)("商品・タグの書き込みと同期ログの�
       catalog: (await import("@/infrastructure/trpc/routers/catalog")).catalogRouter,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values({ id: owner, email: `${owner}@example.com` })
+    await db.insert(schema.users).values(withEmailHash({ id: owner, email: `${owner}@example.com` }))
     await db.insert(schema.tags).values([
       { id: tagA, name: "食品", userId: owner },
       { id: tagB, name: "日用品", userId: owner },

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * DB ドライバー（postgres.js）と drizzle-orm の組み合わせを、実 DB で確かめるテスト。
@@ -44,12 +45,12 @@ describe.skipIf(!TEST_DB_URL)("DB ドライバー（実 DB）", () => {
   /** Date・boolean の列を持つユーザーを入れる */
   async function insertVerifiedUser(userId: string) {
     const { db, schema } = ctx
-    await db.insert(schema.users).values({
+    await db.insert(schema.users).values(withEmailHash({
       id: userId,
       email: `${userId}@example.test`,
       emailVerified: verifiedAt,
       emailVerifiedFlag: true,
-    })
+    }))
   }
 
   it("Date・boolean のパラメーターを書いて、同じ値で読み戻せる", async () => {
@@ -104,12 +105,12 @@ describe.skipIf(!TEST_DB_URL)("DB ドライバー（実 DB）", () => {
     const rolledBack = id("tx-rollback")
 
     await db.transaction(async (tx) => {
-      await tx.insert(schema.users).values({ id: committed, email: `${committed}@example.test` })
+      await tx.insert(schema.users).values(withEmailHash({ id: committed, email: `${committed}@example.test` }))
     })
 
     await expect(
       db.transaction(async (tx) => {
-        await tx.insert(schema.users).values({ id: rolledBack, email: `${rolledBack}@example.test` })
+        await tx.insert(schema.users).values(withEmailHash({ id: rolledBack, email: `${rolledBack}@example.test` }))
         throw new Error("rollback")
       })
     ).rejects.toThrow("rollback")
@@ -131,8 +132,8 @@ describe.skipIf(!TEST_DB_URL)("DB ドライバー（実 DB）", () => {
     const emailHash = `hash-${first}`
     await expect(
       db.transaction(async (tx) => {
-        await tx.insert(schema.users).values({ id: first, email: `${first}@example.test`, emailHash })
-        await tx.insert(schema.users).values({ id: id("tx-dup2"), email: `${first}@example.test`, emailHash })
+        await tx.insert(schema.users).values(withEmailHash({ id: first, email: `${first}@example.test`, emailHash }))
+        await tx.insert(schema.users).values(withEmailHash({ id: id("tx-dup2"), email: `${first}@example.test`, emailHash }))
       })
     ).rejects.toThrow()
 

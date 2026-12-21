@@ -27,15 +27,14 @@ describe("resolveFieldKeyring", () => {
     expect(ring.activeVersion).toBe(2)
     expect(ring.keys.get(1)?.toString("base64")).toBe(k1)
     expect(ring.keys.get(2)?.toString("base64")).toBe(k2)
-    expect(ring.writeEnabled).toBe(false)
+    expect(Object.keys(ring).sort()).toEqual(["activeVersion", "keys"])
   })
 
-  it("FIELD_ENCRYPTION_WRITE は on のときだけ有効で、on・off・空以外は断る", () => {
+  it("消した切り替え FIELD_ENCRYPTION_WRITE が残っていても、値に関係なく見ない（断らない）", () => {
     const base = { FIELD_ENCRYPTION_KEYS: `1:${key()}`, FIELD_ENCRYPTION_ACTIVE_KEY: "1" }
-    expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: "on" }).writeEnabled).toBe(true)
-    expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: "off" }).writeEnabled).toBe(false)
-    expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: "" }).writeEnabled).toBe(false)
-    expectConfigError(() => resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: "true" }))
+    for (const write of ["on", "off", "", "true"]) {
+      expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: write }).activeVersion).toBe(1)
+    }
   })
 
   it("有効な版の鍵が一覧にないと断り、文言に鍵の値を入れない", () => {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * メールアドレスを HMAC で引く（#297 の段階 2。data-protection「メールアドレスは HMAC で引く」）を、
@@ -28,7 +29,6 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
   const emails: string[] = []
 
   beforeAll(async () => {
-    expect(process.env.FIELD_ENCRYPTION_WRITE).toBe("on")
     const postgres = (await import("postgres")).default
     schema = await import("@/infrastructure/db/drizzle/schema")
     client = postgres(TEST_DB_URL!, { max: 10, prepare: false, onnotice: () => {} })
@@ -112,7 +112,7 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
     const email = newEmail()
     const id = crypto.randomUUID()
     userIds.push(id)
-    await db.insert(schema.users).values({ id, email, emailHash: emailLookupHash(email), name: "花子" })
+    await db.insert(schema.users).values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "花子" }))
     expect((await rawUser(id)).email).toMatch(/^s1\.1\./)
 
     const user = await setup().login(email)
@@ -124,7 +124,7 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
     const email = newEmail()
     const id = crypto.randomUUID()
     userIds.push(id)
-    await db.insert(schema.users).values({ id, email, emailHash: emailLookupHash(email), name: "" })
+    await db.insert(schema.users).values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "" }))
 
     const user = await setup().login(` ${email.toUpperCase()} `)
     expect(user.id).toBe(id)
@@ -146,17 +146,19 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
     expect(user).not.toHaveProperty("emailHash")
   })
 
-  it("移行の間は email_hash のないユーザーもログインできる", async () => {
+  it("email_hash のない平文の email の行にはログインしても一致せず、email_hash で引ける別のユーザーになる（段階 4）", async () => {
     const email = newEmail()
     const id = crypto.randomUUID()
     userIds.push(id)
-    // 書き戻しの前の行（平文の email、email_hash は NULL）
-    await db.execute(drizzle.sql`INSERT INTO users (id, email, name, email_verified_flag) VALUES (${id}, ${email}, '', true)`)
+    // 書き戻しの前の形の行。email_hash は NOT NULL なので別の値を入れる
+    await db.execute(
+      drizzle.sql`INSERT INTO users (id, email, email_hash, name, email_verified_flag) VALUES (${id}, ${email}, ${`other-${id}`}, '', true)`
+    )
 
     const user = await setup().login(email)
-    expect(user.id).toBe(id)
-    // 新しいユーザー（email_hash を持つ行）は作られない
-    expect(await usersWithHash(email)).toEqual([])
+    userIds.push(user.id)
+    expect(user.id).not.toBe(id)
+    expect(await usersWithHash(email)).toEqual([user.id])
   })
 
   it("同じアドレスの HMAC を持つユーザーは 2 人作れない", async () => {
@@ -164,10 +166,10 @@ describe.skipIf(!TEST_DB_URL)("メールアドレスを HMAC で引くログイ�
     const first = crypto.randomUUID()
     const second = crypto.randomUUID()
     userIds.push(first, second)
-    await db.insert(schema.users).values({ id: first, email, emailHash: emailLookupHash(email), name: "" })
+    await db.insert(schema.users).values(withEmailHash({ id: first, email, emailHash: emailLookupHash(email), name: "" }))
     // 暗号文は毎回違うので users.email の一意の制約では止まらない。email_hash の一意のインデックスで止まる
     await expect(
-      db.insert(schema.users).values({ id: second, email, emailHash: emailLookupHash(email), name: "" })
+      db.insert(schema.users).values(withEmailHash({ id: second, email, emailHash: emailLookupHash(email), name: "" }))
     ).rejects.toMatchObject({ cause: { constraint_name: "users_email_hash_idx" } })
     const rows = await db
       .select({ id: schema.users.id })

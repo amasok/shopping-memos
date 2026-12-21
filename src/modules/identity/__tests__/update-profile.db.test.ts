@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 表示名の保存（identity.updateProfile。#61 A4）を、tRPC の router と実 DB で確かめるテスト
@@ -36,10 +37,10 @@ describe.skipIf(!TEST_DB_URL)("表示名の保存（tRPC・実 DB）", () => {
       identity: (await import("@/infrastructure/trpc/routers/identity")).identityRouter,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([
+    await db.insert(schema.users).values(withEmailHash([
       { id: me, email: `${me}@example.com`, name: "" },
       { id: other, email: `${other}@example.com`, name: "ほかの家族" },
-    ])
+    ]))
     await db.insert(schema.groups).values({ id: group, name: "家族", inviteCode: group.slice(0, 8).toUpperCase() })
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: me, role: "owner" },

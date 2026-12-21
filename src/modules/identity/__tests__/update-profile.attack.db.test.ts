@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 表示名の保存（identity.updateProfile）が、見えない文字だけの名前を断ることを、tRPC の router と実 DB で確かめる（#247）
@@ -33,7 +34,7 @@ describe.skipIf(!TEST_DB_URL)("表示名の保存: 見えない文字だけの�
       drizzle: await import("drizzle-orm"),
       identity: (await import("@/infrastructure/trpc/routers/identity")).identityRouter,
     }
-    await ctx.db.insert(ctx.schema.users).values({ id: me, email: `${me}@example.com`, name: "元の名前" })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id: me, email: `${me}@example.com`, name: "元の名前" }))
   })
 
   afterAll(async () => {

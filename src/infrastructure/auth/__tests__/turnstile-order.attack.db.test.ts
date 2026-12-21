@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * Turnstile を確かめてからアドレスの回数を数える（#248）を壊しにいくテスト（実 DB）
@@ -66,7 +67,7 @@ describe.skipIf(!TEST_DB_URL)("Turnstile と回数の順番・ヘッダの偽り
   async function register(email: string) {
     await db
       .insert(schema.users)
-      .values({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true })
+      .values(withEmailHash({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true }))
   }
 
   function setup() {

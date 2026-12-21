@@ -100,15 +100,18 @@ describe("findUserIdByEmail", () => {
     return { executor, queries }
   }
 
-  it("HMAC と、email_hash のない行の平文のアドレスで引き、値はプレースホルダで渡す", async () => {
+  it("正規化したアドレスの HMAC だけで引き、平文の email とは比べない（値はプレースホルダで渡す）", async () => {
     const { executor, queries } = fakeExecutor([{ id: "u1" }])
     expect(await findUserIdByEmail(executor, " Taro@Example.com")).toBe("u1")
     expect(queries).toHaveLength(1)
     const [q] = queries
     expect(q.sql).toMatch(/"?email_hash"?\s*=\s*\$1/)
-    expect(q.sql).toMatch(/email_hash"?\s+IS NULL\s+AND\s+"?email"?\s*=\s*\$2/i)
-    expect(q.params).toEqual([emailLookupHash("taro@example.com"), "taro@example.com"])
+    expect(q.sql).not.toMatch(/"email"/)
+    expect(q.sql).not.toMatch(/\bOR\b/i)
+    expect(q.sql).not.toMatch(/IS NULL/i)
+    expect(q.params).toEqual([emailLookupHash("taro@example.com")])
     expect(q.sql).not.toContain("taro@example.com")
+    expect(q.params).not.toContain("taro@example.com")
   })
 
   it("見つからなければ null", async () => {

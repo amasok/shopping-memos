@@ -29,7 +29,7 @@ const k1 = randomBytes(32).toString("base64")
 
 beforeEach(() => {
   saved = Object.fromEntries(ENV_NAMES.map((n) => [n, process.env[n]]))
-  setEnv({ FIELD_ENCRYPTION_KEYS: `1:${k1}`, FIELD_ENCRYPTION_ACTIVE_KEY: "1", FIELD_ENCRYPTION_WRITE: "on" })
+  setEnv({ FIELD_ENCRYPTION_KEYS: `1:${k1}`, FIELD_ENCRYPTION_ACTIVE_KEY: "1", FIELD_ENCRYPTION_WRITE: undefined })
 })
 
 afterEach(() => {
@@ -40,55 +40,68 @@ afterEach(() => {
 const ring = () => resolveFieldKeyring(process.env)
 
 describe("書き込み", () => {
-  it("書き込みの暗号化が有効なら暗号化する", () => {
+  it("いつも暗号化する", () => {
     const stored = encodeEncryptedValue("牛乳", INFO)
     expect(isEnvelope(stored)).toBe(true)
     expect(stored).not.toContain("牛乳")
     expect(decryptField(stored, AAD, ring())).toBe("牛乳")
   })
 
-  it("書き込みの暗号化が無効なら平文で保存する", () => {
-    setEnv({ FIELD_ENCRYPTION_WRITE: "off" })
-    expect(encodeEncryptedValue("牛乳", INFO)).toBe("牛乳")
-    setEnv({ FIELD_ENCRYPTION_WRITE: undefined })
-    expect(encodeEncryptedValue("牛乳", INFO)).toBe("牛乳")
+  it("暗号化は必須で、FIELD_ENCRYPTION_WRITE が off・空・ほかの値でも暗号化する（切り替えは見ない）", () => {
+    for (const write of ["off", "", "true", undefined]) {
+      setEnv({ FIELD_ENCRYPTION_WRITE: write })
+      const stored = encodeEncryptedValue("牛乳", INFO)
+      expect(isEnvelope(stored)).toBe(true)
+      expect(decodeEncryptedValue(stored, INFO)).toBe("牛乳")
+    }
   })
 
-  it("書き込みの暗号化が無効でも暗号文の形の入力は暗号化して保存する", () => {
-    setEnv({ FIELD_ENCRYPTION_WRITE: "off" })
+  it("暗号文の形の入力も暗号化して保存する（1 段だけ）", () => {
     const input = `s1.1.${"A".repeat(38)}`
     const stored = encodeEncryptedValue(input, INFO)
     expect(stored).not.toBe(input)
     expect(isEnvelope(stored)).toBe(true)
-    // 読むと入力した文字列のまま返る（1 段だけの暗号化）
     expect(decodeEncryptedValue(stored, INFO)).toBe(input)
   })
 
-  it("鍵の設定がおかしいと、書き込みの暗号化が有効でも無効でも書き込みを断る", () => {
-    for (const write of ["on", "off"]) {
-      setEnv({ FIELD_ENCRYPTION_WRITE: write, FIELD_ENCRYPTION_ACTIVE_KEY: "2" })
-      expect(() => encodeEncryptedValue("牛乳", INFO)).toThrow(FieldEncryptionConfigError)
-    }
+  it("鍵の設定がおかしいと書き込みを断る", () => {
+    setEnv({ FIELD_ENCRYPTION_ACTIVE_KEY: "2" })
+    expect(() => encodeEncryptedValue("牛乳", INFO)).toThrow(FieldEncryptionConfigError)
   })
 })
 
-describe("読み出し（移行の間）", () => {
+describe("読み出し（暗号化が必須）", () => {
   it("暗号文を復号して返す", () => {
     const stored = encryptField("卵", AAD, ring())
     expect(decodeEncryptedValue(stored, INFO)).toBe("卵")
   })
 
-  it("移行の間は平文と暗号文が混ざっていても読める", () => {
-    const values = ["牛乳", encryptField("卵", AAD, ring())]
-    expect(values.map((v) => decodeEncryptedValue(v, INFO))).toEqual(["牛乳", "卵"])
+  it("暗号化が必須になった後は平文の値を読むとエラーにし、値をエラーとログに出さない", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    let caught: unknown
+    try {
+      decodeEncryptedValue("牛乳", { table: "items", column: "plain_check" })
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(EncryptedValueError)
+    const dump = JSON.stringify(caught, Object.getOwnPropertyNames(caught as object))
+    expect(dump).not.toContain("牛乳")
+    expect(error).toHaveBeenCalledTimes(1)
+    const logged = error.mock.calls.flat().join(" ")
+    expect(logged).toContain("items.plain_check")
+    expect(logged).not.toContain("牛乳")
   })
 
-  it("移行の間は s1. で始まる平文の名前もそのまま読める", () => {
-    expect(decodeEncryptedValue("s1.2", INFO)).toBe("s1.2")
-    expect(decodeEncryptedValue("s1.1.abc", INFO)).toBe("s1.1.abc")
+  it("s1. で始まっても暗号文の形でない値（知らない方式・版のないもの・短いもの）はエラーにする", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const body = randomBytes(40).toString("base64url")
+    for (const value of ["s1.2", "s1.1.abc", `s2.1.${body}`, `s1.${body}`, `s1..${body}`, `s1.x.${body}`, "", " "]) {
+      expect(() => decodeEncryptedValue(value, INFO)).toThrow(EncryptedValueError)
+    }
   })
 
-  it("鍵の版のない暗号文は移行の間もエラーになり、値を返さず、ログには列の名前だけを出す", () => {
+  it("鍵の版のない暗号文はエラーになり、値を返さず、ログには列の名前だけを出す", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const k9 = randomBytes(32).toString("base64")
     const v9 = encryptField("牛乳", AAD, resolveFieldKeyring({ FIELD_ENCRYPTION_KEYS: `9:${k9}`, FIELD_ENCRYPTION_ACTIVE_KEY: "9" }))
@@ -107,16 +120,17 @@ describe("読み出し（移行の間）", () => {
     expect(logged).not.toContain("牛乳")
   })
 
-  it("同じ列の復号の失敗のログは 1 分に 1 回にまとめる", () => {
+  it("同じ列の読み出しの失敗のログは 1 分に 1 回にまとめる（平文と復号できない値を合わせて）", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const bad = `s1.1.${"A".repeat(40)}`
     const info = { table: "items", column: "throttle_check" }
     expect(() => decodeEncryptedValue(bad, info)).toThrow(EncryptedValueError)
     expect(() => decodeEncryptedValue(bad, info)).toThrow(EncryptedValueError)
+    expect(() => decodeEncryptedValue("牛乳", info)).toThrow(EncryptedValueError)
     expect(error).toHaveBeenCalledTimes(1)
   })
 
-  it("鍵の設定がおかしいと、平文の値でも読み出しを断る", () => {
+  it("鍵の設定がおかしいと、どんな値でも読み出しを断る", () => {
     setEnv({ FIELD_ENCRYPTION_ACTIVE_KEY: "2" })
     expect(() => decodeEncryptedValue("牛乳", INFO)).toThrow(FieldEncryptionConfigError)
   })

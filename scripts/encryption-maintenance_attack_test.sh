@@ -153,20 +153,20 @@ for res in '200 not-json' '200 {}' '200 {"processed":"abc","remaining":1}' '200 
 done
 
 # --- 進まないとき: processed 0・remaining>0 は 1 回で止まる（skipped があっても）
-reset "$OK_STATUS" '200 {"processed":0,"skipped":5,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":5}' \
+reset "$OK_STATUS" '200 {"processed":0,"skipped":5,"failed":{"undecryptable":0},"remaining":5}' \
   '200 {"processed":0,"skipped":0,"failed":{},"remaining":0}'
 run "https://example.com" encrypt
 [ "$code" -eq 1 ] || fail "skipped だけで進まないのに止まらない: code=$code $out"
 [ "$(calls)" = "2" ] || fail "status と encrypt の 2 回で止まらない: $(calls)"
 
 # --- processed 0・remaining 0 は成功（流す物がなかった）
-reset '200 {"processed":0,"skipped":0,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":0}'
+reset '200 {"processed":0,"skipped":0,"failed":{"undecryptable":0},"remaining":0}'
 run "https://example.com" rekey
 [ "$code" -eq 0 ] || fail "流す物がないのに失敗: $out"
 
 # --- 途中まで進んで止まったら、ステータスは 1 で、書いた合計は出ない（終わっていない）
-reset '200 {"processed":3,"skipped":0,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":4}' \
-  '200 {"processed":0,"skipped":0,"failed":{"undecryptable":4,"invalid":0,"duplicate":0},"remaining":4}'
+reset '200 {"processed":3,"skipped":0,"failed":{"undecryptable":0},"remaining":4}' \
+  '200 {"processed":0,"skipped":0,"failed":{"undecryptable":4},"remaining":4}'
 run "https://example.com" rekey
 [ "$code" -eq 1 ] || fail "途中で進まなくなったのに成功扱い"
 echo "$out" | grep -q "終わりました" && fail "終わっていないのに終わりと出た"

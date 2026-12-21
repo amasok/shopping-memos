@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 論理削除・同期用の列の更新・更新/削除の WHERE のスコープ（#62 O3b）を、実 DB で確かめるテスト
@@ -62,7 +63,7 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
     const { db, schema } = ctx
     await db
       .insert(schema.users)
-      .values([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` })))
+      .values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values({ id: group, name: "g", inviteCode: `SD${run}`.toUpperCase() })
     await db.insert(schema.groupMembers).values({ id: id("gm"), groupId: group, userId: owner })
   })

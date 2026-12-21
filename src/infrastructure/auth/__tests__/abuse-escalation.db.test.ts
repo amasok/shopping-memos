@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 狙われたアドレスへのチャレンジ・制限の通知と解除・送信数の監視（#61 A3b）を実 DB で確かめるテスト
@@ -70,7 +71,7 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
   async function register(email: string) {
     await db
       .insert(schema.users)
-      .values({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true })
+      .values(withEmailHash({ id: crypto.randomUUID(), email, emailHash: emailLookupHash(email), name: "家族", emailVerifiedFlag: true }))
   }
 
   function setup(options: { startAt?: number } = {}) {
