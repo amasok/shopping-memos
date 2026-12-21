@@ -245,7 +245,7 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
   })
 
   describe("同名のカタログアイテムの操作（#64・#179）", () => {
-    it("削除済みのアイテムは候補に出ず、ID を渡しても購入済みにも未購入にもしない", async () => {
+    it("削除済みのアイテムは、ID を渡しても購入済みにも未購入にもしない", async () => {
       const scope = { userId: owner, groupId: null }
       const gone = await newItem("same-name")
       const bought = await newItem("revert-same")
@@ -255,7 +255,6 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       await ctx.items.delete(gone.id, owner)
       await ctx.items.delete(bought.id, owner)
 
-      expect(await ctx.scope.findScopedCandidatesByNames(ctx.db, scope, [gone.name, bought.name])).toEqual([])
       expect(await ctx.scope.markItemsPurchased(ctx.db, scope, [gone.id], new Date())).toEqual([])
       expect(await ctx.scope.markItemsUnpurchased(ctx.db, scope, [bought.id])).toEqual([])
       expect((await rawItem(gone.id)).purchasedAt).toBeNull()

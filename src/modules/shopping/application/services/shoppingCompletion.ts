@@ -5,22 +5,14 @@ import { notDeleted, softDeleteValues, touchFields } from "@/infrastructure/db/s
 import type { FinishEntry, FinishShoppingPlan } from "../../domain/services/finishShopping"
 import type { RevertHistoryPlan } from "../../domain/services/revertHistory"
 import { LIST_STATE_FIELDS, type ListStateValues } from "../../domain/services/listState"
-import {
-  selectItemsToPurchase,
-  selectItemsToUnpurchase,
-} from "../../domain/services/catalogMatch"
-import {
-  findScopedCandidatesByNames,
-  markItemsPurchased,
-  markItemsUnpurchased,
-  type ListScope,
-} from "./catalogItemScope"
+import { markItemsPurchased, markItemsUnpurchased, type ListScope } from "./catalogItemScope"
 
 /**
  * 買い物の完了・履歴の取り消しの I/O の手順（#179。design.md D3）
  *
  * sync.push（SyncPushService）がここを通り、規則は domain の純粋関数
- * （planFinishShopping・planRevertHistory・catalogMatch）に任せる。どれもトランザクションの中で呼ぶ
+ * （planFinishShopping・planRevertHistory）に任せる。カタログの商品の名前での照合（catalogMatch）は端末がする（#298）。
+ * どれもトランザクションの中で呼ぶ
  */
 
 /** 完了・取り消しの対象のリスト（ロック済みの行） */
@@ -71,29 +63,10 @@ async function writeListState(
 }
 
 /**
- * 買い物の完了の計画を適用する
- * - チェック済みの商品と同じ名前・同じスコープのカタログの商品を購入済みにする（sync.push は LWW）
- * - 未チェックの商品を論理削除する
- * - リストを完了にする
- * @returns 実際に購入済みにしたカタログの商品の ID と、リストを更新できたか
- */
-export async function applyFinishPlan(
-  tx: DbExecutor,
-  list: LockedList,
-  plan: OkPlan<FinishShoppingPlan>,
-  options: CompletionWriteOptions = {}
-): Promise<{ purchasedItemIds: string[]; listUpdated: boolean }> {
-  const scope = scopeOf(list)
-  const candidates = await findScopedCandidatesByNames(tx, scope, plan.purchaseNames)
-  const ids = selectItemsToPurchase(plan.purchaseNames, candidates, scope)
-  return applyFinishPlanByIds(tx, list, plan, ids, options)
-}
-
-/**
- * 買い物の完了の計画を、選んだカタログの商品の ID で適用する（sync.push の版 2。#298）。名前は読まない
+ * 買い物の完了の計画を、端末が選んだカタログの商品の ID で適用する（#298）。カタログの商品の名前は読まない
  * - itemIds のうち、リストと同じスコープの、論理削除されていない未購入の商品だけを購入済みにする
  *   （opTime を渡すと LWW。それ以外の ID は何もせず飛ばす）
- * - 未チェックの商品を論理削除し、リストを完了にする（applyFinishPlan と同じ）
+ * - 未チェックの商品を論理削除し、リストを完了にする
  * @returns 実際に購入済みにしたカタログの商品の ID と、リストを更新できたか
  */
 export async function applyFinishPlanByIds(
@@ -118,25 +91,7 @@ export async function applyFinishPlanByIds(
 }
 
 /**
- * 履歴の取り消しの計画を適用する
- * - リストの商品と同じ名前・同じスコープの購入済みのカタログの商品を未購入に戻す（sync.push は LWW）
- * - リストを進行中に戻す
- * @returns 実際に未購入に戻したカタログの商品の ID と、更新したリストの行（更新できなければ undefined）
- */
-export async function applyRevertPlan(
-  tx: DbExecutor,
-  list: LockedList,
-  plan: OkPlan<RevertHistoryPlan>,
-  options: CompletionWriteOptions = {}
-) {
-  const scope = scopeOf(list)
-  const candidates = await findScopedCandidatesByNames(tx, scope, plan.revertNames)
-  const ids = selectItemsToUnpurchase(plan.revertNames, candidates, scope)
-  return applyRevertPlanByIds(tx, list, plan, ids, options)
-}
-
-/**
- * 履歴の取り消しの計画を、選んだカタログの商品の ID で適用する（sync.push の版 2。#298）。名前は読まない
+ * 履歴の取り消しの計画を、端末が選んだカタログの商品の ID で適用する（#298）。カタログの商品の名前は読まない
  * - itemIds のうち、リストと同じスコープの、論理削除されていない購入済みの商品だけを未購入に戻す
  *   （opTime を渡すと LWW。それ以外の ID は何もせず飛ばす）
  * - リストを進行中に戻す

@@ -41,16 +41,15 @@ describe("sync.push", () => {
       operations: [{ opId: OP, entity: "item", entityId: ENT, type: "update", patch: { name: "x" }, clientTime: "2026-03-01T00:00:00.000Z" }],
     })
 
-  it("対応しているプロトコルなら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4）", async () => {
-    pushService.mockResolvedValue({ serverTime: "t", results: [] })
-    expect(await push(1)).toEqual({ serverTime: "t", results: [] })
-    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })], 1)
-  })
-
-  it("版 2 の push も受け付け、要求の版を SyncPushService に渡す（#298）", async () => {
+  it("版 2 なら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4・#298）", async () => {
     pushService.mockResolvedValue({ serverTime: "t", results: [] })
     expect(await push(2)).toEqual({ serverTime: "t", results: [] })
-    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP })], 2)
+    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })])
+  })
+
+  it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.push は何も適用しない。#298）", async () => {
+    await expect(push(1)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    expect(pushService).not.toHaveBeenCalled()
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD（PRECONDITION_FAILED）で、何も適用しない", async () => {
@@ -63,7 +62,7 @@ describe("sync.push", () => {
     const operations = Array.from({ length: 101 }, () => ({
       opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z",
     }))
-    await expect(caller().push({ protocolVersion: 1, operations })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(caller().push({ protocolVersion: 2, operations })).rejects.toMatchObject({ code: "BAD_REQUEST" })
     expect(pushService).not.toHaveBeenCalled()
   })
 })
@@ -72,14 +71,13 @@ describe("sync.pull（#62 O5）", () => {
   it("ユーザーとカーソルを SyncPullService に渡し、結果をそのまま返す", async () => {
     const out = { serverTime: "t", changes: { tags: [], items: [], lists: [], listItems: [] }, memberships: { groupIds: [] }, nextCursor: "c", hasMore: false }
     pullService.mockResolvedValue(out)
-    expect(await caller().pull({ protocolVersion: 1, cursor: "abc" })).toEqual(out)
+    expect(await caller().pull({ protocolVersion: 2, cursor: "abc" })).toEqual(out)
     expect(pullService).toHaveBeenCalledWith("user-1", "abc")
   })
 
-  it("版 2 の pull も受け付ける（中身は版 1 と同じ。#298）", async () => {
-    const out = { serverTime: "t", changes: { tags: [], items: [], lists: [], listItems: [] }, memberships: { groupIds: [] }, nextCursor: "c", hasMore: false }
-    pullService.mockResolvedValue(out)
-    expect(await caller().pull({ protocolVersion: 2 })).toEqual(out)
+  it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.pull は何も読まない。#298）", async () => {
+    await expect(caller().pull({ protocolVersion: 1 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    expect(pullService).not.toHaveBeenCalled()
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
@@ -92,12 +90,12 @@ describe("sync.pull（#62 O5）", () => {
       "@/modules/sync/application/services/SyncPullService"
     )
     pullService.mockRejectedValue(new InvalidCursorError())
-    await expect(caller().pull({ protocolVersion: 1, cursor: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(caller().pull({ protocolVersion: 2, cursor: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
   })
 
   it("ほかのエラーはそのまま投げる", async () => {
     pullService.mockRejectedValue(new Error("db"))
-    await expect(caller().pull({ protocolVersion: 1 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(caller().pull({ protocolVersion: 2 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
   })
 })
 
@@ -160,7 +158,7 @@ describe("sync.merge", () => {
 describe("sync: 回数の制限 (#239)", () => {
   const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
   const pushInput = {
-    protocolVersion: 1,
+    protocolVersion: 2,
     operations: [{ opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z" }],
   }
   const as = (userId: string) => syncRouter.createCaller({ userId } as never)

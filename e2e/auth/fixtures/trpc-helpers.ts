@@ -69,12 +69,11 @@ export type PushOp = { entity: "item" | "tag" | "list" | "listItem"; entityId: s
 /** sync.push で操作を送り、結果の status を返す（#62 O11。消した catalog.createItem などの代わり） */
 export async function syncPush(
   request: APIRequestContext,
-  operations: PushOp[],
-  protocolVersion = 2
+  operations: PushOp[]
 ): Promise<string[]> {
   const clientTime = new Date().toISOString()
   const res = await trpcMutation<{ results: Array<{ status: string }> }>(request, "sync.push", {
-    protocolVersion,
+    protocolVersion: 2,
     operations: operations.map((op) => ({ opId: crypto.randomUUID(), clientTime, ...op })),
   })
   return res.results.map((r) => r.status)

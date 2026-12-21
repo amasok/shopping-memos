@@ -110,7 +110,7 @@ test("ログイン → merge → ログアウト → ゲストで追加 → 再�
   expect(await serverItemCount(page, first)).toBe(1)
   await expect.poll(() => countGuestRows(page, "items")).toBe(0)
 
-  // 5. 初期タグは、ログインのたびに二重にならない（同じ名前の自分のタグにまとめる）
+  // 5. 初期タグは、ログインのたびに二重にならない（端末が送る前に、同じ名前の自分のタグに付け替える。#298）
   const tags = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getTags", {})
   expect(tags.filter((t) => t.name === "食品")).toHaveLength(1)
 })

@@ -171,12 +171,11 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
 
   /**
    * sync.push でリストを作り、商品をチェックして買い物を完了する。リスト（履歴）の ID を返す。
-   * 版 1 はサーバーが名前で照合する（#298 の段階 3 まで残る）。版 2 は itemIds の商品だけを購入済みにする
+   * サーバーは名前で照合せず、itemIds の商品だけを購入済みにする（#298）
    */
   const completeShopping = async (
     request: APIRequestContext,
     name: string,
-    protocolVersion: 1 | 2,
     itemIds: string[]
   ): Promise<string> => {
     const listId = testUUID()
@@ -190,21 +189,19 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
           entity: "list",
           entityId: listId,
           type: "finishShopping",
-          patch: protocolVersion === 2 ? { itemIds, checkedEntryIds: [entryId] } : {},
+          patch: { itemIds, checkedEntryIds: [entryId] },
         },
-      ],
-      protocolVersion
+      ]
     )
     expect(statuses).toEqual(["applied", "applied", "applied"])
     return listId
   }
 
   /** sync.push で履歴を取り消す */
-  const revertHistory = async (request: APIRequestContext, listId: string, protocolVersion: 1 | 2, itemIds: string[]) => {
+  const revertHistory = async (request: APIRequestContext, listId: string, itemIds: string[]) => {
     const statuses = await syncPush(
       request,
-      [{ entity: "list", entityId: listId, type: "revertHistory", patch: protocolVersion === 2 ? { itemIds } : {} }],
-      protocolVersion
+      [{ entity: "list", entityId: listId, type: "revertHistory", patch: { itemIds } }]
     )
     expect(statuses).toEqual(["applied"])
   }
@@ -218,48 +215,33 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
     return { aItem, bItem }
   }
 
-  test("ISO-1: A が買い物を完了しても、B の同名アイテムは購入済みにならない（同期の版 1。名前で照合）", async ({ page, browser }) => {
+  test("ISO-1: A が B の同名の商品の ID を送って買い物を完了しても、B の商品は購入済みにならない", async ({ page, browser }) => {
     const name = `共通牛乳1-${testUUID().slice(0, 8)}`
     const { aItem, bItem } = await seedSameNameItems(name)
     const bContext = await newBContext(browser)
 
-    await completeShopping(page.request, name, 1, [])
-
-    expect((await findItem(page.request, aItem))?.purchasedAt).not.toBeNull()
-    const b = await findItem(bContext.request, bItem)
-    expect(b).toBeDefined()
-    expect(b?.purchasedAt).toBeNull()
-  })
-
-  test("ISO-1b: A が B の商品の ID を送って買い物を完了しても、B の商品は購入済みにならない（同期の版 2）", async ({ page, browser }) => {
-    const name = `共通牛乳1b-${testUUID().slice(0, 8)}`
-    const { aItem, bItem } = await seedSameNameItems(name)
-    const bContext = await newBContext(browser)
-
-    await completeShopping(page.request, name, 2, [aItem, bItem])
+    await completeShopping(page.request, name, [aItem, bItem])
 
     expect((await findItem(page.request, aItem))?.purchasedAt).not.toBeNull()
     expect(await findItem(page.request, bItem)).toBeUndefined()
     expect((await findItem(bContext.request, bItem))?.purchasedAt).toBeNull()
   })
 
-  test("ISO-2: A が履歴を差し戻しても、B の購入済み同名アイテムは未購入に戻らない（同期の版 1・版 2）", async ({ page, browser }) => {
-    for (const version of [1, 2] as const) {
-      const name = `共通牛乳2-${version}-${testUUID().slice(0, 8)}`
-      const { aItem, bItem } = await seedSameNameItems(name)
-      const bContext = await newBContext(browser)
-      // B 側も購入済みにしておく（差し戻しで巻き込まれないことを確認するため）
-      expect(await syncPush(bContext.request, [
-        { entity: "item", entityId: bItem, type: "update", patch: { purchasedAt: new Date().toISOString() } },
-      ])).toEqual(["applied"])
+  test("ISO-2: A が履歴を差し戻しても、B の購入済み同名アイテムは未購入に戻らない", async ({ page, browser }) => {
+    const name = `共通牛乳2-${testUUID().slice(0, 8)}`
+    const { aItem, bItem } = await seedSameNameItems(name)
+    const bContext = await newBContext(browser)
+    // B 側も購入済みにしておく（差し戻しで巻き込まれないことを確認するため）
+    expect(await syncPush(bContext.request, [
+      { entity: "item", entityId: bItem, type: "update", patch: { purchasedAt: new Date().toISOString() } },
+    ])).toEqual(["applied"])
 
-      const historyId = await completeShopping(page.request, name, version, [aItem])
-      await revertHistory(page.request, historyId, version, [aItem, bItem])
+    const historyId = await completeShopping(page.request, name, [aItem])
+    await revertHistory(page.request, historyId, [aItem, bItem])
 
-      expect((await findItem(page.request, aItem))?.purchasedAt).toBeNull()
-      const b = await findItem(bContext.request, bItem)
-      expect(b).toBeDefined()
-      expect(b?.purchasedAt).not.toBeNull()
-    }
+    expect((await findItem(page.request, aItem))?.purchasedAt).toBeNull()
+    const b = await findItem(bContext.request, bItem)
+    expect(b).toBeDefined()
+    expect(b?.purchasedAt).not.toBeNull()
   })
 })

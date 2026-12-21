@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
@@ -245,38 +245,6 @@ export class DataMergeService {
         })
       })
 
-    /**
-     * このユーザーの個人タグ（またはマージ先グループのタグ）の「名前 → ID」。
-     * 名前は暗号化されるので SQL では比べられない（#297 の D5）。マージの最初に読み、作ったタグを足していく
-     */
-    let ownTagIdsByName: Map<string, string> | null = null
-    const loadOwnTagIds = async (tx: Tx): Promise<Map<string, string>> => {
-      if (ownTagIdsByName) return ownTagIdsByName
-      const rows = await tx
-        .select({ id: tags.id, name: tags.name })
-        .from(tags)
-        .where(
-          and(
-            eq(tags.userId, userId),
-            groupId ? eq(tags.groupId, groupId) : isNull(tags.groupId),
-            notDeleted(tags)
-          )
-        )
-      const map = new Map<string, string>()
-      for (const row of rows) {
-        if (!map.has(row.name)) map.set(row.name, row.id)
-      }
-      ownTagIdsByName = map
-      return map
-    }
-    /** 同じ名前の自分のタグの ID */
-    const findOwnTagIdByName = async (tx: Tx, name: string): Promise<string | undefined> =>
-      (await loadOwnTagIds(tx)).get(name)
-    /** 作ったタグを「名前 → ID」に足す（SAVEPOINT が成功したものだけ。同じ名前が既にあれば変えない） */
-    const rememberOwnTag = (name: string, id: string) => {
-      if (ownTagIdsByName && !ownTagIdsByName.has(name)) ownTagIdsByName.set(name, id)
-    }
-
     /** ゲストのタグを、サーバーの別の ID のタグとして扱う（アイテム・リストアイテムの参照も付け替える） */
     const mapTag = (localId: string, serverId: string) => {
       tagIdMap.set(localId, serverId)
@@ -297,7 +265,6 @@ export class DataMergeService {
       }
       mergedCounts.tags++
       mapTag(tag.id, newId)
-      rememberOwnTag(tag.name, newId)
       return true
     }
 
@@ -305,26 +272,13 @@ export class DataMergeService {
     try {
       await db.transaction(async (tx) => {
         // 1. タグをマージ（アイテムより先に）
+        // 名前ではまとめない。同じ名前の自分のタグへの付け替えは、端末が送る前にする（planGuestTagMerge。#298）
         for (const [index, tag] of data.tags.entries()) {
-          // 同じ名前の自分のタグがあれば、新しく作らずにそれにまとめる。
-          // ゲストに戻るたびに初期タグ（食品など）が新しい ID で作られるので、ログインのたびに二重にならないようにする
-          const sameNameId = await findOwnTagIdByName(tx, tag.name)
-          if (sameNameId === tag.id) {
-            // 同じユーザーが取り込み済み（分割送信の再試行など）
-            alreadyMergedCount++
-            continue
-          }
-          if (sameNameId) {
-            mapTag(tag.id, sameNameId)
-            continue
-          }
-
           const result = await insertTag(tx, tag, tag.id)
           if (result.ok) {
             // ロールバックされた場合に残らないよう、成功してから記録する
             mergedTagIds.add(tag.id)
             mergedCounts.tags++
-            rememberOwnTag(tag.name, tag.id)
             continue
           }
           // 同じユーザーが取り込み済み（分割送信の再試行など）なら、失敗に数えない

@@ -410,45 +410,20 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
     })
   })
 
-  describe("名前で比べる処理", () => {
-    it("sync.push（版 1）の候補の照合は完全一致（前後の空白・大文字小文字・Unicode の正規化違いは別の名前）", async () => {
-      const user = await newUser()
-      const exact = await insertItem(user, "Café")
-      await insertItem(user, "Cafe\u0301")
-      await insertItem(user, "Café ")
-      await insertItem(user, "café")
-      const found = await ctx.scope.findScopedCandidatesByNames(ctx.db, { userId: user, groupId: null }, ["Café", "none"])
-      expect(found.map((f) => f.id)).toEqual([exact])
-    })
-
-    it("ほかのユーザーの同名の商品は候補にしない", async () => {
-      const a = await newUser()
-      const b = await newUser()
-      const mine = await insertItem(a, "牛乳")
-      await insertItem(b, "牛乳")
-      const found = await ctx.scope.findScopedCandidatesByNames(ctx.db, { userId: a, groupId: null }, ["牛乳"])
-      expect(found.map((f) => f.id)).toEqual([mine])
-    })
-  })
-
   describe("ゲストデータのマージ", () => {
     const empty = { tags: [], items: [], lists: [], listItems: [], history: [] }
 
-    it("ほかのユーザーのタグと ID が重なって付け替えたタグも、同じ名前の後のタグはそれにまとまる", async () => {
+    it("ほかのユーザーのタグと ID が重なったタグは新しい ID で作り、商品もその ID に付き、他人のタグは変わらない", async () => {
       const owner = await newUser()
       const user = await newUser()
       const foreignId = crypto.randomUUID()
       await ctx.db.insert(ctx.schema.tags).values({ id: foreignId, name: "他人の食品", userId: owner })
-      const second = crypto.randomUUID()
       const itemId = crypto.randomUUID()
       const now = new Date()
       const result = await ctx.merge.merge(user, {
         ...empty,
-        tags: [
-          { id: foreignId, name: "食品", createdAt: now },
-          { id: second, name: "食品", createdAt: now },
-        ],
-        items: [{ id: itemId, name: "牛乳", quantity: 1, tagIds: [second], createdAt: now }],
+        tags: [{ id: foreignId, name: "食品", createdAt: now }],
+        items: [{ id: itemId, name: "牛乳", quantity: 1, tagIds: [foreignId], createdAt: now }],
       })
       expect(result.failedCount).toBe(0)
       const mine = await ctx.raw<{ id: string }[]>`SELECT id FROM tags WHERE user_id = ${user}`
@@ -459,30 +434,6 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       // 他人のタグは変わらない
       const [theirs] = await ctx.raw<{ user_id: string }[]>`SELECT user_id FROM tags WHERE id = ${foreignId}`
       expect(theirs.user_id).toBe(owner)
-    })
-
-    it("ゲストの同じ名前のタグ 2 つは、既存のタグがなくても、サーバーで 1 つになりどちらの商品も同じタグに付く", async () => {
-      const user = await newUser()
-      const now = new Date()
-      const a = crypto.randomUUID()
-      const b = crypto.randomUUID()
-      const item1 = crypto.randomUUID()
-      const item2 = crypto.randomUUID()
-      const result = await ctx.merge.merge(user, {
-        ...empty,
-        tags: [
-          { id: a, name: "食品", createdAt: now },
-          { id: b, name: "食品", createdAt: now },
-        ],
-        items: [
-          { id: item1, name: "牛乳", quantity: 1, tagIds: [a], createdAt: now },
-          { id: item2, name: "卵", quantity: 1, tagIds: [b], createdAt: now },
-        ],
-      })
-      expect(result.failedCount).toBe(0)
-      expect((await ctx.raw`SELECT id FROM tags WHERE user_id = ${user}`).map((r) => r.id)).toEqual([a])
-      const links = await ctx.raw<{ tag_id: string }[]>`SELECT tag_id FROM item_tags WHERE item_id IN ${ctx.raw([item1, item2])}`
-      expect(links.map((l) => l.tag_id)).toEqual([a, a])
     })
 
     it("ほかのユーザーの同名のタグ・自分の削除済みのタグには、まとめない", async () => {
@@ -503,8 +454,8 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       const user = await newUser()
       const t = { id: crypto.randomUUID(), name: "日用品", createdAt: new Date() }
       await ctx.merge.merge(user, { ...empty, tags: [t] })
-      const again = await ctx.merge.merge(user, { ...empty, tags: [t, { ...t, id: crypto.randomUUID() }] })
-      expect(again.failedCount).toBe(0)
+      const again = await ctx.merge.merge(user, { ...empty, tags: [t] })
+      expect(again).toMatchObject({ failedCount: 0, alreadyMergedCount: 1, idMappings: [] })
       const rows = await ctx.raw`SELECT id FROM tags WHERE user_id = ${user}`
       expect(rows).toHaveLength(1)
     })
