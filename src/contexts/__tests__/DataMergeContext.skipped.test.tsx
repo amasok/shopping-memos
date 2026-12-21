@@ -12,9 +12,11 @@ vi.mock("@/lib/db", () => ({
     listItems: { toArray: async () => [] },
   },
 }))
-vi.mock("@/infrastructure/trpc/client", () => ({
-  trpc: { sync: { merge: { useMutation: () => ({ mutateAsync: vi.fn() }) } } },
-}))
+vi.mock("@/infrastructure/trpc/client", () => {
+  // 取り込みの前に読む自分の個人のタグ（#298 の D5）。このテストでは空
+  const utils = { client: { catalog: { getTags: { query: async () => [] } } } }
+  return { trpc: { useUtils: () => utils, sync: { merge: { useMutation: () => ({ mutateAsync: vi.fn() }) } } } }
+})
 
 // merge の後にゲストのデータを消す処理は、この疑似 DB では呼び出しだけを記録する
 const guestData = vi.hoisted(() => ({

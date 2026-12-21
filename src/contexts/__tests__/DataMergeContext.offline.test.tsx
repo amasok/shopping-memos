@@ -25,9 +25,11 @@ vi.mock("@/lib/db", () => ({
     listItems: { toArray: async () => [] },
   },
 }))
-vi.mock("@/infrastructure/trpc/client", () => ({
-  trpc: { sync: { merge: { useMutation: () => ({ mutateAsync: state.mutateAsync }) } } },
-}))
+vi.mock("@/infrastructure/trpc/client", () => {
+  // 取り込みの前に読む自分の個人のタグ（#298 の D5）。このテストでは空
+  const utils = { client: { catalog: { getTags: { query: async () => [] } } } }
+  return { trpc: { useUtils: () => utils, sync: { merge: { useMutation: () => ({ mutateAsync: state.mutateAsync }) } } } }
+})
 const guestData = vi.hoisted(() => ({
   clearGuestData: vi.fn(async () => {}),
   applyMergeOutcome: vi.fn<(userId: string, outcome: unknown) => Promise<void>>(async () => {}),
