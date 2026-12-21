@@ -41,7 +41,7 @@
 - **KEK の導き方**: HKDF-SHA256。PRF は `info = "shopping-memos/e2ee/kek/passkey/v1"`、`salt = 利用者 ID`。復旧キーは `info = ".../recovery/v1"`、`salt = 利用者 ID`。PRF の出力と復旧キーは十分な乱数なので、遅い KDF（PBKDF2 など）は使わない
 - **復旧キー**: 16 バイトの乱数と、打ち間違いを見つける 2 バイト（SHA-256 の先頭）を Crockford の base32 にして、4 文字ずつ区切って見せる。端末にもサーバーにも置かない（包みだけを置く）。作り直すと古い復旧キーの包みを消す
 - **サーバーの表**（expand。`src/infrastructure/db/drizzle/schema.ts`）
-  - `e2ee_key_sets`: `user_id`（主キー、users を cascade）・`generation`・`auth_key_hash`（下の「鍵を持つことの証し」）・`created_at`・`encryption_started_at`・`migrated_at`（どちらも NULL 可。design-migration.md）・`reset_requested_at`・`reset_execute_after`（作り直しの申し込み。design-recovery.md）
+  - `e2ee_key_sets`: `user_id`（主キー、users を cascade）・`generation`・`auth_key_hash`（下の「鍵を持つことの証し」）・`created_at`・`encryption_started_at`・`migrated_at`（どちらも NULL 可。design-migration.md）・`reset_requested_at`・`reset_execute_after`・`reset_cancelled_at`（作り直しの申し込み。design-recovery.md）
   - `e2ee_key_wraps`: `id`・`user_id`・`kind`（`passkey`・`recovery`・`account`。#304 で `mcp`）・`ref`（credentialId・`recovery`・`account`・トークンの ID）・`target`（`account`・`data`）・`target_version`・`wrapped`（`w1.`、512 文字まで）・`created_at`・`deleted_at`（論理削除。30 日残す）。一意は、消していない行の (`user_id`, `kind`, `ref`, `target`, `target_version`)
   - `account` の種類は「AK から導いた wrapKey で包んだ DK」。サーバーには `w1.` の包みしかなく、どの鍵も読めない。包みは秘密ではないが、自分の分だけを返す
 - **AK から導く鍵**: AK そのものは暗号の処理（AES-GCM の鍵）に直接使わず、HKDF の入力にだけ使う。DK（と、#300 の利用者の秘密鍵）を包む鍵は `wrapKey = HKDF(AK, info = "shopping-memos/e2ee/wrap/v1", salt = 利用者 ID)`。用途ごとに鍵を分け、同じ鍵を 2 つの用途に使わない
