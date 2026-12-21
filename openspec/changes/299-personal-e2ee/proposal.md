@@ -25,7 +25,7 @@ Issue: #299（https://github.com/amasok/shopping-memos/issues/299）
 - **端末の IndexedDB も暗号化する**（design-local.md）
   - 個人のデータの値を、サーバーと同じ `e1.` の形で端末の DB に入れる。PRF で開いた鍵は、取り出せない WebCrypto の鍵として端末に置き、最後に使ってから 24 時間は聞き直さない
   - PRF が使えない端末では、鍵を期限なしで端末に置く（端末の中は守れない）。そのことを設定画面に出す
-- **鍵をなくしたときの道と説明**（design の D6）。復旧キーの作り直し、すべてなくしたときの「個人のデータを消して作り直す」、設定画面の説明
+- **鍵をなくしたときの道と説明**（design-recovery.md）。復旧キーの作り直し、すべてなくしたときの「個人のデータを消して作り直す」（鍵の開いた端末があれば手元のデータを書き戻す）、包みの変更には AK から導いた証し（authKey）を求めること、設定画面の説明
 - **URL のプレビュー（`/api/ogp`）は残す**。使うときだけ URL がサーバーに見えることを説明に書き、設定で切れるようにする
 - 段階に分けて出す（tasks.md）。サーバーの expand → 鍵の準備 → データの暗号化と移行 → 端末の DB の暗号化 → contract
 
@@ -59,6 +59,6 @@ design.md の末尾「ユーザーに決めてほしいこと」に、選択肢�
 ## Impact
 
 - コード: 新しい `src/modules/e2ee/`（domain の暗号の部品・application・infrastructure）、`src/shared/schemas/sync.ts`（版 3）・`pushPatches.ts`（バイト数と `e1.` の検証）、`SyncPushService.ts`・`DataMergeService.ts`、`src/infrastructure/sync/SyncEngine.ts`・`applyServerRows.ts`、`src/infrastructure/local/*Repository.ts`、`src/lib/db/index.ts`（Dexie の版 11）、`LoginForm.tsx`・`PasskeyPrompt.tsx`・`PasskeySection.tsx`、設定画面、`OGPPreview.tsx`、`passkeyHooks.ts`（パスキーの削除で包んだ鍵も消す）
-- DB: `e2ee_key_sets`・`e2ee_key_wraps` を足す（expand）。既存の列の型は変えない
+- DB: `e2ee_key_sets`・`e2ee_key_wraps` を足す（expand）。既存の列の型は変えない。グループの削除で `list_items.group_id` も NULL にする
 - API: tRPC の `e2ee` ルーター、`sync.push`・`sync.pull` の版 3、保守用の API の `status` に `e1.` の件数
 - 運用: 段階ごとに develop → main のリリースを分ける。最後に `VACUUM FULL` と、移行していない利用者の件数の確認

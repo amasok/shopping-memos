@@ -4,13 +4,13 @@
 
 ## 端末に置くもの
 
-ユーザーごとの Dexie（`ShoppingMemosDB-u-<userId>`）に、版 11 で `keyStore` の表を足す（段階 3）。ログアウトでユーザーの DB ごと消えるので、鍵も一緒に消える（今の `cleanupUserDevice`）。
+ユーザーごとの Dexie（`ShoppingMemosDB-u-<userId>`）に、版 11 で `keyStore` の表を足す（段階 3）。ログアウトでは、ユーザーの DB を消す前に `keyStore` を空にし、メモリの鍵も捨てる（ほかのタブが開いていて DB を消せず `pendingUserDbDeletion` に残るときも、鍵は残さない）。その後、今の `cleanupUserDevice` でユーザーの DB ごと消える。
 
 | もの | 中身 | PRF で開いた端末 | PRF のない端末 |
 |---|---|---|---|
 | 包みの写し | サーバーの `e2ee_key_wraps` の自分の分（`w1.`）と世代 | 置く（オフラインの解除のため） | 置く |
 | DK | WebCrypto の `CryptoKey`（AES-GCM、`extractable: false`、用途は encrypt・decrypt） | 置く。`lastUsedAt` と一緒に | 置く。期限なし |
-| AK | `CryptoKey`（`extractable: true`） | **置かない** | 置く（design.md の D6「新しい包みを作るには AK が要る」） |
+| AK | `CryptoKey`（`extractable: true`） | **置かない** | 置く（design-recovery.md の「鍵を開く道と、包みを作れる道」） |
 | 解除の方法 | `prf` か `persistent` | `prf` | `persistent` |
 
 - `CryptoKey` は IndexedDB に構造化複製でそのまま入る（主なブラウザで使える）。`extractable: false` の鍵は、JavaScript から鍵の値を取り出せない
@@ -37,8 +37,12 @@
 
 ## 守れる範囲（設定画面と文書に書く）
 
-- 守れる: 期限（最後に使ってから 24 時間）が過ぎた端末、ログアウトした端末、ブラウザのデータだけを写し取られた場合（鍵は取り出せない）
-- 守れない: 期限内の端末をそのまま使われた場合、期限内にブラウザのデータと一緒に端末ごと使われた場合、PRF のない端末
+`extractable: false` は JavaScript の API での制限で、IndexedDB のファイル（Chromium なら LevelDB）には鍵の値がそのまま入る。期限が切れた鍵は、アプリが開いて JavaScript が動いたときにしか消えない。そのため、
+
+- 守れる: 期限（最後に使ってから 24 時間）が過ぎた後に、**アプリを通して**開かれた場合（アプリが鍵を消して解除を求める）。ログアウトした端末
+- 守れない: 期限内の端末をそのまま使われた場合。端末のディスクやブラウザのデータを写し取られた場合（期限の前後を問わない）。開発者向けの道具や、同じオリジンで動く JavaScript（XSS）から。PRF のない端末
+- この範囲は 12/20 の決定の前提（「期限が過ぎた端末は守れる」）より狭い。design.md のユーザーに決めてほしいこと 5 で確かめ直す
+- PRF のない端末に置く AK は取り出せる鍵なので、XSS で持ち出されると、以後もサーバーの `e1.` を解かれる（DK だけを置いても、XSS の間は解かれるのは同じ。包みの操作に復旧キーを毎回求める形は、手間が増えるので採らない）
 
 ## Service Worker
 
