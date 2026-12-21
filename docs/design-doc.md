@@ -156,7 +156,7 @@ sequenceDiagram
   S-->>M: 取り込めた ID
   M->>G: 取り込めた分を消す・残りは pendingMerge へ
   M->>M: data-merge-completed-{userId} を記録してリロード
-  Note over S,U: 以後はサーバーファースト（tRPC）。<br/>ローカルファーストでは SyncEngine が U と S を同期
+  Note over S,U: 以後は SyncEngine が U と S を同期（sync.push / sync.pull）
 ```
 
 - ログアウトすると merge 済みの印を消し、空のゲストに戻る（offline-support.md「4b」）

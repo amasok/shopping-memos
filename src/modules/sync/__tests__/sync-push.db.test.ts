@@ -580,6 +580,17 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       expect((await rawListItem(eggLi)).deletedAt).toBeNull()
     })
 
+    it("個人のリストの完了は、同じ名前のグループの商品を購入済みにしない", async () => {
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      const groupMilk = await createItem(owner, { name: "牛乳", groupId: group })
+      // 版 2 でグループの商品の ID が混ざっていても、リストのスコープ（個人）の外なので書かない
+      const ids = { itemIds: [catalogMilk, groupMilk], checkedEntryIds: [milkLi] }
+      expect(await pushV(owner, finish(listId, T2, {}, ids))).toMatchObject({ status: "applied" })
+
+      expect((await rawItem(catalogMilk)).purchasedAt?.toISOString()).toBe(T2)
+      expect((await rawItem(groupMilk)).purchasedAt).toBeNull()
+    })
+
     it("同期で届いた取り消しは、ほかのスコープの購入済みの商品を変えない", async () => {
       const { listId, catalogMilk, milkLi } = await shoppingSetup()
       const othersMilk = await createItem(stranger, { name: "牛乳", purchasedAt: T1 }, T1)
