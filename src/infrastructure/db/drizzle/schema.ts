@@ -42,11 +42,11 @@ export const users = pgTable(
   {
     id: text("id").primaryKey(),
     name: encryptedText("users", "name"),
-    // 暗号文（#297 の D5b）。暗号文は毎回違うので、この一意の制約は効かない（段階 4 の contract で外す）。一意性は emailHash で守る
-    email: encryptedText("users", "email").notNull().unique(),
+    // 暗号文（#297 の D5b）。暗号文は毎回違うので一意の制約は持たない（段階 4 の contract で外した）。一意性は emailHash で守る
+    email: encryptedText("users", "email").notNull(),
     // 正規化したアドレスの HMAC-SHA256（EMAIL_LOOKUP_KEY。src/infrastructure/crypto/emailLookup.ts）。
-    // メールでユーザーを探すときはこの列で引く。書き戻し（段階 3）が済むまでは NULL の行がある（段階 4 で NOT NULL）
-    emailHash: text("email_hash"),
+    // メールでユーザーを探すときはこの列で引く
+    emailHash: text("email_hash").notNull(),
     // Auth.js 用（timestamp）。contract（#61 A6）で削除する
     emailVerified: timestamp("email_verified"),
     // Better Auth 用（boolean。#61 A2 の expand で追加し、email_verified から写した）

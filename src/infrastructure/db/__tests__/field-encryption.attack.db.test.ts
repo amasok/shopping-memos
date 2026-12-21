@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 列の暗号化（#297 段階 1）の壊しにいく側のテスト（実 DB）。
@@ -83,7 +84,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
 
   async function newUser(name: string | null = null) {
     const id = crypto.randomUUID()
-    await ctx.db.insert(ctx.schema.users).values({ id, email: `${id}@example.com`, name })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id, email: `${id}@example.com`, name }))
     createdUsers.push(id)
     return id
   }
@@ -312,8 +313,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       const victimItem = await insertItem(victim, "他人の秘密")
       const stolen = (await raw("items", victimItem)).name as string
       expect(stolen).toMatch(/^s1\./)
-      // 書き込みの暗号化を切った状態で、attacker が盗んだ暗号文を名前に入れる
-      process.env.FIELD_ENCRYPTION_WRITE = "off"
+      // attacker が盗んだ暗号文を名前に入れる
       const mine = await insertItem(attacker, stolen, stolen)
       const stored = await raw("items", mine)
       expect(stored.name).not.toBe(stolen)
@@ -323,8 +323,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       expect(JSON.stringify(await ctx.pull.pull(attacker, undefined))).not.toContain("他人の秘密")
     })
 
-    it("sync.push の patch に暗号文の形の名前を入れても、WRITE=off で暗号化して保存され、pull で同じ文字列に戻る", async () => {
-      process.env.FIELD_ENCRYPTION_WRITE = "off"
+    it("sync.push の patch に暗号文の形の名前を入れても、暗号化して保存され、pull で同じ文字列に戻る", async () => {
       const user = await newUser()
       const input = `s1.1.${"A".repeat(38)}`
       const id = crypto.randomUUID()
@@ -339,8 +338,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       expect((await ctx.items.findMany({ userId: user })).map((i) => i.name)).toEqual([input])
     })
 
-    it("グループ名・タグ名・パスキー名・リスト名・購入場所に暗号文の形を入れても、一覧が読める（WRITE=off）", async () => {
-      process.env.FIELD_ENCRYPTION_WRITE = "off"
+    it("グループ名・タグ名・パスキー名・リスト名・購入場所に暗号文の形を入れても、一覧が読める", async () => {
       const user = await newUser(`s1.1.${"B".repeat(38)}`)
       const input = `s1.2.${"C".repeat(38)}`
       const tagId = crypto.randomUUID()
@@ -359,7 +357,6 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
     const cases: Array<[string, Record<string, string>]> = [
       ["有効な版が鍵にない", { FIELD_ENCRYPTION_ACTIVE_KEY: "5" }],
       ["鍵が 16 バイト", { FIELD_ENCRYPTION_KEYS: `1:${Buffer.alloc(16).toString("base64")}` }],
-      ["WRITE が ON（大文字）", { FIELD_ENCRYPTION_WRITE: "ON" }],
     ]
     it.each(cases)("%s: sync.push・タグ・リスト・ユーザーの書き込みが失敗し、行も記録も残らない", async (_label, env) => {
       const user = await newUser()

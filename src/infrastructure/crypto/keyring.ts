@@ -3,13 +3,12 @@
  *
  * - `FIELD_ENCRYPTION_KEYS`: `<版>:<base64 の 32 バイト>` をカンマで並べたもの（例: `1:...,2:...`）
  * - `FIELD_ENCRYPTION_ACTIVE_KEY`: 書くときに使う版
- * - `FIELD_ENCRYPTION_WRITE`: `on` のときだけ暗号化して書く（D4。空・`off` なら平文で書く）
  *
  * 本番・Vercel（VERCEL_ENV が development 以外）か NODE_ENV=production では鍵が必須。ローカルの開発で
  * 2 つとも空なら、開発用の鍵を使う。Vercel の production・preview では、テスト用・CI 用・開発用の鍵を断る
  * （Preview の DB は本番から作った Neon のブランチのことがあるため）。
  *
- * 書き込みの切り替えが off でも鍵を確かめる（on にした時に初めて誤りに気づかないように）。
+ * 書き込みはいつも暗号化する（段階 4。移行の間の切り替え `FIELD_ENCRYPTION_WRITE` は消した。残っていても見ない）。
  * エラーの文言には環境変数の名前だけを書き、値は書かない
  */
 
@@ -27,8 +26,6 @@ export interface FieldKeyring {
   activeVersion: number
   /** 版 → 32 バイトの鍵 */
   keys: ReadonlyMap<number, Buffer>
-  /** FIELD_ENCRYPTION_WRITE=on か */
-  writeEnabled: boolean
 }
 
 const KEY_BYTES = 32
@@ -81,16 +78,8 @@ function parseKeys(raw: string): Map<number, Buffer> {
   return keys
 }
 
-function parseWrite(raw: string | undefined): boolean {
-  const v = blank(raw)
-  if (v === undefined || v === "off") return false
-  if (v === "on") return true
-  throw new FieldEncryptionConfigError("書き込みの暗号化の切り替えは on か off にしてください: FIELD_ENCRYPTION_WRITE")
-}
-
 /** 環境変数から鍵を読み、確かめる。誤りがあれば FieldEncryptionConfigError */
 export function resolveFieldKeyring(env: Env): FieldKeyring {
-  const writeEnabled = parseWrite(env.FIELD_ENCRYPTION_WRITE)
   let rawKeys = blank(env.FIELD_ENCRYPTION_KEYS)
   let rawActive = blank(env.FIELD_ENCRYPTION_ACTIVE_KEY)
 
@@ -121,7 +110,7 @@ export function resolveFieldKeyring(env: Env): FieldKeyring {
     }
   }
 
-  return { activeVersion, keys, writeEnabled }
+  return { activeVersion, keys }
 }
 
 let cache: { signature: string; keyring: FieldKeyring } | null = null
@@ -134,7 +123,6 @@ export function currentFieldKeyring(env: Env = process.env): FieldKeyring {
   const signature = [
     env.FIELD_ENCRYPTION_KEYS,
     env.FIELD_ENCRYPTION_ACTIVE_KEY,
-    env.FIELD_ENCRYPTION_WRITE,
     env.VERCEL_ENV,
     env.NODE_ENV,
   ].join("\u0000")

@@ -139,6 +139,7 @@ describe("本文への攻撃", () => {
     ["action が配列", '{"action":["status"]}'],
     ["action が大文字", '{"action":"STATUS"}'],
     ["知らない action", '{"action":"drop"}'],
+    ["段階 4 で外した email-hash", '{"action":"email-hash"}'],
     ["余計なキー", '{"action":"status","force":true}'],
     ["__proto__ のキー", '{"action":"status","__proto__":{"x":1}}'],
     ["limit が小数", '{"action":"rekey","limit":1.5}'],
@@ -232,7 +233,7 @@ describe("失敗したときのログ", () => {
       "1:c2VjcmV0LWtleS1tYXRlcmlhbC0wMDAwMDAwMDAwMDA=",
     );
     runBackfill.mockRejectedValue(
-      new BackfillRefusedError("書き込みの暗号化が無効です"),
+      new BackfillRefusedError("limit は 1〜1000 の整数にしてください"),
     );
     const res = await post(`Bearer ${TOKEN}`, '{"action":"encrypt"}');
     expect(res.status).toBe(409);

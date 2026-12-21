@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 列の暗号化（#297 段階 1）を実 DB で確かめるテスト。
  * insert・select・returning・sync.push・sync.pull・グループのメンバーの一覧・名前の検索と並び・名前で消す処理
  *
- * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db（テスト用の鍵と FIELD_ENCRYPTION_WRITE=on）
+ * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db（テスト用の鍵）
  */
 const TEST_DB_URL = process.env.DB_TEST_URL
 
@@ -72,10 +73,10 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       cipher: await import("@/infrastructure/crypto/fieldCipher"),
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([
+    await db.insert(schema.users).values(withEmailHash([
       { id: owner, email: `${owner}@example.com`, name: "はなこ" },
       { id: member, email: `${member}@example.com`, name: "たろう" },
-    ])
+    ]))
     await db.insert(schema.groups).values({ id: group, name: "家族", inviteCode: group.slice(0, 8).toUpperCase() })
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner, role: "owner" },
@@ -107,7 +108,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
   /** 別の利用者の名前の空間で商品を作る（ほかのテストの商品と混ざらないように） */
   async function newOwner() {
     const id = crypto.randomUUID()
-    await ctx.db.insert(ctx.schema.users).values({ id, email: `${id}@example.com` })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id, email: `${id}@example.com` }))
     return id
   }
 
@@ -151,25 +152,39 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       expect((await rawRow("items", id)).memo).toBeNull()
     })
 
-    it("移行の間は平文と暗号文が混ざっていても読め、s1. で始まる平文もそのまま読める", async () => {
-      const user = await newOwner()
-      const plain = crypto.randomUUID()
-      const prefixed = crypto.randomUUID()
-      await ctx.raw`INSERT INTO items (id, name, user_id) VALUES (${plain}, '牛乳', ${user}), (${prefixed}, 's1.2', ${user})`
-      await insertItem(user, "卵")
-      const names = (await ctx.items.findMany({ userId: user, includePurchased: true })).map((i) => i.name).sort()
-      expect(names).toEqual(["s1.2", "卵", "牛乳"].sort())
-    })
+    it.each([["牛乳"], ["s1.2"]])(
+      "暗号化が必須になった後は平文の値（%s）を読むとエラーにし、応答とログに値を出さない",
+      async (plainName) => {
+        const user = await newOwner()
+        await ctx.raw`INSERT INTO items (id, name, user_id) VALUES (${crypto.randomUUID()}, ${plainName}, ${user})`
+        await insertItem(user, "卵")
+        const log = vi.spyOn(console, "error").mockImplementation(() => {})
+        for (const read of [
+          () => ctx.items.findMany({ userId: user, includePurchased: true }),
+          () => ctx.pull.pull(user, undefined),
+        ]) {
+          let caught: unknown
+          try {
+            await read()
+          } catch (e) {
+            caught = e
+          }
+          expect(findError(caught, "EncryptedValueError")).toBeDefined()
+          const text = JSON.stringify(caught, Object.getOwnPropertyNames(caught as object))
+          expect(text).not.toContain("牛乳")
+        }
+        expect(log.mock.calls.flat().join(" ")).not.toContain("牛乳")
+      }
+    )
 
-    it("書き込みの暗号化が無効なら平文で保存する", async () => {
+    it("消した切り替え FIELD_ENCRYPTION_WRITE が off で残っていても暗号化して保存する", async () => {
       process.env.FIELD_ENCRYPTION_WRITE = "off"
       const { id, returned } = await insertItem(owner, "牛乳")
       expect(returned.name).toBe("牛乳")
-      expect((await rawRow("items", id)).name).toBe("牛乳")
+      expect((await rawRow("items", id)).name).toMatch(/^s1\.1\./)
     })
 
-    it("書き込みの暗号化が無効でも暗号文の形の入力は暗号化して保存し、一覧と sync.pull はエラーにならない", async () => {
-      process.env.FIELD_ENCRYPTION_WRITE = "off"
+    it("暗号文の形の入力も暗号化して保存し、一覧と sync.pull はエラーにならない", async () => {
       const user = await newOwner()
       const input = `s1.1.${"A".repeat(38)}`
       const { id } = await insertItem(user, input)
@@ -181,7 +196,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       expect(JSON.stringify(page)).toContain(input)
     })
 
-    it("鍵の版のない暗号文は移行の間もエラーになり、応答とログに暗号文を出さない", async () => {
+    it("鍵の版のない暗号文はエラーになり、応答とログに暗号文を出さない", async () => {
       const user = await newOwner()
       const { resolveFieldKeyring } = await import("@/infrastructure/crypto/keyring")
       const k9 = Buffer.alloc(32, 9).toString("base64")
@@ -213,23 +228,21 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
         { FIELD_ENCRYPTION_KEYS: `1:${Buffer.alloc(32, 1).toString("base64")},1:${Buffer.alloc(32, 2).toString("base64")}` },
       ],
     ])("鍵の設定がおかしいと書き込みを断る（%s）", async (_label, env) => {
-      for (const write of ["on", "off"]) {
-        restoreEnv()
-        Object.assign(process.env, env, { FIELD_ENCRYPTION_WRITE: write })
-        const id = crypto.randomUUID()
-        let caught: unknown
-        try {
-          await ctx.db.insert(ctx.schema.items).values({ id, name: "牛乳", userId: owner })
-        } catch (e) {
-          caught = e
-        }
-        expect(findError(caught, "FieldEncryptionConfigError")).toBeDefined()
-        for (const value of Object.values(env)) {
-          expect(String((caught as Error).message)).not.toContain(value.split(":")[1] ?? value)
-        }
-        restoreEnv()
-        expect(await ctx.raw`SELECT id FROM items WHERE id = ${id}`).toHaveLength(0)
+      restoreEnv()
+      Object.assign(process.env, env)
+      const id = crypto.randomUUID()
+      let caught: unknown
+      try {
+        await ctx.db.insert(ctx.schema.items).values({ id, name: "牛乳", userId: owner })
+      } catch (e) {
+        caught = e
       }
+      expect(findError(caught, "FieldEncryptionConfigError")).toBeDefined()
+      for (const value of Object.values(env)) {
+        expect(String((caught as Error).message)).not.toContain(value.split(":")[1] ?? value)
+      }
+      restoreEnv()
+      expect(await ctx.raw`SELECT id FROM items WHERE id = ${id}`).toHaveLength(0)
     })
   })
 

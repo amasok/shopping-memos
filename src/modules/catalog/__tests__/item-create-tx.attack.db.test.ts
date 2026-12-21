@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 商品の作成のトランザクション（#279）を壊しにいく実 DB のテスト。
@@ -47,7 +48,7 @@ describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻�
       push: (await import("@/modules/sync/application/services/SyncPushService")).syncPushService,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` })))
+    await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
       { id: group, name: "g", inviteCode: group.slice(0, 8).toUpperCase() },
       { id: otherGroup, name: "o", inviteCode: otherGroup.slice(0, 8).toUpperCase() },

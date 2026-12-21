@@ -27,10 +27,9 @@ export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/${DB_NAME}"
 export OWNERSHIP_DB_TEST_URL="${DATABASE_URL}"
 # マイグレーションのテスト（#62 O3）は、このサーバーに専用の DB を作って消す
 export DB_TEST_URL="${DATABASE_URL}"
-# 列の暗号化（#297）。テスト用の鍵（"test-only-field-key-v1-000000000"）で、書き込みの暗号化を有効にして流す
+# 列の暗号化（#297）。テスト用の鍵（"test-only-field-key-v1-000000000"）
 export FIELD_ENCRYPTION_KEYS="1:dGVzdC1vbmx5LWZpZWxkLWtleS12MS0wMDAwMDAwMDA="
 export FIELD_ENCRYPTION_ACTIVE_KEY="1"
-export FIELD_ENCRYPTION_WRITE="on"
 # メールの照合の鍵（"test-only-email-lookup-key-00000"）
 export EMAIL_LOOKUP_KEY="dGVzdC1vbmx5LWVtYWlsLWxvb2t1cC1rZXktMDAwMDA="
 npm run db:migrate

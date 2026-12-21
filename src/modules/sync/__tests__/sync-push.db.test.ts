@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import postgres from "postgres"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * sync.push（#62 O4）を実 DB で確かめるテスト
@@ -41,7 +42,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       service: (await import("../application/services/SyncPushService")).syncPushService,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` })))
+    await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
       { id: group, name: "g", inviteCode: group.slice(0, 8).toUpperCase() },
       { id: otherGroup, name: "o", inviteCode: otherGroup.slice(0, 8).toUpperCase() },

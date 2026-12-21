@@ -205,37 +205,6 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチへの攻撃（実 DB）"
       expect(result).toMatchObject({ processed: 0, skipped: 1, remaining: 0 });
     });
 
-    it("読んだ後に email が書き換えられたら、email-hash は古いアドレスの HMAC を書かない", async () => {
-      const id = crypto.randomUUID();
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${id}, 'old@example.com')`;
-      const result = await run("email-hash", {
-        afterRead: async (row) => {
-          if (row.id === id)
-            await ctx.raw`UPDATE users SET email = 'new@example.com' WHERE id = ${id}`;
-        },
-      });
-      expect(result).toMatchObject({ processed: 0, skipped: 1, remaining: 1 });
-      const [row] = await ctx.raw<
-        { email_hash: string | null }[]
-      >`SELECT email_hash FROM users WHERE id = ${id}`;
-      expect(row.email_hash).toBeNull();
-    });
-
-    it("読んだ後に別の経路が email_hash を入れた行は上書きしない", async () => {
-      const id = crypto.randomUUID();
-      const other = ctx.email.emailLookupHash("other@example.com");
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${id}, 'mine@example.com')`;
-      await run("email-hash", {
-        afterRead: async (row) => {
-          if (row.id === id)
-            await ctx.raw`UPDATE users SET email_hash = ${other} WHERE id = ${id}`;
-        },
-      });
-      const [row] = await ctx.raw<
-        { email_hash: string | null }[]
-      >`SELECT email_hash FROM users WHERE id = ${id}`;
-      expect(row.email_hash).toBe(other);
-    });
   });
 
   describe("limit と進み方", () => {
@@ -284,65 +253,29 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチへの攻撃（実 DB）"
       expect(n).toBe(1200);
     });
 
-    it("同じ HMAC の重複が limit 件以上先にあっても、あとのユーザーの email_hash を書く（進まなくならない）", async () => {
-      const first = "00000000-0000-4000-8000-000000000001";
-      const dup = "00000000-0000-4000-8000-000000000002";
-      const next = "00000000-0000-4000-8000-000000000003";
-      await ctx.raw`INSERT INTO users (id, email, email_hash) VALUES (${first}, 'x@example.com', ${ctx.email.emailLookupHash("same@example.com")})`;
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${dup}, 'same@example.com')`;
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${next}, 'next@example.com')`;
-      const result = await run("email-hash", { limit: 1 });
-      const written = (
-        await ctx.raw<
-          { email_hash: string | null }[]
-        >`SELECT email_hash FROM users WHERE id = ${next}`
-      )[0].email_hash;
-      expect({
-        processed: (result as { processed: number }).processed,
-        written: written !== null,
-      }).toEqual({
-        processed: 1,
-        written: true,
-      });
-    });
-
-    it("email-hash: 正規化できないアドレスは数えて飛ばし、ほかのユーザーは進める", async () => {
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${"00000000-0000-4000-8000-000000000001"}, 'not-an-address')`;
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${"00000000-0000-4000-8000-000000000002"}, 'ok@example.com')`;
-      const result = await run("email-hash", { limit: 1 });
-      expect(result).toMatchObject({
-        processed: 1,
-        failed: { invalid: 1 },
-        remaining: 1,
-      });
-    });
   });
 
-  describe("書き込みの暗号化が off", () => {
-    it("encrypt は断り、行は何も変わらない（status・email-hash・rekey は流せる）", async () => {
-      process.env.FIELD_ENCRYPTION_WRITE = "off";
-      const user = await newUser();
-      const id = await plainItem(user, "牛乳");
-      await expect(run("encrypt")).rejects.toBeInstanceOf(
-        ctx.backfill.BackfillRefusedError,
-      );
-      expect(await rawName(id)).toBe("牛乳");
-      await expect(run("status")).resolves.toMatchObject({
-        writeEnabled: false,
-      });
-      await expect(run("email-hash")).resolves.toMatchObject({
-        action: "email-hash",
-      });
-    });
+  describe("消した切り替え FIELD_ENCRYPTION_WRITE（段階 4）", () => {
+    it.each(["off", undefined])(
+      "WRITE=%s が残っていても encrypt は断らずに暗号化し、status に writeEnabled を出さない",
+      async (write) => {
+        if (write === undefined) delete process.env.FIELD_ENCRYPTION_WRITE;
+        else process.env.FIELD_ENCRYPTION_WRITE = write;
+        const user = await newUser();
+        const id = await plainItem(user, "牛乳");
+        await expect(run("encrypt")).resolves.toMatchObject({
+          action: "encrypt",
+        });
+        expect(await rawName(id)).toMatch(/^s1\.1\./);
+        const status = await run("status");
+        expect(status).not.toHaveProperty("writeEnabled");
+      },
+    );
 
-    it("WRITE が未設定でも encrypt は断る", async () => {
-      delete process.env.FIELD_ENCRYPTION_WRITE;
-      const user = await newUser();
-      const id = await plainItem(user, "牛乳");
-      await expect(run("encrypt")).rejects.toBeInstanceOf(
-        ctx.backfill.BackfillRefusedError,
-      );
-      expect(await rawName(id)).toBe("牛乳");
+    it("外した email-hash は runBackfill でも流せない", async () => {
+      await expect(
+        run("email-hash" as unknown as Parameters<typeof run>[0]),
+      ).rejects.toBeInstanceOf(ctx.backfill.BackfillRefusedError);
     });
   });
 

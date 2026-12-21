@@ -156,9 +156,9 @@ describe("POST /api/maintenance/encryption", () => {
     })
   })
 
-  it("書き込みの暗号化が無効なときの encrypt の断りは 409 で返す", async () => {
+  it("書き戻しの断り（BackfillRefusedError）は 409 で返す", async () => {
     const { BackfillRefusedError } = await import("@/infrastructure/crypto/backfill")
-    runBackfill.mockRejectedValue(new BackfillRefusedError("書き込みの暗号化が無効です"))
+    runBackfill.mockRejectedValue(new BackfillRefusedError("limit は 1〜1000 の整数にしてください"))
     const { POST } = await load()
     const res = await POST(request({ action: "encrypt" }))
     expect(res.status).toBe(409)

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * sync.pull（#62 O5）を実 DB で確かめるテスト
@@ -46,7 +47,7 @@ describe.skipIf(!TEST_DB_URL)("sync.pull（実 DB）", () => {
   async function newUser() {
     const id = crypto.randomUUID()
     users.push(id)
-    await ctx.db.insert(ctx.schema.users).values({ id, email: `${id}@example.com` })
+    await ctx.db.insert(ctx.schema.users).values(withEmailHash({ id, email: `${id}@example.com` }))
     return id
   }
 

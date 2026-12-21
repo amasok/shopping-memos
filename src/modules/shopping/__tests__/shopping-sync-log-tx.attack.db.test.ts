@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * #289 を壊しにいく実 DB のテスト（shopping-sync-log-tx.db.test.ts で漏れている経路）。
@@ -46,7 +47,7 @@ describe.skipIf(!TEST_DB_URL)("#289 買い物リストの書き込みと同期�
         .shoppingListRepository,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values({ id: owner, email: `${owner}@example.com` })
+    await db.insert(schema.users).values(withEmailHash({ id: owner, email: `${owner}@example.com` }))
     await db.insert(schema.groups).values({
       id: group,
       name: "g",

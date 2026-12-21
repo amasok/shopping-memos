@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * #285 を壊しにいく実 DB のテスト。
@@ -48,7 +49,7 @@ describe.skipIf(!TEST_DB_URL)("#285 同期ログのトランザクションと�
       tags: (await import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository")).tagRepository,
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values({ id: owner, email: `${owner}@example.com` })
+    await db.insert(schema.users).values(withEmailHash({ id: owner, email: `${owner}@example.com` }))
     await db.insert(schema.tags).values([
       { id: tagA, name: "食品", userId: owner },
       { id: tagB, name: "日用品", userId: owner },

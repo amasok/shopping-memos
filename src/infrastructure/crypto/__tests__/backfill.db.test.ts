@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
  *
  * 書き戻しは DB 全体の行を書き換えるので、ほかのテストのファイルと同時に流れても干渉しないよう、
  * このテスト専用の DB を作ってマイグレーションを当て、終わったら消す。
- * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db（テスト用の鍵と FIELD_ENCRYPTION_WRITE=on）
+ * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db（テスト用の鍵）
  */
 const TEST_DB_URL = process.env.DB_TEST_URL
 
@@ -170,22 +170,30 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       expect((await itemsNameStatus()).plaintext).toBe(0)
     })
 
-    it("書き込みの暗号化が無効なら encrypt は断り、DB は変わらない", async () => {
+    it("消した切り替え FIELD_ENCRYPTION_WRITE が off で残っていても、encrypt は断らずに暗号化する（段階 4）", async () => {
       const user = await newUser()
       const id = await plainItem(user, "牛乳")
       process.env.FIELD_ENCRYPTION_WRITE = "off"
-      await expect(run("encrypt")).rejects.toBeInstanceOf(ctx.backfill.BackfillRefusedError)
-      expect((await rawItem(id)).name).toBe("牛乳")
+      expect(await run("encrypt")).toMatchObject({ action: "encrypt", remaining: 0 })
+      expect((await rawItem(id)).name).toMatch(/^s1\.1\./)
+      const [row] = await ctx.db
+        .select({ name: ctx.schema.items.name })
+        .from(ctx.schema.items)
+        .where(ctx.drizzle.eq(ctx.schema.items.id, id))
+      expect(row.name).toBe("牛乳")
     })
 
     it("書き戻しでは更新の時刻を変えず、次の sync.pull にその行は出ない", async () => {
       const user = await newUser()
-      const id = await plainItem(user, "牛乳")
+      const id = await plainItem(user, encrypt("牛乳", "items", "name"))
       // pull は前回の位置から 60 秒さかのぼるので、位置を進めるための新しい行（暗号文）を足しておく
       await ctx.raw`INSERT INTO items (id, name, user_id) VALUES (${crypto.randomUUID()}, ${encrypt("卵", "items", "name")}, ${user})`
-      const before = await rawItem(id)
+      // 段階 4 から平文は pull で読めないので、pull した後に、時刻を変えずに平文へ戻す（書き戻しの前の行）
       const page = await ctx.pull.pull(user, undefined)
       expect(page.changes.items.map((i) => i.id)).toContain(id)
+      await ctx.raw`UPDATE items SET name = '牛乳' WHERE id = ${id}`
+      const before = await rawItem(id)
+      expect(before.name).toBe("牛乳")
 
       await run("encrypt")
       const after = await rawItem(id)
@@ -210,7 +218,7 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
 
     it("すべての暗号化する列（ユーザー・グループ・リスト・操作の記録・パスキー）を暗号化する", async () => {
       const user = crypto.randomUUID()
-      await ctx.raw`INSERT INTO users (id, email, name, email_hash) VALUES (${user}, ${`${user}@example.com`}, 'はなこ', NULL)`
+      await ctx.raw`INSERT INTO users (id, email, name, email_hash) VALUES (${user}, ${`${user}@example.com`}, 'はなこ', ${ctx.email.emailLookupHash(`${user}@example.com`)})`
       const group = crypto.randomUUID()
       await ctx.raw`INSERT INTO groups (id, name, invite_code) VALUES (${group}, '家族', ${group.slice(0, 8)})`
       const list = crypto.randomUUID()
@@ -290,48 +298,10 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
     })
   })
 
-  describe("email-hash", () => {
-    it("email_hash のないユーザーに、正規化したアドレスの HMAC を書く（平文・暗号文のどちらのメールでも）", async () => {
-      const plainUser = crypto.randomUUID()
-      const encUser = crypto.randomUUID()
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${plainUser}, ${`${plainUser}@example.com`})`
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${encUser}, ${encrypt(`${encUser}@example.com`, "users", "email")})`
-      const result = await run("email-hash")
-      expect(result).toMatchObject({ action: "email-hash", processed: 2, remaining: 0 })
-      const rows = await ctx.raw<{ id: string; email_hash: string }[]>`SELECT id, email_hash FROM users`
-      for (const row of rows) {
-        expect(row.email_hash).toBe(ctx.email.emailLookupHash(`${row.id.toUpperCase()}@EXAMPLE.com`))
-      }
-      expect(await ctx.email.findUserIdByEmail(ctx.db, `${encUser}@example.com`)).toBe(encUser)
-    })
-
-    it("email-hash は読んだ後に書き換えられた行を上書きしない", async () => {
-      const id = crypto.randomUUID()
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${id}, ${`${id}@example.com`})`
-      const result = await run("email-hash", {
-        afterRead: async (row) => {
-          if (row.id === id) await ctx.raw`UPDATE users SET email_hash = 'first' WHERE id = ${id}`
-        },
-      })
-      expect(result).toMatchObject({ processed: 0, skipped: 1, remaining: 0 })
-      const [row] = await ctx.raw<{ email_hash: string }[]>`SELECT email_hash FROM users WHERE id = ${id}`
-      expect(row.email_hash).toBe("first")
-    })
-
-    it("同じ HMAC のユーザーがいれば飛ばして件数で返す", async () => {
-      const a = crypto.randomUUID()
-      const b = crypto.randomUUID()
-      await ctx.raw`INSERT INTO users (id, email, email_hash) VALUES (${a}, 'a@example.com', ${ctx.email.emailLookupHash("same@example.com")})`
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${b}, 'same@example.com')`
-      const result = await run("email-hash")
-      expect(result).toMatchObject({ processed: 0, failed: { duplicate: 1 }, remaining: 1 })
-    })
-  })
-
   describe("status", () => {
     it("status は件数だけを返し、値は含まない", async () => {
       const user = crypto.randomUUID()
-      await ctx.raw`INSERT INTO users (id, email) VALUES (${user}, ${`${user}@example.com`})`
+      await ctx.raw`INSERT INTO users (id, email, email_hash) VALUES (${user}, ${`${user}@example.com`}, ${ctx.email.emailLookupHash(`${user}@example.com`)})`
       await plainItem(user, "牛乳")
       await plainItem(user, encrypt("卵", "items", "name"))
       const status = (await run("status")) as import("../backfill").BackfillStatusResult
@@ -340,7 +310,8 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       expect(text).not.toContain("卵")
       expect(text).not.toContain(user)
       expect(text).not.toContain("s1.1.")
-      expect(status.emailHashMissing).toBe(1)
+      // email_hash は NOT NULL（段階 4）なので、NULL の件数はいつも 0
+      expect(status.emailHashMissing).toBe(0)
       expect(status.columns.find((c) => c.column === "items.name")).toEqual({
         column: "items.name",
         plaintext: 1,

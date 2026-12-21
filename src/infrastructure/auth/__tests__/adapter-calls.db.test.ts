@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createSoftAuthenticator } from "@/test/softAuthenticator"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * Better Auth が DB の adapter に送る呼び出しを記録し、ユーザーの email を where の等号以外に使っていないことを確かめる
@@ -178,13 +179,13 @@ describe.skipIf(!TEST_DB_URL)("Better Auth が adapter に送る呼び出し（�
     const existingEmail = `${crypto.randomUUID()}@example.com`
     const existingId = crypto.randomUUID()
     userIds.push(existingId)
-    await db.insert(schema.users).values({
+    await db.insert(schema.users).values(withEmailHash({
       id: existingId,
       email: existingEmail,
       emailHash: emailLookupHash(existingEmail),
       name: "",
       emailVerifiedFlag: true,
-    })
+    }))
     const again = await login(existingEmail.toUpperCase())
     expect(again.userId).toBe(existingId)
     await login(email)
