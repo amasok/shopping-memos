@@ -38,4 +38,4 @@
 - [x] 4.2 `findUserIdByEmail` の、平文の `email` との OR を外す。テストを直す
 - [x] 4.3 `schema.ts` で `users.email` の一意の制約を外し、`users.emailHash` を NOT NULL にして、migration を作る（contract。main への push の migrate で当てる）
 - [x] 4.4 `docs/operations/encryption-keys.md` に、`VACUUM FULL` と Neon のブランチの後始末の手順を足す
-- [ ] 4.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 4.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
