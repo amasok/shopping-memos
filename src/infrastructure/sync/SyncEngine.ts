@@ -12,6 +12,7 @@ import {
 } from "@/shared/schemas/sync"
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
 import { TABLE_OF, applyServerChanges, removeGroupData } from "./applyServerRows"
+import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
 
 /**
@@ -272,15 +273,21 @@ export class SyncEngine {
       if (this.stopped) return
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
-      const batch = await db.transaction("rw", db.syncQueue, async () => {
+      const batch = await db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items], async () => {
         const pending = await db.syncQueue
           .orderBy("seq")
           .filter((op) => op.status === "pending")
           .limit(limit)
           .toArray()
+        // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
+        // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
+        const prepared: SyncQueueItem[] = []
+        for (const op of pending) {
+          prepared.push(needsCompoundBackfill(op) ? { ...op, patch: await backfillCompoundPatch(db, op) } : op)
+        }
         // attempted: 送った印。レスポンスが届かずに pending に戻しても、圧縮の対象にしない（サーバーで処理済みかもしれない）
-        await db.syncQueue.bulkPut(pending.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
-        return pending
+        await db.syncQueue.bulkPut(prepared.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
+        return prepared
       })
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)

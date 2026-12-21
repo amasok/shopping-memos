@@ -3,6 +3,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { getMeta, setMeta } from "@/lib/db/meta"
+import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { applyServerChanges } from "../applyServerRows"
 import { discardFailedOperation } from "../failedOperations"
@@ -96,7 +97,7 @@ describe("SyncEngine.push", () => {
     }))
     const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
-    expect(push.mock.calls[0][0]).toMatchObject({ protocolVersion: 1, operations: [{ opId: uuid(1) }, { opId: uuid(2) }] })
+    expect(push.mock.calls[0][0]).toMatchObject({ protocolVersion: 2, operations: [{ opId: uuid(1) }, { opId: uuid(2) }] })
     expect(push.mock.calls[0][0].operations[0]).toEqual({
       opId: uuid(1), entity: "tag", entityId: uuid(1001), type: "update", clientTime: SERVER_TIME, patch: { name: "t1" },
     })
@@ -394,6 +395,115 @@ describe("SyncEngine.push", () => {
   })
 })
 
+describe("端末は版 2 で同期する（#298）", () => {
+  it("sync.push と sync.pull の protocolVersion は 2", async () => {
+    await database.syncQueue.add(op(1))
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(transport.push.mock.calls[0][0].protocolVersion).toBe(2)
+    expect(transport.pull.mock.calls[0][0].protocolVersion).toBe(2)
+  })
+})
+
+describe("古い形の完了・取り消しを送る前に補う（#298 の D4）", () => {
+  const LIST = uuid(5000)
+  const GROUP = uuid(6000)
+  const OP_TIME = "2026-11-17T09:00:00.000Z"
+  const EARLIER = new Date("2026-11-01T00:00:00.000Z")
+
+  async function seedList(purchasedAt?: Date) {
+    await database.lists.add({
+      id: LIST, name: "買い物", status: "completed", groupId: GROUP, createdAt: EARLIER, completedAt: purchasedAt, purchasedAt,
+    })
+  }
+  async function seedEntry(id: string, name: string) {
+    await database.listItems.add({ id, listId: LIST, name, quantity: 1, tagIds: [], groupId: GROUP, checked: true, createdAt: EARLIER })
+  }
+  async function seedItem(id: string, name: string, over: { purchasedAt?: Date; groupId?: string; createdAt?: Date } = {}) {
+    await database.items.add({
+      id, name, quantity: 1, tagIds: [], groupId: GROUP, createdAt: EARLIER, updatedAt: EARLIER, ...over,
+    })
+  }
+  const sentPatch = (push: ReturnType<typeof engine>["transport"]["push"]) => push.mock.calls[0][0].operations[0].patch
+
+  it("更新の前に積んだ完了は送る前にその完了で購入済みにした商品の ID を補う", async () => {
+    await seedList(new Date(OP_TIME))
+    await seedEntry(uuid(7001), "牛乳")
+    await seedItem(uuid(8001), "牛乳", { purchasedAt: new Date(OP_TIME) }) // A: この完了で購入済み
+    await seedItem(uuid(8002), "牛乳", { purchasedAt: EARLIER }) // B: 前から購入済み
+    await seedItem(uuid(8003), "卵", { purchasedAt: new Date(OP_TIME) }) // C: 名前が違う
+    await seedItem(uuid(8004), "牛乳", { purchasedAt: new Date(OP_TIME), groupId: uuid(6001) }) // グループが違う
+    await database.syncQueue.add(
+      op(1, { entity: "list", entityId: LIST, type: "finishShopping", patch: { location: "店" }, clientTime: OP_TIME })
+    )
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(sentPatch(transport.push)).toEqual({ location: "店", itemIds: [uuid(8001)], checkedEntryIds: [uuid(7001)] })
+  })
+
+  it("リストが端末にない古い操作は空の配列で送る", async () => {
+    await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "finishShopping", patch: {}, clientTime: OP_TIME }))
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(sentPatch(transport.push)).toEqual({ itemIds: [], checkedEntryIds: [] })
+  })
+
+  it("更新の前に積んだ取り消しも送る前に ID を補う", async () => {
+    await database.lists.add({ id: LIST, name: "買い物", status: "in_progress", groupId: GROUP, createdAt: EARLIER })
+    await seedEntry(uuid(7001), "牛乳")
+    await seedItem(uuid(8001), "牛乳") // A: 未購入
+    await seedItem(uuid(8002), "牛乳", { purchasedAt: EARLIER }) // 購入済み（端末では戻していない）
+    await seedItem(uuid(8003), "卵")
+    await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "revertHistory", patch: {}, clientTime: OP_TIME }))
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(sentPatch(transport.push)).toEqual({ itemIds: [uuid(8001)] })
+  })
+
+  it("取り消しで補う ID は作成日時の新しい順に上限までにする", async () => {
+    await database.lists.add({ id: LIST, name: "買い物", status: "in_progress", groupId: GROUP, createdAt: EARLIER })
+    await seedEntry(uuid(7001), "牛乳")
+    const total = REQUEST_LIMITS.compoundItemIds + 1
+    await database.items.bulkAdd(
+      Array.from({ length: total }, (_, i) => ({
+        id: uuid(10000 + i), name: "牛乳", quantity: 1, tagIds: [], groupId: GROUP,
+        createdAt: new Date(EARLIER.getTime() + i * 1000), updatedAt: EARLIER,
+      }))
+    )
+    await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "revertHistory", patch: {}, clientTime: OP_TIME }))
+    const { instance, transport } = engine()
+    await instance.sync()
+    const ids = (sentPatch(transport.push) as { itemIds: string[] }).itemIds
+    expect(ids).toHaveLength(REQUEST_LIMITS.compoundItemIds)
+    expect(ids).not.toContain(uuid(10000)) // いちばん古いものが外れる
+    expect(ids[0]).toBe(uuid(10000 + total - 1))
+  })
+
+  it("補った値はキューに書き戻し、再送でも同じ値を送る", async () => {
+    await seedList(new Date(OP_TIME))
+    await seedEntry(uuid(7001), "牛乳")
+    await seedItem(uuid(8001), "牛乳", { purchasedAt: new Date(OP_TIME) })
+    await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "finishShopping", patch: {}, clientTime: OP_TIME }))
+    const push = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementation(applyAll)
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
+    await instance.sync()
+    // 送れなかった後も、キューの操作は補った値を持つ
+    expect((await queue())[0].patch).toEqual({ itemIds: [uuid(8001)], checkedEntryIds: [uuid(7001)] })
+    // 端末の DB が変わっても、再送では書き戻した値を送る
+    await seedItem(uuid(8009), "牛乳", { purchasedAt: new Date(OP_TIME) })
+    await instance.sync()
+    expect(push.mock.calls[1][0].operations[0].patch).toEqual({ itemIds: [uuid(8001)], checkedEntryIds: [uuid(7001)] })
+  })
+
+  it("itemIds のある操作はそのまま送る", async () => {
+    const patch = { itemIds: [uuid(8001)], checkedEntryIds: [] }
+    await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "finishShopping", patch, clientTime: OP_TIME }))
+    const { instance, transport } = engine()
+    await instance.sync()
+    expect(sentPatch(transport.push)).toEqual(patch)
+  })
+})
+
 describe("SyncEngine.pull", () => {
   const tagRow = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
     id, name, userId: "u1", groupId: null, createdAt: new Date(0), updatedAt: new Date(1), deletedAt: null, ...extra,
@@ -414,7 +524,7 @@ describe("SyncEngine.pull", () => {
     expect(await getMeta(database, "lastSyncAt")).toBeDefined()
 
     await instance.sync()
-    expect(pull.mock.calls[2][0]).toEqual({ cursor: "p2", protocolVersion: 1 })
+    expect(pull.mock.calls[2][0]).toEqual({ cursor: "p2", protocolVersion: 2 })
   })
 
   it("行をローカルの形にして入れ、tombstone は消す。削除済みのリストは下のアイテムもまとめて消す", async () => {
