@@ -2,7 +2,7 @@
 
 Issue: #62（https://github.com/amasok/shopping-memos/issues/62）の O11。設計の正は `docs/features/offline-support.md`（「フィーチャーフラグ NEXT_PUBLIC_LOCAL_FIRST」「既存の `/sw.js` からの移行」、R4 と O11 の行）。#298 の design の D6（サーバーファーストの tRPC に残る名前の照合は、O11 で経路ごと消す）。
 
-**状態: 承認待ち。** 実装の PR は、R3（2026-12-21 に本番へ出した）から 2 週間安定したあと、**2027-01-04 より前には develop にマージしない**。
+**状態: 2026-12-21 にユーザーが承認。** 実装の PR は、R3（2026-12-21 に本番へ出した）から 2 週間安定したあと、**2027-01-04 より前には develop にマージしない**。
 
 ## Why
 
@@ -65,8 +65,8 @@ R3 で本番のフラグ `NEXT_PUBLIC_LOCAL_FIRST=true` を入れ、ログイン
 - 同期の振る舞いを offline-support.md から `openspec/specs/` に移すこと（feature-design.md の例外の終わり。O10 の文書の更新と合わせて別に行う）
 - DB の変更（migration はない）
 
-## ユーザーに確かめること
+## ユーザーが決めたこと（2026-12-21）
 
-1. 「グループを移動」を消してよいか（本番では出ていない。作り直すなら別の Issue）
-2. #298 の承認済みの specs から、tRPC の部分を外してよいか（この change の archive のときに書き換える）
-3. O11 のリリースで `MIN_CLIENT_RELEASE` を上げて、R3 より前の端末を強制更新するか
+1. 「グループを移動」は消す（本番では出ていない。作り直すなら別の Issue）
+2. #298 の承認済みの specs から、tRPC の部分を外してよい（この change の archive のときに書き換える）
+3. O11 のリリースで `MIN_CLIENT_RELEASE` を上げて、R3 より前の端末に更新を求める
