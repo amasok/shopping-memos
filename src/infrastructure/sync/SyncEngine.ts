@@ -3,6 +3,7 @@ import { deleteMeta, getMeta, setMeta } from "@/lib/db/meta"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
   CLIENT_TOO_OLD,
+  isCompoundOperationType,
   SYNC_PROTOCOL_VERSION,
   type SyncPullInput,
   type SyncPullOutput,
@@ -352,6 +353,9 @@ export class SyncEngine {
         } else {
           done.push(op.id)
           if (result?.status === "duplicate") refetch = true
+          // 完了・取り消しの conflict（#298）: 端末はカタログの商品とリストの商品も書き換えているが、serverRow はリストの行だけ。
+          // サーバーのそれらの行は変わっていないので、差分の pull では戻らない。最初から取り直して、サーバーの行に戻す
+          if (result?.status === "conflict" && isCompoundOperationType(op.type)) refetch = true
           if (result?.serverRow && (result.status === "partial" || result.status === "conflict")) rows.push(result)
         }
       }
@@ -362,7 +366,7 @@ export class SyncEngine {
         await applyServerChanges(db, { [TABLE_OF[op.entity]]: [result.serverRow!] })
       }
     })
-    // 再送（duplicate）と拒否（failed）のときは、カーソルを捨てて次の pull を最初から取る。
+    // 再送（duplicate）と拒否（failed）と完了・取り消しの conflict のときは、カーソルを捨てて次の pull を最初から取る。
     // 未送信の間に pull が飛ばした行（applyServerRows）は、push が applied なら updated_at が上がって次の差分で届くが、
     // 再送・拒否ではサーバーの行が変わらず、カーソルの後ろに残ったままになるため（どちらもまれ）
     if (refetch) await deleteMeta(db, "cursor")

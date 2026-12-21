@@ -495,6 +495,35 @@ describe("古い形の完了・取り消しを送る前に補う（#298 の D4�
     expect(push.mock.calls[1][0].operations[0].patch).toEqual({ itemIds: [uuid(8001)], checkedEntryIds: [uuid(7001)] })
   })
 
+  it("完了・取り消しが conflict になったら、カーソルを捨てて次の pull を最初から取る（端末で書き換えたカタログの商品を戻す）", async () => {
+    for (const [n, type] of [[1, "finishShopping"], [2, "revertHistory"]] as const) {
+      await setMeta(database, "cursor", "c-old")
+      const patch = type === "finishShopping" ? { itemIds: [], checkedEntryIds: [] } : { itemIds: [] }
+      await database.syncQueue.add(op(n, { entity: "list", entityId: LIST, type, patch, clientTime: OP_TIME }))
+      const push = vi.fn(async (input: SyncPushInput) => ({
+        serverTime: SERVER_TIME,
+        results: input.operations.map((o) => ({ opId: o.opId, status: "conflict" as const, reason: "stale" })),
+      }))
+      const pull = vi.fn<(input: SyncPullInput) => Promise<SyncPullOutput>>(async () => pullPage())
+      const { instance } = engine({ transport: { push, pull } })
+      await instance.sync()
+      expect(pull.mock.calls[0][0].cursor, type).toBeUndefined()
+    }
+  })
+
+  it("ほかの操作の conflict ではカーソルを捨てない", async () => {
+    await setMeta(database, "cursor", "c-old")
+    await database.syncQueue.add(op(1))
+    const push = vi.fn(async (input: SyncPushInput) => ({
+      serverTime: SERVER_TIME,
+      results: input.operations.map((o) => ({ opId: o.opId, status: "conflict" as const, reason: "stale" })),
+    }))
+    const pull = vi.fn<(input: SyncPullInput) => Promise<SyncPullOutput>>(async () => pullPage())
+    const { instance } = engine({ transport: { push, pull } })
+    await instance.sync()
+    expect(pull.mock.calls[0][0].cursor).toBe("c-old")
+  })
+
   it("itemIds のある操作はそのまま送る", async () => {
     const patch = { itemIds: [uuid(8001)], checkedEntryIds: [] }
     await database.syncQueue.add(op(1, { entity: "list", entityId: LIST, type: "finishShopping", patch, clientTime: OP_TIME }))
