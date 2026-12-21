@@ -49,6 +49,16 @@ export const REQUEST_LIMITS = {
    * merge は要素ごとの検証（未知のキーを取り除く）で足りるので、この上限は使わない
    */
   recordBytes: 16 * 1024,
+  /**
+   * sync.push の複合操作（買い物の完了・履歴の取り消し）の patch の itemIds・checkedEntryIds の件数（#298）。
+   * リストは itemIds（500）件まで作れ、取り消しは同じ名前の購入済みの商品を全部戻すので、余裕を見て 1000
+   */
+  compoundItemIds: 1000,
+  /**
+   * sync.push の複合操作の patch の JSON の大きさ（バイト。#298）。UUID は JSON で 39 バイトなので、
+   * itemIds と checkedEntryIds の 2000 件で約 78KB。ほかの操作（recordBytes）とは別にする
+   */
+  compoundRecordBytes: 96 * 1024,
   /** 招待トークンの長さ */
   inviteToken: 200,
   /**
@@ -98,15 +108,15 @@ export function jsonByteLength(value: unknown): number {
   }
 }
 
-/** JSON にしたときの大きさが 1 レコードの上限以内か */
-export function isWithinRecordBytes(value: unknown): boolean {
-  return jsonByteLength(value) <= REQUEST_LIMITS.recordBytes
+/** JSON にしたときの大きさが 1 レコードの上限（既定は recordBytes）以内か */
+export function isWithinRecordBytes(value: unknown, limit: number = REQUEST_LIMITS.recordBytes): boolean {
+  return jsonByteLength(value) <= limit
 }
 
 /** JSON にしたときの大きさが上限以内のレコード（sync のパッチ用） */
 export const boundedRecordSchema = z
   .record(z.string(), z.unknown())
-  .refine(isWithinRecordBytes, {
+  .refine((value) => isWithinRecordBytes(value), {
     message: `1 件のデータは ${REQUEST_LIMITS.recordBytes} バイト以内です`,
   })
 

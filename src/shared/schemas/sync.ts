@@ -4,6 +4,7 @@ import {
   REQUEST_LIMITS,
   TEXT_LIMITS,
   boundedRecordSchema,
+  isWithinRecordBytes,
 } from "./limits"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
@@ -47,9 +48,13 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
 /**
  * 同期のプロトコルのバージョン（#62 O4）。
  * サーバーは現在と 1 つ前のバージョンを、少なくとも 30 日間受け付ける（docs/features/offline-support.md）
+ *
+ * 版 2（#298）: 買い物の完了・履歴の取り消しの patch に、端末が書き換えた商品の ID（itemIds）を入れ、
+ * サーバーは名前で照合せずに ID で当てる。段階 1 ではサーバーだけが版 2 を受け付け、端末は版 1 のまま送る
+ * （端末を版 2 にするのは、版 2 を受け付けるサーバーが本番に出てから）
  */
 export const SYNC_PROTOCOL_VERSION = 1
-export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [1]
+export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [1, 2]
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"
 
@@ -66,6 +71,11 @@ export const syncPushOperationTypeSchema = z.enum(["create", "update", "delete",
 
 export type SyncPushOperationType = z.infer<typeof syncPushOperationTypeSchema>
 
+/** リストに対する複合操作か（patch の大きさの上限が、ほかの操作と違う。#298） */
+export function isCompoundOperationType(type: SyncPushOperationType): type is "finishShopping" | "revertHistory" {
+  return type === "finishShopping" || type === "revertHistory"
+}
+
 /** 操作の時刻（クライアントの時刻をサーバー時刻で補正したもの。ISO 8601） */
 const operationTimeSchema = z.string().datetime({ offset: true })
 
@@ -74,25 +84,36 @@ const operationTimeSchema = z.string().datetime({ offset: true })
  * patch の中身はエンティティと種類ごとにサーバーで検証し、不正ならその操作だけ rejected にする
  * （1 件の不正で、ほかの操作を止めない）。patch の大きさだけは入力の検証で拒否する（クライアントはキューに積むときに同じ上限で検証する）
  */
-export const syncPushOperationSchema = z.object({
-  /** クライアントで採番した操作の ID（冪等キー） */
-  opId: z.string().uuid(),
-  entity: syncPushEntitySchema,
-  /** クライアントで採番したエンティティの ID */
-  entityId: z.string().uuid(),
-  type: syncPushOperationTypeSchema,
-  /** 変更したフィールドだけ（作成では全フィールド）。JSON で REQUEST_LIMITS.recordBytes まで（#72） */
-  patch: boundedRecordSchema.optional(),
-  /** patch の各フィールドの操作時刻。ないフィールドは clientTime を使う。キーは REQUEST_LIMITS.pushFieldTimes 個まで */
-  fieldTimes: z
-    .record(z.string().max(64), operationTimeSchema)
-    .refine((times) => Object.keys(times).length <= REQUEST_LIMITS.pushFieldTimes, {
-      message: `fieldTimes は ${REQUEST_LIMITS.pushFieldTimes} 件までです`,
-    })
-    .optional(),
-  /** 操作全体の時刻 */
-  clientTime: operationTimeSchema,
-})
+export const syncPushOperationSchema = z
+  .object({
+    /** クライアントで採番した操作の ID（冪等キー） */
+    opId: z.string().uuid(),
+    entity: syncPushEntitySchema,
+    /** クライアントで採番したエンティティの ID */
+    entityId: z.string().uuid(),
+    type: syncPushOperationTypeSchema,
+    /**
+     * 変更したフィールドだけ（作成では全フィールド）。JSON で REQUEST_LIMITS.recordBytes まで（#72）。
+     * 複合操作だけは REQUEST_LIMITS.compoundRecordBytes まで（#298。下の superRefine）
+     */
+    patch: z.record(z.string(), z.unknown()).optional(),
+    /** patch の各フィールドの操作時刻。ないフィールドは clientTime を使う。キーは REQUEST_LIMITS.pushFieldTimes 個まで */
+    fieldTimes: z
+      .record(z.string().max(64), operationTimeSchema)
+      .refine((times) => Object.keys(times).length <= REQUEST_LIMITS.pushFieldTimes, {
+        message: `fieldTimes は ${REQUEST_LIMITS.pushFieldTimes} 件までです`,
+      })
+      .optional(),
+    /** 操作全体の時刻 */
+    clientTime: operationTimeSchema,
+  })
+  .superRefine((op, ctx) => {
+    if (op.patch === undefined) return
+    const limit = isCompoundOperationType(op.type) ? REQUEST_LIMITS.compoundRecordBytes : REQUEST_LIMITS.recordBytes
+    if (!isWithinRecordBytes(op.patch, limit)) {
+      ctx.addIssue({ code: "custom", path: ["patch"], message: `1 件のデータは ${limit} バイト以内です` })
+    }
+  })
 
 export type SyncPushOperation = z.infer<typeof syncPushOperationSchema>
 
