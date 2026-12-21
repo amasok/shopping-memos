@@ -4,7 +4,7 @@ import { PgDialect } from "drizzle-orm/pg-core"
 import type { SQL } from "drizzle-orm"
 
 /**
- * リポジトリの更新・削除の WHERE（#73-1・#62 O3b）
+ * リポジトリの削除の WHERE（#73-1・#62 O3b。更新は #62 O11 で sync.push だけになった）
  *
  * 実際の動きは soft-delete.db.test.ts（実 DB）で確かめる。ここでは DB なしで、
  * WHERE に「操作したユーザーのスコープ」と「deleted_at IS NULL」が入ること、
@@ -49,25 +49,17 @@ beforeEach(() => {
 const ACTOR = "actor-1"
 
 const cases: Array<[string, string, () => Promise<unknown>]> = [
-  ["アイテムの更新", "items", () => itemRepository.update({ id: "i1", name: "x" }, ACTOR)],
   ["アイテムの削除", "items", () => itemRepository.delete("i1", ACTOR)],
-  ["アイテムを購入済みに", "items", () => itemRepository.markAsPurchased("i1", ACTOR)],
-  ["アイテムを未購入に", "items", () => itemRepository.markAsUnpurchased("i1", ACTOR)],
-  ["タグの更新", "tags", () => tagRepository.update({ id: "t1", name: "x" }, ACTOR)],
   ["タグの削除", "tags", () => tagRepository.delete("t1", ACTOR)],
-  ["リストの更新", "shopping_lists", () => shoppingListRepository.update({ id: "l1", name: "x" }, ACTOR)],
   ["リストの削除", "shopping_lists", () => shoppingListRepository.delete("l1", ACTOR)],
-  ["リストを購入済みに", "shopping_lists", () => shoppingListRepository.markAsPurchased("l1", ACTOR)],
-  ["リストを未購入に", "shopping_lists", () => shoppingListRepository.markAsUnpurchased("l1", ACTOR)],
 ]
 
 // リストのアイテムは親のリストのサブクエリで判定する（モックのサブクエリは SQL にできないので、別に確かめる）
 const listItemCases: Array<[string, () => Promise<unknown>]> = [
-  ["リストのアイテムのチェック", () => shoppingListRepository.updateItem({ id: "li1", checked: true }, ACTOR)],
   ["リストのアイテムを外す", () => shoppingListRepository.removeItem("li1", ACTOR)],
 ]
 
-describe("リポジトリの更新・削除のスコープ", () => {
+describe("リポジトリの削除のスコープ", () => {
   it.each(cases)("%s: 一致する行がなければ RowNotFoundError", async (_name, _table, run) => {
     await expect(run()).rejects.toBeInstanceOf(RowNotFoundError)
   })
@@ -91,17 +83,5 @@ describe("リポジトリの更新・削除のスコープ", () => {
     expect(q.sql).toContain('"shopping_lists"."deleted_at" is null')
     expect(q.sql).toContain('"group_members"."user_id"')
     expect(q.params).toContain(ACTOR)
-  })
-
-  it("取得系は削除済みを返さない（findById の WHERE に deleted_at IS NULL）", async () => {
-    expect(await itemRepository.findById("i1")).toBeNull()
-    expect(await tagRepository.findById("t1")).toBeNull()
-    expect(await shoppingListRepository.findById("l1")).toBeNull()
-    expect(await shoppingListRepository.findItemById("li1")).toBeNull()
-    const sqls = recorded.wheres.map((w) => dialect.sqlToQuery(w as SQL).sql)
-    expect(sqls[0]).toContain('"items"."deleted_at" is null')
-    expect(sqls[1]).toContain('"tags"."deleted_at" is null')
-    expect(sqls[2]).toContain('"shopping_lists"."deleted_at" is null')
-    expect(sqls[3]).toContain('"list_items"."deleted_at" is null')
   })
 })

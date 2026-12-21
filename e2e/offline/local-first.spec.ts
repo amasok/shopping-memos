@@ -5,7 +5,7 @@ import { loginWithOtp } from "../auth/fixtures/auth-helpers"
 import { waitForBottomSheet } from "../fixtures/test-helpers"
 
 /**
- * ログイン中のオフライン（#62 O9。tasks 3.5）。ビルドは NEXT_PUBLIC_LOCAL_FIRST=true（playwright.config.ts・CI・e2e-local.sh）。
+ * ログイン中のオフライン（#62 O9。tasks 3.5）。
  * 同じアドレスへのコードの再送は 60 秒に 1 回なので、ログインは 1 回にして 1 つのテストの中で段階を踏む
  */
 const EMAIL = "user-local-first@e2e-test.local"

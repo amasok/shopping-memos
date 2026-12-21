@@ -136,15 +136,14 @@ src/contexts/*       Auth → DataMerge → Sync → Group の Provider（src/ap
 
 ## 4. データの流れ
 
-### 3 つのモード
+### 2 つのモード
 
 | モード | 条件 | 読み書き先 |
 |--------|------|-----------|
 | ゲスト | 未ログイン、またはログイン直後で merge が終わる前 | ゲスト DB `ShoppingMemosDB`（Dexie）を hooks が直接読み書き |
-| サーバーファースト | ログイン中で merge 済み（`useServer = !!user && isMergeCompleted`、`useDataSource.ts`） | tRPC。TanStack Query のキャッシュ |
-| ローカルファースト（#62） | 上に加えて `NEXT_PUBLIC_LOCAL_FIRST=true` | ユーザー DB `ShoppingMemosDB-u-<id>` に書いて `syncQueue` に積み、SyncEngine が push / pull |
+| ローカルファースト（#62） | ログイン中で merge 済み（`resolveCatalogMode`、`useCatalogSource.ts`） | ユーザー DB `ShoppingMemosDB-u-<id>` に書いて `syncQueue` に積み、SyncEngine が push / pull |
 
-**O7 の時点の注意**: フラグを true にすると、SyncEngine が `full`（push + pull）で動き、カタログ（商品・タグ）とグループの一覧がユーザー DB を読む（書き込みは `infrastructure/local/catalogRepository.ts` 経由）。買い物（リスト・履歴）は O8 まで tRPC のまま。フラグの既定は false（`src/lib/featureFlags.ts`）で、R3 で環境変数で有効にする。false のとき SyncEngine は `drain`（残ったキューを送るだけ）。
+ログイン中のサーバーファースト（tRPC で直に読み書きする経路）と、切り替えのフラグ `NEXT_PUBLIC_LOCAL_FIRST`、SyncEngine の `drain` モードは O11 で消した。tRPC に残るのは、同期（`sync.*`）・グループ（`identity.*`）・個人のタグの一覧（`catalog.getTags`。ゲストの取り込みの直前に読む）など。
 
 ```mermaid
 sequenceDiagram
@@ -193,7 +192,7 @@ sequenceDiagram
 - O7: catalog の hooks をリポジトリ経由に、初回の全件 pull（merge 後のゲスト DB の消去は #144 で実装済み。7.9）
 - O8: shopping の hooks、finishShopping / revertHistory の複合操作
 - O9: オフライン時のセッション保持、同期状態の UI、ログアウト時のユーザー DB の消去（`deleteUserDb` はまだ呼ばれない）
-- O10（docs）、O11（サーバーファーストの分岐とフラグの削除）。リリースは O6〜O9 を R3 でまとめて出す
+- O10（docs）、O11（サーバーファーストの分岐とフラグの削除。済み）。リリースは O6〜O9 を R3 でまとめて出した
 
 ## 6. データモデル
 

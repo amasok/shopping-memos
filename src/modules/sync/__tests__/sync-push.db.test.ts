@@ -568,6 +568,30 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       expect(milk.fieldModifiedAt.purchasedAt).toBe(T3)
     })
 
+    it("同期で届いた完了は、全部チェック済みならリストの商品をすべて残す", async () => {
+      const { listId, catalogMilk, milkLi, eggLi } = await shoppingSetup()
+      // 卵もチェックして、全部チェック済みにする
+      await pushV(owner, op({ entity: "listItem", type: "update", entityId: eggLi, patch: { checked: true }, clientTime: T1 }))
+      const ids = { itemIds: [catalogMilk], checkedEntryIds: [milkLi, eggLi] }
+      expect(await pushV(owner, finish(listId, T2, {}, ids))).toMatchObject({ status: "applied" })
+
+      expect((await rawList(listId)).status).toBe("completed")
+      expect((await rawListItem(milkLi)).deletedAt).toBeNull()
+      expect((await rawListItem(eggLi)).deletedAt).toBeNull()
+    })
+
+    it("同期で届いた取り消しは、ほかのスコープの購入済みの商品を変えない", async () => {
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      const othersMilk = await createItem(stranger, { name: "牛乳", purchasedAt: T1 }, T1)
+      await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))
+
+      // ほかの人の商品の ID が混ざっていても、リストのスコープの外なので戻さない
+      expect(await pushV(owner, revert(listId, T3, [catalogMilk, othersMilk]))).toMatchObject({ status: "applied" })
+
+      expect((await rawItem(catalogMilk)).purchasedAt).toBeNull()
+      expect((await rawItem(othersMilk)).purchasedAt?.toISOString()).toBe(T1)
+    })
+
     it("同期で届いた古い完了は conflict にする（新しい取り消しの後に届いた古い完了）", async () => {
       const { listId, catalogMilk, milkLi } = await shoppingSetup()
       const ids = { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }

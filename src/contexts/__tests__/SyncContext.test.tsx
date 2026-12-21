@@ -15,7 +15,6 @@ interface FakeEngine {
 const state = vi.hoisted(() => ({
   user: { id: "user-1" } as { id: string } | null,
   isMergeCompleted: true,
-  localFirst: false,
   engines: [] as FakeEngine[],
   push: vi.fn(),
   pull: vi.fn(),
@@ -23,7 +22,6 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user }) }))
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
-vi.mock("@/lib/featureFlags", () => ({ isLocalFirstEnabled: () => state.localFirst }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: (id: string) => ({ name: `db-${id}` }) }))
 const client = { sync: { push: { mutate: state.push }, pull: { query: state.pull } } }
 vi.mock("@/infrastructure/trpc/client", () => ({ trpc: { useUtils: () => ({ client }) } }))
@@ -71,7 +69,6 @@ const latest = () => state.engines.at(-1)!
 beforeEach(() => {
   state.user = { id: "user-1" }
   state.isMergeCompleted = true
-  state.localFirst = false
   state.engines = []
 })
 
@@ -93,17 +90,16 @@ describe("SyncProvider", () => {
     expect(state.engines).toHaveLength(0)
   })
 
-  it("ログイン中はユーザーの DB で drain モードのエンジンを作り、起動時に同期する（フラグが false）", async () => {
+  it("ログイン中はユーザーの DB でエンジンを作り、起動時に同期する", async () => {
     renderProvider()
     await vi.waitFor(() => expect(latest().sync).toHaveBeenCalledTimes(1))
-    expect(latest().options).toMatchObject({ db: { name: "db-user-1" }, mode: "drain", lockName: "shopping-memos-sync-user-1" })
+    expect(latest().options).toMatchObject({ db: { name: "db-user-1" }, lockName: "shopping-memos-sync-user-1" })
     expect(screen.getByTestId("counts")).toHaveTextContent("3/1/on")
   })
 
-  it("フラグが true なら full モード（push → pull）", () => {
-    state.localFirst = true
+  it("エンジンにモードを渡さない（drain のモードは #62 O11 で消した。いつも push と pull をする）", () => {
     renderProvider()
-    expect(latest().options.mode).toBe("full")
+    expect(latest().options).not.toHaveProperty("mode")
   })
 
   it("transport は sync.push / sync.pull を呼ぶ", async () => {

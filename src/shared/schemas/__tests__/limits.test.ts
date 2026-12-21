@@ -7,7 +7,7 @@ import {
   isWithinRecordBytes,
   jsonByteLength,
 } from "../limits"
-import { createItemSchema, getItemsQuerySchema, updateItemSchema } from "../item"
+import { createItemSchema, updateItemSchema } from "../item"
 import { addNewItemToListSchema, createListSchema } from "../list"
 import { acceptInviteSchema } from "../group"
 import {
@@ -55,7 +55,6 @@ describe("入力の上限（#72）", () => {
     it.each([
       ["createItem", (tagIds: string[]) => createItemSchema.safeParse({ name: "牛乳", tagIds })],
       ["updateItem", (tagIds: string[]) => updateItemSchema.safeParse({ id: uuids(1)[0], tagIds })],
-      ["getItems", (tagIds: string[]) => getItemsQuerySchema.safeParse({ tagIds })],
       ["createList", (tagIds: string[]) => createListSchema.safeParse({ name: "L", tagIds })],
       ["addNewItemToList", (tagIds: string[]) =>
         addNewItemToListSchema.safeParse({ listId: uuids(1)[0], name: "牛乳", tagIds })],
@@ -70,7 +69,6 @@ describe("入力の上限（#72）", () => {
     it.each([
       ["createItem", (tagIds: string[]) => createItemSchema.parse({ name: "牛乳", tagIds }).tagIds],
       ["updateItem", (tagIds: string[]) => updateItemSchema.parse({ id: uuids(1)[0], tagIds }).tagIds],
-      ["getItems", (tagIds: string[]) => getItemsQuerySchema.parse({ tagIds }).tagIds],
       ["createList", (tagIds: string[]) => createListSchema.parse({ name: "L", tagIds }).tagIds],
       ["addNewItemToList", (tagIds: string[]) =>
         addNewItemToListSchema.parse({ listId: uuids(1)[0], name: "牛乳", tagIds }).tagIds],

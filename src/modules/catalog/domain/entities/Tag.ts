@@ -12,24 +12,6 @@ export interface Tag {
 }
 
 /**
- * タグ作成時の入力
- */
-export interface CreateTagInput {
-  id: string
-  name: string
-  userId: string // 作成者（必須）
-  groupId?: string
-}
-
-/**
- * タグ更新時の入力
- */
-export interface UpdateTagInput {
-  id: string
-  name?: string
-}
-
-/**
  * タグ取得時のクエリ
  */
 export interface GetTagsQuery {

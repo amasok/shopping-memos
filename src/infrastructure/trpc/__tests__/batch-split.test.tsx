@@ -33,6 +33,12 @@ function stubFetch() {
   )
 }
 
+/** 呼び出しごとに違う入力にする（同じ入力の query はまとめられるため） */
+function groupIdFor(prefix: "m" | "q", i: number): string {
+  const n = (prefix === "m" ? 0x10000 : 0) + i
+  return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
+}
+
 function FireMergeWithQueries({ onDone }: { onDone: () => void }) {
   const utils = trpc.useUtils()
   useEffect(() => {
@@ -40,7 +46,7 @@ function FireMergeWithQueries({ onDone }: { onDone: () => void }) {
     void Promise.all([
       utils.client.sync.merge.mutate({ data: empty }),
       ...Array.from({ length: 3 }, (_, i) =>
-        utils.client.catalog.getItems.query({ searchText: `m${i}`, includePurchased: false })
+        utils.client.catalog.getTags.query({ groupId: groupIdFor("m", i) })
       ),
     ]).then(onDone)
   }, [utils, onDone])
@@ -53,7 +59,7 @@ function FireQueries({ count, onDone }: { count: number; onDone: (n: number) => 
     // 同じ tick で一度に呼び出す（実際の画面で複数の hook が同時に呼ぶ状況）
     void Promise.all(
       Array.from({ length: count }, (_, i) =>
-        utils.client.catalog.getItems.query({ searchText: `q${i}`, includePurchased: false })
+        utils.client.catalog.getTags.query({ groupId: groupIdFor("q", i) })
       )
     ).then((r) => onDone(r.length))
   }, [utils, count, onDone])

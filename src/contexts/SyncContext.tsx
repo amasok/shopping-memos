@@ -7,13 +7,11 @@ import { useToast } from "@/contexts/ToastContext"
 import { trpc } from "@/infrastructure/trpc/client"
 import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastructure/sync/SyncEngine"
 import { getUserDb } from "@/lib/db/userDb"
-import { isLocalFirstEnabled } from "@/lib/featureFlags"
 
 /**
  * 同期の状態とエンジンを提供する（offline-support.md「SyncProvider」。#62 O6）
  *
  * ログイン中で、ゲストのデータの merge が終わったら、ユーザーの DB の同期エンジンを動かす。
- * NEXT_PUBLIC_LOCAL_FIRST が false なら drain モード（未送信のキューを送り切るだけ。pull はしない）。
  * 同期のきっかけ: 起動、online、前面に戻ったとき（前回から 30 秒以上空いたら）、手動、書き込みの後（requestSync）
  */
 
@@ -67,13 +65,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const transport: SyncTransport = {
       push: (input) => utils.client.sync.push.mutate(input),
       pull: (input) => utils.client.sync.pull.query(input),
-      // 所属グループのキャッシュ（full モードの pull の後。#62 O7）
+      // 所属グループのキャッシュ（pull の後。#62 O7）
       getGroups: () => utils.client.identity.getGroups.query(),
     }
     return new SyncEngine({
       db: getUserDb(userId),
       transport,
-      mode: isLocalFirstEnabled() ? "full" : "drain",
       lockName: `shopping-memos-sync-${userId}`,
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })

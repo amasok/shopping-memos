@@ -24,7 +24,6 @@ import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type
  * - pull: hasMore が false になるまでカーソルで取る。所属グループが変わったら、抜けたグループのデータを消してカーソルなしで取り直す
  * - ネットワークエラー・5xx は指数バックオフ（2 秒〜5 分）、401 はセッション切れで止まる、CLIENT_TOO_OLD でも止まる
  * - 同期は 1 本だけ（タブの中は実行中の Promise、タブ間は Web Locks）
- * - drain モード（NEXT_PUBLIC_LOCAL_FIRST=false）: push だけ（未送信のキューを送り切る）。pull はしない
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -41,11 +40,9 @@ export interface GroupCacheRow {
 export interface SyncTransport {
   push(input: SyncPushInput): Promise<SyncPushOutput>
   pull(input: SyncPullInput): Promise<SyncPullOutput>
-  /** 所属グループの一覧（full モードの pull の後に groups のキャッシュを上書きする。#62 O7） */
+  /** 所属グループの一覧（pull の後に groups のキャッシュを上書きする。#62 O7） */
   getGroups?(): Promise<GroupCacheRow[]>
 }
-
-export type SyncMode = "full" | "drain"
 
 export interface SyncEngineState {
   isOnline: boolean
@@ -64,7 +61,6 @@ interface LockManagerLike {
 export interface SyncEngineOptions {
   db: ShoppingMemosDB
   transport: SyncTransport
-  mode: SyncMode
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -190,7 +186,7 @@ export class SyncEngine {
     this.debounceTimer = this.timer(() => this.background(this.sync()), PUSH_DEBOUNCE_MS)
   }
 
-  /** push → pull（drain モードは push だけ）。実行中に呼ばれたら、終わった後にもう 1 回だけ流す */
+  /** push → pull。実行中に呼ばれたら、終わった後にもう 1 回だけ流す */
   sync(): Promise<void> {
     if (this.stopped) return Promise.resolve()
     if (this.running) {
@@ -237,7 +233,7 @@ export class SyncEngine {
     this.clearTimer("retryTimer")
     try {
       await this.push()
-      if (this.options.mode === "full") await this.pull()
+      await this.pull()
       this.attempt = 0
       this.setState({ isOnline: true })
     } catch (error) {

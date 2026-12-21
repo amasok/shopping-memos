@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
 import { e2eHeaders } from "./fixtures/db-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
 
@@ -178,10 +178,7 @@ test("ログインするとゲストのデータが取り込まれる", async ({
   await expect
     .poll(
       async () => {
-        const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", {
-          searchText: name,
-          includePurchased: true,
-        })
+        const items = await serverItems(page.request, null)
         return items.filter((i) => i.name === name).length
       },
       { timeout: 30_000 }
@@ -208,7 +205,8 @@ test("ログアウトするとゲストに戻り、保護されたデータが�
 
   expect(await sessionEmail(page)).toBeNull()
   await expect(page.getByText(name)).toHaveCount(0)
-  const res = await page.request.get(`${E2E_ORIGIN}/api/trpc/catalog.getItems?input=${encodeURIComponent(JSON.stringify({ json: {} }))}`)
+  // 残る保護された手続き（catalog.getTags）で確かめる。消した手続きは 404 になるので使わない（#62 O11）
+  const res = await page.request.get(`${E2E_ORIGIN}/api/trpc/catalog.getTags?input=${encodeURIComponent(JSON.stringify({ json: {} }))}`)
   expect(res.status()).toBe(401)
 })
 

@@ -11,7 +11,6 @@ import { SyncHeaderActions } from "@/components/features/sync/SyncHeaderActions"
 import { Badge, BottomSheet, ConfirmDialog, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { BulkTagSheet } from "@/components/features/items/BulkTagSheet"
 import { LongPressHint } from "@/components/features/items/LongPressHint"
-import { MoveGroupSheet, moveTargets } from "@/components/features/items/MoveGroupSheet"
 import { AddToListSheet } from "@/components/features/items/AddToListSheet"
 import { SelectionActionBar } from "@/components/features/items/SelectionActionBar"
 import { useItemSelection } from "@/components/features/items/useItemSelection"
@@ -68,18 +67,17 @@ export default function HomePage() {
   const router = useRouter()
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
-  const { showError, showToast } = useToast()
+  const { showError } = useToast()
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
   const [showListItems, setShowListItems] = useState(false)
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false)
-  const [isMoveOpen, setIsMoveOpen] = useState(false)
   const [isTagOpen, setIsTagOpen] = useState(false)
   const [isAddToListOpen, setIsAddToListOpen] = useState(false)
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
@@ -87,7 +85,7 @@ export default function HomePage() {
     groupId: selectedGroupId,
     status: "in_progress",
   })
-  const { deleteItems, addTags, moveItems, addToList, canMove, isRunning } = useBulkItemActions()
+  const { deleteItems, addTags, addToList, isRunning } = useBulkItemActions()
   const { isDismissed: isHintDismissed, dismiss: dismissHint } = useLongPressHint()
 
   const isLoading = isItemsLoading || isTagsLoading || isListsLoading || (user && isGroupsLoading)
@@ -170,8 +168,7 @@ export default function HomePage() {
   const { isSelecting, clear: clearSelection } = selection
   // 選んだ商品がなくなったら（ほかの端末で消えたなど）、追加先のシートも閉じる。次に選ぶモードに入ったときに開かないように（#293）
   if (!isSelecting && isAddToListOpen) setIsAddToListOpen(false)
-  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isMoveOpen || isTagOpen || isAddToListOpen
-  const targets = moveTargets(selectedGroupId, groups ?? [])
+  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isTagOpen || isAddToListOpen
   const itemById = new Map(filteredItems.map((item) => [item.id, item]))
   const selectedItems: BulkItem[] = selection.selectedIds.flatMap((id) => {
     const item = itemById.get(id)
@@ -214,22 +211,6 @@ export default function HomePage() {
     if (selectedGroupId) query += `&groupId=${encodeURIComponent(selectedGroupId)}`
     clearSelection()
     router.push(`/lists/new?${query}`)
-  }
-
-  const handleMove = async (targetGroupId: string | undefined) => {
-    setIsMoveOpen(false)
-    const result = await moveItems(selectedItems, { sourceTags: tags ?? [], targetGroupId })
-    if (!result) return
-    const failedPhrase = result.failed > 0 ? `${result.failed} 件の商品を移動できませんでした` : null
-    // 元を消せなかったものは、やり直すと移動先に 2 つできるので「もう一度」を勧めない
-    const leftPhrase =
-      result.leftBehind > 0 ? `${result.leftBehind} 件の商品は移動先にできましたが、元の商品を消せませんでした` : null
-    if (leftPhrase) {
-      showToast({ tone: "error", message: failedPhrase ? `${failedPhrase}。${leftPhrase}` : leftPhrase })
-    } else if (failedPhrase) {
-      showError(failedPhrase)
-    }
-    clearSelection()
   }
 
   // 追加先は表示中のスコープの進行中のリスト（画面の下のリストと同じ順。#293）
@@ -511,13 +492,11 @@ export default function HomePage() {
       {isSelecting && (
         <SelectionActionBar
           count={selection.selectedIds.length}
-          canMove={canMove && targets.length > 0}
           canAddToList={addToListTargets.length > 0}
           disabled={isRunning}
           onDelete={() => setIsDeleteConfirmOpen(true)}
           onCreateList={handleCreateList}
           onAddToList={() => setIsAddToListOpen(true)}
-          onMove={() => setIsMoveOpen(true)}
           onTag={() => setIsTagOpen(true)}
           onCancel={clearSelection}
         />
@@ -531,13 +510,6 @@ export default function HomePage() {
         confirmLabel="削除する"
         cancelLabel="キャンセル"
         confirmVariant="danger"
-      />
-      <MoveGroupSheet
-        isOpen={isMoveOpen}
-        onClose={() => setIsMoveOpen(false)}
-        targets={targets}
-        disabled={isRunning}
-        onSelect={(groupId) => void handleMove(groupId)}
       />
       <AddToListSheet
         isOpen={isAddToListOpen}

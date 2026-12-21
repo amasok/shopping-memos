@@ -318,7 +318,7 @@ export class SyncPushService {
   }
 
   /**
-   * 買い物の完了（#62 O4b・#179）。tRPC の finishShopping（ShoppingService）と同じ規則（domain の planFinishShopping）と
+   * 買い物の完了（#62 O4b・#179）。domain の planFinishShopping の規則と
    * 手順（shoppingCompletion の applyFinishPlan）を、1 トランザクションで操作の時刻で適用する
    * - 進行中でなければ conflict（already_completed）。チェック済みのアイテムがなければ conflict（no_checked_items。179b）。
    *   リストの状態が操作の時刻より新しければ conflict（stale）
@@ -359,7 +359,7 @@ export class SyncPushService {
   }
 
   /**
-   * 履歴の取り消し（#62 O4b・#179）。tRPC の revertHistory（ShoppingService）と同じ規則（planRevertHistory）と
+   * 履歴の取り消し（#62 O4b・#179）。planRevertHistory の規則と
    * 手順（applyRevertPlan）を、1 トランザクションで操作の時刻で適用する
    * - 購入日時がなければ conflict（not_completed）。リストの状態が操作の時刻より新しければ conflict（stale）
    * - 版 2（#298）: 名前を読まず、itemIds のうち、リストと同じスコープの購入済みのカタログのアイテムを未購入に戻す

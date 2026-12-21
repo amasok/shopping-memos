@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { withEmailHash } from "@/test/userRows"
 
 /**
- * 論理削除・同期用の列の更新・更新/削除の WHERE のスコープ（#62 O3b）を、実 DB で確かめるテスト
+ * 論理削除・同期用の列の更新・削除の WHERE のスコープ（#62 O3b）を、実 DB で確かめるテスト
+ * （作成・更新は sync.push だけになった（#62 O11）。sync.push 経由の作成・更新は sync-push.db.test.ts で確かめる）
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -35,7 +36,6 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
     areTagsInScope: typeof import("@/modules/catalog/application/services/ownership").areTagsInScope
     entityAccess: typeof import("@/modules/sync/infrastructure/entityAccess")
     merge: typeof import("@/modules/sync/application/services/DataMergeService").dataMergeService
-    ShoppingSyncService: typeof import("@/modules/shopping/application/services/ShoppingSyncService").ShoppingSyncService
   }
   let ctx: Ctx
 
@@ -57,8 +57,6 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       areTagsInScope: (await import("@/modules/catalog/application/services/ownership")).areTagsInScope,
       entityAccess: await import("@/modules/sync/infrastructure/entityAccess"),
       merge: (await import("@/modules/sync/application/services/DataMergeService")).dataMergeService,
-      ShoppingSyncService: (await import("@/modules/shopping/application/services/ShoppingSyncService"))
-        .ShoppingSyncService,
     }
     const { db, schema } = ctx
     await db
@@ -94,102 +92,60 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
   }
 
   async function newTag(name: string, groupId?: string) {
-    return ctx.tags.create({ id: id(`tag-${name}`), name, userId: owner, groupId })
+    const { db, schema } = ctx
+    const [tag] = await db
+      .insert(schema.tags)
+      .values({ id: id(`tag-${name}`), name, userId: owner, groupId: groupId ?? null })
+      .returning()
+    return tag
   }
 
   async function newItem(name: string, tagIds: string[] = [], groupId?: string) {
-    return ctx.items.create({ id: id(`item-${name}`), name, quantity: 1, userId: owner, groupId, tagIds })
+    const { db, schema } = ctx
+    const [item] = await db
+      .insert(schema.items)
+      .values({ id: id(`item-${name}`), name, quantity: 1, userId: owner, groupId: groupId ?? null })
+      .returning()
+    if (tagIds.length > 0) await db.insert(schema.itemTags).values(tagIds.map((tagId) => ({ itemId: item.id, tagId })))
+    return item
+  }
+
+  async function newList(name: string) {
+    const { db, schema } = ctx
+    const [list] = await db
+      .insert(schema.shoppingLists)
+      .values({ id: id(`list-${name}`), name, userId: owner })
+      .returning()
+    const [a, b] = await db
+      .insert(schema.listItems)
+      .values([
+        { id: id(`li-${name}-a`), listId: list.id, name: "a", quantity: 1 },
+        { id: id(`li-${name}-b`), listId: list.id, name: "b", quantity: 1 },
+      ])
+      .returning()
+    return { list, a, b }
+  }
+
+  async function rawListItem(listItemId: string) {
+    const { db, schema, drizzle } = ctx
+    const [row] = await db.select().from(schema.listItems).where(drizzle.eq(schema.listItems.id, listItemId))
+    return row
+  }
+
+  async function rawList(listId: string) {
+    const { db, schema, drizzle } = ctx
+    const [row] = await db.select().from(schema.shoppingLists).where(drizzle.eq(schema.shoppingLists.id, listId))
+    return row
   }
 
   describe("アイテム", () => {
-    it("作成すると、書き込んだすべてのフィールドの field_modified_at にサーバー時刻が入る", async () => {
-      const item = await newItem("create")
-      const row = await rawItem(item.id)
-      expect(Object.keys(row.fieldModifiedAt).sort()).toEqual(
-        ["memo", "name", "purchasedAt", "quantity", "tagIds"].sort()
-      )
-      expect(row.fieldModifiedAt.name).toMatch(ISO_MS)
-      expect(row.deletedAt).toBeNull()
-    })
-
-    it("同じ ID で作成すると、自分の行でも他人の行でも削除済みでも、同じ DuplicateIdError になる", async () => {
-      const item = await newItem("dup")
-      await expect(
-        ctx.items.create({ id: item.id, name: "x", quantity: 1, userId: owner })
-      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
-      // 他人の行の ID（存在の有無を漏らさないよう、同じエラー・同じメッセージ）
-      const foreign = ctx.items.create({ id: item.id, name: "x", quantity: 1, userId: stranger })
-      await expect(foreign).rejects.toThrow("このアイテムの ID はすでに使われています")
-      await ctx.items.delete(item.id, owner)
-      await expect(
-        ctx.items.create({ id: item.id, name: "x", quantity: 1, userId: owner })
-      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
-    })
-
-    it("使用済みの ID での作成は、ほかの人・ほかのスコープからでも既存の行とタグの関連を書き換えない（#277）", async () => {
-      const tag = await newTag("dup-keep", group)
-      const item = await newItem("dup-keep", [tag.id], group)
-      await ageItem(item.id)
-      const before = await rawItem(item.id)
-      const strangerTag = await ctx.tags.create({ id: id("tag-dup-stranger"), name: "x", userId: stranger })
-      // ほかの人が個人のスコープで、自分のタグをつけて同じ ID で作ろうとする
-      await expect(
-        ctx.items.create({ id: item.id, name: "乗っ取り", quantity: 9, userId: stranger, tagIds: [strangerTag.id] })
-      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
-      // 同じ人がほかのスコープ（個人）で同じ ID で作ろうとする
-      await expect(
-        ctx.items.create({ id: item.id, name: "別のスコープ", quantity: 1, userId: owner })
-      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
-      expect(await rawItem(item.id)).toEqual(before)
-      expect((await rawTagLinks(item.id)).map((link) => link.tagId)).toEqual([tag.id])
-    })
-
-    it("更新すると updated_at が now() になり、書き込んだフィールドのキーだけが更新される", async () => {
-      const item = await newItem("update")
-      const before = (await rawItem(item.id)).fieldModifiedAt
-      await ageItem(item.id)
-
-      await ctx.items.update({ id: item.id, name: "renamed" }, owner)
-
-      const row = await rawItem(item.id)
-      expect(row.name).toBe("renamed")
-      expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
-      expect(row.fieldModifiedAt.name >= before.name).toBe(true)
-      expect(row.fieldModifiedAt.quantity).toBe(before.quantity)
-    })
-
-    it("購入済みにすると purchasedAt のキーと updated_at が更新される", async () => {
-      const item = await newItem("purchase")
-      await ageItem(item.id)
-      await ctx.items.markAsPurchased(item.id, owner)
-      const row = await rawItem(item.id)
-      expect(row.purchasedAt).not.toBeNull()
-      expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
-      expect(row.fieldModifiedAt.purchasedAt).toMatch(ISO_MS)
-    })
-
-    it("スコープ外のユーザーは更新・削除できず（RowNotFoundError）、行は変わらない", async () => {
+    it("スコープ外のユーザーは削除できず（RowNotFoundError）、行は変わらない", async () => {
       const item = await newItem("scoped")
-      await expect(ctx.items.update({ id: item.id, name: "hacked" }, stranger)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
       await expect(ctx.items.delete(item.id, stranger)).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
-      await expect(ctx.items.markAsPurchased(item.id, stranger)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
-      const row = await rawItem(item.id)
-      expect(row.name).toBe("scoped")
-      expect(row.deletedAt).toBeNull()
-      expect(row.purchasedAt).toBeNull()
+      expect((await rawItem(item.id)).deletedAt).toBeNull()
     })
 
-    it("グループのメンバーはグループのアイテムを更新できる", async () => {
-      const item = await newItem("group-item", [], group)
-      await ctx.items.update({ id: item.id, quantity: 3 }, owner)
-      expect((await rawItem(item.id)).quantity).toBe(3)
-    })
-
-    it("削除は論理削除になり、タグの関連は消え、取得・アクセス判定の対象から外れる", async () => {
+    it("削除は論理削除になり、タグの関連は消え、アクセス判定の対象から外れる", async () => {
       const tag = await newTag("for-deleted-item")
       const item = await newItem("delete", [tag.id])
       await ageItem(item.id)
@@ -200,26 +156,12 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       expect(row.deletedAt).not.toBeNull()
       expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
       expect(await rawTagLinks(item.id)).toEqual([])
-      expect(await ctx.items.findById(item.id)).toBeNull()
-      expect(await ctx.items.canAccess(item.id, owner)).toBe(false)
-      const listed = await ctx.items.findMany({ userId: owner, includePurchased: true })
-      expect(listed.map((i) => i.id)).not.toContain(item.id)
+      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "item", item.id, owner)).toBe("not_found")
     })
 
-    it("タグの入れ替えに失敗したら、行の更新も戻す（1 つのトランザクション）", async () => {
-      const item = await newItem("update-rollback")
-      await expect(
-        ctx.items.update({ id: item.id, name: "renamed", tagIds: [id("no-such-tag")] }, owner)
-      ).rejects.toThrow()
-      expect((await rawItem(item.id)).name).toBe("update-rollback")
-    })
-
-    it("削除済みのアイテムは更新・再削除できない", async () => {
+    it("削除済みのアイテムは再削除できない", async () => {
       const item = await newItem("deleted-twice")
       await ctx.items.delete(item.id, owner)
-      await expect(ctx.items.update({ id: item.id, name: "x" }, owner)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
       await expect(ctx.items.delete(item.id, owner)).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
     })
   })
@@ -232,14 +174,12 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
 
       await ctx.tags.delete(tag.id, owner)
 
-      expect(await ctx.tags.findById(tag.id)).toBeNull()
       const tagsListed = await ctx.tags.findMany({ userId: owner })
       expect(tagsListed.map((t) => t.id)).not.toContain(tag.id)
       expect(await rawTagLinks(item.id)).toEqual([])
       const row = await rawItem(item.id)
       expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
       expect(row.fieldModifiedAt.tagIds).toMatch(ISO_MS)
-      expect((await ctx.items.findById(item.id))?.tags).toEqual([])
     })
 
     it("削除済みのタグはスコープ内のタグとして扱わない", async () => {
@@ -248,13 +188,10 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       expect(await ctx.areTagsInScope([tag.id], { userId: owner, groupId: null })).toBe(false)
     })
 
-    it("スコープ外のユーザーはタグを更新・削除できない", async () => {
+    it("スコープ外のユーザーはタグを削除できない", async () => {
       const tag = await newTag("scoped")
-      await expect(ctx.tags.update({ id: tag.id, name: "x" }, stranger)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
       await expect(ctx.tags.delete(tag.id, stranger)).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
-      expect((await ctx.tags.findById(tag.id))?.name).toBe("scoped")
+      expect((await ctx.tags.findMany({ userId: owner })).map((t) => t.id)).toContain(tag.id)
     })
 
     it("使用数は削除済みのアイテムを数えない", async () => {
@@ -265,169 +202,64 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       const found = (await ctx.tags.findMany({ userId: owner })).find((t) => t.id === tag.id)
       expect(found?.usageCount).toBe(1)
     })
+
+    it("削除したものと同じ名前で作り直すと、一覧には新しいものだけが出る", async () => {
+      const oldTag = await newTag("作り直しタグ-old")
+      await ctx.tags.delete(oldTag.id, owner)
+      const { db, schema } = ctx
+      const [fresh] = await db
+        .insert(schema.tags)
+        .values({ id: id("re-tag-new"), name: oldTag.name, userId: owner })
+        .returning()
+
+      const listed = (await ctx.tags.findMany({ userId: owner })).filter((t) => t.name === oldTag.name)
+      expect(listed.map((t) => t.id)).toEqual([fresh.id])
+    })
   })
 
   describe("リスト", () => {
-    async function newList(name: string) {
-      const list = await ctx.lists.create({ id: id(`list-${name}`), name, userId: owner })
-      const a = await ctx.lists.addItem({ id: id(`li-${name}-a`), listId: list.id, name: "a", quantity: 1 })
-      const b = await ctx.lists.addItem({ id: id(`li-${name}-b`), listId: list.id, name: "b", quantity: 1 })
-      return { list, a, b }
-    }
-
-    async function rawListItem(listItemId: string) {
-      const { db, schema, drizzle } = ctx
-      const [row] = await db.select().from(schema.listItems).where(drizzle.eq(schema.listItems.id, listItemId))
-      return row
-    }
-
-    it("作成したリストとリストのアイテムに field_modified_at が入る", async () => {
-      const { list, a } = await newList("create")
-      const { db, schema, drizzle } = ctx
-      const [row] = await db.select().from(schema.shoppingLists).where(drizzle.eq(schema.shoppingLists.id, list.id))
-      expect(row.fieldModifiedAt.name).toMatch(ISO_MS)
-      expect((await rawListItem(a.id)).fieldModifiedAt.checked).toMatch(ISO_MS)
-    })
-
-    it("リストのアイテムの ID が重複すると DuplicateIdError になる", async () => {
-      const { list, a } = await newList("dup")
-      await expect(
-        ctx.lists.addItem({ id: a.id, listId: list.id, name: "x", quantity: 1 })
-      ).rejects.toBeInstanceOf(ctx.errors.DuplicateIdError)
-    })
-
-    it("削除はリストとリストのアイテムの論理削除になり、取得の対象から外れる", async () => {
+    it("削除はリストとリストのアイテムの論理削除になり、アクセス判定の対象から外れる", async () => {
       const { list, a } = await newList("delete")
       await ctx.lists.delete(list.id, owner)
 
-      expect(await ctx.lists.findById(list.id)).toBeNull()
-      expect(await ctx.lists.canAccess(list.id, owner)).toBe(false)
-      const listed = await ctx.lists.findMany({ userId: owner, includeCompleted: true })
-      expect(listed.map((l) => l.id)).not.toContain(list.id)
+      expect((await rawList(list.id)).deletedAt).not.toBeNull()
       expect((await rawListItem(a.id)).deletedAt).not.toBeNull()
-      expect(await ctx.lists.findItemById(a.id)).toBeNull()
+      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "list", list.id, owner)).toBe("not_found")
+      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "listItem", a.id, owner)).toBe("not_found")
     })
 
-    it("リストのアイテムを外すと論理削除になり、リストの取得に含まれない", async () => {
-      const { list, a, b } = await newList("remove")
+    it("リストのアイテムを外すと論理削除になり、ほかのアイテムは残る", async () => {
+      const { a, b } = await newList("remove")
       await ctx.lists.removeItem(a.id, owner)
       expect((await rawListItem(a.id)).deletedAt).not.toBeNull()
-      const found = await ctx.lists.findById(list.id)
-      expect(found?.items.map((i) => i.id)).toEqual([b.id])
+      expect((await rawListItem(b.id)).deletedAt).toBeNull()
     })
 
-    it("チェックすると checked のキーと updated_at が更新され、スコープ外のユーザーはチェックできない", async () => {
-      const { a } = await newList("check")
-      const before = (await rawListItem(a.id)).fieldModifiedAt.checked
-      await ctx.lists.updateItem({ id: a.id, checked: true }, owner)
-      const row = await rawListItem(a.id)
-      expect(row.checked).toBe(true)
-      expect(row.fieldModifiedAt.checked >= before).toBe(true)
-      await expect(ctx.lists.updateItem({ id: a.id, checked: false }, stranger)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
-      expect((await rawListItem(a.id)).checked).toBe(true)
-    })
-
-    it("スコープ外のユーザーはリストを更新・削除できない", async () => {
-      const { list } = await newList("scoped")
-      await expect(ctx.lists.update({ id: list.id, name: "x" }, stranger)).rejects.toBeInstanceOf(
-        ctx.errors.RowNotFoundError
-      )
+    it("スコープ外のユーザーはリストの削除もリストのアイテムを外すこともできない", async () => {
+      const { list, a } = await newList("scoped")
       await expect(ctx.lists.delete(list.id, stranger)).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
-      expect((await ctx.lists.findById(list.id))?.name).toBe("scoped")
-    })
-
-    it("購入履歴は削除済みのリストを含まない", async () => {
-      const { list } = await newList("history")
-      await ctx.lists.update({ id: list.id, purchasedAt: new Date() }, owner)
-      await ctx.lists.delete(list.id, owner)
-      const history = await ctx.lists.findPurchaseHistory({ userId: owner })
-      expect(history.map((l) => l.id)).not.toContain(list.id)
+      await expect(ctx.lists.removeItem(a.id, stranger)).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
+      expect((await rawList(list.id)).deletedAt).toBeNull()
+      expect((await rawListItem(a.id)).deletedAt).toBeNull()
     })
   })
 
-  describe("同名のカタログアイテムの操作（#64）", () => {
-    it("同名のアイテムの削除は論理削除で、削除済みのアイテムは購入済みにしない", async () => {
-      const item = await newItem("same-name")
+  describe("同名のカタログアイテムの操作（#64・#179）", () => {
+    it("削除済みのアイテムは候補に出ず、ID を渡しても購入済みにも未購入にもしない", async () => {
       const scope = { userId: owner, groupId: null }
-      const deleted = await ctx.scope.deleteScopedItemsByName(ctx.db, scope, item.name)
-      expect(deleted).toEqual([item.id])
-      expect((await rawItem(item.id)).deletedAt).not.toBeNull()
-
-      // 削除済みのアイテムは候補に出ず、ID を渡しても購入済みにしない（#179）
-      expect(await ctx.scope.findScopedCandidatesByNames(ctx.db, scope, [item.name])).toEqual([])
-      const purchased = await ctx.scope.markItemsPurchased(ctx.db, scope, [item.id], new Date())
-      expect(purchased).toEqual([])
-    })
-  })
-  describe("削除したものと同じ名前での作り直し", () => {
-    it("アイテムとタグは、削除したものと同じ名前で作り直せ、一覧には新しいものだけが出る", async () => {
-      const oldTag = await ctx.tags.create({ id: id("re-tag-old"), name: "作り直しタグ", userId: owner })
-      const oldItem = await ctx.items.create({
-        id: id("re-item-old"), name: "作り直し", quantity: 1, userId: owner, tagIds: [oldTag.id],
-      })
-      await ctx.items.delete(oldItem.id, owner)
-      await ctx.tags.delete(oldTag.id, owner)
-
-      const newTag = await ctx.tags.create({ id: id("re-tag-new"), name: "作り直しタグ", userId: owner })
-      const newItem = await ctx.items.create({
-        id: id("re-item-new"), name: "作り直し", quantity: 1, userId: owner, tagIds: [newTag.id],
-      })
-
-      const itemsListed = (await ctx.items.findMany({ userId: owner, includePurchased: true })).filter(
-        (i) => i.name === "作り直し"
-      )
-      expect(itemsListed.map((i) => i.id)).toEqual([newItem.id])
-      expect(itemsListed[0].tags).toEqual([{ id: newTag.id, name: "作り直しタグ" }])
-      const tagsListed = (await ctx.tags.findMany({ userId: owner })).filter((t) => t.name === "作り直しタグ")
-      expect(tagsListed.map((t) => [t.id, t.usageCount])).toEqual([[newTag.id, 1]])
-    })
-
-    it("同名のアイテムを未購入に戻す処理は、削除済みのアイテムを対象にしない", async () => {
-      const scope = { userId: owner, groupId: null }
-      const gone = await newItem("revert-same")
-      await ctx.items.markAsPurchased(gone.id, owner)
+      const gone = await newItem("same-name")
+      const bought = await newItem("revert-same")
+      const { db, schema, drizzle } = ctx
+      const purchasedAt = new Date()
+      await db.update(schema.items).set({ purchasedAt }).where(drizzle.eq(schema.items.id, bought.id))
       await ctx.items.delete(gone.id, owner)
-      expect(await ctx.scope.findScopedCandidatesByNames(ctx.db, scope, [gone.name])).toEqual([])
-      expect(await ctx.scope.markItemsUnpurchased(ctx.db, scope, [gone.id])).toEqual([])
-      expect((await rawItem(gone.id)).purchasedAt).not.toBeNull()
-    })
-  })
+      await ctx.items.delete(bought.id, owner)
 
-  describe("履歴（購入済みのリスト）の表示", () => {
-    async function newHistory(name: string, tagId: string) {
-      const list = await ctx.lists.create({ id: id(`hist-${name}`), name, userId: owner })
-      const li = await ctx.lists.addItem({
-        id: id(`hist-li-${name}`), listId: list.id, name, quantity: 1, tagIds: [tagId],
-      })
-      await ctx.lists.updateItem({ id: li.id, checked: true }, owner)
-      await ctx.lists.update({ id: list.id, status: "completed" as never, purchasedAt: new Date() }, owner)
-      return { list, li }
-    }
-
-    const historyItems = async (listId: string) =>
-      (await ctx.lists.findPurchaseHistory({ userId: owner })).find((l) => l.id === listId)?.items
-
-    it("同じ名前のカタログのアイテムを削除しても、履歴のアイテムは残る（物理削除のときと同じ）", async () => {
-      const tag = await newTag("hist-keep")
-      const catalog = await newItem("履歴に残る", [tag.id])
-      const { list, li } = await newHistory("履歴に残る", tag.id)
-
-      await ctx.items.delete(catalog.id, owner)
-
-      expect(await historyItems(list.id)).toEqual([
-        expect.objectContaining({ id: li.id, name: "履歴に残る", tags: [{ id: tag.id, name: "hist-keep" }] }),
-      ])
-    })
-
-    it("タグを削除すると、履歴のアイテムのタグの表示から消える（物理削除のときと同じ）", async () => {
-      const tag = await newTag("hist-gone")
-      const { list, li } = await newHistory("タグが消える", tag.id)
-
-      await ctx.tags.delete(tag.id, owner)
-
-      expect(await historyItems(list.id)).toEqual([expect.objectContaining({ id: li.id, tags: [] })])
+      expect(await ctx.scope.findScopedCandidatesByNames(ctx.db, scope, [gone.name, bought.name])).toEqual([])
+      expect(await ctx.scope.markItemsPurchased(ctx.db, scope, [gone.id], new Date())).toEqual([])
+      expect(await ctx.scope.markItemsUnpurchased(ctx.db, scope, [bought.id])).toEqual([])
+      expect((await rawItem(gone.id)).purchasedAt).toBeNull()
+      expect((await rawItem(bought.id)).purchasedAt).not.toBeNull()
     })
   })
 
@@ -441,17 +273,9 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       ).toEqual({ userId: owner, groupId: null })
     })
 
-    it("削除済みのリストのアイテムは、アクセス判定で not_found", async () => {
-      const list = await ctx.lists.create({ id: id("access-list"), name: "l", userId: owner })
-      const li = await ctx.lists.addItem({ id: id("access-li"), listId: list.id, name: "x", quantity: 1 })
-      await ctx.lists.delete(list.id, owner)
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "listItem", li.id, owner)).toBe("not_found")
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "list", list.id, owner)).toBe("not_found")
-    })
-
     it("取り込み: 削除済みの同名のタグには寄せず、新しいタグを作る。削除済みと同じ ID は復活させない", async () => {
       const { db, schema, drizzle } = ctx
-      const deleted = await ctx.tags.create({ id: crypto.randomUUID(), name: "取り込みタグ", userId: owner })
+      const deleted = await newTag("取り込みタグ")
       await ctx.tags.delete(deleted.id, owner)
       const guestTagId = crypto.randomUUID()
       const empty = { items: [], lists: [], listItems: [], history: [] }
@@ -475,39 +299,6 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       expect(byId.get(deleted.id)).not.toBeNull()
       expect(byId.has(guestTagId)).toBe(true)
       expect(byId.get(guestTagId)).toBeNull()
-    })
-  })
-  describe("履歴の削除", () => {
-    it("リストの削除に失敗したら、同じトランザクションのカタログのアイテムの削除も戻す", async () => {
-      const catalog = await newItem("履歴の削除の巻き戻し")
-      const list = await ctx.lists.create({ id: id("hist-del"), name: "h", userId: owner })
-      const service = new ctx.ShoppingSyncService(ctx.lists)
-      const scope = { userId: owner, groupId: null }
-
-      // スコープ外のユーザーとしてリストを削除する（RowNotFoundError になる）
-      await expect(
-        service.deleteHistory(list.id, stranger, (tx) =>
-          ctx.scope.deleteScopedItemsByName(tx, scope, catalog.name)
-        )
-      ).rejects.toBeInstanceOf(ctx.errors.RowNotFoundError)
-
-      expect((await rawItem(catalog.id)).deletedAt).toBeNull()
-      expect(await ctx.lists.findById(list.id)).not.toBeNull()
-    })
-
-    it("成功すると、カタログのアイテムとリストの両方が論理削除され、削除したアイテムの ID を返す", async () => {
-      const catalog = await newItem("履歴の削除の成功")
-      const list = await ctx.lists.create({ id: id("hist-del-ok"), name: "h", userId: owner })
-      const service = new ctx.ShoppingSyncService(ctx.lists)
-      const scope = { userId: owner, groupId: null }
-
-      const ids = await service.deleteHistory(list.id, owner, (tx) =>
-        ctx.scope.deleteScopedItemsByName(tx, scope, catalog.name)
-      )
-
-      expect(ids).toEqual([catalog.id])
-      expect((await rawItem(catalog.id)).deletedAt).not.toBeNull()
-      expect(await ctx.lists.findById(list.id)).toBeNull()
     })
   })
 })

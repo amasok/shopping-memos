@@ -77,7 +77,6 @@ beforeEach(() => {
     configurable: true,
     value: { ...window.location, pathname: "/", search: "", assign: vi.fn(() => state.assignedWith.push(localStorage.getItem("lastKnownUser"))) },
   })
-  vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
 })
 
 afterEach(() => {

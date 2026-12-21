@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { loginWithOtp, openHomeAndWaitForMerge } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems, trpcQuery } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
 
@@ -62,10 +62,7 @@ async function loginAndMerge(page: Page, options: { reloads: boolean }) {
 
 /** サーバーにある、この名前のアイテムの件数 */
 async function serverItemCount(page: Page, name: string): Promise<number> {
-  const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", {
-    searchText: name,
-    includePurchased: true,
-  })
+  const items = await serverItems(page.request, null)
   return items.filter((i) => i.name === name).length
 }
 

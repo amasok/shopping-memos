@@ -45,7 +45,6 @@ beforeEach(() => {
   state.login.mockClear()
   state.discardExpiredUser.mockClear()
   setNavigatorOnline(true)
-  vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.open = true
   }
@@ -76,7 +75,7 @@ describe("セッション切れの知らせ", () => {
     expect(screen.queryByTestId("session-expired-discard")).toBeNull()
   })
 
-  it("フラグが false（drain モード）でもセッション切れの知らせを出す", () => {
+  it("消したフラグ（NEXT_PUBLIC_LOCAL_FIRST）が false で残っていてもセッション切れの知らせを出す（#62 O11）", () => {
     vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
     state.sessionExpired = true
     render(<ConnectionBanner />)
@@ -95,7 +94,6 @@ describe("セッション切れの知らせ", () => {
 
   it("セッションがなく未送信の変更を残したら、ゲストの表示に再ログインと消すを出す", () => {
     guestWithExpired()
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
     render(<ConnectionBanner />)
     expect(screen.getByRole("status")).toHaveTextContent(SESSION_EXPIRED_TEXT)
     expect(screen.getByTestId("session-expired-login")).toBeInTheDocument()

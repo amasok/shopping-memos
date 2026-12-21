@@ -33,7 +33,6 @@ beforeEach(() => {
   state.user = { id: "u1" }
   state.isMergeCompleted = true
   setNavigatorOnline(true)
-  vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
 })
 
 afterEach(() => {
@@ -79,7 +78,6 @@ describe("ConnectionBanner（#62 O9 の D5）", () => {
       state.status = "unauthenticated"
       state.isMergeCompleted = false
     }],
-    ["サーバーファースト", () => vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")],
     ["merge の前", () => {
       state.isMergeCompleted = false
     }],
@@ -88,6 +86,13 @@ describe("ConnectionBanner（#62 O9 の D5）", () => {
     render(<ConnectionBanner />)
     goOffline()
     expect(screen.queryByRole("status")).toBeNull()
+  })
+
+  it("消したフラグ（NEXT_PUBLIC_LOCAL_FIRST）が false で残っていても、ログイン中はオフラインでバナーを出す（#62 O11）", () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
+    render(<ConnectionBanner />)
+    goOffline()
+    expect(screen.getByTestId("connection-banner")).toBeInTheDocument()
   })
 
   it.each([false, true])("Header（戻るボタン %s）ではバーの下（header の中）にバナーが出る", (showBackButton) => {

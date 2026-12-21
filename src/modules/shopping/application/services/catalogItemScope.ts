@@ -1,8 +1,8 @@
-import { and, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm"
-import { items, itemTags, shoppingLists } from "@/infrastructure/db/drizzle/schema"
+import { and, inArray, isNotNull, isNull, type SQL } from "drizzle-orm"
+import { items } from "@/infrastructure/db/drizzle/schema"
 import { scopeCondition, type DbExecutor } from "@/infrastructure/db/ownership"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
-import { fieldNotNewerThan, notDeleted, softDeleteValues, touchFields } from "@/infrastructure/db/syncColumns"
+import { fieldNotNewerThan, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
 
 // 所有スコープの型と純粋な判定（OwnerScope・isSameScope）は src/shared/domain/ownerScope.ts、
 // DB を使う判定は src/infrastructure/db/ownership.ts に 1 つだけ置く（#101・#179）。ここからは再エクスポートしない（#151）
@@ -20,20 +20,6 @@ export type ListScope = OwnerScope
  */
 export function catalogItemScopeCondition(scope: ListScope): SQL {
   return and(scopeCondition(items, scope), notDeleted(items)) as SQL
-}
-
-/**
- * リストの所有スコープを取得する
- */
-export async function getListScope(
-  executor: DbExecutor,
-  listId: string
-): Promise<ListScope | null> {
-  const [row] = await executor
-    .select({ userId: shoppingLists.userId, groupId: shoppingLists.groupId })
-    .from(shoppingLists)
-    .where(and(eq(shoppingLists.id, listId), notDeleted(shoppingLists)))
-  return row ?? null
 }
 
 /** 照合の候補として読むカタログのアイテムの列（domain の CatalogCandidate） */
@@ -127,60 +113,4 @@ export async function markItemsUnpurchased(
     )
     .returning({ id: items.id })
   return rows.map((r) => r.id)
-}
-
-/**
- * 選んだ未購入のカタログアイテムを論理削除する（タグの関連は消す。179b）。
- * スコープの外・論理削除済み・購入済みのアイテムは、ID を渡しても変えない
- * @returns 削除したカタログアイテムID
- */
-export async function deleteUnpurchasedItems(
-  executor: DbExecutor,
-  scope: ListScope,
-  ids: readonly string[]
-): Promise<string[]> {
-  if (ids.length === 0) return []
-  const rows = await executor
-    .update(items)
-    .set(softDeleteValues())
-    .where(and(inArray(items.id, [...ids]), isNull(items.purchasedAt), catalogItemScopeCondition(scope)))
-    .returning({ id: items.id })
-  const deleted = rows.map((r) => r.id)
-  if (deleted.length > 0) {
-    await executor.delete(itemTags).where(inArray(itemTags.itemId, deleted))
-  }
-  return deleted
-}
-
-/**
- * スコープ内の同名カタログアイテムを論理削除する（タグの関連は消す。#62 O3b）
- *
- * 名前は暗号化されるので SQL では比べられない（#297 の D5）。スコープの論理削除されていない行を
- * `SELECT … FOR UPDATE` で読んでロックし、復号した名前で ID を選んでから論理削除する。
- * ロックを待つ間に別の要求が名前を変えた行は、ロックの後に読み直した新しい名前で選ぶので消さない。
- * ロックを保つため、トランザクションの中で呼ぶ
- * @returns 削除したカタログアイテムID
- */
-export async function deleteScopedItemsByName(
-  executor: DbExecutor,
-  scope: ListScope,
-  name: string
-): Promise<string[]> {
-  const candidates = await executor
-    .select({ id: items.id, name: items.name })
-    .from(items)
-    .where(catalogItemScopeCondition(scope))
-    .for("update")
-  const targetIds = candidates.filter((row) => row.name === name).map((row) => row.id)
-  if (targetIds.length === 0) return []
-  const rows = await executor
-    .update(items)
-    .set(softDeleteValues())
-    .where(and(inArray(items.id, targetIds), catalogItemScopeCondition(scope)))
-    .returning({ id: items.id })
-  const ids = rows.map((r) => r.id)
-  if (ids.length > 0) {
-    await executor.delete(itemTags).where(inArray(itemTags.itemId, ids))
-  }
-  return ids
 }

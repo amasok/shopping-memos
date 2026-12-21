@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems } from "./fixtures/trpc-helpers"
 
 /**
  * セッションを確かめられない間（オフラインなど）に作ったものの merge（#61 A3a）
@@ -51,10 +51,7 @@ test("セッションを確かめられない間に作った商品は、セッ�
   await expect
     .poll(
       async () => {
-        const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", {
-          searchText: name,
-          includePurchased: true,
-        })
+        const items = await serverItems(page.request, null)
         return items.filter((i) => i.name === name).length
       },
       { timeout: 30_000 }

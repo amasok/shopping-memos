@@ -20,7 +20,6 @@ import {
   readOfflineUser,
   saveLastKnownUser,
 } from "@/lib/auth/lastKnownUser"
-import { isLocalFirstEnabled } from "@/lib/featureFlags"
 import { clearLoginScopedState, ensureGuestDataMigrated } from "@/lib/db/guestData"
 
 export interface User {
@@ -31,7 +30,7 @@ export interface User {
 }
 
 /**
- * "offline"（#62 O9 の D1）: フラグが true で、セッションの取得が 401 以外のエラー（通信のエラー・5xx）になり、
+ * "offline"（#62 O9 の D1）: セッションの取得が 401 以外のエラー（通信のエラー・5xx）になり、
  * 30 日以内に確かめた lastKnownUser があるとき。user は lastKnownUser で、ログイン中として扱う
  */
 export type AuthStatus = "authenticated" | "unauthenticated" | "loading" | "offline"
@@ -105,7 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   if (!sessionUser) {
     if (isPending) {
       heldUser = offlineUser
-    } else if (failedNotUnauthorized && isLocalFirstEnabled()) {
+    } else if (failedNotUnauthorized) {
       if (offlineUser) {
         heldUser = offlineUser
       } else {
@@ -159,7 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void enqueue(() => retryPendingUserDbDeletion())
   }, [enqueue])
 
-  // ログイン中だと確かめたら、lastKnownUser を保存する（フラグに関わらず。取り直しのたびに verifiedAt を書き直す。D1）。
+  // ログイン中だと確かめたら、lastKnownUser を保存する（取り直しのたびに verifiedAt を書き直す。D1）。
   // 前と違うユーザーなら、前のユーザーの端末の後始末を終えてから保存する（D2）
   useEffect(() => {
     if (!data?.user?.id) return

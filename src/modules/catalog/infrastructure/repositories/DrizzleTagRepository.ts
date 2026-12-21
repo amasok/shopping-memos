@@ -1,24 +1,11 @@
 import { eq, and, sql, isNull, inArray } from "drizzle-orm"
-import { sortByName } from "../../domain/services/nameOrder"
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { accessibleByUser, canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
-import { RowNotFoundError, rethrowDuplicateId } from "@/infrastructure/db/errors"
-import {
-  createdFieldTimes,
-  notDeleted,
-  softDeleteValues,
-  touchFields,
-} from "@/infrastructure/db/syncColumns"
+import { accessibleByUser, type DbExecutor } from "@/infrastructure/db/ownership"
+import { RowNotFoundError } from "@/infrastructure/db/errors"
+import { notDeleted, softDeleteValues, touchFields } from "@/infrastructure/db/syncColumns"
 import { items, tags, itemTags } from "@/infrastructure/db/drizzle/schema"
 import type { TagRepository } from "../../domain/repositories/TagRepository"
-import type {
-  Tag,
-  CreateTagInput,
-  UpdateTagInput,
-  GetTagsQuery,
-  TagWithUsageCount,
-} from "../../domain/entities/Tag"
+import type { GetTagsQuery, TagWithUsageCount } from "../../domain/entities/Tag"
 
 /** 更新・削除の対象: 論理削除されておらず、操作したユーザーが使えるタグ（#73-1） */
 function writableTag(id: string, actorUserId: string) {
@@ -31,32 +18,6 @@ function writableTag(id: string, actorUserId: string) {
  * 削除は論理削除（deleted_at）。取得系は削除済みを返さない（#62 O3b）
  */
 export class DrizzleTagRepository implements TagRepository {
-  async create(input: CreateTagInput, executor: DbExecutor = db): Promise<Tag> {
-    // created_at / updated_at は DB の既定値（now()）にする
-    const [tag] = await executor
-      .insert(tags)
-      .values({
-        id: input.id,
-        name: input.name,
-        userId: input.userId,
-        groupId: input.groupId ?? null,
-        fieldModifiedAt: createdFieldTimes(["name"]),
-      })
-      .returning()
-      .catch((error: unknown) => rethrowDuplicateId(error, "tags", "タグ"))
-
-    return tag
-  }
-
-  async findById(id: string): Promise<Tag | null> {
-    const result = await db
-      .select()
-      .from(tags)
-      .where(and(eq(tags.id, id), notDeleted(tags)))
-
-    return result[0] ?? null
-  }
-
   async findMany(query: GetTagsQuery): Promise<TagWithUsageCount[]> {
     // 基本のクエリ条件を構築（論理削除済みは返さない）
     const conditions = [notDeleted(tags)]
@@ -75,14 +36,11 @@ export class DrizzleTagRepository implements TagRepository {
       throw new Error("findMany には groupId または userId の指定が必要です")
     }
 
-    // タグを取得
-    // 名前は暗号化されるので、復号してからアプリで並べる（UTF-16 の比較。#297 の D5）
-    const tagsResult = sortByName(
-      await db
-        .select()
-        .from(tags)
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
-    )
+    // タグを取得（並べ替えない。並べるのは端末。#62 O11）
+    const tagsResult = await db
+      .select()
+      .from(tags)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
 
     // 各タグの使用数を取得（論理削除済みのアイテムは数えない）
     const result: TagWithUsageCount[] = []
@@ -100,27 +58,6 @@ export class DrizzleTagRepository implements TagRepository {
     }
 
     return result
-  }
-
-  async update(input: UpdateTagInput, actorUserId: string, executor: DbExecutor = db): Promise<Tag> {
-    const updateData: PgUpdateSetSource<typeof tags> = {
-      ...touchFields(tags, input.name !== undefined ? ["name"] : []),
-    }
-
-    if (input.name !== undefined) {
-      updateData.name = input.name
-    }
-
-    const [updated] = await executor
-      .update(tags)
-      .set(updateData)
-      .where(writableTag(input.id, actorUserId))
-      .returning()
-    if (!updated) {
-      throw new RowNotFoundError("タグ")
-    }
-
-    return updated
   }
 
   async delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void> {
@@ -152,17 +89,6 @@ export class DrizzleTagRepository implements TagRepository {
         .set(touchFields(items, ["tagIds"]))
         .where(inArray(items.id, unlinked.map((row) => row.itemId)))
     }
-  }
-
-  async canAccess(tagId: string, userId: string): Promise<boolean> {
-    // タグを取得
-    const tag = await this.findById(tagId)
-    if (!tag) {
-      return false
-    }
-
-    // グループのタグはメンバー、個人のタグは作成者だけ（共通の判定。#101）
-    return canAccessScope(db, tag, userId)
   }
 }
 

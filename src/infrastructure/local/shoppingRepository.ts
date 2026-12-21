@@ -288,7 +288,7 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
 }
 
 /**
- * 履歴を消す（リスト・リストの商品・同じ名前と groupId のカタログの商品。今の tRPC の deleteHistory と同じ範囲）
+ * 履歴を消す（リスト・リストの商品・同じ名前と groupId のカタログの商品）
  * キューにはカタログの商品とリストの delete だけを積む（完了したリストの商品の delete はサーバーが断るため）
  */
 export async function deleteHistory(store: LocalStore, listId: string): Promise<void> {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createTagSchema, updateTagSchema, deleteTagSchema } from "../tag"
+import { createTagSchema, updateTagSchema } from "../tag"
 
 describe("createTagSchema", () => {
   it("有効な入力を受け入れる", () => {
@@ -65,24 +65,6 @@ describe("updateTagSchema", () => {
     const input = { name: "日用品" }
 
     const result = updateTagSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-})
-
-describe("deleteTagSchema", () => {
-  it("有効なUUIDを受け入れる", () => {
-    const input = { id: "550e8400-e29b-41d4-a716-446655440000" }
-
-    const result = deleteTagSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-  })
-
-  it("無効なUUIDを拒否する", () => {
-    const input = { id: "not-a-uuid" }
-
-    const result = deleteTagSchema.safeParse(input)
 
     expect(result.success).toBe(false)
   })

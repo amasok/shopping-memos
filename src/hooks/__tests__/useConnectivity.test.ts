@@ -25,7 +25,6 @@ beforeEach(() => {
   state.user = { id: "u1" }
   state.isMergeCompleted = true
   setNavigatorOnline(true)
-  vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
 })
 
 afterEach(() => {
@@ -69,15 +68,21 @@ describe("useConnectivity（#62 O9 の D5）", () => {
   })
 
   it.each([
-    ["ゲスト", { user: null, isMergeCompleted: false, flag: "true" }],
-    ["merge の前", { user: { id: "u1" }, isMergeCompleted: false, flag: "true" }],
-    ["サーバーファースト", { user: { id: "u1" }, isMergeCompleted: true, flag: "false" }],
+    ["ゲスト", { user: null, isMergeCompleted: false }],
+    ["merge の前", { user: { id: "u1" }, isMergeCompleted: false }],
   ])("%s ではローカルファーストのモードではない", (_label, c) => {
     state.user = c.user
     state.isMergeCompleted = c.isMergeCompleted
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", c.flag)
     const { result } = renderHook(() => useConnectivity())
     expect(result.current.isLocalMode).toBe(false)
+  })
+
+  it("ログイン中で merge 済みなら、消したフラグ（NEXT_PUBLIC_LOCAL_FIRST）が false で残っていてもローカルファースト（#62 O11）", () => {
+    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
+    state.syncOnline = false
+    const { result } = renderHook(() => useConnectivity())
+    expect(result.current.isLocalMode).toBe(true)
+    expect(result.current.isOffline).toBe(true)
   })
 })
 
@@ -93,10 +98,10 @@ describe("useOnlineOnly（#62 O9 の D6）", () => {
     expect(result.current).toEqual({ disabled: false, hint: null })
   })
 
-  it("サーバーファーストではオフラインでも押せる（今のまま）", () => {
+  it("消したフラグが false で残っていても、オフラインなら押せない（#62 O11）", () => {
     vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
     state.syncOnline = false
     const { result } = renderHook(() => useOnlineOnly())
-    expect(result.current.disabled).toBe(false)
+    expect(result.current.disabled).toBe(true)
   })
 })

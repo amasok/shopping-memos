@@ -267,8 +267,7 @@ describe("違うユーザーでのログイン", () => {
   })
 
   it("切り替えの後始末の途中は、前のユーザーを offline で出さない", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
-    await getUserDb(A).syncQueue.add(op("q1"))
+      await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)
     state.session = { data: sessionOf(B), isPending: false, error: null }
     renderProbe()
@@ -336,8 +335,7 @@ describe("セッション切れ（セッションがないと確かめたとき�
   })
 
   it("セッション切れで変更を残したユーザーは、そのあと通信のエラーになっても offline で出さない", async () => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
-    await getUserDb(A).syncQueue.add(op("q1"))
+      await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)
     renderProbe()
     await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))

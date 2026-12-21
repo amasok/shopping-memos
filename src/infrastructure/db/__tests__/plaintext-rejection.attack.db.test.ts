@@ -71,7 +71,6 @@ describe.skipIf(!TEST_DB_URL)(
       raw: import("postgres").Sql;
       schema: typeof import("@/infrastructure/db/drizzle/schema");
       drizzle: typeof import("drizzle-orm");
-      items: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository").itemRepository;
       push: typeof import("@/modules/sync/application/services/SyncPushService").syncPushService;
       pull: typeof import("@/modules/sync/application/services/SyncPullService").syncPullService;
       groups: { findMembers(groupId: string): Promise<unknown[]> };
@@ -99,9 +98,6 @@ describe.skipIf(!TEST_DB_URL)(
         }),
         schema: await import("@/infrastructure/db/drizzle/schema"),
         drizzle: await import("drizzle-orm"),
-        items: (
-          await import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository")
-        ).itemRepository,
         push: (
           await import("@/modules/sync/application/services/SyncPushService")
         ).syncPushService,
@@ -141,6 +137,15 @@ describe.skipIf(!TEST_DB_URL)(
       return id;
     }
 
+    /** ユーザーの商品を読む（列の復号を通す。サーバーの商品の一覧は #62 O11 で消した） */
+    function readItems(userId: string) {
+      const { db, schema, drizzle } = ctx;
+      return db
+        .select()
+        .from(schema.items)
+        .where(drizzle.eq(schema.items.userId, userId));
+    }
+
     async function rejects(
       run: () => Promise<unknown>,
       secrets: string[],
@@ -171,7 +176,7 @@ describe.skipIf(!TEST_DB_URL)(
         const id = crypto.randomUUID();
         await ctx.raw`INSERT INTO items (id, name, user_id) VALUES (${id}, ${bad}, ${user})`;
         await rejects(
-          () => ctx.items.findMany({ userId: user }),
+          () => readItems(user),
           [bad.trim().length > 3 ? bad : ""],
         );
         await rejects(
@@ -185,9 +190,9 @@ describe.skipIf(!TEST_DB_URL)(
       const user = await newUser();
       const id = crypto.randomUUID();
       await ctx.raw`INSERT INTO items (id, name, memo, user_id) VALUES (${id}, ${"x"}, ${SECRET}, ${user})`;
-      await rejects(() => ctx.items.findMany({ userId: user }), [SECRET]);
+      await rejects(() => readItems(user), [SECRET]);
       await ctx.raw`UPDATE items SET memo = '' WHERE id = ${id}`;
-      await rejects(() => ctx.items.findMany({ userId: user }), []);
+      await rejects(() => readItems(user), []);
     });
 
     it.each(BAD_VALUES)(

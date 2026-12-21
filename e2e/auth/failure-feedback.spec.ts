@@ -6,7 +6,7 @@ import { USER_A_EMAIL } from "./fixtures/auth-helpers"
  * 書き込みに失敗したときの知らせ（#259。openspec の ui-feedback）
  *
  * ログイン中に商品の作成が失敗したとき、トーストが出てシートと入力が残ることを確かめる。
- * E2E はローカルファースト（NEXT_PUBLIC_LOCAL_FIRST=true。#62 O9）で動くので、商品の作成はユーザー DB への書き込みになる
+ * ログイン中もローカルファースト（#62）なので、商品の作成はユーザー DB への書き込みになる
  * （通信のエラーでは失敗しない）。IndexedDB の書き込み（IDBObjectStore の add・put）を失敗させて再現する
  */
 

@@ -3,84 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderHook, waitFor } from "@testing-library/react"
 import { ShoppingMemosDB } from "@/lib/db"
 
-/** useItems の includeInActiveLists (#263): サーバーへの問い合わせの入力と、端末の DB の再取得 */
+/** useItems の includeInActiveLists (#263): 端末の DB の再取得 */
 const s = vi.hoisted(() => ({
   source: {} as Record<string, unknown>,
-  serverData: [] as unknown[],
-  getItemsQuery: vi.fn(),
 }))
 
 vi.mock("../useCatalogSource", () => ({ useCatalogSource: () => s.source }))
-vi.mock("@/infrastructure/trpc/client", () => ({
-  trpc: {
-    catalog: {
-      getItems: {
-        useQuery: (input: unknown, opts: unknown) => {
-          s.getItemsQuery(input, opts)
-          return { data: s.serverData, isLoading: false, error: null, refetch: vi.fn() }
-        },
-      },
-    },
-  },
-}))
 
 import { useItems } from "../useItems"
-
-const serverItem = (id: string, over: Record<string, unknown> = {}) => ({
-  id, name: id, quantity: 1, memo: null, groupId: null, purchasedAt: null, tags: [{ id: "t1", name: "x" }],
-  createdAt: new Date(), updatedAt: new Date(), ...over,
-})
-const lastInput = () => s.getItemsQuery.mock.calls.at(-1)![0]
-
-beforeEach(() => {
-  s.getItemsQuery.mockReset()
-  s.serverData = []
-  s.source = { mode: "server", store: null, awaitingFirstSync: false, isAuthLoading: false, selectedGroupId: undefined }
-})
-afterEach(() => vi.clearAllMocks())
-
-describe("useItems: サーバーへの問い合わせの入力", () => {
-  it("既定では includeInActiveLists を送らない (キーごと無い)", () => {
-    renderHook(() => useItems())
-    expect(Object.keys(lastInput())).not.toContain("includeInActiveLists")
-    expect(lastInput()).toMatchObject({ groupId: null, includePurchased: false })
-  })
-
-  it("false を明示しても送らない", () => {
-    renderHook(() => useItems({ includeInActiveLists: false }))
-    expect(Object.keys(lastInput())).not.toContain("includeInActiveLists")
-  })
-
-  it("true なら true を送り、ほかの入力は変えない", () => {
-    s.source.selectedGroupId = "g1"
-    renderHook(() => useItems({ includePurchased: true, includeInActiveLists: true, tagIds: ["a"] }))
-    expect(lastInput()).toEqual({ groupId: "g1", tagIds: ["a"], includePurchased: true, includeInActiveLists: true })
-  })
-
-  it("purchasedOnly では includePurchased を true にして送る", () => {
-    renderHook(() => useItems({ purchasedOnly: true, includeInActiveLists: true }))
-    expect(lastInput()).toMatchObject({ includePurchased: true, includeInActiveLists: true })
-  })
-
-  it("groupId を明示して undefined にすると、選んでいるグループではなく個人 (null) を問い合わせる", () => {
-    s.source.selectedGroupId = "g1"
-    renderHook(() => useItems({ groupId: undefined, includeInActiveLists: true }))
-    expect(lastInput().groupId).toBeNull()
-  })
-
-  it("認証が終わるまでは問い合わせを有効にしない", () => {
-    s.source.isAuthLoading = true
-    renderHook(() => useItems({ includeInActiveLists: true }))
-    expect(s.getItemsQuery.mock.calls.at(-1)![1]).toMatchObject({ enabled: false })
-  })
-
-  it("サーバーの groupId null は undefined に直し、includePurchased false なら購入済みを除く (フラグがあっても)", () => {
-    s.serverData = [serverItem("open"), serverItem("bought", { purchasedAt: new Date() }), serverItem("g", { groupId: "g1" })]
-    const { result } = renderHook(() => useItems({ includeInActiveLists: true }))
-    expect(result.current.items.map((i) => [i.id, i.groupId])).toEqual([["open", undefined], ["g", "g1"]])
-    expect(result.current.items[0].tagIds).toEqual(["t1"])
-  })
-})
 
 describe("useItems: 端末の DB", () => {
   let db: ShoppingMemosDB

@@ -1,7 +1,6 @@
 "use client"
 
 import { useLiveQuery } from "dexie-react-hooks"
-import { trpc } from "@/infrastructure/trpc/client"
 import { useCatalogSource } from "./useCatalogSource"
 import { queryListItems, queryLists } from "./shoppingQueries"
 
@@ -14,14 +13,11 @@ interface UseListsOptions {
 }
 
 /**
- * 買い物リスト一覧を取得するフック
- * グループ選択時: サーバーから取得
- * 個人モード: ローカルDBから取得
+ * 買い物リスト一覧を取得するフック（ゲスト DB かユーザー DB から読む）
  */
 export function useLists(options: UseListsOptions = {}) {
   const { groupId, status, includeCompleted = false, includeAllGroups = false } = options
-  const { mode, store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
-  const useServer = mode === "server"
+  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
 
   // 実際に使用するgroupId
   // 明示的にgroupIdが渡された場合（undefinedでも）はそれを使用
@@ -36,29 +32,6 @@ export function useLists(options: UseListsOptions = {}) {
     },
     [store, effectiveGroupId, status, includeCompleted, includeAllGroups]
   )
-
-  // サーバー（tRPC）クエリ
-  // effectiveGroupId が undefined の場合は null を送信（個人モード）
-  const serverQuery = trpc.shopping.getLists.useQuery(
-    {
-      groupId: effectiveGroupId ?? null,
-      status,
-      includeCompleted,
-      includeAllGroups,
-    },
-    {
-      enabled: useServer && !isAuthLoading,
-    }
-  )
-
-  if (useServer) {
-    return {
-      lists: serverQuery.data ?? [],
-      isLoading: serverQuery.isLoading || isAuthLoading,
-      error: serverQuery.error,
-      refetch: serverQuery.refetch,
-    }
-  }
 
   return {
     lists: localLists ?? [],
@@ -80,8 +53,7 @@ interface UseListsWithItemsOptions {
  */
 export function useListsWithItems(options: UseListsWithItemsOptions = {}) {
   const { status, includeCompleted = false } = options
-  const { mode, store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
-  const useServer = mode === "server"
+  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
 
   // 実際に使用するgroupId
   const effectiveGroupId = "groupId" in options ? options.groupId : selectedGroupId
@@ -104,31 +76,6 @@ export function useListsWithItems(options: UseListsWithItemsOptions = {}) {
     [store, localLists]
   )
 
-  // サーバー（tRPC）クエリ
-  // effectiveGroupId が undefined の場合は null を送信（個人モード）
-  const serverQuery = trpc.shopping.getLists.useQuery(
-    {
-      groupId: effectiveGroupId ?? null,
-      status,
-      includeCompleted,
-    },
-    {
-      enabled: useServer && !isAuthLoading,
-    }
-  )
-
-  if (useServer) {
-    // サーバーモードでは lists.data.items からアイテムを取得
-    const allListItems = (serverQuery.data ?? []).flatMap((list) => list.items ?? [])
-    return {
-      lists: serverQuery.data ?? [],
-      listItems: allListItems,
-      isLoading: serverQuery.isLoading || isAuthLoading,
-      error: serverQuery.error,
-      refetch: serverQuery.refetch,
-    }
-  }
-
   return {
     lists: localLists ?? [],
     listItems: localListItems ?? [],
@@ -147,8 +94,7 @@ interface UseListOptions {
  */
 export function useList(options: UseListOptions) {
   const { listId } = options
-  const { mode, store, awaitingFirstSync, isAuthLoading } = useCatalogSource()
-  const useServer = mode === "server"
+  const { store, awaitingFirstSync, isAuthLoading } = useCatalogSource()
 
   // ローカル（Dexie）クエリ
   const localList = useLiveQuery(
@@ -166,24 +112,6 @@ export function useList(options: UseListOptions) {
     },
     [store, listId]
   )
-
-  // サーバー（tRPC）クエリ
-  const serverQuery = trpc.shopping.getList.useQuery(
-    { id: listId },
-    {
-      enabled: useServer && !isAuthLoading,
-    }
-  )
-
-  if (useServer) {
-    return {
-      list: serverQuery.data ?? null,
-      items: serverQuery.data?.items ?? [],
-      isLoading: serverQuery.isLoading || isAuthLoading,
-      error: serverQuery.error,
-      refetch: serverQuery.refetch,
-    }
-  }
 
   return {
     list: localList ?? null,
