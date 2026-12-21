@@ -25,4 +25,4 @@
 - [x] 3.2 `SUPPORTED_SYNC_PROTOCOL_VERSIONS` を `[2]` にし、`SyncPushService` から版 1 の名前の照合の経路と版 1 用の patch を消す。版 1 のテストを `CLIENT_TOO_OLD` のテストに替える（sync「版 1 の同期は CLIENT_TOO_OLD で断る」）
 - [x] 3.3 `DataMergeService` から名前でのタグのまとめ（`findOwnTagIdByName`・`rememberOwnTag`）を消す（sync「サーバーはゲストのタグを名前でまとめない」）。3.1 が GREEN になる
 - [x] 3.4 Issue #299 の依存に「#62 O11（サーバーファーストの分岐の削除）」を足す（design の D6。GitHub への書き込みなので、段階 3 の PR を出すときにリーダーがする）。`docs/design-doc.md` の同期の節と `docs/features/offline-support.md` の取り込みの節に、完了・取り消しの `itemIds` と、取り込みのタグのまとめが端末に移ったことを書く
-- [ ] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
