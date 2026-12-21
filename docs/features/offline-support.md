@@ -160,7 +160,7 @@
 - SW の登録は `updateViaCache: "none"` にし、`/serwist/sw.js` は `Cache-Control: no-cache, no-store, must-revalidate` で配信する（Next.js 公式の PWA ガイドの推奨）。スクリプトの置き場所が `/serwist/` 配下でスコープが `/` なので、`Service-Worker-Allowed: /` ヘッダが付くことを E2E で確認する
 - **既存の `/sw.js` からの移行**: 本番の利用者の端末には、今の素通しの `/sw.js` がスコープ `/` で登録されている。新しい SW を同じスコープ `/` で登録すると、同じ登録のスクリプトが置き換わる。新しいページをまだ読み込んでいない端末も確実に掃除するため、`public/sw.js` は削除せず、**自分の登録を解除する SW** に書き換えて残す（キャッシュを消し、`registration.unregister()` するだけ）。R3 の安定を確認したら O11 で削除する
 - **新旧クライアントの混在**: 更新は利用者任意なので、古いシェルのまま新しい API を呼ぶ端末が残る。オフラインだった端末は、古いコードのまま数日後に push してくることもある。そこで次のようにする
-  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける
+  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける。例外: 版 1 は、全員がログインし直して版 2 の端末になったことを確かめたので、30 日を待たずに外した（#298。2026-12-22）
   - 対応外のバージョンなら `CLIENT_TOO_OLD` エラーを返す。未送信の操作はキューに残したまま、強制更新（下記）に進む
 - **強制更新（最低バージョン）**: 重大な不具合や API の非互換のときに、利用者の選択を待たずに更新させる
   - ビルドごとに `NEXT_PUBLIC_APP_VERSION`（コミット SHA）と `NEXT_PUBLIC_BUILD_TIME`（`next.config.ts` でビルド時の `Date.now()` を埋め込む）を持たせる。**リリース番号にはビルド時刻を使う**（Vercel のビルドは shallow clone なので、`git rev-list --count` でのコミット数は使えない。ビルド時刻なら、新しいデプロイほど必ず大きい）
@@ -218,7 +218,7 @@ R1 の時点（ゲスト用の `ShoppingMemosDB` だけがある）での振る�
 | 残したものの再送 | 同じアカウントで次にログインしたときに、もう一度送る。取り込み済みになっていれば「取り込み済み」になるだけで重複しない |
 | 取り込めなかった通知 | ログイン後の通知（「n 件のデータは取り込めませんでした」）に「**破棄する**」を付ける。押したら、そのアカウントの `pendingMerge` のレコードを消す（何度送っても取り込めないものを、利用者が消せるように。ゲストの画面には出さないため、ほかに消す方法がない）。「閉じる」は通知だけを閉じ、次のログインでまた送る |
 | 同じログインの間 | 再読み込みしても merge しない（`data-merge-completed-<userId>` は「このログインの間は merge 済み」の印。ゲストに戻ったら消す） |
-| タグ | 同じ名前の自分の個人タグがあれば、新しく作らずにそれにまとめる。ID が別のユーザーのタグと重なったタグは、新しい ID で作る。どちらも `idMappings` で付け替えを返し、クライアントは分割送信の後のリクエストの `tagIds` を付け替える。**`pendingMerge` に移したアイテム・リストアイテムが参照しているタグも、同じアカウントの分として `pendingMerge` に入れる**（再送のときにタグの参照が切れないように。通常のテーブルに残すと、タグの名前がほかのゲストに見える） |
+| タグ | 名前の突き合わせは端末がする（#298）。送る前に自分の個人タグを `catalog.getTags` で読み、同じ名前のタグがあれば、そのゲストのタグは送らず、`tagIds` を自分のタグの ID に付け替える（ゲストの中で同じ名前が重なれば最初の 1 つだけを送る。`planGuestTagMerge`）。自分のタグを読めなければ何も送らず、取り込みを失敗にする。サーバーは名前でまとめず、届いたタグをそのまま取り込む。ID が別のユーザーのタグと重なったタグだけは、サーバーが新しい ID で作って `idMappings` で付け替えを返し、クライアントは分割送信の後のリクエストの `tagIds` を付け替える。**`pendingMerge` に移したアイテム・リストアイテムが参照しているタグも、同じアカウントの分として `pendingMerge` に入れる**（再送のときにタグの参照が切れないように。通常のテーブルに残すと、タグの名前がほかのゲストに見える） |
 | ログアウト | 初期タグだけのゲストに戻る（残したデータは `pendingMerge` にあり、見えない）。ログイン中だけの状態（merge 済みの印・`selectedGroupId`）を消す |
 | セッション切れ | ログアウトと同じく、ゲストに戻った時点でログイン中だけの状態を消す |
 
@@ -330,11 +330,11 @@ output: {
   - リポジトリの「対象なし」（`RowNotFoundError`）は、その操作だけ `rejected`（`not_found`）にする（決まって失敗する操作で、キュー全体を止めない）
   - `purchasedAt` の値も、未来なら `serverTime` に丸める。返す `serverTime` は処理の後の時刻（丸めにはリクエストの開始時刻を使う）。`fieldTimes` のキーは 20 個まで
   - 予期しないエラー（DB の障害など）は、リクエスト全体を 500 にする（クライアントがまとめて再送する。適用済みの操作は `duplicate` になる）。1 操作 1 トランザクションで、`statement_timeout` は 30 秒
-  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。今は 1 と 2 を受け付ける（版 2 は #298 段階 1。端末はまだ 1 で送る）
-  - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで、複合操作の patch は 96KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。版 1 の要求は今までどおり名前で照合する（`itemIds` があっても形だけ確かめて使わない）。詳しくは `openspec/changes/298-client-side-name-matching/`
-  - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは tRPC と同じ（`finishShopping` は `{ location? }`、`revertHistory` は `{}`）。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
-    - `finishShopping`: チェック済みのリストのアイテムと同名の、リストと同じスコープのカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）
-    - `revertHistory`: リストのアイテムと同名の、購入済みのカタログのアイテムを未購入に戻し、リストを進行中に戻す
+  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付けるのは版 2 だけ（版 1 は #298 の段階 3 で断るようにした）
+  - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで。リストに対する複合操作の patch は 96KB まで、ほかの操作は 16KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。`itemIds` か `checkedEntryIds` がなければ `rejected`（`invalid_patch`）。詳しくは `openspec/specs/shopping/spec.md`・`openspec/specs/sync/spec.md`
+  - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは上の版 2 の形。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
+    - `finishShopping`: `itemIds` のうち、リストと同じスコープの未購入のカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）
+    - `revertHistory`: `itemIds` のうち、リストと同じスコープの購入済みのカタログのアイテムを未購入に戻し、リストを進行中に戻す
     - カタログのアイテムは、`purchasedAt` の時刻が操作の時刻より新しいものを変えない（フィールド単位の LWW。オフラインで完了した後に、別の端末で「未購入」に戻したものを、遅れて届いた完了で上書きしない）
     - リストの状態のフィールドが操作の時刻より新しく書き換えられていれば、何もせず `conflict`（`stale`）。完了済みのリストの完了は `conflict`（`already_completed`）、チェック済みのアイテムがないリストの完了は `conflict`（`no_checked_items`。#179 の 179b）、完了していないリストの取り消しは `conflict`（`not_completed`）。どれも `serverRow` に最新のリストを返す。リスト以外・不正なパッチは `rejected`（`invalid_patch`）、使えないリストは `rejected`（`not_found`）、削除済みのリストは `conflict`（`deleted`）
 
@@ -411,7 +411,7 @@ output: {
   - 買い物（tRPC）の変更の後は、`catalog.getItems` の invalidate の代わりに、フラグが true なら `sync()` する（「買いたいもの」の除外を追いつかせる）（O8 で、買い物も端末の DB に書くようになったのでやめた）
 - **O8 での細部（2026-11-17）**（`src/infrastructure/local/shoppingRepository.ts`、`src/hooks/data/shoppingQueries.ts`。仕様は `openspec/specs/shopping` の「端末の DB の…」）:
   - 買い物の hooks も O7 の `useCatalogSource` の経路を使う。ゲストの hooks にあった完了・取り消し・スナップショット・照合のコピーはなくなり、ゲストも同じリポジトリ（キューに積まない）を通る
-  - 完了と取り消しは、端末の DB のカタログの商品・リストの商品・リストを 1 トランザクションで更新し、キューには `finishShopping`（location）/ `revertHistory` を 1 つだけ積む（サーバーが同じ規則で適用する）。端末の照合は、リストと同じ groupId の同じ名前の商品
+  - 完了と取り消しは、端末の DB のカタログの商品・リストの商品・リストを 1 トランザクションで更新し、キューには `finishShopping`（location・`itemIds`・`checkedEntryIds`）/ `revertHistory`（`itemIds`）を 1 つだけ積む（サーバーは `itemIds` の商品だけを書き換える。#298）。端末の照合は、リストと同じ groupId の同じ名前の商品
   - 進行中のリストを消すときは、リストの商品ごとの `delete` も積む（送る前の create を圧縮で一緒に消す）。完了したリスト（履歴の削除を含む）では、リストの `delete` だけを積む（サーバーは完了したリストの商品の削除を `list_completed` で断る）
   - ゲストで残す振る舞い: チェック 0 件の完了はエラー、完了の照合は未購入だけ（`179b-finish-empty-list-dialog` で決める）。リストとリストの商品の並びは今のまま（`62-o8b-shopping-guest-order` で決める）。ローカルファーストはサーバーと同じ（作成の古い順、0 件でも完了でき、購入済みも更新する）
   - 完了・取り消しがサーバーで conflict / rejected になると、端末で変えたカタログの商品は全件の取り直しまでずれが残る（まれ。O9 の失敗の表示で見直す）

@@ -184,6 +184,14 @@ describe("enqueue（Dexie）", () => {
     expect(await all()).toEqual([])
   })
 
+  it("リスト以外への複合操作のパッチは、ほかの操作と同じ recordBytes まで（#298）", async () => {
+    const big = "a".repeat(REQUEST_LIMITS.recordBytes)
+    await expect(
+      enqueue(database, { entity: "item", entityId: ID, clientTime: T1, type: "finishShopping", patch: { location: big } })
+    ).rejects.toBeInstanceOf(QueueLimitError)
+    expect(await all()).toEqual([])
+  })
+
   it("fieldTimes のキーが上限を超えると積まない", async () => {
     const patch = Object.fromEntries(Array.from({ length: REQUEST_LIMITS.pushFieldTimes + 1 }, (_, i) => [`f${i}`, i]))
     await expect(enqueue(database, update(patch))).rejects.toThrow("fieldTimes")

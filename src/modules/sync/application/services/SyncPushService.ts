@@ -11,9 +11,7 @@ import {
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import {
-  applyFinishPlan,
   applyFinishPlanByIds,
-  applyRevertPlan,
   applyRevertPlanByIds,
   readListEntries,
   type LockedList,
@@ -37,13 +35,13 @@ import {
   CREATED_FIELDS,
   compoundPatchSchemas,
   createPatchSchemas,
-  legacyCompoundPatchSchemas,
   updatableFields,
   updatePatchSchemas,
   type FinishShoppingPatch,
   type ItemCreatePatch,
   type ListCreatePatch,
   type ListItemCreatePatch,
+  type RevertHistoryPatch,
   type TagCreatePatch,
 } from "../pushPatches"
 
@@ -164,22 +162,19 @@ function originalResult(payload: string): string | undefined {
 }
 
 export class SyncPushService {
-  /**
-   * @param protocolVersion 要求のプロトコルの版（対応外の版はルーターで断る）。版 2 の買い物の完了・履歴の取り消しは、
-   *   patch の itemIds で当てる（#298）。版 1 は今までどおり名前で照合する。版の判定は操作ではなく要求の単位
-   */
-  async push(userId: string, operations: SyncPushOperation[], protocolVersion: number = 1): Promise<SyncPushOutput> {
+  /** 操作を順に反映する（対応外のプロトコルの版は、ルーターが呼ぶ前に CLIENT_TOO_OLD で断る） */
+  async push(userId: string, operations: SyncPushOperation[]): Promise<SyncPushOutput> {
     // 未来の時刻の丸めには、リクエストの開始時刻を使う
     const serverMs = await dbNowMs()
     const results: SyncPushResult[] = []
     for (const op of operations) {
-      results.push({ opId: op.opId, ...(await this.applyOne(userId, op, serverMs, protocolVersion)) })
+      results.push({ opId: op.opId, ...(await this.applyOne(userId, op, serverMs)) })
     }
     // 返す serverTime は処理の後の時刻（クライアントは「serverTime − 受信時刻」で時計のずれを補正するため）
     return { serverTime: new Date(await dbNowMs()).toISOString(), results }
   }
 
-  private applyOne(userId: string, op: SyncPushOperation, serverMs: number, protocolVersion: number): Promise<Outcome> {
+  private applyOne(userId: string, op: SyncPushOperation, serverMs: number): Promise<Outcome> {
     return db.transaction(async (tx) => {
       // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。設計書）
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
@@ -211,7 +206,7 @@ export class SyncPushService {
 
       let outcome: Outcome
       try {
-        outcome = await this.apply(tx, userId, op, serverMs, protocolVersion)
+        outcome = await this.apply(tx, userId, op, serverMs)
       } catch (error) {
         // リポジトリの「対象なし」（UPDATE が 0 行。DB のエラーではないのでトランザクションは続けられる）は、
         // 決まって失敗する操作なので rejected にする（500 にすると、再送でもキュー全体が止まり続ける）
@@ -239,13 +234,7 @@ export class SyncPushService {
     })
   }
 
-  private async apply(
-    tx: DbExecutor,
-    userId: string,
-    op: SyncPushOperation,
-    serverMs: number,
-    protocolVersion: number
-  ): Promise<Outcome> {
+  private async apply(tx: DbExecutor, userId: string, op: SyncPushOperation, serverMs: number): Promise<Outcome> {
     // リストのアイテムは親のリストで判定する。親が削除済みなら、アイテムも削除済みと同じに扱う。
     // ロックは「親のリスト → リストのアイテム」の順に取る（リストの削除・完了と同じ順。逆だとデッドロックになる）。
     // そのため、親のリストの ID だけを先にロックなしで読む（list_id は変わらない）
@@ -285,24 +274,26 @@ export class SyncPushService {
         if (deleted) return { status: "applied" }
         return this.delete(tx, userId, op.entity, row)
       }
-      case "finishShopping":
-      case "revertHistory": {
-        if (op.entity !== "list") return rejected("invalid_patch")
-        // 版 2 は itemIds（完了は checkedEntryIds も）が必須。版 1 は形だけ確かめて使わない（#298 D4）
-        const byIds = protocolVersion >= 2
-        const schemas = byIds ? compoundPatchSchemas : legacyCompoundPatchSchemas
-        const parsed = schemas[op.type].safeParse(op.patch ?? {})
-        if (!parsed.success) return rejected("invalid_patch")
+      case "finishShopping": {
+        const parsed = compoundPatchSchemas.finishShopping.safeParse(op.patch ?? {})
+        if (op.entity !== "list" || !parsed.success) return rejected("invalid_patch")
         if (!row || !usable) return rejected("not_found")
-        if (deleted) {
-          return { status: "conflict", reason: "deleted", serverRow: await toServerRow(tx, "list", row.id) }
-        }
-        const opTime = clampTime(op.clientTime, serverMs)
-        return op.type === "finishShopping"
-          ? this.finishShopping(tx, row, parsed.data as FinishShoppingPatch | { location?: string | null }, opTime, byIds)
-          : this.revertHistory(tx, row, parsed.data as { itemIds?: string[] }, opTime, byIds)
+        if (deleted) return this.deletedList(tx, row)
+        return this.finishShopping(tx, row, parsed.data, clampTime(op.clientTime, serverMs))
+      }
+      case "revertHistory": {
+        const parsed = compoundPatchSchemas.revertHistory.safeParse(op.patch ?? {})
+        if (op.entity !== "list" || !parsed.success) return rejected("invalid_patch")
+        if (!row || !usable) return rejected("not_found")
+        if (deleted) return this.deletedList(tx, row)
+        return this.revertHistory(tx, row, parsed.data, clampTime(op.clientTime, serverMs))
       }
     }
+  }
+
+  /** 複合操作の対象のリストが削除済み（削除が勝つ） */
+  private async deletedList(tx: DbExecutor, row: Row): Promise<Outcome> {
+    return { status: "conflict", reason: "deleted", serverRow: await toServerRow(tx, "list", row.id) }
   }
 
   /**
@@ -319,22 +310,20 @@ export class SyncPushService {
 
   /**
    * 買い物の完了（#62 O4b・#179）。domain の planFinishShopping の規則と
-   * 手順（shoppingCompletion の applyFinishPlan）を、1 トランザクションで操作の時刻で適用する
+   * 手順（shoppingCompletion の applyFinishPlanByIds）を、1 トランザクションで操作の時刻で適用する
    * - 進行中でなければ conflict（already_completed）。チェック済みのアイテムがなければ conflict（no_checked_items。179b）。
    *   リストの状態が操作の時刻より新しければ conflict（stale）
-   * - 版 2（#298）: サーバーのチェック済みのリストのアイテムの ID の集まりが checkedEntryIds と違えば conflict（stale）。
-   *   名前を読まず、itemIds のうち、リストと同じスコープの未購入のカタログのアイテムを購入済みにする
-   * - 版 1: チェック済みのアイテムと同名の、リストと同じスコープの未購入のカタログのアイテムを購入済みにする
-   * - どちらも purchasedAt が操作の時刻より新しいものは変えない
+   * - サーバーのチェック済みのリストのアイテムの ID の集まりが checkedEntryIds と違えば conflict（stale）（#298）
+   * - カタログのアイテムの名前を読まず、itemIds のうち、リストと同じスコープの未購入のものを購入済みにする（#298）。
+   *   purchasedAt が操作の時刻より新しいものは変えない
    * - 未チェックのリストのアイテムは論理削除する（カタログのアイテムに戻る）
    * - リストを完了にする（status / completedAt / purchasedAt / location の時刻は操作の時刻）
    */
   private async finishShopping(
     tx: DbExecutor,
     row: Row,
-    patch: FinishShoppingPatch | { location?: string | null },
-    opTime: string,
-    byIds: boolean
+    patch: FinishShoppingPatch,
+    opTime: string
   ): Promise<Outcome> {
     const entries = await readListEntries(tx, row.id)
     const plan = planFinishShopping({ status: String(row.status), entries, at: new Date(opTime), location: patch.location })
@@ -345,34 +334,27 @@ export class SyncPushService {
     const stale = await this.staleListState(tx, row, opTime)
     if (stale) return stale
 
-    if (byIds) {
-      const { itemIds, checkedEntryIds } = patch as FinishShoppingPatch
-      const serverChecked = entries.filter((e) => e.checked).map((e) => e.id)
-      if (!sameIdSet(serverChecked, checkedEntryIds)) {
-        return { status: "conflict", reason: "stale", serverRow: await toServerRow(tx, "list", row.id) }
-      }
-      await applyFinishPlanByIds(tx, lockedList(row), plan, itemIds, { opTime })
-    } else {
-      await applyFinishPlan(tx, lockedList(row), plan, { opTime })
+    const serverChecked = entries.filter((e) => e.checked).map((e) => e.id)
+    if (!sameIdSet(serverChecked, patch.checkedEntryIds)) {
+      return { status: "conflict", reason: "stale", serverRow: await toServerRow(tx, "list", row.id) }
     }
+    await applyFinishPlanByIds(tx, lockedList(row), plan, patch.itemIds, { opTime })
     return { status: "applied" }
   }
 
   /**
    * 履歴の取り消し（#62 O4b・#179）。planRevertHistory の規則と
-   * 手順（applyRevertPlan）を、1 トランザクションで操作の時刻で適用する
+   * 手順（applyRevertPlanByIds）を、1 トランザクションで操作の時刻で適用する
    * - 購入日時がなければ conflict（not_completed）。リストの状態が操作の時刻より新しければ conflict（stale）
-   * - 版 2（#298）: 名前を読まず、itemIds のうち、リストと同じスコープの購入済みのカタログのアイテムを未購入に戻す
-   * - 版 1: リストのアイテムと同名の、購入済みのカタログのアイテムを未購入に戻す
-   * - どちらも purchasedAt が操作の時刻より新しいものは変えない
+   * - カタログのアイテムの名前を読まず、itemIds のうち、リストと同じスコープの購入済みのものを未購入に戻す（#298）。
+   *   purchasedAt が操作の時刻より新しいものは変えない
    * - リストを進行中に戻す
    */
   private async revertHistory(
     tx: DbExecutor,
     row: Row,
-    patch: { itemIds?: string[] },
-    opTime: string,
-    byIds: boolean
+    patch: RevertHistoryPatch,
+    opTime: string
   ): Promise<Outcome> {
     const entries = await readListEntries(tx, row.id)
     const plan = planRevertHistory({ purchasedAt: row.purchasedAt as Date | null, entries })
@@ -382,11 +364,7 @@ export class SyncPushService {
     const stale = await this.staleListState(tx, row, opTime)
     if (stale) return stale
 
-    if (byIds) {
-      await applyRevertPlanByIds(tx, lockedList(row), plan, patch.itemIds ?? [], { opTime })
-    } else {
-      await applyRevertPlan(tx, lockedList(row), plan, { opTime })
-    }
+    await applyRevertPlanByIds(tx, lockedList(row), plan, patch.itemIds, { opTime })
     return { status: "applied" }
   }
 

@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest"
 import {
-  findScopedCandidatesByNames,
   markItemsPurchased,
   markItemsUnpurchased,
 } from "../application/services/catalogItemScope"
@@ -14,37 +13,14 @@ const group = { userId: "user-A", groupId: "group-1" }
 const itemQueries = (queries: ReturnType<typeof createFakeDb>["queries"]) =>
   queries.filter((q) => q.table === "items")
 
-/** 候補として返すアイテム（ID で UPDATE すると returning で返る） */
+/** カタログのアイテム（ID で UPDATE すると returning で返る） */
 const candidates = [
   { id: "mine-1", name: "牛乳" },
   { id: "mine-2", name: "卵" },
 ]
 
-describe("カタログアイテムのスコープ付き読み込み・更新 (#64・#179)", () => {
+describe("カタログアイテムのスコープ付きの更新 (#64・#179)", () => {
   describe("個人リスト", () => {
-    it("候補の読み込みは、groupId なし・作成者・未削除の条件で読み、名前の一覧に入っているものだけを返す", async () => {
-      const others = [...candidates, { id: "mine-3", name: "豆乳" }]
-      const { db, queries } = createFakeDb({ catalogItems: others })
-
-      const rows = await findScopedCandidatesByNames(db as unknown as DbExecutor, personal, ["牛乳", "卵"])
-
-      expect(rows).toEqual(candidates)
-      const [q] = itemQueries(queries)
-      expect(q.kind).toBe("select")
-      // 名前は暗号化されるので SQL では比べない（#297）
-      expect(q.sql).not.toContain('"items"."name"')
-      expect(q.sql).toContain('"items"."group_id" is null')
-      expect(q.sql).toContain('"items"."user_id" = $1')
-      expect(q.sql).toContain('"items"."deleted_at" is null')
-      expect(q.params).toEqual(["user-A"])
-    })
-
-    it("名前がなければ候補を読まない", async () => {
-      const { db, queries } = createFakeDb({ catalogItems: candidates })
-      expect(await findScopedCandidatesByNames(db as unknown as DbExecutor, personal, [])).toEqual([])
-      expect(queries).toHaveLength(0)
-    })
-
     it("購入済み更新は、選んだ ID とスコープ・未削除の条件で絞り、実際に更新した ID を返す", async () => {
       const { db, queries } = createFakeDb({ catalogItems: candidates })
 
@@ -88,12 +64,11 @@ describe("カタログアイテムのスコープ付き読み込み・更新 (#6
       const { db, queries } = createFakeDb({ catalogItems: candidates })
       const exec = db as unknown as DbExecutor
 
-      await findScopedCandidatesByNames(exec, group, ["牛乳"])
       await markItemsPurchased(exec, group, ["mine-1"], NOW)
       await markItemsUnpurchased(exec, group, ["mine-1"])
 
       const qs = itemQueries(queries)
-      expect(qs).toHaveLength(3)
+      expect(qs).toHaveLength(2)
       for (const q of qs) {
         expect(q.sql).toMatch(/"items"\."group_id" = \$[12]/)
         expect(q.sql).not.toContain("user_id")
@@ -106,16 +81,15 @@ describe("カタログアイテムのスコープ付き読み込み・更新 (#6
 
   describe("所有者が特定できないリスト", () => {
     it("何にも一致しない条件になる", async () => {
-      const { db, queries } = createFakeDb({ itemIdsByName: { 牛乳: ["other-1"] } })
+      const { db, queries } = createFakeDb({ catalogItems: [{ id: "other-1" }] })
       const exec = db as unknown as DbExecutor
       const scope = { userId: null, groupId: null }
 
-      await findScopedCandidatesByNames(exec, scope, ["牛乳"])
       await markItemsPurchased(exec, scope, ["other-1"], NOW)
       await markItemsUnpurchased(exec, scope, ["other-1"])
 
       const qs = itemQueries(queries)
-      expect(qs).toHaveLength(3)
+      expect(qs).toHaveLength(2)
       for (const q of qs) {
         expect(q.sql).toContain("false")
         expect(q.sql).not.toContain('"items"."user_id"')

@@ -59,6 +59,16 @@ describe("selectItemsToPurchase（買い物の完了の照合）", () => {
   it("名前が空なら何も選ばない", () => {
     expect(selectItemsToPurchase([], [item({ id: "milk" })], { userId: "u1", groupId: null })).toEqual([])
   })
+
+  it("名前は完全一致で照合する（前後の空白・大文字小文字・Unicode の正規化違いは別の名前）", () => {
+    const candidates = [
+      item({ id: "exact", name: "Café" }),
+      item({ id: "nfd", name: "Cafe\u0301" }),
+      item({ id: "space", name: "Café " }),
+      item({ id: "lower", name: "café" }),
+    ]
+    expect(selectItemsToPurchase(["Café"], candidates, { userId: "u1", groupId: null })).toEqual(["exact"])
+  })
 })
 
 describe("selectItemsToUnpurchase（履歴の取り消しの照合）", () => {

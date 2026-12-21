@@ -9,7 +9,7 @@ import { serverItems, trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
  * 分割送信の再試行では、同じユーザーが前回取り込んだ同じ ID の INSERT 失敗を失敗に数えない（alreadyMergedCount）。
  * その判定が他人のデータには働かないこと、他人のデータは変わらないことを確かめる。
  * アイテム・リストは失敗として数える。タグは、同じブラウザで別のアカウントが先に取り込んだ初期タグで起きるため、
- * 失敗にせず、新しい ID（または同じ名前の自分のタグ）に付け替える
+ * 失敗にせず、新しい ID に付け替える
  */
 test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
   type MergeResponse = {

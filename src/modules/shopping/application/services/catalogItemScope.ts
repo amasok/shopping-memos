@@ -13,50 +13,13 @@ export type ListScope = OwnerScope
 /**
  * リストと同じスコープのカタログアイテムに限定する WHERE 条件
  *
- * リスト内アイテム（スナップショット）からカタログアイテムを名前で引く処理は、
+ * 端末から届いた ID でカタログアイテムを書き換える処理は、
  * 必ずこの条件を付けて他ユーザー・他グループのアイテムを対象外にすること。
  * スコープが特定できない場合（所有者なしの個人リスト）は何にも一致しない。
  * 論理削除済みのアイテムは対象外（#62 O3b）
  */
 export function catalogItemScopeCondition(scope: ListScope): SQL {
   return and(scopeCondition(items, scope), notDeleted(items)) as SQL
-}
-
-/** 照合の候補として読むカタログのアイテムの列（domain の CatalogCandidate） */
-export interface ScopedCatalogCandidate {
-  id: string
-  name: string
-  userId: string | null
-  groupId: string | null
-  purchasedAt: Date | null
-  deletedAt: Date | null
-}
-
-/**
- * スコープ内の、名前が一致する、論理削除されていないカタログアイテムを読む（照合の候補。#179）
- * どれを書き換えるかは domain の照合（catalogMatch.ts）で選ぶ。ここの条件は読む量を絞るためで、
- * 書き込みの WHERE にも同じスコープの条件を付ける（markItemsPurchased など）
- */
-export async function findScopedCandidatesByNames(
-  executor: DbExecutor,
-  scope: ListScope,
-  names: readonly string[]
-): Promise<ScopedCatalogCandidate[]> {
-  if (names.length === 0) return []
-  // 名前は暗号化されるので SQL では比べられない。スコープの行を読み、復号した名前で選ぶ（#297 の D5）
-  const wanted = new Set(names)
-  const rows = await executor
-    .select({
-      id: items.id,
-      name: items.name,
-      userId: items.userId,
-      groupId: items.groupId,
-      purchasedAt: items.purchasedAt,
-      deletedAt: items.deletedAt,
-    })
-    .from(items)
-    .where(catalogItemScopeCondition(scope))
-  return rows.filter((row) => wanted.has(row.name))
 }
 
 /**

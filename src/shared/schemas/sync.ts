@@ -47,14 +47,14 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
 
 /**
  * 同期のプロトコルのバージョン（#62 O4）。
- * サーバーは現在と 1 つ前のバージョンを、少なくとも 30 日間受け付ける（docs/features/offline-support.md）
+ * 版を上げるとき、サーバーは現在と 1 つ前のバージョンを、少なくとも 30 日間受け付ける（docs/features/offline-support.md）
  *
  * 版 2（#298）: 買い物の完了・履歴の取り消しの patch に、端末が書き換えた商品の ID（itemIds）を入れ、
- * サーバーは名前で照合せずに ID で当てる。段階 1 でサーバーが版 2 を受け付け、段階 2 で端末を版 2 にした
- * （版 1 は段階 3 で断る）
+ * サーバーは名前で照合せずに ID で当てる。版 1（名前で照合）は、全員がログインし直して版 2 の端末になったことを
+ * 確かめ、30 日を待たずに外した（2026-12-22）
  */
 export const SYNC_PROTOCOL_VERSION = 2
-export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [1, 2]
+export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2]
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"
 
@@ -71,9 +71,19 @@ export const syncPushOperationTypeSchema = z.enum(["create", "update", "delete",
 
 export type SyncPushOperationType = z.infer<typeof syncPushOperationTypeSchema>
 
-/** リストに対する複合操作か（patch の大きさの上限が、ほかの操作と違う。#298） */
+/** 複合操作の種類か（リストに対してだけ使える） */
 export function isCompoundOperationType(type: SyncPushOperationType): type is "finishShopping" | "revertHistory" {
   return type === "finishShopping" || type === "revertHistory"
+}
+
+/**
+ * patch の JSON の大きさの上限（バイト）。リストに対する複合操作だけ大きい（#298）。
+ * リスト以外への複合操作は必ず断られるので、大きな patch を操作の記録（sync_operations）に残さないよう、ほかの操作と同じにする
+ */
+export function pushPatchByteLimit(op: { entity: SyncPushEntity; type: SyncPushOperationType }): number {
+  return op.entity === "list" && isCompoundOperationType(op.type)
+    ? REQUEST_LIMITS.compoundRecordBytes
+    : REQUEST_LIMITS.recordBytes
 }
 
 /** 操作の時刻（クライアントの時刻をサーバー時刻で補正したもの。ISO 8601） */
@@ -94,7 +104,7 @@ export const syncPushOperationSchema = z
     type: syncPushOperationTypeSchema,
     /**
      * 変更したフィールドだけ（作成では全フィールド）。JSON で REQUEST_LIMITS.recordBytes まで（#72）。
-     * 複合操作だけは REQUEST_LIMITS.compoundRecordBytes まで（#298。下の superRefine）
+     * リストに対する複合操作だけは REQUEST_LIMITS.compoundRecordBytes まで（#298。pushPatchByteLimit）
      */
     patch: z.record(z.string(), z.unknown()).optional(),
     /** patch の各フィールドの操作時刻。ないフィールドは clientTime を使う。キーは REQUEST_LIMITS.pushFieldTimes 個まで */
@@ -109,7 +119,7 @@ export const syncPushOperationSchema = z
   })
   .superRefine((op, ctx) => {
     if (op.patch === undefined) return
-    const limit = isCompoundOperationType(op.type) ? REQUEST_LIMITS.compoundRecordBytes : REQUEST_LIMITS.recordBytes
+    const limit = pushPatchByteLimit(op)
     if (!isWithinRecordBytes(op.patch, limit)) {
       ctx.addIssue({ code: "custom", path: ["patch"], message: `1 件のデータは ${limit} バイト以内です` })
     }

@@ -308,48 +308,31 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
   })
 
   describe("名前で比べる処理", () => {
-    it("ゲストのデータのマージで同じ名前の個人のタグを使い回し、ゲストの同じ名前のタグ 2 つはサーバーで 1 つになる", async () => {
+    it("サーバーはゲストのタグを名前でまとめない（突き合わせは端末がする。#298）", async () => {
       const user = await newOwner()
       const existing = crypto.randomUUID()
       await ctx.db.insert(ctx.schema.tags).values({ id: existing, name: "食品", userId: user })
       const now = new Date()
-      const guestA = crypto.randomUUID()
-      const guestB = crypto.randomUUID()
-      const guestC = crypto.randomUUID()
-      const guestD = crypto.randomUUID()
-      const itemA = crypto.randomUUID()
-      const itemC = crypto.randomUUID()
-      const itemD = crypto.randomUUID()
+      const guest = crypto.randomUUID()
+      const item = crypto.randomUUID()
       const result = await ctx.merge.merge(user, {
-        tags: [
-          { id: guestA, name: "食品", createdAt: now },
-          { id: guestC, name: "日用品", createdAt: now },
-          { id: guestD, name: "日用品", createdAt: now },
-          { id: guestB, name: "食品", createdAt: now },
-        ],
-        items: [
-          { id: itemA, name: "牛乳", quantity: 1, tagIds: [guestA, guestB], createdAt: now },
-          { id: itemC, name: "洗剤", quantity: 1, tagIds: [guestC], createdAt: now },
-          { id: itemD, name: "石けん", quantity: 1, tagIds: [guestD], createdAt: now },
-        ],
+        tags: [{ id: guest, name: "食品", createdAt: now }],
+        items: [{ id: item, name: "牛乳", quantity: 1, tagIds: [guest], createdAt: now }],
         lists: [],
         listItems: [],
         history: [],
       })
-      expect(result.failedCount).toBe(0)
+      expect(result).toMatchObject({ failedCount: 0, idMappings: [] })
       const tags = await ctx.db
         .select({ id: ctx.schema.tags.id, name: ctx.schema.tags.name })
         .from(ctx.schema.tags)
         .where(ctx.drizzle.eq(ctx.schema.tags.userId, user))
-      expect(tags.filter((t) => t.name === "食品").map((t) => t.id)).toEqual([existing])
-      expect(tags.filter((t) => t.name === "日用品").map((t) => t.id)).toEqual([guestC])
+      expect(tags.map((t) => `${t.id}:${t.name}`).sort()).toEqual([`${existing}:食品`, `${guest}:食品`].sort())
       const links = await ctx.db
         .select()
         .from(ctx.schema.itemTags)
-        .where(ctx.drizzle.inArray(ctx.schema.itemTags.itemId, [itemA, itemC, itemD]))
-      expect(links.map((l) => `${l.itemId}:${l.tagId}`).sort()).toEqual(
-        [`${itemA}:${existing}`, `${itemC}:${guestC}`, `${itemD}:${guestC}`].sort()
-      )
+        .where(ctx.drizzle.eq(ctx.schema.itemTags.itemId, item))
+      expect(links.map((l) => l.tagId)).toEqual([guest])
     })
   })
 })

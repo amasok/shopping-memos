@@ -97,7 +97,7 @@ const compoundIdsSchema = z
 const locationSchema = z.string().max(TEXT_LIMITS.location).nullish()
 
 /**
- * 複合操作（リストに対する操作）のパッチ。プロトコルの版 2（#298）
+ * 複合操作（リストに対する操作）のパッチ（#298）
  * - itemIds: 端末がその操作で書き換えたカタログの商品の ID（完了なら購入済みにした、取り消しなら未購入に戻した）
  * - checkedEntryIds: 完了で端末が照合に使ったチェック済みのリストの商品の ID（サーバーの集まりと違えば stale）
  */
@@ -106,22 +106,6 @@ export const compoundPatchSchemas = {
     .object({ location: locationSchema, itemIds: compoundIdsSchema, checkedEntryIds: compoundIdsSchema })
     .strict(),
   revertHistory: z.object({ itemIds: compoundIdsSchema }).strict(),
-} as const
-
-/**
- * 複合操作のパッチ。プロトコルの版 1（#62 O4b）。
- * 版 2 のアプリが積んだ操作を版 1 で送ることがあるので、itemIds・checkedEntryIds も形だけ確かめて受け付ける
- * （使わない。サーバーは名前で照合する）。段階 3（#298）で版 1 と一緒に消す
- */
-export const legacyCompoundPatchSchemas = {
-  finishShopping: z
-    .object({
-      location: locationSchema,
-      itemIds: compoundIdsSchema.optional(),
-      checkedEntryIds: compoundIdsSchema.optional(),
-    })
-    .strict(),
-  revertHistory: z.object({ itemIds: compoundIdsSchema.optional() }).strict(),
 } as const
 
 export type FinishShoppingPatch = z.infer<typeof compoundPatchSchemas.finishShopping>
