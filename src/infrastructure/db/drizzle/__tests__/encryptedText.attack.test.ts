@@ -4,7 +4,7 @@ import { decodeEncryptedValue, encodeEncryptedValue, EncryptedValueError } from 
 import { encryptField, fieldAad, isEnvelope } from "@/infrastructure/crypto/fieldCipher"
 import { FieldEncryptionConfigError, resolveFieldKeyring } from "@/infrastructure/crypto/keyring"
 
-/** 壊しにいく側のテスト（#297 段階 1）。入力が暗号文の形・鍵の誤設定で平文が書かれない・ログに値が出ない */
+/** 壊しにいく側のテスト（#297 段階 1・4）。入力が暗号文の形・鍵の誤設定で平文が書かれない・読まれない・ログに値が出ない */
 
 const ITEM_NAME = { table: "items", column: "name" }
 const ITEM_MEMO = { table: "items", column: "memo" }
@@ -23,18 +23,18 @@ function setEnv(values: Record<string, string | undefined>) {
 
 beforeEach(() => {
   saved = Object.fromEntries(NAMES.map((n) => [n, process.env[n]]))
-  setEnv({ FIELD_ENCRYPTION_KEYS: `1:${k1},2:${k2}`, FIELD_ENCRYPTION_ACTIVE_KEY: "2", FIELD_ENCRYPTION_WRITE: "on" })
+  setEnv({ FIELD_ENCRYPTION_KEYS: `1:${k1},2:${k2}`, FIELD_ENCRYPTION_ACTIVE_KEY: "2", FIELD_ENCRYPTION_WRITE: undefined })
 })
 afterEach(() => {
   setEnv(saved)
   vi.restoreAllMocks()
 })
 
-describe("入力が暗号文の形（WRITE=off でも平文のまま書かない）", () => {
+describe("入力が暗号文の形（平文のまま書かない）", () => {
   const validEnvelopeOfOtherColumn = () =>
     encryptField("他人のメモ", fieldAad("items", "memo"), resolveFieldKeyring(process.env))
 
-  it.each(["on", "off", undefined])("FIELD_ENCRYPTION_WRITE=%s: 本物の暗号文を入力にしても、保存される値は別の暗号文で、読むと入力の文字列に戻る", (write) => {
+  it.each(["on", "off", undefined])("FIELD_ENCRYPTION_WRITE=%s（残っていても見ない）: 本物の暗号文を入力にしても、保存される値は別の暗号文で、読むと入力の文字列に戻る", (write) => {
     setEnv({ FIELD_ENCRYPTION_WRITE: write })
     const input = validEnvelopeOfOtherColumn()
     const stored = encodeEncryptedValue(input, ITEM_NAME)
@@ -46,7 +46,6 @@ describe("入力が暗号文の形（WRITE=off でも平文のまま書かない
   })
 
   it("暗号文の形の入力を何重にも包んでも、1 回読むごとに 1 枚だけ外れて壊れない", () => {
-    setEnv({ FIELD_ENCRYPTION_WRITE: "off" })
     let value = validEnvelopeOfOtherColumn()
     const layers = [value]
     for (let i = 0; i < 5; i++) {
@@ -75,11 +74,11 @@ describe("入力が暗号文の形（WRITE=off でも平文のまま書かない
     log.mockRestore()
   })
 
-  it("版のない暗号文（s1.<本体> や s1..<本体>）は暗号文とみなさず、平文として返す（移行の間の平文の名前）", () => {
+  it("版のない暗号文（s1.<本体> や s1..<本体>）・知らない方式は、DB にあれば読むとエラーで、名前として入力すれば暗号化されて元に戻る", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
     const body = randomBytes(40).toString("base64url")
     for (const plain of [`s1.${body}`, `s1..${body}`, `s1.x.${body}`, `s2.1.${body}`]) {
-      expect(decodeEncryptedValue(plain, ITEM_NAME)).toBe(plain)
-      // 書き込みの暗号化が有効なら暗号化され、読むと元に戻る
+      expect(() => decodeEncryptedValue(plain, ITEM_NAME)).toThrow(EncryptedValueError)
       expect(decodeEncryptedValue(encodeEncryptedValue(plain, ITEM_NAME), ITEM_NAME)).toBe(plain)
     }
   })
@@ -91,7 +90,6 @@ describe("鍵の誤設定で平文が書かれない・読まれない", () => {
     ["鍵が空", { FIELD_ENCRYPTION_KEYS: "" }],
     ["鍵が壊れている", { FIELD_ENCRYPTION_KEYS: "1:@@@@" }],
     ["有効な版が空", { FIELD_ENCRYPTION_ACTIVE_KEY: "" }],
-    ["WRITE が不正（ON）", { FIELD_ENCRYPTION_WRITE: "ON" }],
   ]
   // 鍵が空・有効な版が空のときは、テストでは NODE_ENV=test なので開発用の鍵になる。本番相当にして試す
   const production = { NODE_ENV: "production" }
@@ -100,14 +98,11 @@ describe("鍵の誤設定で平文が書かれない・読まれない", () => {
     vi.unstubAllEnvs()
   })
 
-  it.each(bad)("%s: 書き込みも読み出し（平文の値でも）も例外にする", (_label, env) => {
+  it.each(bad)("%s: 書き込みも読み出しも例外にする", (_label, env) => {
     vi.stubEnv("NODE_ENV", production.NODE_ENV)
     setEnv(env)
-    for (const write of ["on", "off"]) {
-      if (!("FIELD_ENCRYPTION_WRITE" in env)) setEnv({ FIELD_ENCRYPTION_WRITE: write })
-      expect(() => encodeEncryptedValue("牛乳", ITEM_NAME)).toThrow(FieldEncryptionConfigError)
-      expect(() => decodeEncryptedValue("牛乳", ITEM_NAME)).toThrow(FieldEncryptionConfigError)
-    }
+    expect(() => encodeEncryptedValue("牛乳", ITEM_NAME)).toThrow(FieldEncryptionConfigError)
+    expect(() => decodeEncryptedValue("牛乳", ITEM_NAME)).toThrow(FieldEncryptionConfigError)
   })
 
   it("鍵の誤設定の例外の文言に、鍵・書こうとした値が入らない", () => {

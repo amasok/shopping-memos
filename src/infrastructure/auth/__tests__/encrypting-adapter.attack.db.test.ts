@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * メールアドレスの HMAC 引き（#297 段階 2）を壊しにいく側の実 DB テスト。
@@ -30,7 +31,6 @@ describe.skipIf(!TEST_DB_URL)("メールの HMAC 引きの攻撃（実 DB）", (
   const emails: string[] = []
 
   beforeAll(async () => {
-    expect(process.env.FIELD_ENCRYPTION_WRITE).toBe("on")
     const postgres = (await import("postgres")).default
     schema = await import("@/infrastructure/db/drizzle/schema")
     client = postgres(TEST_DB_URL!, { max: 10, prepare: false, onnotice: () => {} })
@@ -96,18 +96,19 @@ describe.skipIf(!TEST_DB_URL)("メールの HMAC 引きの攻撃（実 DB）", (
     return { auth, login, sendOtp }
   }
 
-  async function insertPlain(email: string, storedEmail = email) {
+  /** 列の型を通さずに、平文の email の行を入れる（email_hash は別のアドレスの HMAC。NOT NULL なので必ず入れる） */
+  async function insertPlain(email: string, hashOf: string) {
     const id = crypto.randomUUID()
     userIds.push(id)
     await db.execute(
-      drizzle.sql`INSERT INTO users (id, email, name, email_verified_flag) VALUES (${id}, ${storedEmail}, '', true)`
+      drizzle.sql`INSERT INTO users (id, email, email_hash, name, email_verified_flag) VALUES (${id}, ${email}, ${emailLookupHash(hashOf)}, '', true)`
     )
     return id
   }
   async function insertHashed(email: string) {
     const id = crypto.randomUUID()
     userIds.push(id)
-    await db.insert(schema.users).values({ id, email, emailHash: emailLookupHash(email), name: "" })
+    await db.insert(schema.users).values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "" }))
     return id
   }
   async function hashedCount(email: string) {
@@ -115,34 +116,38 @@ describe.skipIf(!TEST_DB_URL)("メールの HMAC 引きの攻撃（実 DB）", (
     return rows.length
   }
 
-  it("平文の行と email_hash のある行が同じアドレスで並ぶと、email_hash のある行を選ぶ", async () => {
+  it("平文の email の行には、そのアドレスで引いても一致しない（段階 4 で平文との OR を外した）", async () => {
     const email = newEmail()
-    const plain = await insertPlain(email)
-    const hashed = await insertHashed(email)
-    expect(await findUserIdByEmail(db, email)).toBe(hashed)
-    expect(await findUserIdByEmail(db, email.toUpperCase())).toBe(hashed)
+    const plain = await insertPlain(email, newEmail())
+    expect(await findUserIdByEmail(db, email)).toBeNull()
+    expect(await findUserIdByEmail(db, email.toUpperCase())).toBeNull()
+    // ログインすると、平文の行ではなく新しいユーザー（email_hash を持つ行）になる
     const user = await setup().login(email)
-    expect(user.id).toBe(hashed)
+    userIds.push(user.id)
     expect(user.id).not.toBe(plain)
+    expect(await hashedCount(email)).toBe(1)
   })
 
-  it("平文の行しかないときも、大文字・空白の入ったアドレスで同じ行が見つかる", async () => {
-    const email = newEmail()
-    const plain = await insertPlain(email)
-    expect(await findUserIdByEmail(db, `  ${email.toUpperCase()}\t`)).toBe(plain)
-    expect((await setup().login(` ${email.toUpperCase()} `)).id).toBe(plain)
-    expect(await hashedCount(email)).toBe(0)
-  })
-
-  it("暗号文の email は、email_hash が NULL でも平文のアドレスとは一致しない（別のユーザーと取り違えない）", async () => {
-    const email = newEmail()
+  it("email_hash のない行は作れない（NOT NULL）", async () => {
     const id = crypto.randomUUID()
     userIds.push(id)
-    // email_hash を後から消した暗号文の行。平文の比較に一致してはいけない
-    await db.insert(schema.users).values({ id, email, emailHash: null, name: "" })
-    const [{ raw }] = await db.execute<{ raw: string }>(drizzle.sql`SELECT email AS raw FROM users WHERE id = ${id}`)
-    expect(raw).toMatch(/^s1\./)
-    expect(await findUserIdByEmail(db, email)).toBeNull()
+    await expect(
+      db.execute(drizzle.sql`INSERT INTO users (id, email, name) VALUES (${id}, ${newEmail()}, '')`)
+    ).rejects.toMatchObject({ cause: { code: "23502" } })
+    await expect(
+      db.execute(drizzle.sql`INSERT INTO users (id, email, email_hash, name) VALUES (${id}, ${newEmail()}, NULL, '')`)
+    ).rejects.toMatchObject({ cause: { code: "23502" } })
+  })
+
+  it("users.email に一意の制約はなく、一意性は email_hash の一意のインデックスだけで守る", async () => {
+    const rows = await db.execute<{ conname: string }>(
+      drizzle.sql`SELECT conname FROM pg_constraint WHERE conrelid = 'users'::regclass AND contype = 'u'`
+    )
+    expect(Array.from(rows).map((r) => r.conname)).not.toContain("users_email_unique")
+    // 同じ平文の email の行が 2 つあっても（email_hash が違えば）入る
+    const email = newEmail()
+    await insertPlain(email, newEmail())
+    await insertPlain(email, newEmail())
   })
 
   it("正規化できないアドレスは、何もない・暗号文の行にも一致せず null", async () => {

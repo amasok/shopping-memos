@@ -13,8 +13,8 @@ import { normalizeEmail } from "@/shared/schemas/email"
  *   Vercel の production・preview では、テスト用・CI 用・開発用の鍵を断る
  * - エラーの文言には環境変数の名前だけを書き、値は書かない
  *
- * findUserIdByEmail は列の型を通らない生の SQL で引く（値はプレースホルダで渡し、sql.raw は使わない）。
- * そのため、平文のまま残った行（書き戻しの前。email_hash が NULL）の email とも比べられる。段階 4 でこの OR を外す
+ * findUserIdByEmail は列の型を通らない生の SQL で、email_hash だけで引く（値はプレースホルダで渡し、sql.raw は使わない）。
+ * 段階 4 で、email_hash が NULL の平文の行の email と比べる OR を外した（email_hash は NOT NULL）
  */
 
 type Env = Record<string, string | undefined>
@@ -84,16 +84,13 @@ export interface SqlExecutor {
   execute(query: SQL): PromiseLike<unknown>
 }
 
-/**
- * メールアドレスでユーザーの ID を引く。正規化できないアドレスや、いなければ null。
- * email_hash が一致する行を、email_hash が NULL の平文の行より先に返す
- */
+/** メールアドレスでユーザーの ID を引く。正規化できないアドレスや、いなければ null */
 export async function findUserIdByEmail(executor: SqlExecutor, email: string): Promise<string | null> {
   const normalized = normalizeEmail(email)
   if (!normalized) return null
   const hash = emailLookupHash(normalized)
   const rows = (await executor.execute(
-    sql`SELECT "id" FROM "users" WHERE "email_hash" = ${hash} OR ("email_hash" IS NULL AND "email" = ${normalized}) ORDER BY ("email_hash" IS NULL) LIMIT 1`
+    sql`SELECT "id" FROM "users" WHERE "email_hash" = ${hash} LIMIT 1`
   )) as ArrayLike<{ id: string }>
   return rows[0]?.id ?? null
 }

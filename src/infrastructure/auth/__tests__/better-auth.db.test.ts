@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { emailLookupHash, findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * Better Auth のメールのコードでのログイン（#61 A3a 2.1〜2.5）を実 DB で確かめるテスト
@@ -156,7 +157,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       userIds.push(id)
       await db
         .insert(schema.users)
-        .values({ id, email, emailHash: emailLookupHash(email), name: "花子", emailVerifiedFlag: true })
+        .values(withEmailHash({ id, email, emailHash: emailLookupHash(email), name: "花子", emailVerifiedFlag: true }))
       const ip = newIp()
 
       const sent = await t.send(email, ip)
@@ -436,7 +437,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       userIds.push(id)
       await db
         .insert(schema.users)
-        .values({ id, email: registered, emailHash: emailLookupHash(registered), name: "太郎", emailVerifiedFlag: true })
+        .values(withEmailHash({ id, email: registered, emailHash: emailLookupHash(registered), name: "太郎", emailVerifiedFlag: true }))
 
       const a = await t.send(registered, newIp())
       const b = await t.send(newEmail(), newIp())
@@ -582,10 +583,16 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       const groupId = crypto.randomUUID()
       userIds.push(id)
       // Google でログインして作られた行（A2 の expand で email_verified_flag は true、name あり）。
-      // 列の暗号化（#297）の書き戻しの前の行なので、列の型を通さずに平文で入れる（email_hash は NULL）
-      await db.execute(
-        drizzle.sql`INSERT INTO users (id, email, name, email_verified, email_verified_flag, image)
-          VALUES (${id}, ${email}, 'ママ', ${new Date("2026-01-01").toISOString()}, true, 'https://lh3.googleusercontent.com/a')`
+      // 列の暗号化（#297）の書き戻しの後の形（email・name は暗号文、email_hash あり）
+      await db.insert(schema.users).values(
+        withEmailHash({
+          id,
+          email,
+          name: "ママ",
+          emailVerified: new Date("2026-01-01"),
+          emailVerifiedFlag: true,
+          image: "https://lh3.googleusercontent.com/a",
+        })
       )
       await db.insert(schema.accounts).values({
         userId: id,

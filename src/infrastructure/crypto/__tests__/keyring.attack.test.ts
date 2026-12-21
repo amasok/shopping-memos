@@ -64,22 +64,6 @@ describe("鍵の形の細工", () => {
   })
 })
 
-describe("FIELD_ENCRYPTION_WRITE の取り違え", () => {
-  const base = { FIELD_ENCRYPTION_KEYS: `1:${key()}`, FIELD_ENCRYPTION_ACTIVE_KEY: "1" }
-
-  it.each(["ON", "On", "true", "1", "yes", "enabled", "on ,", "o n"])(
-    "%s は on とみなさず断る（黙って平文で書かない）",
-    (value) => {
-      configError({ ...base, FIELD_ENCRYPTION_WRITE: value })
-    }
-  )
-
-  it("前後の空白があっても on は on として読む（空白だけは off）", () => {
-    expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: " on " }).writeEnabled).toBe(true)
-    expect(resolveFieldKeyring({ ...base, FIELD_ENCRYPTION_WRITE: "   " }).writeEnabled).toBe(false)
-  })
-})
-
 describe("環境の取り違え", () => {
   const dummy = Buffer.from("e2e-local-0123456789abcdef012345").toString("base64")
 
@@ -117,7 +101,7 @@ describe("環境の取り違え", () => {
 })
 
 describe("currentFieldKeyring（キャッシュ）", () => {
-  const names = ["FIELD_ENCRYPTION_KEYS", "FIELD_ENCRYPTION_ACTIVE_KEY", "FIELD_ENCRYPTION_WRITE"] as const
+  const names = ["FIELD_ENCRYPTION_KEYS", "FIELD_ENCRYPTION_ACTIVE_KEY"] as const
   const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]))
   afterEach(() => {
     for (const n of names) {
@@ -134,14 +118,11 @@ describe("currentFieldKeyring（キャッシュ）", () => {
     expect(() => currentFieldKeyring()).not.toThrow()
   })
 
-  it("鍵だけ入れ替えても書き込みの切り替えだけ変えても、キャッシュが古い設定を返さない", () => {
+  it("鍵だけ入れ替えても、キャッシュが古い設定を返さない", () => {
     const k = key()
     process.env.FIELD_ENCRYPTION_KEYS = `1:${k}`
     process.env.FIELD_ENCRYPTION_ACTIVE_KEY = "1"
-    process.env.FIELD_ENCRYPTION_WRITE = "on"
-    expect(currentFieldKeyring().writeEnabled).toBe(true)
-    process.env.FIELD_ENCRYPTION_WRITE = "off"
-    expect(currentFieldKeyring().writeEnabled).toBe(false)
+    expect(currentFieldKeyring().keys.get(1)!.toString("base64")).toBe(k)
     const k2 = key()
     process.env.FIELD_ENCRYPTION_KEYS = `1:${k2}`
     expect(currentFieldKeyring().keys.get(1)!.toString("base64")).toBe(k2)

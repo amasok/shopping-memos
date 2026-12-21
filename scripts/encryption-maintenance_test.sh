@@ -68,6 +68,10 @@ done
 reset '200 {}'
 run "https://example.com" drop
 [ "$code" -eq 2 ] || fail "知らない action で止まらない"
+# 段階 4 で外した email-hash
+run "https://example.com" email-hash
+[ "$code" -eq 2 ] || fail "外した email-hash で止まらない"
+[ "$(calls)" = "0" ] || fail "外した email-hash で API を呼んだ"
 run "https://example.com"
 [ "$code" -eq 2 ] || fail "引数が足りないのに止まらない"
 
@@ -116,8 +120,8 @@ done
 
 # --- 残りが 0 になるまで呼ぶ（LIMIT を本文に入れる）
 reset \
-  '200 {"action":"rekey","processed":2,"skipped":0,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":3}' \
-  '200 {"action":"rekey","processed":3,"skipped":0,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":0}'
+  '200 {"action":"rekey","processed":2,"skipped":0,"failed":{"undecryptable":0},"remaining":3}' \
+  '200 {"action":"rekey","processed":3,"skipped":0,"failed":{"undecryptable":0},"remaining":0}'
 LIMIT=2 run "https://example.com" rekey
 [ "$code" -eq 0 ] || fail "残りが 0 になったのに失敗: $out"
 [ "$(calls)" = "2" ] || fail "呼んだ回数が 2 でない: $(calls)"
@@ -125,8 +129,8 @@ grep -qx '{"action":"rekey","limit":2}' "$tmp/data.log" || fail "LIMIT が本文
 echo "$out" | grep -q "書いた合計 5" || fail "合計が出ていない: $out"
 
 # --- 1 回で何も進まなければ止め、残りと飛ばした件数を出す
-reset '200 {"action":"rekey","processed":0,"skipped":1,"failed":{"undecryptable":2,"invalid":0,"duplicate":0},"remaining":2}' \
-  '200 {"action":"rekey","processed":0,"skipped":0,"failed":{"undecryptable":2,"invalid":0,"duplicate":0},"remaining":2}'
+reset '200 {"action":"rekey","processed":0,"skipped":1,"failed":{"undecryptable":2},"remaining":2}' \
+  '200 {"action":"rekey","processed":0,"skipped":0,"failed":{"undecryptable":2},"remaining":2}'
 run "https://example.com" rekey
 [ "$code" -eq 1 ] || fail "進まないのに止まらない"
 [ "$(calls)" = "1" ] || fail "進まないのに呼び続けた: $(calls)"
@@ -138,18 +142,18 @@ reset '200 {"action":"status","emailHashMissing":3,"columns":[]}' '200 {"action"
 run "https://example.com" encrypt
 [ "$code" -eq 1 ] || fail "email_hash が残っているのに encrypt を止めない"
 [ "$(calls)" = "1" ] || fail "email_hash が残っているのに encrypt を呼んだ"
-echo "$out" | grep -q "email-hash" || fail "email-hash を先に流すよう出ていない: $out"
+echo "$out" | grep -q "email_hash が NULL のユーザーが 3 人" || fail "email_hash が残っていることが出ていない: $out"
 
 reset '200 {"action":"status","emailHashMissing":0,"columns":[]}' \
-  '200 {"action":"encrypt","processed":1,"skipped":0,"failed":{"undecryptable":0,"invalid":0,"duplicate":0},"remaining":0}'
+  '200 {"action":"encrypt","processed":1,"skipped":0,"failed":{"undecryptable":0},"remaining":0}'
 run "https://example.com" encrypt
 [ "$code" -eq 0 ] || fail "email_hash が 0 なのに encrypt が失敗: $out"
 [ "$(sed -n 2p "$tmp/data.log")" = '{"action":"encrypt","limit":200}' ] || fail "既定の LIMIT が 200 でない"
 
 # --- 404・409・500 は理由を出して止まる
 for case_ in "404:トークンが違う" "409:断られました" "500:失敗しました" "400:形が正しくありません"; do
-  reset "${case_%%:*} {\"error\":\"refused\",\"message\":\"書き込みの暗号化が無効です\"}"
-  run "https://example.com" email-hash
+  reset "${case_%%:*} {\"error\":\"refused\",\"message\":\"limit が正しくありません\"}"
+  run "https://example.com" rekey
   [ "$code" -eq 1 ] || fail "HTTP ${case_%%:*} で止まらない"
   echo "$out" | grep -q "${case_#*:}" || fail "HTTP ${case_%%:*} の理由が出ていない: $out"
 done

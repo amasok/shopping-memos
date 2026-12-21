@@ -8,10 +8,9 @@ import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
  * 暗号化する列の型（#297 の design D1〜D4）
  *
  * `encryptedText(<SQL のテーブル名>, <SQL の列名>)` で列を作る。DB の型は text のまま。
- * - 書き込み: `FIELD_ENCRYPTION_WRITE=on` のときだけ暗号化する。off でも、暗号文の形をした入力（isEnvelope）は
- *   暗号化する（そのまま書くと「復号できない暗号文」が残り、一覧と同期を止められるため）
- * - 読み出し（移行の間。段階 1〜3）: 暗号文は復号して返す。暗号文の形でない値は古い平文としてそのまま返す。
- *   暗号文の形なのに復号できない値は EncryptedValueError（平文として返さない）
+ * - 書き込み: いつも暗号化する（段階 4。暗号文の形をした入力も、そのまま書かずに暗号化する）
+ * - 読み出し: 暗号文は復号して返す。暗号文の形でない値（平文・知らない方式）と、暗号文の形なのに復号できない値は
+ *   EncryptedValueError（値は返さない。段階 4 で、移行の間の平文の受け付けをやめた）
  * - 鍵の設定が正しくなければ、読み書きの前に例外にする（平文で書いて続けない）
  *
  * この列を WHERE・ORDER BY・JOIN の条件や生の sql の中で使わない（暗号文は毎回違うので一致しない。
@@ -35,7 +34,7 @@ function logDecryptFailure(column: string) {
   const last = lastLoggedAt.get(column)
   if (last !== undefined && now - last < LOG_INTERVAL_MS) return
   lastLoggedAt.set(column, now)
-  console.error(`[encryptedText] 暗号化した列の値を復号できません: ${column}`)
+  console.error(`[encryptedText] 暗号化した列の値を読めません（平文か、復号できない値）: ${column}`)
 }
 
 export interface EncryptedColumnInfo {
@@ -47,21 +46,17 @@ const ENCRYPTED_MARK = Symbol.for("shopping-memos.encryptedText")
 
 type EncryptedFieldConfig = EncryptedColumnInfo & { [ENCRYPTED_MARK]: true }
 
-/** 書くときの値（暗号化するか、平文のままか） */
+/** 書くときの値（いつも暗号化する） */
 export function encodeEncryptedValue(value: string, info: EncryptedColumnInfo): string {
-  const keyring = currentFieldKeyring()
-  if (keyring.writeEnabled || isEnvelope(value)) {
-    return encryptField(value, fieldAad(info.table, info.column), keyring)
-  }
-  return value
+  return encryptField(value, fieldAad(info.table, info.column), currentFieldKeyring())
 }
 
-/** 読んだ値（暗号文なら復号、暗号文の形でなければ古い平文としてそのまま） */
+/** 読んだ値（暗号文なら復号。平文・知らない方式・復号できない値は EncryptedValueError） */
 export function decodeEncryptedValue(value: string, info: EncryptedColumnInfo): string {
   const keyring = currentFieldKeyring()
-  if (!isEnvelope(value)) return value
   const label = `${info.table}.${info.column}`
   try {
+    if (!isEnvelope(value)) throw new EncryptedValueError(label)
     return decryptField(value, fieldAad(info.table, info.column), keyring)
   } catch {
     logDecryptFailure(label)

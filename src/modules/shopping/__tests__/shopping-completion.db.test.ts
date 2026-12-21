@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
 
 /**
  * 買い物の完了・履歴の取り消し・スナップショット・「買いたいもの」の除外（#179。specs/shopping）を、
@@ -48,7 +49,7 @@ describe.skipIf(!TEST_DB_URL)("買い物の規則（tRPC・実 DB）", () => {
       service: new ShoppingService(shoppingListRepository),
     }
     const { db, schema } = ctx
-    await db.insert(schema.users).values([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` })))
+    await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
       { id: group, name: "g", inviteCode: group.slice(0, 8).toUpperCase() },
       { id: otherGroup, name: "o", inviteCode: otherGroup.slice(0, 8).toUpperCase() },

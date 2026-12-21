@@ -34,8 +34,8 @@
 
 ## 段階 4: 暗号化を必須にする（contract。リリース A の書き戻しが本番で済んでから）
 
-- [ ] 4.1 `encryptedText` のテストを先に直し、平文・知らない方式・復号できない値をエラーにする。`FIELD_ENCRYPTION_WRITE` を消し、いつも暗号化する（data-protection「暗号化が必須になった後は平文の値を読むとエラーにする」）
-- [ ] 4.2 `findUserIdByEmail` の、平文の `email` との OR を外す。テストを直す
-- [ ] 4.3 `schema.ts` で `users.email` の一意の制約を外し、`users.emailHash` を NOT NULL にして、migration を作る（contract。main への push の migrate で当てる）
-- [ ] 4.4 `docs/operations/encryption-keys.md` に、`VACUUM FULL` と Neon のブランチの後始末の手順を足す
-- [ ] 4.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 4.1 `encryptedText` のテストを先に直し、平文・知らない方式・復号できない値をエラーにする。`FIELD_ENCRYPTION_WRITE` を消し、いつも暗号化する（data-protection「暗号化が必須になった後は平文の値を読むとエラーにする」）
+- [x] 4.2 `findUserIdByEmail` の、平文の `email` との OR を外す。テストを直す
+- [x] 4.3 `schema.ts` で `users.email` の一意の制約を外し、`users.emailHash` を NOT NULL にして、migration を作る（contract。main への push の migrate で当てる）
+- [x] 4.4 `docs/operations/encryption-keys.md` に、`VACUUM FULL` と Neon のブランチの後始末の手順を足す
+- [x] 4.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`

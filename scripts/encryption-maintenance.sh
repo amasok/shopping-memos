@@ -2,13 +2,14 @@
 # 列の暗号化の書き戻し（#297 の design D6）を、保守用の API で残りが 0 になるまで流す。
 #
 # 使い方（トークンは引数で渡さない。シェルの履歴やプロセスの一覧に残さないため）:
-#   bash scripts/encryption-maintenance.sh <base-url> <encrypt|email-hash|rekey|status>   # 端末から貼り付ける（画面には出ない）
+#   bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status>   # 端末から貼り付ける（画面には出ない）
 #   pbpaste | bash scripts/encryption-maintenance.sh https://example.com status
 #
 # - <base-url> は https:// だけ（http://localhost・http://127.0.0.1 は除く）。トークンを平文の通信で送らないため
 # - トークン（MAINTENANCE_TOKEN）は標準入力から読み、curl には -K -（設定を標準入力から読む）で渡す
 # - 1 回に書く件数は環境変数 LIMIT（既定 200、1〜1000）
-# - encrypt の前に status を見て、email_hash が NULL のユーザーが残っていれば止める（先に email-hash を流す）
+# - encrypt の前に status を見て、email_hash が NULL のユーザーが残っていれば止める（段階 4 の migration の前の DB。
+#   email-hash は段階 4 で外したので、リリース A のコードで流すか DB を作り直す）
 # - 1 回の呼び出しで何も進まなければ止め、残りと飛ばした件数を出す
 # - Vercel の Deployment Protection が掛かった Preview に流すときは、環境変数 VERCEL_AUTOMATION_BYPASS_SECRET に
 #   Protection Bypass for Automation の合言葉を入れる（x-vercel-protection-bypass のヘッダーで、トークンと同じく -K - で渡す）
@@ -16,7 +17,7 @@
 set -euo pipefail
 
 usage() {
-  echo "使い方: bash scripts/encryption-maintenance.sh <base-url> <encrypt|email-hash|rekey|status>（トークンは標準入力）" >&2
+  echo "使い方: bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status>（トークンは標準入力）" >&2
   exit 2
 }
 
@@ -24,7 +25,7 @@ usage() {
 base="${1%/}"
 action="$2"
 case "$action" in
-  encrypt | email-hash | rekey | status) ;;
+  encrypt | rekey | status) ;;
   *) usage ;;
 esac
 
@@ -92,7 +93,7 @@ check_status() {
   exit 1
 }
 
-# 応答の JSON から値を 1 つ取り出す（例: remaining、failed.duplicate）
+# 応答の JSON から値を 1 つ取り出す（例: remaining、failed.undecryptable）
 json_field() {
   node -e '
     const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
@@ -111,7 +112,7 @@ if [ "$action" = "encrypt" ]; then
   check_status "$(call '{"action":"status"}')"
   missing="$(json_field emailHashMissing)"
   if [ "$missing" != "0" ]; then
-    echo "encryption-maintenance.sh: email_hash が NULL のユーザーが ${missing:-?} 人います。先に email-hash を流してください" >&2
+    echo "encryption-maintenance.sh: email_hash が NULL のユーザーが ${missing:-?} 人います（段階 4 の migration の前の DB です。docs/operations/encryption-keys.md の 4）" >&2
     exit 1
   fi
 fi
@@ -124,20 +125,18 @@ for _ in $(seq 1 100000); do
   skipped="$(json_field skipped)"
   remaining="$(json_field remaining)"
   undecryptable="$(json_field failed.undecryptable)"
-  invalid="$(json_field failed.invalid)"
-  duplicate="$(json_field failed.duplicate)"
   if [[ ! "$processed" =~ ^[0-9]+$ ]] || [[ ! "$remaining" =~ ^[0-9]+$ ]]; then
     echo "encryption-maintenance.sh: 応答の形が正しくありません" >&2
     exit 1
   fi
   total=$((total + processed))
-  echo "${action}: 書いた ${processed} / 飛ばした ${skipped} / 復号できない ${undecryptable} / 正規化できない ${invalid} / 重複 ${duplicate} / 残り ${remaining}"
+  echo "${action}: 書いた ${processed} / 飛ばした ${skipped} / 復号できない ${undecryptable} / 残り ${remaining}"
   if [ "$remaining" = "0" ]; then
     echo "${action}: 終わりました（書いた合計 ${total}）"
     exit 0
   fi
   if [ "$processed" = "0" ]; then
-    echo "encryption-maintenance.sh: 進まなくなったので止めます（残り ${remaining}、飛ばした ${skipped}、復号できない ${undecryptable}、正規化できない ${invalid}、重複 ${duplicate}）。status で確かめてください" >&2
+    echo "encryption-maintenance.sh: 進まなくなったので止めます（残り ${remaining}、飛ばした ${skipped}、復号できない ${undecryptable}）。status で確かめてください" >&2
     exit 1
   fi
 done
