@@ -35,7 +35,7 @@
 ## 5. 確かめる
 
 - [x] 5.1 `rg "isLocalFirstEnabled|NEXT_PUBLIC_LOCAL_FIRST|trpc\.shopping|drain" src e2e scripts .github` と `rg "\"(shopping|catalog)\.\w+\"" src e2e` が、残す意図のもの以外に当たらないこと
-- [ ] 5.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 5.2 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## archive のとき（タスクにしない。feature-design.md の「archive の手順」で）
 
