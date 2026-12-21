@@ -59,7 +59,6 @@ function engine(overrides: Partial<SyncEngineOptions> = {}) {
   const instance = new SyncEngine({
     db: database,
     transport,
-    mode: "full",
     lockName: "sync-test",
     locks: null,
     setTimer: (callback, ms) => timers.push({ callback, ms }),
@@ -146,7 +145,7 @@ describe("SyncEngine.push", () => {
         })),
       }
     })
-    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, mode: "drain" })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
     expect(await database.tags.get(uuid(1001))).toMatchObject({ name: "サーバー" })
     expect((await database.tags.get(uuid(1001)))?.groupId).toBeUndefined()
@@ -221,7 +220,7 @@ describe("SyncEngine.push", () => {
     const { enqueue } = await import("@/infrastructure/local/syncQueue")
     await enqueue(database, { entity: "tag", entityId: uuid(1001), type: "update", patch: { name: "A" }, clientTime: SERVER_TIME })
     const push = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockImplementation(applyAll)
-    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, mode: "drain" })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
     await enqueue(database, { entity: "tag", entityId: uuid(1001), type: "update", patch: { name: "B" }, clientTime: SERVER_TIME })
     expect((await queue()).map((q) => q.patch)).toEqual([{ name: "A" }, { name: "B" }])
@@ -235,7 +234,7 @@ describe("SyncEngine.push", () => {
     const { enqueue } = await import("@/infrastructure/local/syncQueue")
     await enqueue(database, { entity: "tag", entityId: uuid(1001), type: "create", patch: { name: "A" }, clientTime: SERVER_TIME })
     const push = vi.fn(async () => ({ serverTime: SERVER_TIME, results: [] }))
-    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, mode: "drain" })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
     await enqueue(database, { entity: "tag", entityId: uuid(1001), type: "delete", clientTime: SERVER_TIME })
     expect((await queue()).map((q) => q.type)).toEqual(["create", "delete"])
@@ -248,7 +247,7 @@ describe("SyncEngine.push", () => {
       if (input.operations.some((o) => o.opId === uuid(3))) throw trpcError("BAD_REQUEST", 400, "invalid")
       return applyAll(input)
     })
-    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, mode: "drain" })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
     expect((await queue()).map((q) => [q.id, q.status, q.lastError])).toEqual([[uuid(3), "failed", "invalid_input"]])
     expect(push.mock.calls.map((c) => c[0].operations.length)).toEqual([5, 3, 2, 2, 1, 2])
@@ -627,18 +626,6 @@ describe("SyncEngine.pull", () => {
   })
 })
 
-describe("drain モード（NEXT_PUBLIC_LOCAL_FIRST=false）", () => {
-  it("未送信のキューを送り切り、pull はしない", async () => {
-    await database.syncQueue.bulkAdd([op(1), op(2)])
-    const { instance, transport } = engine({ mode: "drain" })
-    await instance.sync()
-    expect(await queue()).toEqual([])
-    expect(transport.pull).not.toHaveBeenCalled()
-    await instance.sync()
-    expect(transport.push).toHaveBeenCalledTimes(1)
-  })
-})
-
 describe("同時実行の防止", () => {
   it("同時に呼んでも 1 本しか走らず、実行中に呼ばれた分は終わった後に 1 回だけ流す", async () => {
     let active = 0
@@ -847,16 +834,6 @@ describe("所属グループのキャッシュ（#62 O7）", () => {
     expect(await getMeta(database, "lastSyncAt")).toBeDefined()
     expect((await database.groups.toArray()).map((r) => r.name)).toEqual(["A"])
     expect(timers).toEqual([])
-  })
-
-  it("push だけの同期（drain）ではグループを取りにいかない", async () => {
-    const getGroups = vi.fn(async () => [group(uuid(1), "A", 1)])
-    const { instance } = engine({ mode: "drain", transport: { push: vi.fn(applyAll), pull: vi.fn(async () => pullPage()), getGroups } })
-
-    await instance.sync()
-
-    expect(getGroups).not.toHaveBeenCalled()
-    expect(await database.groups.count()).toBe(0)
   })
 })
 

@@ -34,3 +34,48 @@ export async function trpcMutationStatus(request: APIRequestContext, path: strin
   const res = await request.post(`${TRPC_URL}/${path}`, { data: { json: input }, headers: HEADERS })
   return res.status()
 }
+
+/** sync.pull で返る行（サーバーの行をそのまま。削除済みは deletedAt が入る） */
+export type PulledRow = { id: string; name?: string; groupId?: string | null; deletedAt?: string | null; [key: string]: unknown }
+export type PulledData = { tags: PulledRow[]; items: PulledRow[]; lists: PulledRow[]; listItems: PulledRow[] }
+
+/**
+ * そのユーザーが読めるサーバーのデータを、sync.pull でカーソルなしから全部読む（#62 O11。消した catalog.getItems などの代わり）。
+ * deletedAt の入った行（tombstone）も含むので、使う側で除く
+ */
+export async function pullAll(request: APIRequestContext): Promise<PulledData> {
+  const all: PulledData = { tags: [], items: [], lists: [], listItems: [] }
+  let cursor: string | undefined
+  for (let page = 0; page < 100; page++) {
+    const res = await trpcQuery<{ changes: PulledData; nextCursor: string; hasMore: boolean }>(request, "sync.pull", {
+      protocolVersion: 2,
+      ...(cursor ? { cursor } : {}),
+    })
+    for (const key of Object.keys(all) as (keyof PulledData)[]) all[key].push(...res.changes[key])
+    if (!res.hasMore) return all
+    cursor = res.nextCursor
+  }
+  throw new Error("sync.pull が終わらない")
+}
+
+/** sync.pull で読んだ、削除されていない商品（groupId を渡すとそのグループ、null なら個人だけ） */
+export async function serverItems(request: APIRequestContext, groupId?: string | null): Promise<PulledRow[]> {
+  const { items } = await pullAll(request)
+  return items.filter((i) => !i.deletedAt && (groupId === undefined || (i.groupId ?? null) === groupId))
+}
+
+export type PushOp = { entity: "item" | "tag" | "list" | "listItem"; entityId: string; type: string; patch?: Record<string, unknown> }
+
+/** sync.push で操作を送り、結果の status を返す（#62 O11。消した catalog.createItem などの代わり） */
+export async function syncPush(
+  request: APIRequestContext,
+  operations: PushOp[],
+  protocolVersion = 2
+): Promise<string[]> {
+  const clientTime = new Date().toISOString()
+  const res = await trpcMutation<{ results: Array<{ status: string }> }>(request, "sync.push", {
+    protocolVersion,
+    operations: operations.map((op) => ({ opId: crypto.randomUUID(), clientTime, ...op })),
+  })
+  return res.results.map((r) => r.status)
+}

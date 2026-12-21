@@ -42,7 +42,8 @@ afterEach(() => {
   setNavigatorOnline(true)
 })
 
-const FLAGS = ["true", "false", "TRUE", "1", "", undefined] as const
+// 消したフラグ（#62 O11）が残っていても、結果は変わらない
+const FLAGS = ["false", undefined] as const
 const STATUSES = ["authenticated", "offline", "loading", "unauthenticated"] as const
 const bools = [true, false] as const
 
@@ -53,12 +54,12 @@ describe("ConnectionBanner と useOnlineOnly の条件の全組み合わせ", ()
         for (const merged of bools) {
           for (const browserOnline of bools) {
             for (const syncOnline of bools) {
-              const local = flag === "true" && hasUser && merged
+              const local = hasUser && merged
               const offline = !browserOnline || !syncOnline || status === "offline"
               const bannerShown = local && (status === "authenticated" || status === "offline") && offline
-              const name = `フラグ ${String(flag)}・${status}・user ${hasUser}・merge 済み ${merged}・ブラウザ online ${browserOnline}・同期 online ${syncOnline} → バナー ${bannerShown}・押せない ${local && offline}`
+              const name = `消したフラグ ${String(flag)}・${status}・user ${hasUser}・merge 済み ${merged}・ブラウザ online ${browserOnline}・同期 online ${syncOnline} → バナー ${bannerShown}・押せない ${local && offline}`
               it(name, () => {
-                vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", flag as string)
+                if (flag !== undefined) vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", flag)
                 state.status = status
                 state.user = hasUser ? { id: "u1" } : null
                 state.isMergeCompleted = merged
@@ -80,7 +81,6 @@ describe("ConnectionBanner と useOnlineOnly の条件の全組み合わせ", ()
 
 describe("ConnectionBanner の更新", () => {
   it("offline → authenticated に戻ると（ブラウザは online のまま）バナーが消える", () => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
     state.status = "offline"
     const { rerender } = render(<ConnectionBanner />)
     expect(screen.getByRole("status")).toBeInTheDocument()
@@ -90,7 +90,6 @@ describe("ConnectionBanner の更新", () => {
   })
 
   it("同期が通信のエラーから戻る（syncOnline が true に戻る）と消える", () => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
     state.syncOnline = false
     const { rerender } = render(<ConnectionBanner />)
     expect(screen.getByRole("status")).toBeInTheDocument()
@@ -100,7 +99,6 @@ describe("ConnectionBanner の更新", () => {
   })
 
   it("offline / online のイベントが連続しても、バナーは常に 0 か 1 個", () => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
     const { container } = render(<ConnectionBanner />)
     for (let i = 0; i < 6; i++) {
       act(() => {

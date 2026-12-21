@@ -26,11 +26,3 @@ export interface CreateListItemInput {
   tagIds?: string[] | null
   groupId?: string | null
 }
-
-/**
- * リストアイテム更新入力
- */
-export interface UpdateListItemInput {
-  id: string
-  checked?: boolean
-}

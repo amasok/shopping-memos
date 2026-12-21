@@ -4,6 +4,8 @@
 
 各画面の操作について、ローカル（IndexedDB）とサーバー（PostgreSQL）の実装状況を調査する。
 
+**#62 のあと（R3 で出し、O11 でサーバーファーストの経路を消した）の読み方**: 表の「ローカル」はゲスト（ゲスト DB `ShoppingMemosDB`）、「サーバー」はログイン中で、どちらも hooks が端末の DB を読み書きする。ログイン中はユーザー DB（`ShoppingMemosDB-u-<id>`）に書いて `syncQueue` に積み、`SyncEngine` が `sync.push` / `sync.pull` でサーバーと同期する。ログイン中に tRPC で直に読み書きする経路（`shopping.*`、`catalog.getTags` 以外の `catalog.*`）と、選ぶモードの「グループを移動」は O11 で消した。グループの操作（`identity.*`）はこれまでどおりオンラインで tRPC を呼ぶ
+
 ### 凡例
 
 - ✅ 実装済み
@@ -123,7 +125,7 @@
 
 ### 注意事項
 
-1. **サーバーファーストの動作**: ログイン時はサーバーAPI経由、未ログイン時はローカルDB直接操作
+1. **ローカルファーストの動作（#62）**: 未ログインはゲスト DB、ログイン中はユーザー DB を直接操作し、ログイン中の変更は `sync.push` / `sync.pull` で同期する（O11 までのサーバーファースト（ログイン中はサーバー API 経由）は消した）
 2. **グループ機能**: グループはサーバーサイドのみの機能（IndexedDBにはグループ概念なし）
 3. **データ分離**: グループ選択時は該当グループのデータのみ表示、個人モード（グループなし）では個人データを表示
 
@@ -142,6 +144,6 @@
 | 購入履歴 | `purchased_at IS NOT NULL` |
 
 **操作:**
-- **買い物完了**: `shopping_lists.purchased_at` に日時を設定、関連する `items.purchased_at` も設定
-- **リストに戻す**: `shopping_lists.purchased_at` を NULL に、関連する `items.purchased_at` も NULL に
-- **履歴削除**: `shopping_lists`、`list_items`、関連する `items` を削除
+- **買い物完了**: `shopping_lists.purchased_at` に日時を設定、関連する `items.purchased_at` も設定（関連する商品は端末が名前で突き合わせ、`sync.push` の `finishShopping` で ID を送る。#298）
+- **リストに戻す**: `shopping_lists.purchased_at` を NULL に、関連する `items.purchased_at` も NULL に（`revertHistory` で ID を送る。#298）
+- **履歴削除**: `shopping_lists`、`list_items`、関連する `items` を削除（関連する商品の突き合わせは端末で行い、削除はそれぞれの操作として送る）

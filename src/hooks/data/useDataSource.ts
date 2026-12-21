@@ -11,13 +11,12 @@ const isDev = process.env.NODE_ENV !== "production"
 /**
  * データソースを判定するフック
  *
- * サーバーファースト方式:
- * - ログイン中かつマージ完了: サーバー (tRPC) を使用
- * - ログイン中だがマージ未完了: ローカル (Dexie) を使用（マージ中）
- * - 未ログイン: ローカル (Dexie) を使用（オフライン対応）
+ * - ログイン中かつマージ完了（useServer）: ユーザー DB と同期（useCatalogSource の "local"）。
+ *   グループの変更とメンバーの一覧は tRPC の identity を使う
+ * - ログイン中だがマージ未完了: ゲスト DB を使用（マージ中）
+ * - 未ログイン: ゲスト DB を使用
  *
- * ログイン後は個人アイテム（groupId = null）もサーバーに保存されているため、
- * マージが完了したらサーバーを使用する。
+ * カタログ・買い物の読み書きの経路は useCatalogSource が決める（#62 O11）
  */
 export function useDataSource() {
   const { user, isLoading } = useAuth()
@@ -43,9 +42,9 @@ export function useDataSource() {
   }, [isLoggedIn, isMergeCompleted, useServer, selectedGroupId, user?.id])
 
   return {
-    /** サーバー（tRPC）を使用すべきか（ログイン中かつマージ完了） */
+    /** ログイン中かつマージ完了か（ユーザー DB と同期を使う） */
     useServer,
-    /** ローカル（Dexie）を使用すべきか */
+    /** ゲスト DB を使うか */
     useLocal: !useServer,
     /** 認証状態の読み込み中か */
     isAuthLoading: isLoading,

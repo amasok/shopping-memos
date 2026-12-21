@@ -79,19 +79,6 @@ test.describe("Service Worker (O1)", () => {
     expect(hasApi).toBe(false)
   })
 
-  test("O-12: 旧 /sw.js は自己解除し、キャッシュを消す", async ({ page }) => {
-    await page.goto("/login")
-    await page.evaluate(async () => {
-      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister()
-      await navigator.serviceWorker.register("/sw.js", { scope: "/" })
-    })
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)
-      )
-      .toBe(0)
-  })
-
   test("/api/version は no-store で buildTime と minClientRelease を返す", async ({ request }) => {
     const res = await request.get("/api/version")
     expect(res.headers()["cache-control"]).toContain("no-store")

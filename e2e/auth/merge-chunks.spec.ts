@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
-import { trpcMutation, trpcMutationStatus, trpcQuery } from "./fixtures/trpc-helpers"
+import { pullAll, trpcMutation, trpcMutationStatus, trpcQuery } from "./fixtures/trpc-helpers"
 import { USER_BULK_STORAGE } from "./fixtures/auth-helpers"
 
 // 上限ちょうどの 1000 件を取り込むので、共有のユーザー A ではなく専用のユーザーで流す。
@@ -81,13 +81,10 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     }
 
     // 前のリクエストのリストにも、後のリクエストのリストアイテムが付いている
-    const listItems = await trpcQuery<Array<{ name: string }>>(request, "shopping.getListItems", { listId: c.listId })
+    const pulled = await pullAll(request)
+    const listItems = pulled.listItems.filter((i) => i.listId === c.listId && !i.deletedAt)
     expect(listItems.map((i) => i.name).sort()).toEqual(["リストアイテムA", "リストアイテムB"])
-    const items = await trpcQuery<Array<{ id: string }>>(request, "catalog.getItems", {
-      searchText: c.itemName,
-      includePurchased: true,
-    })
-    expect(items.map((i) => i.id)).toContain(c.itemId)
+    expect(pulled.items.filter((i) => !i.deletedAt).map((i) => i.id)).toContain(c.itemId)
 
     // 同期ログ: タグ 1 + アイテム 1 + リスト 1 + リストアイテム 2 + 履歴 1
     expect((await pendingCount(request)) - pendingBefore).toBe(6)
@@ -109,7 +106,7 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     // 取り込み済みのレコードとして数える（失敗ではない）: tags 1 + items 1 / lists 1 + listItems 1 / listItems 1
     expect(again.map((r) => r.mergeResult.alreadyMergedCount)).toEqual([2, 2, 1])
     // リストアイテムは重複しない
-    const listItems = await trpcQuery<Array<{ name: string }>>(request, "shopping.getListItems", { listId: c.listId })
+    const listItems = (await pullAll(request)).listItems.filter((i) => i.listId === c.listId && !i.deletedAt)
     expect(listItems).toHaveLength(2)
     // 失敗した分の同期ログは残らない。履歴は UPDATE なので、送り直した分だけ増える（1 件）
     expect((await pendingCount(request)) - pendingAfterFirstRun).toBe(1)

@@ -41,15 +41,14 @@ function HistoryContent() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { history, isLoading: isHistoryLoading } = useHistory()
   const { tags, isLoading: isTagsLoading } = useTags()
-  const { revertHistory, deleteHistory, isReverting, isDeleting } = useHistoryMutations()
+  const { revertHistory, deleteHistory } = useHistoryMutations()
   const { showToast, showError } = useToast()
 
   const isLoading = isHistoryLoading || isTagsLoading || (user && isGroupsLoading)
-  const isProcessing = isReverting || isDeleting
 
   // タグIDからタグ名を引くマップ
   const tagMap = new Map(tags?.map((tag) => [tag.id, tag]) ?? [])
@@ -94,7 +93,7 @@ function HistoryContent() {
   }, [selectedGroupId, completedId, router])
 
   // 完了の直後の知らせは 1 回だけ。完了したリストが履歴に入ってから出す
-  // （サーバーファーストでは、古いキャッシュの履歴にまだ無いことがある）。履歴に無い ID なら何もしない
+  // （端末の DB の一覧の更新が、遷移より後になることがある）。履歴に無い ID なら何もしない
   const hasCompletedInHistory = !!completedId && (history ?? []).some((h) => h.id === completedId)
   useEffect(() => {
     if (!completedId || !hasCompletedInHistory || announcedId.current === completedId) return
@@ -216,7 +215,7 @@ function HistoryContent() {
                             className="flex-1"
                             data-testid={`history-revert-${record.id}`}
                             onClick={(e) => handleRevertToList(record.id, e)}
-                            disabled={isProcessing || items.length === 0}
+                            disabled={items.length === 0}
                           >
                             <RotateCcw className="mr-1 h-4 w-4" />
                             リストに戻す
@@ -229,7 +228,6 @@ function HistoryContent() {
                               e.stopPropagation()
                               setDeleteTargetId(record.id)
                             }}
-                            disabled={isProcessing}
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -296,7 +294,6 @@ function HistoryContent() {
               variant="ghost"
               className="flex-1"
               onClick={() => setDeleteTargetId(null)}
-              disabled={isProcessing}
             >
               キャンセル
             </Button>
@@ -305,9 +302,8 @@ function HistoryContent() {
               className="flex-1"
               data-testid="history-delete-confirm"
               onClick={handleDeleteHistory}
-              disabled={isProcessing}
             >
-              {isProcessing ? "削除中..." : "削除する"}
+              削除する
             </Button>
           </div>
         </div>

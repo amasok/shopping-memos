@@ -8,6 +8,6 @@ import { type AppRouter } from "./routers"
  * コンポーネントで使用
  *
  * @example
- * const { data } = trpc.catalog.getItems.useQuery({ groupId: "xxx" })
+ * const { data } = trpc.identity.getGroups.useQuery()
  */
 export const trpc = createTRPCReact<AppRouter>()

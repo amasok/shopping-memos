@@ -1,14 +1,21 @@
 import { test, expect, type Page } from "@playwright/test"
 import { getUser, seedGroup, skipDataMerge, testUUID } from "./fixtures/db-helpers"
 import { USER_A_EMAIL } from "./fixtures/auth-helpers"
-import { trpcMutation } from "./fixtures/trpc-helpers"
+import { syncPush } from "./fixtures/trpc-helpers"
 
 /**
- * 選んだ商品のグループの移動（#256。ログイン中）
- * E2E はローカルファースト（NEXT_PUBLIC_LOCAL_FIRST=true。#62 O9）で動く。移動はサーバーファーストだけで出す
- * （catalog「ローカルファーストではグループを移動の操作を出さない」）ので、ここでは出ないことを確かめる。
- * サーバーファーストの移動の流れは、useBulkItemActions のユニットテストで守る
+ * 選ぶモードとグループ（#256。ログイン中）
+ * 「グループを移動」は #62 O11 で消した。グループに入っていても出ないことと、グループを変えると選ぶモードを抜けることを確かめる
  */
+
+/** sync.push で個人の商品を作り、ID を返す（消した catalog.createItem の代わり） */
+async function createItem(request: Parameters<typeof syncPush>[0], name: string, quantity: number): Promise<{ id: string }> {
+  const id = testUUID()
+  expect(await syncPush(request, [{ entity: "item", entityId: id, type: "create", patch: { name, quantity, tagIds: [] } }])).toEqual([
+    "applied",
+  ])
+  return { id }
+}
 
 const cardButton = (page: Page, id: string) => page.getByTestId(`item-card-${id}`).getByRole("button")
 
@@ -19,7 +26,7 @@ async function longPress(page: Page, id: string) {
   await page.mouse.up()
 }
 
-test.describe("選んだ商品のグループの移動", () => {
+test.describe("選ぶモードとグループ", () => {
   test.describe.configure({ mode: "serial" })
 
   let userA: { id: string; name: string; email: string }
@@ -34,13 +41,13 @@ test.describe("選んだ商品のグループの移動", () => {
     await page.evaluate(() => localStorage.setItem("selectedGroupId", "undefined"))
   })
 
-  test("ローカルファーストでは、グループに入っていてもグループを移動の操作を出さない", async ({ page, request }) => {
+  test("グループに入っていても、グループを移動の操作を出さない", async ({ page, request }) => {
     const suffix = testUUID().slice(0, 8)
     const groupId = testUUID()
     const groupName = `移動先${suffix}`
     await seedGroup({ groupId, groupName, ownerUserId: userA.id, inviteCode: `MV${suffix}`.slice(0, 8).toUpperCase() })
-    const a = await trpcMutation<{ id: string }>(request, "catalog.createItem", { name: `移す牛乳${suffix}`, quantity: 3, tagIds: [] })
-    const b = await trpcMutation<{ id: string }>(request, "catalog.createItem", { name: `移す卵${suffix}`, quantity: 1, tagIds: [] })
+    const a = await createItem(request, `移す牛乳${suffix}`, 3)
+    const b = await createItem(request, `移す卵${suffix}`, 1)
 
     await page.goto("/")
     await expect(page.getByTestId(`item-card-${a.id}`)).toBeVisible({ timeout: 15000 })
@@ -59,7 +66,7 @@ test.describe("選んだ商品のグループの移動", () => {
     const groupId = testUUID()
     const groupName = `切替${suffix}`
     await seedGroup({ groupId, groupName, ownerUserId: userA.id, inviteCode: `SW${suffix}`.slice(0, 8).toUpperCase() })
-    const a = await trpcMutation<{ id: string }>(request, "catalog.createItem", { name: `選ぶ${suffix}`, quantity: 1, tagIds: [] })
+    const a = await createItem(request, `選ぶ${suffix}`, 1)
 
     await page.goto("/")
     await expect(page.getByTestId(`item-card-${a.id}`)).toBeVisible({ timeout: 15000 })

@@ -60,7 +60,7 @@
 - プリキャッシュマニフェストの手動管理が煩雑
 - Next.jsのビルドとの統合が難しい
 
-### 4. Serwist（@serwist/next）
+### 4. Serwist（@serwist/turbopack）
 
 **メリット**:
 - next-pwa/workbox-webpack-pluginの後継
@@ -70,14 +70,14 @@
 - npm weekly downloads 55,000+で実績あり
 
 **デメリット**:
-- 開発環境では`--webpack`フラグが必要（ただしSW無効化で問題なし）
+- 当初検討した `@serwist/next` は開発環境で`--webpack`フラグが必要だった。実装では Turbopack 向けの `@serwist/turbopack` を使い、SW を `src/app/serwist/[path]/route.ts` から配る
 
 ## 決定
 
-**Serwist（@serwist/next）を採用する**
+**Serwist（@serwist/turbopack）を採用する**
 
 - `next-pwa` をアンインストール
-- `@serwist/next` + `serwist` をインストール
+- `@serwist/turbopack` + `serwist` をインストール（`src/app/sw.ts` を `/serwist/sw.js` として配る）
 - プリキャッシュで全ページのオフライン対応を実現
 
 ## 理由
@@ -221,7 +221,7 @@ src/
 ### 変更
 
 ```
-next.config.ts                     # withSerwistInit でラップ
+next.config.ts                     # @serwist/turbopack の withSerwist でラップ
 src/app/layout.tsx                 # metadata追加、RegisterSW配置
 package.json                       # 依存関係の入れ替え
 .gitignore                         # Serwist生成ファイル除外
@@ -293,15 +293,15 @@ export default function manifest(): MetadataRoute.Manifest {
 
 ### Phase 1: 基盤セットアップ
 
-- [ ] `next-pwa` アンインストール、`@serwist/next` + `serwist` インストール
+- [ ] `next-pwa` アンインストール、`@serwist/turbopack` + `serwist` インストール
 - [ ] `src/app/manifest.ts` 作成
 - [ ] アイコン画像を `public/icons/` に配置
-- [ ] `next.config.ts` に `withSerwistInit` 設定
+- [ ] `next.config.ts` に `withSerwist`（`@serwist/turbopack`）設定、`src/app/serwist/[path]/route.ts` 作成
 - [ ] `src/app/sw.ts` 作成
 - [ ] `src/app/layout.tsx` にmetadata追加
 - [ ] `.gitignore` に生成ファイル追加
 
-**完了条件:** `npm run build` 成功、`public/sw.js` 生成
+**完了条件:** `npm run build` 成功、`/serwist/sw.js` が配られる
 
 ### Phase 2: オフライン対応
 
@@ -361,4 +361,4 @@ export default function manifest(): MetadataRoute.Manifest {
 
 - [Next.js公式 PWAガイド](https://nextjs.org/docs/app/guides/progressive-web-apps)
 - [Serwist公式ドキュメント](https://serwist.pages.dev/docs/next/getting-started)
-- [@serwist/next npm](https://www.npmjs.com/package/@serwist/next)
+- [@serwist/turbopack npm](https://www.npmjs.com/package/@serwist/turbopack)

@@ -5,8 +5,7 @@ import { createRecord, deleteRecord, updateRecord, type LocalStore } from "./rep
  * カタログ（商品・タグ）の端末の DB のリポジトリ（#62 O7。openspec の catalog「ローカルファーストの書き込みと同期のキュー」）
  *
  * ゲスト（queue: false）とローカルファースト（queue: true）の両方がここを通る。
- * キューのパッチは sync.push の検証（pushPatches.ts）の範囲で、今の tRPC の mutation が送るものと同じにする
- * （フラグの切り替えで振る舞いを変えない。design.md D2）
+ * キューのパッチは sync.push の検証（pushPatches.ts）の範囲にする
  */
 
 export interface CreateItemInput {
@@ -31,7 +30,7 @@ export interface CreateTagInput {
   groupId?: string | null
 }
 
-/** 値があるフィールドだけを残す（null・undefined は送らない。今の tRPC の `?? undefined` と同じ） */
+/** 値があるフィールドだけを残す（null・undefined は送らない） */
 function present<T extends Record<string, unknown>>(values: T): Partial<T> {
   return Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null && v !== undefined)) as Partial<T>
 }
@@ -59,7 +58,7 @@ export async function createItem(store: LocalStore, input: CreateItemInput): Pro
 
 /**
  * 商品を更新する
- * - ローカルファースト: 今の tRPC の updateItem と同じく、name・quantity・tagIds と、値があるときの memo だけを変えて送る
+ * - ローカルファースト: name・quantity・tagIds と、値があるときの memo だけを変えて送る
  *   （メモの null は送らない。groupId・purchasedAt は変えない）
  * - ゲスト: 今と同じく、渡されたフィールドをそのまま書く（updatedAt も更新する）。
  *   memo・groupId は、入力にキーがあるときだけ書く（キーが無いのに undefined で書くと Dexie がメモを消す。#256）

@@ -52,7 +52,7 @@ export default function GroupsPage() {
         name: newGroupName.trim(),
       })
 
-      // 最新のグループ一覧を取り直す（フラグ true なら同期して所属グループのキャッシュを更新する。#62 O7）
+      // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
       // 以前はゲスト DB にも書いていたが、ログイン中はどこからも読まれないのでやめた
       await refetchGroups()
 
@@ -80,7 +80,7 @@ export default function GroupsPage() {
         inviteCode: inviteCode.trim(),
       })
 
-      // 最新のグループ一覧を取り直す（フラグ true なら同期して所属グループのキャッシュを更新する。#62 O7）
+      // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
       await refetchGroups()
 
       setInviteCode("")

@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { withEmailHash } from "@/test/userRows"
 
 /**
- * canAccess（Item / Tag / ShoppingList）を、実 DB で直接確かめるテスト（#151）
+ * 所有スコープの判定（canAccessScope）を、Item / Tag / ShoppingList の行で、実 DB で確かめるテスト（#151）
+ * （リポジトリの canAccess は #62 O11 で消した。sync.push・sync.merge は canAccessScope を直に使う）
  *
  * DB の実行が必要なので、OWNERSHIP_DB_TEST_URL があるときだけ流す（なければスキップ）。
  * 流し方: npm run test:db（docker の postgres に一時 DB を作り、migrate して、終わったら消す）
@@ -16,16 +17,15 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
   throw new Error("OWNERSHIP_DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
 }
 
-describe.skipIf(!TEST_DB_URL)("canAccess（実 DB）", () => {
+describe.skipIf(!TEST_DB_URL)("canAccessScope（実 DB）", () => {
   const run = Math.random().toString(36).slice(2, 10)
   const id = (name: string) => `own-${run}-${name}`
 
   type Ctx = {
     db: typeof import("@/infrastructure/db/drizzle/client").db
     schema: typeof import("@/infrastructure/db/drizzle/schema")
-    itemRepository: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository").itemRepository
-    tagRepository: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository").tagRepository
-    listRepository: typeof import("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository").shoppingListRepository
+    drizzle: typeof import("drizzle-orm")
+    ownership: typeof import("@/infrastructure/db/ownership")
   }
   let ctx: Ctx
 
@@ -41,16 +41,7 @@ describe.skipIf(!TEST_DB_URL)("canAccess（実 DB）", () => {
     process.env.DATABASE_URL = TEST_DB_URL
     const { db } = await import("@/infrastructure/db/drizzle/client")
     const schema = await import("@/infrastructure/db/drizzle/schema")
-    const { itemRepository } = await import(
-      "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
-    )
-    const { tagRepository } = await import(
-      "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
-    )
-    const { shoppingListRepository } = await import(
-      "@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository"
-    )
-    ctx = { db, schema, itemRepository, tagRepository, listRepository: shoppingListRepository }
+    ctx = { db, schema, drizzle: await import("drizzle-orm"), ownership: await import("@/infrastructure/db/ownership") }
 
     await db.insert(schema.users).values(withEmailHash(
       [owner, member, stranger, leaver].map((u) => ({ id: u, email: `${u}@example.com` }))
@@ -109,19 +100,29 @@ describe.skipIf(!TEST_DB_URL)("canAccess（実 DB）", () => {
     ["所有者が分からないデータは他人も使えない", "orphan", "stranger", false],
   ]
 
+  type Table = "items" | "tags" | "shoppingLists"
+
+  /** 行の所有スコープを読み、canAccessScope で判定する（行がなければ使えない） */
+  async function canAccess(table: Table, rowId: string, userId: string): Promise<boolean> {
+    const { db, schema, drizzle, ownership } = ctx
+    const t = schema[table]
+    const [row] = await db.select({ userId: t.userId, groupId: t.groupId }).from(t).where(drizzle.eq(t.id, rowId))
+    return row !== undefined && ownership.canAccessScope(db, row, userId)
+  }
+
   describe.each([
-    ["Item", "item", (c: Ctx) => c.itemRepository],
-    ["Tag", "tag", (c: Ctx) => c.tagRepository],
-    ["ShoppingList", "list", (c: Ctx) => c.listRepository],
-  ] as const)("%s", (_label, prefix, repo) => {
+    ["Item", "item", "items"],
+    ["Tag", "tag", "tags"],
+    ["ShoppingList", "list", "shoppingLists"],
+  ] as const)("%s", (_label, prefix, table) => {
     it.each(cases)("%s", async (_name, kind, who, expected) => {
       const user = { owner, member, stranger, leaver }[who as "owner" | "member" | "stranger" | "leaver"]
-      const ok = await repo(ctx).canAccess(id(`${prefix}-${kind}`), user)
+      const ok = await canAccess(table, id(`${prefix}-${kind}`), user)
       expect(ok).toBe(expected)
     })
 
     it("存在しない ID は使えない", async () => {
-      expect(await repo(ctx).canAccess(id(`${prefix}-none`), owner)).toBe(false)
+      expect(await canAccess(table, id(`${prefix}-none`), owner)).toBe(false)
     })
   })
 })

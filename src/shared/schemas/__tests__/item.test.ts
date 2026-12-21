@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createItemSchema, updateItemSchema, getItemsQuerySchema } from "../item"
+import { createItemSchema, updateItemSchema } from "../item"
 
 describe("createItemSchema", () => {
   it("有効な入力を受け入れる", () => {
@@ -128,41 +128,6 @@ describe("updateItemSchema", () => {
     const result = updateItemSchema.safeParse(input)
 
     expect(result.success).toBe(false)
-  })
-})
-
-describe("getItemsQuerySchema", () => {
-  it("空のクエリを受け入れる", () => {
-    const input = {}
-
-    const result = getItemsQuerySchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.includePurchased).toBe(false)
-    }
-  })
-
-  it("検索テキストのLIKE特殊文字をエスケープする", () => {
-    const input = { searchText: "100%" }
-
-    const result = getItemsQuerySchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.searchText).toBe("100\\%")
-    }
-  })
-
-  it("検索テキストのアンダースコアをエスケープする", () => {
-    const input = { searchText: "test_item" }
-
-    const result = getItemsQuerySchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.searchText).toBe("test\\_item")
-    }
   })
 })
 

@@ -5,7 +5,7 @@ import type { SyncPushEntity } from "@/shared/schemas/sync"
 /**
  * sync.push のパッチの検証（#62 O4）
  *
- * 受け付けるフィールドは、tRPC の通常のミューテーションと同じ範囲にする（同期 API を抜け道にしない）。
+ * 受け付けるフィールドは、画面の操作で書けるものだけにする（同期 API を抜け道にしない）。
  * 未知のフィールドは拒否する（strict）。フィールド名は API のフィールド名で、field_modified_at のキーと同じ
  */
 
@@ -109,7 +109,7 @@ export const compoundPatchSchemas = {
 } as const
 
 /**
- * 複合操作のパッチ。プロトコルの版 1（#62 O4b。tRPC の finishShopping / revertHistory と同じ入力）。
+ * 複合操作のパッチ。プロトコルの版 1（#62 O4b）。
  * 版 2 のアプリが積んだ操作を版 1 で送ることがあるので、itemIds・checkedEntryIds も形だけ確かめて受け付ける
  * （使わない。サーバーは名前で照合する）。段階 3（#298）で版 1 と一緒に消す
  */

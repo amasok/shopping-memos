@@ -292,34 +292,3 @@ describe("買い物完了フロー", () => {
     })
   })
 })
-
-describe("ShoppingService", () => {
-  describe("finishShopping メソッドの仕様", () => {
-    it("チェック済みアイテムのIDが履歴に記録される", () => {
-      const checkedItems = [
-        { id: "item-1", name: "牛乳", checked: true },
-        { id: "item-2", name: "パン", checked: false },
-        { id: "item-3", name: "卵", checked: true },
-      ]
-
-      const itemIds = checkedItems
-        .filter((i) => i.checked)
-        .map((i) => i.id)
-
-      expect(itemIds).toEqual(["item-1", "item-3"])
-    })
-
-    it("未チェックアイテムはCatalogに残る（履歴に含まれない）", () => {
-      const checkedItems = [
-        { id: "item-1", name: "牛乳", checked: true },
-        { id: "item-2", name: "パン", checked: false },
-      ]
-
-      const uncheckedIds = checkedItems
-        .filter((i) => !i.checked)
-        .map((i) => i.id)
-
-      expect(uncheckedIds).toEqual(["item-2"])
-    })
-  })
-})

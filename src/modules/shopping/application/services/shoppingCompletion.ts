@@ -1,18 +1,15 @@
 import { and, eq, inArray } from "drizzle-orm"
 import { listItems, shoppingLists } from "@/infrastructure/db/drizzle/schema"
-import { accessibleByUser, type DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor } from "@/infrastructure/db/ownership"
 import { notDeleted, softDeleteValues, touchFields } from "@/infrastructure/db/syncColumns"
 import type { FinishEntry, FinishShoppingPlan } from "../../domain/services/finishShopping"
 import type { RevertHistoryPlan } from "../../domain/services/revertHistory"
 import { LIST_STATE_FIELDS, type ListStateValues } from "../../domain/services/listState"
 import {
-  selectItemsToDeleteWithList,
   selectItemsToPurchase,
   selectItemsToUnpurchase,
 } from "../../domain/services/catalogMatch"
-import { uniqueNames } from "../../domain/services/listState"
 import {
-  deleteUnpurchasedItems,
   findScopedCandidatesByNames,
   markItemsPurchased,
   markItemsUnpurchased,
@@ -22,7 +19,7 @@ import {
 /**
  * 買い物の完了・履歴の取り消しの I/O の手順（#179。design.md D3）
  *
- * tRPC（ShoppingService）と sync.push（SyncPushService）の両方がここを通り、規則は domain の純粋関数
+ * sync.push（SyncPushService）がここを通り、規則は domain の純粋関数
  * （planFinishShopping・planRevertHistory・catalogMatch）に任せる。どれもトランザクションの中で呼ぶ
  */
 
@@ -39,34 +36,9 @@ export interface LockedList {
 export interface CompletionWriteOptions {
   /** sync.push の操作の時刻（UTC・ミリ秒の ISO）。渡すと、フィールドの時刻をこの時刻にし、カタログは LWW で書く */
   opTime?: string
-  /** tRPC の操作をしたユーザー。渡すと、リストの更新を、このユーザーが使えるリストに限る（#73-1） */
-  actorUserId?: string
 }
 
 type OkPlan<P> = Extract<P, { ok: true }>
-
-/**
- * 操作したユーザーが使える、論理削除されていないリストを、行をロックして読む（tRPC 用。#73-1）
- * アクセスの確認（canAccess）の後に削除されたり、グループから外れたりしていれば null
- */
-export async function lockAccessibleList(
-  tx: DbExecutor,
-  listId: string,
-  actorUserId: string
-): Promise<LockedList | null> {
-  const [row] = await tx
-    .select({
-      id: shoppingLists.id,
-      userId: shoppingLists.userId,
-      groupId: shoppingLists.groupId,
-      status: shoppingLists.status,
-      purchasedAt: shoppingLists.purchasedAt,
-    })
-    .from(shoppingLists)
-    .where(and(eq(shoppingLists.id, listId), notDeleted(shoppingLists), accessibleByUser(shoppingLists, actorUserId)))
-    .for("update")
-  return row ?? null
-}
 
 /** リストの、リストから外していない商品を読む（リストの行をロックしてから呼ぶ） */
 export async function readListEntries(tx: DbExecutor, listId: string): Promise<FinishEntry[]> {
@@ -92,11 +64,7 @@ async function writeListState(
     .update(shoppingLists)
     .set({ ...state, ...touchFields(shoppingLists, LIST_STATE_FIELDS, options.opTime) })
     .where(
-      and(
-        eq(shoppingLists.id, listId),
-        notDeleted(shoppingLists),
-        options.actorUserId ? accessibleByUser(shoppingLists, options.actorUserId) : undefined
-      )
+      and(eq(shoppingLists.id, listId), notDeleted(shoppingLists))
     )
     .returning()
   return row
@@ -186,21 +154,3 @@ export async function applyRevertPlanByIds(
   return { revertedItemIds, listRow }
 }
 
-/**
- * リストと一緒に消すカタログの商品を消す（179b「リストと同じ名前の未購入の商品も消すリストの削除」）
- * リストの行をロックしてからリストの商品を読み、同じ名前・同じスコープの未購入の商品を論理削除する。
- * リストの削除と同じトランザクションの中で呼ぶ
- * @returns 削除したカタログの商品の ID（使えないリスト・削除済みのリストなら何もせず空）
- */
-export async function deleteCatalogItemsWithList(
-  tx: DbExecutor,
-  listId: string,
-  actorUserId: string
-): Promise<string[]> {
-  const list = await lockAccessibleList(tx, listId, actorUserId)
-  if (!list) return []
-  const names = uniqueNames(await readListEntries(tx, listId))
-  const scope = scopeOf(list)
-  const candidates = await findScopedCandidatesByNames(tx, scope, names)
-  return deleteUnpurchasedItems(tx, scope, selectItemsToDeleteWithList(names, candidates, scope))
-}

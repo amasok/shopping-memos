@@ -126,7 +126,6 @@ beforeEach(() => {
   })
   state.revokeSessions.mockReset().mockResolvedValue(undefined)
   vi.stubGlobal("caches", { delete: vi.fn(async () => true) })
-  vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
   assign = vi.fn()
   Object.defineProperty(window, "location", {
     configurable: true,

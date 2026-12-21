@@ -22,7 +22,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 - **ローカル DB**: Dexie (IndexedDB) + dexie-react-hooks
 - **バリデーション**: Zod v4
 - **スタイリング**: Tailwind CSS v4、lucide-react
-- **PWA**: `src/app/manifest.ts` + Serwist の Service Worker（`src/app/sw.ts` を `@serwist/turbopack` で `/serwist/sw.js` として配る。アプリシェルのプリキャッシュ、`/api/**` はキャッシュしない。kill switch あり）。`public/sw.js` は古いインストールを解除するためだけに残す（O11 で削除）
+- **PWA**: `src/app/manifest.ts` + Serwist の Service Worker（`src/app/sw.ts` を `@serwist/turbopack` で `/serwist/sw.js` として配る。アプリシェルのプリキャッシュ、`/api/**` はキャッシュしない。kill switch あり）
 - **テスト**: Vitest + Testing Library（jsdom）/ Playwright
 - **ランタイム**: Node.js 22.22.0（`.tool-versions`、asdf）。CI・Vercel も Node 22（`.nvmrc`・`engines`）
 - **ホスティング**: Vercel
@@ -112,14 +112,14 @@ src/
 │   ├── auth/               # NextAuth 設定（auth, signIn, signOut, handlers）
 │   ├── db/drizzle/         # client.ts, schema.ts, migrations/
 │   ├── trpc/               # server.ts（publicProcedure / protectedProcedure）, client.ts, provider.tsx,
-│   │                       # routers/{identity,catalog,shopping,sync}.ts, middleware/groupAuth.ts
+│   │                       # routers/{identity,catalog,sync,...}.ts, middleware/groupAuth.ts
 │   └── sync/SyncEngine.ts  # クライアント側同期エンジン（syncQueue を処理）
 ├── lib/
 │   ├── db/                 # Dexie（ShoppingMemosDB）定義・CRUD・DBProvider（初期タグ投入）
 │   ├── url.ts, utils.ts
 ├── hooks/
 │   ├── data/               # useItems, useLists, useTags, useGroups, useHistory と各 Mutation フック
-│   │                       # useDataSource でゲスト=Dexie / ログイン=tRPC を切り替える
+│   │                       # useCatalogSource でゲスト DB / ユーザー DB を切り替える
 │   └── useInstallPrompt.ts
 ├── contexts/               # AuthContext, GroupContext, DataMergeContext, SyncContext, ThemeContext
 ├── components/
@@ -128,7 +128,7 @@ src/
 │   ├── features/{auth,groups,items,sync,tags}/
 │   └── pwa/                # InstallPrompt, RegisterSW
 ├── shared/
-│   ├── schemas/            # Zod スキーマ（item, tag, list, group, history, sync, common）。tRPC 入力と共有
+│   ├── schemas/            # Zod スキーマ（item, tag, list, group, sync, common など）。tRPC 入力と共有
 │   └── types/
 ├── test/setup.ts           # Vitest セットアップ
 └── types/next-auth.d.ts
@@ -144,15 +144,15 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 
 パスエイリアス: `@/*` → `src/*`
 
-### データの流れ（サーバーファースト＋ゲストはローカル）
+### データの流れ（ローカルファースト。#62）
 
-- `useDataSource()` が `useServer` / `useLocal` を返す。
-  - 未ログイン: Dexie（IndexedDB）を読み書きする。
-  - ログイン中かつマージ完了: tRPC 経由でサーバー（PostgreSQL）を使う。
-  - ログイン直後: `DataMergeContext` がローカルのデータをサーバーへマージし、完了までは Dexie を使う。ログインのたびにゲストのデータがあれば送り、全部取り込めたら Dexie を空にする。ログアウトすると空のゲストに戻る（docs/features/offline-support.md「4b」）。
-- `src/hooks/data/*` のフックはこの判定で Dexie と tRPC を切り替えるので、ページ・コンポーネントはフック経由でデータにアクセスする。
+- `useCatalogSource()` が読み書き先を決める（`mode` は `"guest"` か `"local"`）。
+  - 未ログイン: ゲスト DB（Dexie の `ShoppingMemosDB`）を読み書きする。
+  - ログイン中かつマージ完了: ユーザー DB（`ShoppingMemosDB-u-<id>`）を読み書きし、書き込みを `syncQueue` に積む。
+  - ログイン直後: `DataMergeContext` がゲストのデータをサーバーへマージし、完了まではゲスト DB を使う。ログインのたびにゲストのデータがあれば送り、全部取り込めたらゲスト DB を空にする。ログアウトすると空のゲストに戻る（docs/features/offline-support.md「4b」）。
+- `src/hooks/data/*` のフックは `src/infrastructure/local/*Repository.ts` を通して読み書きするので、ページ・コンポーネントはフック経由でデータにアクセスする。
 - グループ選択は `GroupContext`（`selectedGroupId`）。tRPC 側は `middleware/groupAuth.ts` でメンバーシップを検証する。
-- ログイン中でマージが終わると `SyncProvider` が `SyncEngine` を動かす（#62 O6）。`NEXT_PUBLIC_LOCAL_FIRST=true` なら push と pull、false なら残ったキューの push だけ（drain）。どちらでも画面の読み書きはまだ tRPC のまま（hooks をローカルのリポジトリ経由にするのは O7・O8）。詳しくは `docs/design-doc.md`。
+- ログイン中でマージが終わると `SyncProvider` が `SyncEngine` を動かし、`sync.push` と `sync.pull` でサーバー（PostgreSQL）と同期する。サーバーファースト（tRPC で直に読み書きする経路）とフラグ `NEXT_PUBLIC_LOCAL_FIRST` は #62 O11 で消した。詳しくは `docs/design-doc.md`。
 
 ### データモデル
 

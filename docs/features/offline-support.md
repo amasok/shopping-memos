@@ -492,7 +492,7 @@ develop に PR をマージ
 | R2a | O3（expand マイグレーションだけ） | 列を足すだけ。古いコードはそのまま動く |
 | R2b | O3b + O4 + O5（論理削除、サーバーの同期 API） | 画面は tRPC の直接呼び出しのまま |
 | R3 | O6 + O7 + O8 + O9（クライアントのローカルファースト化）。**分けずに同時にリリースする**。Vercel の環境変数 `NEXT_PUBLIC_LOCAL_FIRST=true` を Preview（確認の前）と Production（main へのマージの前）に入れる（ビルド時に埋め込むので、入れた後のデプロイから有効） | O7 / O8 だけを出すと、オフライン時にログイン状態が失われ、ゲストの表示に切り替わる（O9 で解消） |
-| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと。O11 の後は、フラグによる切り戻しができなくなる |
+| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと（2027-01-04 以降）。O11 の後は、フラグによる切り戻しができなくなる。O11 で消した tRPC（`shopping.*`、`catalog.getTags` 以外の `catalog.*`）は 404 になり、R3 より前のビルドを開いたままの端末は読み書きが失敗するので、**main へのマージ（O11 の本番デプロイ）の前に、Vercel の Production の環境変数 `MIN_CLIENT_RELEASE` を R3 のビルドの時刻（R3 の本番の `/api/version` の `buildTime`）にして、R3 より前の端末に更新を求める**（O1b の強制更新。未送信の変更は失わない。値はリーダーがユーザーに確かめてから設定する）。Vercel の環境変数は、入れたあとのデプロイから効く（O11 のデプロイで効く）。比べ方は `clientRelease < min`（`src/lib/sw/version.ts`）なので、R3 の `buildTime` をそのまま入れれば R3 のビルドは強制更新にならない。戻し方はロールバックの表の R4 |
 
 #### Preview での確認チェックリスト（ユーザーが実施）
 
@@ -570,7 +570,8 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 |---------|-------|
 | R1（SW） | **Vercel の Promote では SW が消えない**ので、kill switch の段階 1 → 必要なら段階 2 を前進デプロイする。ルート変更（O2）だけの問題なら Promote でよい |
 | R2a / R2b | R2a は追加だけなので、戻す必要はない。R2b はアプリを Promote で戻せる。ただし R2b 以降に論理削除された行は、古いコードでは一覧に再び出てくる。戻す場合は `deleted_at IS NOT NULL` の行を物理削除する SQL を流す（バックアップを取ってから） |
-| R3 | **`NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイする**（Promote より優先）。サーバーファーストの表示に戻り、SyncEngine は drain モードで未送信のキューを送り切るので、端末内の変更を失わない。Promote で戻すと、未送信の変更はユーザー DB に残ったまま送られなくなる（再び R3 を出したときに送られる）。SW のキャッシュが古い JS を出し続ける場合は、強制更新（`MIN_CLIENT_RELEASE`）か kill switch を併用する |
+| R3 | （O11 まで。O11 のあとは R4 の行を見る）**`NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイする**（Promote より優先）。サーバーファーストの表示に戻り、SyncEngine は drain モードで未送信のキューを送り切るので、端末内の変更を失わない。Promote で戻すと、未送信の変更はユーザー DB に残ったまま送られなくなる（再び R3 を出したときに送られる）。SW のキャッシュが古い JS を出し続ける場合は、強制更新（`MIN_CLIENT_RELEASE`）か kill switch を併用する |
+| R4（O11） | フラグはもうないので、**Vercel の Promote（Instant Rollback）で O11 の前（R3 の系統）のデプロイに戻す**。O11 のクライアントは `sync.*`・`identity.*`・`catalog.getTags` しか呼ばないので、R3 のサーバーとそのまま動き、未送信の変更も失わない。`MIN_CLIENT_RELEASE` は R3 のビルドの時刻のままでよい（戻した先の `buildTime` より大きくならない）。サーバーファーストの表示には戻せない |
 
 ## 実装ステップ（1 ステップ = 1 PR、500 行以下目安）
 
@@ -588,7 +589,7 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 | O8 | `refactor: 買い物（lists/listItems/history）をローカルファーストに移行` | `useLists` / `useListMutations` / `useHistory*` の移行（フラグで切り替え）、`finishShopping` / `revertHistory` の複合操作（`LocalShoppingRepository` が #179 の domain の関数で端末の DB を更新し、複合操作を 1 つ積む）。ゲストも同じリポジトリを通る | O7 | ~500 |
 | O9 | `feat: オフライン時のセッション保持と同期状態 UI を追加` | `lastKnownUser`、`status: "offline"`、セッション切れの処理、ログアウト時の消去と確認、OfflineBanner / SyncStatusBadge / FailedOperationsSheet / 手動更新、オンライン限定操作の無効化。**実装済み（2026-12-20。段階 1〜3 の PR。段階 2 は #305。細部は「O9 での細部」）** | O8、#61 の A3（AuthContext の置き換え） | ~450 |
 | O10 | `docs: ADR-004/005 と同期実装状況を更新` | ADR の更新、`sync-implementation-status.md` の更新 | O9 | ~150 |
-| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除 | O10、R3 から 2 週間安定 | ~300（削除が中心） |
+| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除。リリース（R4）で `MIN_CLIENT_RELEASE` を R3 のビルドの時刻に上げる（OpenSpec の change `62-o11-remove-server-first`） | O10、R3 から 2 週間安定 | ~300（削除が中心） |
 
 - **セキュリティ Issue との順序**: #64 / #68 / #69 は既存の API の不具合で、本設計のサーバー側ステップ（O3 / O4）が同じサービス層に乗るため、**先に修正してマージする**。#65（依存更新）は O1 の前に行う
 - **本番リリースの単位**は上の「リリース手順」に従う（R1 = O1〜O2、R2a = O3、R2b = O3b〜O5、R3 = O6〜O9 を同時、R4 = O10〜O11）
@@ -677,7 +678,7 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 - **マージ（初回ログイン）との関係**: 既存の `sync.merge` と `DataMergeContext` は維持する。将来、マージを「ゲスト DB のデータを push に積み直す」形に統一できるが、本 Issue の対象外とする
 - **パフォーマンス**: 読み取りを Dexie に一本化することで、画面の表示はサーバーファーストより速くなる。pull はカーソルによる差分取得なので、通信量は小さい
 - **ADR の更新**: ADR-004 の「現在の実装状況：C: 現状維持」を「A: ローカルファースト移行」に、ADR-005 の `@serwist/next` を `@serwist/turbopack` に更新する（O10）
-- **本番で同期の不具合が出たとき**: (1) `NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイし、サーバーファーストに戻す（未送信のキューは drain される）。(2) サーバーが不正な操作を受けている場合は、`MIN_CLIENT_RELEASE` を上げて古いクライアントを強制更新する。(3) SW が原因なら kill switch。(4) `sync_operations` の `rejected` / `conflict` の件数をログで確認し、原因を調べる
+- **本番で同期の不具合が出たとき**: (1) O11 まで: `NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイし、サーバーファーストに戻す（未送信のキューは drain される）。O11 のあと: フラグはないので、修正を前進デプロイするか、Promote で O11 の前のデプロイに戻す（ロールバックの表の R4）。(2) サーバーが不正な操作を受けている場合は、`MIN_CLIENT_RELEASE` を上げて古いクライアントを強制更新する。(3) SW が原因なら kill switch。(4) `sync_operations` の `rejected` / `conflict` の件数をログで確認し、原因を調べる
 - **本番 DB の secret（#164）**: `NEON_DATABASE_URL` は production 環境の secret にだけ置き、リポジトリの secret の `NEON_DATABASE_URL` は消す（environment を使わない job からどのブランチでも読めてしまうため）。ci.yml の #139 のガードは、本番の URL の代わりに、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。`pbpaste | bash scripts/db_fingerprint.sh` で求める。秘密ではない）と比べる（2026-12-08）
 - **本番の既存データ**: O3 のマイグレーションは列の追加だけにし、既存のデータを保持する。R3 のリリース直後は、既存のログインユーザーのユーザー DB が空なので、初回の全件 pull が走る（「## 本番環境への影響とリリース手順」参照）
 

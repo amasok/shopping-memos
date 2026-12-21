@@ -70,7 +70,7 @@ function ShoppingListContent() {
   // 完了の失敗（ほかの端末でチェックが外れていた場合など）
   const [completeError, setCompleteError] = useState<string | null>(null)
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { list, items: listItems, isLoading: isListLoading, refetch: refetchList } = useList({ listId })
 
   // リストのgroupIdを取得（null → undefined に変換）

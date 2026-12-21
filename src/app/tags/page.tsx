@@ -23,16 +23,15 @@ export default function TagsPage() {
   const [editingTag, setEditingTag] = useState<Tag | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags()
   // 削除の確認で出す件数は、紐付く商品をすべて数える (購入済み・進行中のリストに入っているものも含む。#263)
   const { items, isLoading: isItemsLoading } = useItems({ includePurchased: true, includeInActiveLists: true })
-  const { createTag, updateTag, deleteTag, isCreating, isUpdating, isDeleting } = useTagMutations()
+  const { createTag, updateTag, deleteTag } = useTagMutations()
   const { showError } = useToast()
 
   const isLoading = isTagsLoading || isItemsLoading || (user && isGroupsLoading)
-  const isProcessing = isCreating || isUpdating || isDeleting
 
   // タグごとのアイテム数をカウント
   const tagItemCounts = new Map<string, number>()
@@ -153,7 +152,7 @@ export default function TagsPage() {
                   }
                 }}
               />
-              <Button onClick={handleAddTag} disabled={!newTagName.trim() || isProcessing} data-testid="tag-add-submit">
+              <Button onClick={handleAddTag} disabled={!newTagName.trim()} data-testid="tag-add-submit">
                 追加
               </Button>
               <button
@@ -214,7 +213,6 @@ export default function TagsPage() {
                             variant="danger"
                             size="sm"
                             onClick={() => handleDeleteTag(tag.id)}
-                            disabled={isProcessing}
                             data-testid="tag-delete-confirm"
                           >
                             削除
@@ -268,7 +266,6 @@ export default function TagsPage() {
           tag={editingTag}
           onClose={handleCloseSheet}
           updateTag={updateTag}
-          isUpdating={isUpdating}
         />
       </BottomSheet>
     </AppLayout>
@@ -280,12 +277,10 @@ function TagEditForm({
   tag,
   onClose,
   updateTag,
-  isUpdating,
 }: {
   tag: Tag | null
   onClose: () => void
   updateTag: (input: { id: string; name?: string }) => Promise<unknown>
-  isUpdating: boolean
 }) {
   const [name, setName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -343,10 +338,10 @@ function TagEditForm({
       <Button
         type="submit"
         className="w-full text-lg font-semibold"
-        disabled={!isValid || isSubmitting || isUpdating}
+        disabled={!isValid || isSubmitting}
         data-testid="tag-edit-submit"
       >
-        {isSubmitting || isUpdating ? "更新中..." : "更新"}
+        {isSubmitting ? "更新中..." : "更新"}
       </Button>
     </form>
   )

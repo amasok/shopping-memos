@@ -19,13 +19,6 @@ export const updateTagSchema = z.object({
 
 export type UpdateTagInput = z.infer<typeof updateTagSchema>
 
-// タグ削除
-export const deleteTagSchema = z.object({
-  id: z.string().uuid(),
-})
-
-export type DeleteTagInput = z.infer<typeof deleteTagSchema>
-
 // タグ取得クエリ
 export const getTagsQuerySchema = z.object({
   groupId: z.string().uuid().nullish(), // undefined または null を許可

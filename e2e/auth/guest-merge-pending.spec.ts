@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { loginWithOtp, openHomeAndWaitForMerge } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
 
@@ -62,8 +62,8 @@ async function loginAndMerge(page: Page, email: string, options: { reloads: bool
 }
 
 async function serverItemNames(page: Page): Promise<string[]> {
-  const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", { includePurchased: true })
-  return items.map((i) => i.name)
+  const items = await serverItems(page.request, null)
+  return items.map((i) => String(i.name))
 }
 
 async function logout(page: Page) {

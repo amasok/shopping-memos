@@ -14,8 +14,8 @@ import { useSync } from "@/contexts/SyncContext"
  * 重要: グループ一覧は「ログイン中」であれば常にサーバーのグループを出す
  * （グループ選択状態に関わらず）。サーバーに存在するグループのみを選択肢として表示するため
  *
- * - ログイン中・フラグ false（と merge の前）: tRPC の identity.getGroups
- * - ログイン中・フラグ true（merge 済み）: ユーザー DB の所属グループのキャッシュ（同期の pull のたびに上書き。#62 O7）。
+ * - ログイン中で merge の前: tRPC の identity.getGroups
+ * - ログイン中で merge 済み: ユーザー DB の所属グループのキャッシュ（同期の pull のたびに上書き。#62 O7）。
  *   refetch は同期（作成・参加などの後に呼ぶ）。初回の同期が終わるまでは読み込み中
  * - 未ログイン: グループなし
  */
@@ -36,7 +36,7 @@ export function useGroups() {
     await utils.identity.getGroups.invalidate()
   }, [sync, utils])
 
-  // ローカル（Dexie）クエリ - 未ログイン時はグループなし、フラグ true ならユーザー DB のキャッシュ
+  // ローカル（Dexie）クエリ - 未ログイン時はグループなし、merge 済みならユーザー DB のキャッシュ
   const localGroups = useLiveQuery(
     async () => {
       if (useCache) {
@@ -105,7 +105,7 @@ export function useGroup(options: UseGroupOptions) {
   const { mode } = useCatalogSource()
   const { sync } = useSync()
   /**
-   * グループの変更（tRPC。オンラインだけ）の後に、所属グループのキャッシュを新しくする（フラグ true のときだけ同期する。#62 O7）。
+   * グループの変更（tRPC。オンラインだけ）の後に、所属グループのキャッシュを新しくする（merge 済みのときだけ同期する。#62 O7）。
    * 待たない（画面の遷移を止めない）
    */
   const syncGroups = useCallback(() => {

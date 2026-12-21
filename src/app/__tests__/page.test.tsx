@@ -16,11 +16,9 @@ const h = vi.hoisted(() => ({
   items: [] as Item[],
   tags: [] as Array<{ id: string; name: string; groupId?: string; createdAt: Date; updatedAt: Date }>,
   groups: [] as Array<{ id: string; name: string }>,
-  canMove: false,
   isRunning: false,
   deleteItems: vi.fn(),
   addTags: vi.fn(),
-  moveItems: vi.fn(),
   addToList: vi.fn(),
   lists: [] as List[],
   listItems: [] as Array<{ id: string; listId: string; name: string; quantity: number; tagIds: string[]; checked: boolean }>,
@@ -73,9 +71,7 @@ vi.mock("@/hooks/data", () => ({
   useBulkItemActions: () => ({
     deleteItems: h.deleteItems,
     addTags: h.addTags,
-    moveItems: h.moveItems,
     addToList: h.addToList,
-    canMove: h.canMove,
     isRunning: h.isRunning,
   }),
   useTagMutations: () => ({ createTag: h.createTag }),
@@ -142,11 +138,9 @@ beforeEach(() => {
   h.items = [item("a"), item("b"), item("c")]
   h.tags = []
   h.groups = []
-  h.canMove = false
   h.isRunning = false
   h.deleteItems.mockReset().mockResolvedValue({ failed: 0 })
   h.addTags.mockReset().mockResolvedValue({ failed: 0 })
-  h.moveItems.mockReset().mockResolvedValue({ failed: 0, leftBehind: 0 })
   h.addToList.mockReset().mockImplementation(async (_listId: string, ids: string[]) => ({ done: ids, failed: false }))
   h.lists = []
   h.listItems = []
@@ -334,21 +328,14 @@ describe("商品を選ぶモード", () => {
     expect(screen.queryByTestId("bulk-move")).toBeNull()
   })
 
-  it("ローカルファーストではグループを移動の操作を出さない", () => {
+  it("ログイン中でグループがあってもグループを移動の操作を出さない（#62 O11 で消した）", () => {
     h.user = { id: "u" }
     h.groups = [{ id: "g1", name: "家族" }]
-    h.canMove = false
     render(<HomePage />)
     longPress("a")
+    expect(screen.getByTestId("selection-bar")).toBeTruthy()
     expect(screen.queryByTestId("bulk-move")).toBeNull()
-  })
-
-  it("サーバーファーストでも移動先がなければグループを移動を出さない", () => {
-    h.user = { id: "u" }
-    h.canMove = true
-    render(<HomePage />)
-    longPress("a")
-    expect(screen.queryByTestId("bulk-move")).toBeNull()
+    expect(screen.queryByRole("button", { name: "グループを移動" })).toBeNull()
   })
 })
 
@@ -460,65 +447,6 @@ describe("選んだ商品のタグの一括付け", () => {
     fireEvent.click(screen.getByTestId("bulk-tag-apply"))
     await flush()
     expect(h.showError).toHaveBeenCalledWith("1 件の商品にタグをつけられませんでした")
-  })
-})
-
-describe("選んだ商品のグループの移動", () => {
-  beforeEach(() => {
-    h.user = { id: "u" }
-    h.canMove = true
-    h.groups = [{ id: "g1", name: "家族" }]
-    h.tags = [{ id: "s-veg", name: "野菜", createdAt: new Date(), updatedAt: new Date() }]
-  })
-
-  async function moveTo(target: string) {
-    fireEvent.click(screen.getByTestId("bulk-move"))
-    fireEvent.click(screen.getByTestId(`move-target-${target}`))
-    await flush()
-  }
-
-  it("選んだ商品を別のグループに移し、選ぶモードを抜ける", async () => {
-    render(<HomePage />)
-    longPress("a")
-    tap("b")
-    await moveTo("g1")
-    expect(h.moveItems).toHaveBeenCalledWith([expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "b" })], {
-      sourceTags: h.tags,
-      targetGroupId: "g1",
-    })
-    expect(screen.queryByTestId("selection-bar")).toBeNull()
-    expect(h.showError).not.toHaveBeenCalled()
-  })
-
-  it("一部の商品の移動に失敗したら件数を知らせる", async () => {
-    h.moveItems.mockResolvedValue({ failed: 1, leftBehind: 0 })
-    render(<HomePage />)
-    longPress("a")
-    await moveTo("g1")
-    expect(h.showError).toHaveBeenCalledWith("1 件の商品を移動できませんでした")
-  })
-
-  it("移動先にできて元を消せなかったら別の文言で知らせる（もう一度は勧めない）", async () => {
-    h.moveItems.mockResolvedValue({ failed: 0, leftBehind: 1 })
-    render(<HomePage />)
-    longPress("a")
-    await moveTo("g1")
-    expect(h.showToast).toHaveBeenCalledWith({
-      tone: "error",
-      message: "1 件の商品は移動先にできましたが、元の商品を消せませんでした",
-    })
-    expect(h.showError).not.toHaveBeenCalled()
-  })
-
-  it("両方の失敗があれば 1 つの知らせにまとめる", async () => {
-    h.moveItems.mockResolvedValue({ failed: 2, leftBehind: 1 })
-    render(<HomePage />)
-    longPress("a")
-    await moveTo("g1")
-    expect(h.showToast).toHaveBeenCalledWith({
-      tone: "error",
-      message: "2 件の商品を移動できませんでした。1 件の商品は移動先にできましたが、元の商品を消せませんでした",
-    })
   })
 })
 
