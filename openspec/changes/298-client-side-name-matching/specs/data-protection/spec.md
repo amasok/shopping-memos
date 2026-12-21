@@ -34,4 +34,4 @@
 
 #### Scenario: 同期と取り込みのサーバーの処理は名前の照合を使わない
 - **WHEN** `src/modules/sync/` の、テストでないソースが import しているものを調べる
-- **THEN** 名前で照合する関数（`findScopedCandidatesByNames`・`deleteScopedItemsByName`・`catalogMatch.ts` の `selectItemsTo*`・`deleteCatalogItemsWithList`）を import していない
+- **THEN** 名前で照合する関数（`findScopedCandidatesByNames`・`deleteScopedItemsByName`・`deleteCatalogItemsWithList`・`catalogMatch.ts` の `selectItemsTo*`、その中で名前を照合する `applyFinishPlan`・`applyRevertPlan`）を import していない
