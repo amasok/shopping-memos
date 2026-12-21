@@ -492,7 +492,7 @@ develop に PR をマージ
 | R2a | O3（expand マイグレーションだけ） | 列を足すだけ。古いコードはそのまま動く |
 | R2b | O3b + O4 + O5（論理削除、サーバーの同期 API） | 画面は tRPC の直接呼び出しのまま |
 | R3 | O6 + O7 + O8 + O9（クライアントのローカルファースト化）。**分けずに同時にリリースする**。Vercel の環境変数 `NEXT_PUBLIC_LOCAL_FIRST=true` を Preview（確認の前）と Production（main へのマージの前）に入れる（ビルド時に埋め込むので、入れた後のデプロイから有効） | O7 / O8 だけを出すと、オフライン時にログイン状態が失われ、ゲストの表示に切り替わる（O9 で解消） |
-| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと。O11 の後は、フラグによる切り戻しができなくなる |
+| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと（2027-01-04 以降）。O11 の後は、フラグによる切り戻しができなくなる。O11 で消した tRPC（`shopping.*`、`catalog.getTags` 以外の `catalog.*`）は 404 になり、R3 より前のビルドを開いたままの端末は読み書きが失敗するので、**リリースのときに Vercel の環境変数 `MIN_CLIENT_RELEASE` を R3 のビルドの時刻（R3 の本番の `/api/version` の `buildTime`）にして、R3 より前の端末に更新を求める**（O1b の強制更新。未送信の変更は失わない。値はリーダーがユーザーに確かめてから設定する） |
 
 #### Preview での確認チェックリスト（ユーザーが実施）
 
@@ -588,7 +588,7 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 | O8 | `refactor: 買い物（lists/listItems/history）をローカルファーストに移行` | `useLists` / `useListMutations` / `useHistory*` の移行（フラグで切り替え）、`finishShopping` / `revertHistory` の複合操作（`LocalShoppingRepository` が #179 の domain の関数で端末の DB を更新し、複合操作を 1 つ積む）。ゲストも同じリポジトリを通る | O7 | ~500 |
 | O9 | `feat: オフライン時のセッション保持と同期状態 UI を追加` | `lastKnownUser`、`status: "offline"`、セッション切れの処理、ログアウト時の消去と確認、OfflineBanner / SyncStatusBadge / FailedOperationsSheet / 手動更新、オンライン限定操作の無効化。**実装済み（2026-12-20。段階 1〜3 の PR。段階 2 は #305。細部は「O9 での細部」）** | O8、#61 の A3（AuthContext の置き換え） | ~450 |
 | O10 | `docs: ADR-004/005 と同期実装状況を更新` | ADR の更新、`sync-implementation-status.md` の更新 | O9 | ~150 |
-| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除 | O10、R3 から 2 週間安定 | ~300（削除が中心） |
+| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除。リリース（R4）で `MIN_CLIENT_RELEASE` を R3 のビルドの時刻に上げる（OpenSpec の change `62-o11-remove-server-first`） | O10、R3 から 2 週間安定 | ~300（削除が中心） |
 
 - **セキュリティ Issue との順序**: #64 / #68 / #69 は既存の API の不具合で、本設計のサーバー側ステップ（O3 / O4）が同じサービス層に乗るため、**先に修正してマージする**。#65（依存更新）は O1 の前に行う
 - **本番リリースの単位**は上の「リリース手順」に従う（R1 = O1〜O2、R2a = O3、R2b = O3b〜O5、R3 = O6〜O9 を同時、R4 = O10〜O11）

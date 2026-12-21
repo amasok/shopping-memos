@@ -30,7 +30,7 @@
 - [x] 4.1 `public/sw.js` と `e2e/offline/service-worker.spec.ts` の O-12 のテストを消す
 - [x] 4.2 `playwright.config.ts`・`scripts/e2e-local.sh`・`.github/workflows/ci.yml` の `NEXT_PUBLIC_LOCAL_FIRST` を消す。`e2e/auth/failure-feedback.spec.ts`・`e2e/offline/local-first.spec.ts` のフラグのコメントを直す
 - [x] 4.3 `AGENTS.md`（データの流れ・PWA）、`openspec/config.yaml` の `context`（データの持ち方は 2 通り）、`docs/design-doc.md` のフラグの説明を直す
-- [ ] 4.4 O11 のリリースの手順に、`MIN_CLIENT_RELEASE`（Vercel の環境変数）を R3 のビルドの時刻（R3 の本番の `/api/version` の `buildTime`）にして、R3 より前の端末に更新を求めることを書く（`docs/features/offline-support.md` の O11 の行とリリースの手順。O10 のコミット）。値の設定はリリースのときにリーダーがユーザーに確かめて行う（コードの変更はない。強制更新の仕組みは O1b のもの）
+- [x] 4.4 O11 のリリースの手順に、`MIN_CLIENT_RELEASE`（Vercel の環境変数）を R3 のビルドの時刻（R3 の本番の `/api/version` の `buildTime`）にして、R3 より前の端末に更新を求めることを書く（`docs/features/offline-support.md` の O11 の行とリリースの手順。O10 のコミット）。値の設定はリリースのときにリーダーがユーザーに確かめて行う（コードの変更はない。強制更新の仕組みは O1b のもの）
 
 ## 5. 確かめる
 
