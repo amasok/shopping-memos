@@ -17,7 +17,7 @@
 - [x] 2.2 `SyncEngine` のテストを先に書き、キューの `itemIds` のない `finishShopping`・`revertHistory` を、送る前にユーザー DB から補い（design の D4）、キューに書き戻す（shopping「更新の前に積んだ完了は送る前にその完了で購入済みにした商品の ID を補う」「更新の前に積んだ取り消しも送る前に ID を補う」「リストが端末にない古い操作は空の配列で送る」）
 - [x] 2.3 `SYNC_PROTOCOL_VERSION` を 2 にする（sync「端末は版 2 で同期する」「CLIENT_TOO_OLD を受けてもキューは残る」）
 - [x] 2.4 `sync/domain/services/planGuestTagMerge.ts` のテストを先に書いて作る。`DataMergeContext.tsx` で、取り込みの前に自分の個人のタグを読み（design の D5 で決めた読み方）、付け替えてから送る。送らなかったタグはゲストの DB から消す側に数え、`pendingMerge` には付け替えた後の `tagIds` で残す（sync「同じ名前の自分のタグがあるゲストのタグは送らずに付け替える」「ゲストの同じ名前のタグは最初の 1 つだけを送る」「自分のタグを読めなければ取り込みは何も送らない」、data-protection「ゲストのデータのマージで同じ名前の個人のタグを使い回す」「ゲストに同じ名前のタグが 2 つあるとサーバーのタグは 1 つになる」）
-- [ ] 2.5 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 2.5 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 3: サーバーの名前の照合を外す（contract。リリース B が本番に出てから）
 
