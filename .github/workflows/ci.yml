@@ -349,8 +349,21 @@ jobs:
       - name: Generate E2E seed token
         run: echo "E2E_SEED_TOKEN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
+      # ブラウザは Playwright の版ごとにキャッシュする
+      - name: Get Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      # --with-deps は付けない。Chromium の依存は ubuntu-24.04 のイメージに入っていて、
+      # apt-get update は無関係の配布元が落ちているだけで失敗する。キャッシュがあれば何もダウンロードしない
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       # E2E ジョブは main への PR と main への push だけで動くので、Mobile Chrome も含めて全部流す（#142）。
       # auth-setup は chromium-auth の dependencies で自動的に入る。npm run test:e2e:local と同じプロジェクト
