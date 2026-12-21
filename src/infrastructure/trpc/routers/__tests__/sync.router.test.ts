@@ -44,12 +44,18 @@ describe("sync.push", () => {
   it("対応しているプロトコルなら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4）", async () => {
     pushService.mockResolvedValue({ serverTime: "t", results: [] })
     expect(await push(1)).toEqual({ serverTime: "t", results: [] })
-    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })])
+    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })], 1)
+  })
+
+  it("版 2 の push も受け付け、要求の版を SyncPushService に渡す（#298）", async () => {
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    expect(await push(2)).toEqual({ serverTime: "t", results: [] })
+    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP })], 2)
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD（PRECONDITION_FAILED）で、何も適用しない", async () => {
     await expect(push(0)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
-    await expect(push(2)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(push(3)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pushService).not.toHaveBeenCalled()
   })
 
@@ -70,8 +76,14 @@ describe("sync.pull（#62 O5）", () => {
     expect(pullService).toHaveBeenCalledWith("user-1", "abc")
   })
 
+  it("版 2 の pull も受け付ける（中身は版 1 と同じ。#298）", async () => {
+    const out = { serverTime: "t", changes: { tags: [], items: [], lists: [], listItems: [] }, memberships: { groupIds: [] }, nextCursor: "c", hasMore: false }
+    pullService.mockResolvedValue(out)
+    expect(await caller().pull({ protocolVersion: 2 })).toEqual(out)
+  })
+
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
-    await expect(caller().pull({ protocolVersion: 2 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(caller().pull({ protocolVersion: 3 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pullService).not.toHaveBeenCalled()
   })
 

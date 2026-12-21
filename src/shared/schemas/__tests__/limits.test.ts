@@ -174,6 +174,32 @@ describe("入力の上限（#72）", () => {
       expect(syncPushInputSchema.safeParse({ protocolVersion: 1, operations }).success).toBe(false)
     })
 
+    it("複合操作の上限は、ID 1000 件と 96KB（#298）", () => {
+      expect(REQUEST_LIMITS.compoundItemIds).toBe(1000)
+      expect(REQUEST_LIMITS.compoundRecordBytes).toBe(96 * 1024)
+    })
+
+    it("複合操作のパッチは 16KB を超えても 96KB まで受け付ける（ID 2000 件）", () => {
+      const ids = uuids(2 * REQUEST_LIMITS.compoundItemIds)
+      const patch = { itemIds: ids.slice(0, 1000), checkedEntryIds: ids.slice(1000) }
+      const finish = { ...pushOperation(patch), entity: "list", type: "finishShopping" }
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations: [finish] }).success).toBe(true)
+    })
+
+    it("複合操作でも 96KB を超えるパッチを拒否する", () => {
+      const revert = {
+        ...pushOperation({ x: "a".repeat(REQUEST_LIMITS.compoundRecordBytes) }),
+        entity: "list",
+        type: "revertHistory",
+      }
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations: [revert] }).success).toBe(false)
+    })
+
+    it("複合操作でない操作は、今までどおり 16KB を超えると拒否する", () => {
+      const operations = [pushOperation({ memo: "a".repeat(REQUEST_LIMITS.recordBytes + 100) })]
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations }).success).toBe(false)
+    })
+
     it("同期キューのパッチも 8KB までに制限する", () => {
       const item = { ...operation({ memo: "a".repeat(REQUEST_LIMITS.recordBytes) }), retryCount: 0 }
       expect(syncQueueItemSchema.safeParse(item).success).toBe(false)

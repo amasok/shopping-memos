@@ -35,7 +35,7 @@ export const syncRouter = router({
       if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(input.protocolVersion)) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: CLIENT_TOO_OLD })
       }
-      return syncPushService.push(ctx.userId, input.operations)
+      return syncPushService.push(ctx.userId, input.operations, input.protocolVersion)
     }),
 
   /**

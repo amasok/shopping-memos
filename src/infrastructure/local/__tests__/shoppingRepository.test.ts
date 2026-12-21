@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ShoppingMemosDB, type ShoppingItem, type SyncQueueItem } from "@/lib/db"
-import { compoundPatchSchemas, createPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
+import { createPatchSchemas, legacyCompoundPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
 import { createClock } from "../clock"
 import type { LocalStore } from "../repository"
 import {
@@ -39,7 +39,7 @@ function expectValidPatches(items: SyncQueueItem[]) {
         ? createPatchSchemas[op.entity]
         : op.type === "update"
           ? updatePatchSchemas[op.entity]
-          : compoundPatchSchemas[op.type]
+          : legacyCompoundPatchSchemas[op.type] // 端末はまだ版 1 で送る（#298 段階 2 で版 2 に替える）
     expect(schema.safeParse(op.patch ?? {}).success, `${op.entity} ${op.type}`).toBe(true)
   }
 }

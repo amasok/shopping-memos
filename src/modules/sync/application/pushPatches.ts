@@ -1,5 +1,5 @@
 import { z } from "@/shared/schemas/z"
-import { TEXT_LIMITS, quantitySchema, tagIdsSchema } from "@/shared/schemas/limits"
+import { REQUEST_LIMITS, TEXT_LIMITS, quantitySchema, tagIdsSchema } from "@/shared/schemas/limits"
 import type { SyncPushEntity } from "@/shared/schemas/sync"
 
 /**
@@ -87,9 +87,42 @@ export const CREATED_FIELDS: Record<SyncPushEntity, readonly string[]> = {
 }
 
 /**
- * 複合操作（リストに対する操作）のパッチ（#62 O4b）。tRPC の finishShopping / revertHistory と同じ入力
+ * 複合操作の ID の配列（#298）。UUID で REQUEST_LIMITS.compoundItemIds 件まで。重なった ID は 1 つにする
+ */
+const compoundIdsSchema = z
+  .array(z.string().uuid())
+  .max(REQUEST_LIMITS.compoundItemIds)
+  .transform((ids) => [...new Set(ids)])
+
+const locationSchema = z.string().max(TEXT_LIMITS.location).nullish()
+
+/**
+ * 複合操作（リストに対する操作）のパッチ。プロトコルの版 2（#298）
+ * - itemIds: 端末がその操作で書き換えたカタログの商品の ID（完了なら購入済みにした、取り消しなら未購入に戻した）
+ * - checkedEntryIds: 完了で端末が照合に使ったチェック済みのリストの商品の ID（サーバーの集まりと違えば stale）
  */
 export const compoundPatchSchemas = {
-  finishShopping: z.object({ location: z.string().max(TEXT_LIMITS.location).nullish() }).strict(),
-  revertHistory: z.object({}).strict(),
+  finishShopping: z
+    .object({ location: locationSchema, itemIds: compoundIdsSchema, checkedEntryIds: compoundIdsSchema })
+    .strict(),
+  revertHistory: z.object({ itemIds: compoundIdsSchema }).strict(),
 } as const
+
+/**
+ * 複合操作のパッチ。プロトコルの版 1（#62 O4b。tRPC の finishShopping / revertHistory と同じ入力）。
+ * 版 2 のアプリが積んだ操作を版 1 で送ることがあるので、itemIds・checkedEntryIds も形だけ確かめて受け付ける
+ * （使わない。サーバーは名前で照合する）。段階 3（#298）で版 1 と一緒に消す
+ */
+export const legacyCompoundPatchSchemas = {
+  finishShopping: z
+    .object({
+      location: locationSchema,
+      itemIds: compoundIdsSchema.optional(),
+      checkedEntryIds: compoundIdsSchema.optional(),
+    })
+    .strict(),
+  revertHistory: z.object({ itemIds: compoundIdsSchema.optional() }).strict(),
+} as const
+
+export type FinishShoppingPatch = z.infer<typeof compoundPatchSchemas.finishShopping>
+export type RevertHistoryPatch = z.infer<typeof compoundPatchSchemas.revertHistory>

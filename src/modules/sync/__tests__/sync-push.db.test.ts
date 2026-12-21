@@ -462,12 +462,22 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     expect(JSON.parse(row.payload)).toMatchObject({ status: "rejected", reason: "not_found", patch: { name: "x" } })
   })
 
-  describe("複合操作（買い物の完了・履歴の取り消し。#62 O4b）", () => {
+  // 版 1 は名前で照合し、版 2 は patch の itemIds で当てる（#298）。状態の確かめ（使えない・削除済み・完了済み・
+  // 購入履歴でない・古い操作）は、どちらの版でも同じに効く（版 2 は itemIds での書き換えより先）
+  describe.each([1, 2])("複合操作（買い物の完了・履歴の取り消し。#62 O4b。版 %i）", (version) => {
+    const pushV = async (userId: string, operation: SyncPushOperation) => {
+      const { results } = await ctx.service.push(userId, [operation], version)
+      return results[0]
+    }
+    /** 版 2 の patch の ID（版 1 では送らない。古い端末と同じ形） */
+    type Ids = { itemIds: string[]; checkedEntryIds?: string[] }
+    const withIds = (patch: Record<string, unknown>, ids: Ids) => (version === 2 ? { ...patch, ...ids } : patch)
+
     /** 個人のリストと、チェック済み「牛乳」・未チェック「卵」のリストのアイテム、同名のカタログのアイテムを作る */
     async function shoppingSetup(userId = owner) {
       const catalogMilk = await createItem(userId, { name: "牛乳" })
       const list = op({ entity: "list", type: "create", patch: { name: "買い物" } })
-      await push1(userId, list)
+      await pushV(userId, list)
       const milk = op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: "牛乳", checked: true } })
       const egg = op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: "卵" } })
       await ctx.service.push(userId, [milk, egg])
@@ -486,16 +496,28 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       return row
     }
 
-    const finish = (listId: string, clientTime: string, patch: Record<string, unknown> = {}) =>
-      op({ entity: "list", type: "finishShopping", entityId: listId, patch, clientTime })
-    const revert = (listId: string, clientTime: string) =>
-      op({ entity: "list", type: "revertHistory", entityId: listId, clientTime })
+    const finish = (
+      listId: string,
+      clientTime: string,
+      patch: Record<string, unknown> = {},
+      ids: Ids = { itemIds: [], checkedEntryIds: [] }
+    ) =>
+      op({
+        entity: "list",
+        type: "finishShopping",
+        entityId: listId,
+        patch: withIds(patch, { checkedEntryIds: [], ...ids }),
+        clientTime,
+      })
+    const revert = (listId: string, clientTime: string, itemIds: string[] = []) =>
+      op({ entity: "list", type: "revertHistory", entityId: listId, patch: withIds({}, { itemIds }), clientTime })
 
     it("買い物の完了: リストを完了にし、チェック済みと同名のカタログのアイテムを購入済みに、未チェックの行を論理削除する", async () => {
       const { listId, catalogMilk, milkLi, eggLi } = await shoppingSetup()
       const othersMilk = await createItem(stranger, { name: "牛乳" })
 
-      expect(await push1(owner, finish(listId, T2, { location: "スーパー" }))).toMatchObject({ status: "applied" })
+      const ids = { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }
+      expect(await pushV(owner, finish(listId, T2, { location: "スーパー" }, ids))).toMatchObject({ status: "applied" })
 
       const list = await rawList(listId)
       expect(list).toMatchObject({ status: "completed", location: "スーパー" })
@@ -511,11 +533,13 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("同期で届いた完了は操作の時刻より新しい購入日時を上書きしない", async () => {
-      const { listId, catalogMilk } = await shoppingSetup()
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
       // 完了（T2）より後（T3）に、別の端末で「未購入」にしていた（先にサーバーに届いた）
-      await push1(owner, op({ entity: "item", type: "update", entityId: catalogMilk, patch: { purchasedAt: null }, clientTime: T3 }))
+      await pushV(owner, op({ entity: "item", type: "update", entityId: catalogMilk, patch: { purchasedAt: null }, clientTime: T3 }))
 
-      expect(await push1(owner, finish(listId, T2))).toMatchObject({ status: "applied" })
+      expect(await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))).toMatchObject({
+        status: "applied",
+      })
 
       const milk = await rawItem(catalogMilk)
       expect(milk.purchasedAt).toBeNull()
@@ -523,17 +547,18 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("同期で届いた完了済みのリストの完了は conflict にする", async () => {
-      const { listId } = await shoppingSetup()
-      await push1(owner, finish(listId, T2))
-      const again = await push1(owner, finish(listId, T3))
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      const ids = { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }
+      await pushV(owner, finish(listId, T2, {}, ids))
+      const again = await pushV(owner, finish(listId, T3, {}, ids))
       expect(again).toMatchObject({ status: "conflict", reason: "already_completed", serverRow: { id: listId, status: "completed" } })
     })
 
     it("履歴の取り消し: リストを進行中に戻し、同名の購入済みのカタログのアイテムを未購入に戻す", async () => {
-      const { listId, catalogMilk } = await shoppingSetup()
-      await push1(owner, finish(listId, T2))
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))
 
-      expect(await push1(owner, revert(listId, T3))).toMatchObject({ status: "applied" })
+      expect(await pushV(owner, revert(listId, T3, [catalogMilk]))).toMatchObject({ status: "applied" })
 
       const list = await rawList(listId)
       expect(list).toMatchObject({ status: "in_progress", purchasedAt: null, completedAt: null, location: null })
@@ -544,30 +569,32 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("同期で届いた古い完了は conflict にする（新しい取り消しの後に届いた古い完了）", async () => {
-      const { listId, catalogMilk } = await shoppingSetup()
-      await push1(owner, finish(listId, T1))
-      await push1(owner, revert(listId, T3))
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      const ids = { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }
+      await pushV(owner, finish(listId, T1, {}, ids))
+      await pushV(owner, revert(listId, T3, [catalogMilk]))
 
-      const late = await push1(owner, finish(listId, T2))
+      const late = await pushV(owner, finish(listId, T2, {}, ids))
       expect(late).toMatchObject({ status: "conflict", reason: "stale" })
       expect((await rawList(listId)).status).toBe("in_progress")
       expect((await rawItem(catalogMilk)).purchasedAt).toBeNull()
     })
 
     it("同期で届いた購入履歴でないリストの取り消しは conflict にする", async () => {
-      const { listId } = await shoppingSetup()
-      expect(await push1(owner, revert(listId, T2))).toMatchObject({ status: "conflict", reason: "not_completed" })
+      const { listId, catalogMilk } = await shoppingSetup()
+      expect(await pushV(owner, revert(listId, T2, [catalogMilk]))).toMatchObject({ status: "conflict", reason: "not_completed" })
+      expect((await rawItem(catalogMilk)).purchasedAt).toBeNull()
     })
 
     it("同期で届いたチェック 0 件の完了は conflict にする", async () => {
       const name = `空-${crypto.randomUUID()}`
       const catalogItem = await createItem(owner, { name })
       const list = op({ entity: "list", type: "create", patch: { name: "買い物" } })
-      await push1(owner, list)
+      await pushV(owner, list)
       const entry = op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name } })
-      await push1(owner, entry)
+      await pushV(owner, entry)
 
-      expect(await push1(owner, finish(list.entityId, T2))).toMatchObject({
+      expect(await pushV(owner, finish(list.entityId, T2, {}, { itemIds: [catalogItem], checkedEntryIds: [] }))).toMatchObject({
         status: "conflict",
         reason: "no_checked_items",
         serverRow: { id: list.entityId, status: "in_progress" },
@@ -581,52 +608,361 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("同期で届いた完了は同じ名前の購入済みの商品の購入日時を変えない", async () => {
-      const { listId, catalogMilk } = await shoppingSetup()
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
       // 前に買った同じ名前の商品（購入日時は操作より前）
       const oldMilk = await createItem(owner, { name: "牛乳", purchasedAt: T1 }, T1)
 
-      expect(await push1(owner, finish(listId, T2))).toMatchObject({ status: "applied" })
+      // 版 2 では、購入済みの商品の ID が届いても変えない
+      const ids = { itemIds: [catalogMilk, oldMilk], checkedEntryIds: [milkLi] }
+      expect(await pushV(owner, finish(listId, T2, {}, ids))).toMatchObject({ status: "applied" })
 
       expect((await rawItem(catalogMilk)).purchasedAt?.toISOString()).toBe(T2)
       expect((await rawItem(oldMilk)).purchasedAt?.toISOString()).toBe(T1)
     })
 
     it("同期で届いた使えないリストの取り消しは rejected にする", async () => {
-      const { listId } = await shoppingSetup()
-      await push1(owner, finish(listId, T2))
-      expect(await push1(stranger, revert(listId, T3))).toMatchObject({ status: "rejected", reason: "not_found" })
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))
+      expect(await pushV(stranger, revert(listId, T3, [catalogMilk]))).toMatchObject({ status: "rejected", reason: "not_found" })
       expect((await rawList(listId)).status).toBe("completed")
+      expect((await rawItem(catalogMilk)).purchasedAt?.toISOString()).toBe(T2)
     })
 
     it("同期で届いた削除したリストの取り消しは conflict にする", async () => {
-      const { listId } = await shoppingSetup()
-      await push1(owner, finish(listId, T2))
-      await push1(owner, op({ entity: "list", type: "delete", entityId: listId }))
-      expect(await push1(owner, revert(listId, T3))).toMatchObject({ status: "conflict", reason: "deleted" })
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))
+      await pushV(owner, op({ entity: "list", type: "delete", entityId: listId }))
+      expect(await pushV(owner, revert(listId, T3, [catalogMilk]))).toMatchObject({ status: "conflict", reason: "deleted" })
+      expect((await rawItem(catalogMilk)).purchasedAt?.toISOString()).toBe(T2)
     })
 
     it("同期で届いた古い取り消しは conflict にする（購入日時が入っているリストで、新しい完了の後に届いた古い取り消し）", async () => {
-      const { listId, catalogMilk } = await shoppingSetup()
-      await push1(owner, finish(listId, T3))
+      const { listId, catalogMilk, milkLi } = await shoppingSetup()
+      await pushV(owner, finish(listId, T3, {}, { itemIds: [catalogMilk], checkedEntryIds: [milkLi] }))
 
-      expect(await push1(owner, revert(listId, T2))).toMatchObject({ status: "conflict", reason: "stale" })
+      expect(await pushV(owner, revert(listId, T2, [catalogMilk]))).toMatchObject({ status: "conflict", reason: "stale" })
       expect((await rawList(listId)).status).toBe("completed")
       expect((await rawItem(catalogMilk)).purchasedAt?.toISOString()).toBe(T3)
     })
 
     it("リスト以外・未知のフィールド・他人のリスト・削除済みのリストは適用しない", async () => {
-      const { listId } = await shoppingSetup()
+      const { listId, catalogMilk } = await shoppingSetup()
       const item = await createItem()
-      expect(await push1(owner, op({ entity: "item", type: "finishShopping", entityId: item, clientTime: T2 }))).toMatchObject({
+      expect(await pushV(owner, op({ entity: "item", type: "finishShopping", entityId: item, clientTime: T2 }))).toMatchObject({
         status: "rejected",
         reason: "invalid_patch",
       })
-      expect(await push1(owner, finish(listId, T2, { status: "completed" }))).toMatchObject({ reason: "invalid_patch" })
-      expect(await push1(stranger, finish(listId, T2))).toMatchObject({ status: "rejected", reason: "not_found" })
+      expect(await pushV(owner, finish(listId, T2, { status: "completed" }))).toMatchObject({ reason: "invalid_patch" })
+      expect(await pushV(stranger, finish(listId, T2, {}, { itemIds: [catalogMilk] }))).toMatchObject({
+        status: "rejected",
+        reason: "not_found",
+      })
       expect((await rawList(listId)).status).toBe("in_progress")
 
-      await push1(owner, op({ entity: "list", type: "delete", entityId: listId }))
-      expect(await push1(owner, finish(listId, T2))).toMatchObject({ status: "conflict", reason: "deleted" })
+      await pushV(owner, op({ entity: "list", type: "delete", entityId: listId }))
+      expect(await pushV(owner, finish(listId, T2, {}, { itemIds: [catalogMilk] }))).toMatchObject({
+        status: "conflict",
+        reason: "deleted",
+      })
+      expect((await rawItem(catalogMilk)).purchasedAt).toBeNull()
     })
+  })
+
+  describe("版 2 の完了・取り消しは itemIds で当てる（#298）", () => {
+    const push2 = async (userId: string, operation: SyncPushOperation) => {
+      const { results } = await ctx.service.push(userId, [operation], 2)
+      return results[0]
+    }
+    const push1v1 = async (userId: string, operation: SyncPushOperation) => {
+      const { results } = await ctx.service.push(userId, [operation], 1)
+      return results[0]
+    }
+
+    async function newItem(over: { name: string; userId?: string | null; groupId?: string | null; purchasedAt?: Date | null; deletedAt?: Date | null }) {
+      const id = crypto.randomUUID()
+      await ctx.db.insert(ctx.schema.items).values({
+        id,
+        name: over.name,
+        userId: over.groupId ? null : (over.userId ?? owner),
+        groupId: over.groupId ?? null,
+        purchasedAt: over.purchasedAt ?? null,
+        deletedAt: over.deletedAt ?? null,
+      })
+      return id
+    }
+
+    /** 個人のリスト（チェック済みの name と、未チェックの「卵」）。purchasedAt を渡すと購入履歴にする */
+    async function newList(name: string, over: { purchasedAt?: Date } = {}) {
+      const id = crypto.randomUUID()
+      await ctx.db.insert(ctx.schema.shoppingLists).values({
+        id,
+        name: "買い物",
+        userId: owner,
+        status: over.purchasedAt ? "completed" : "in_progress",
+        purchasedAt: over.purchasedAt ?? null,
+        completedAt: over.purchasedAt ?? null,
+        fieldModifiedAt: over.purchasedAt ? { status: T1, purchasedAt: T1, completedAt: T1, location: T1 } : {},
+      })
+      const checked = crypto.randomUUID()
+      const unchecked = crypto.randomUUID()
+      await ctx.db.insert(ctx.schema.listItems).values([
+        { id: checked, listId: id, name, checked: true },
+        { id: unchecked, listId: id, name: "卵", checked: false },
+      ])
+      return { id, checked, unchecked }
+    }
+
+    async function raw(table: "items" | "shoppingLists" | "listItems", id: string) {
+      const t = ctx.schema[table]
+      const [row] = await ctx.db.select().from(t).where(ctx.drizzle.eq(t.id, id))
+      return row as Record<string, unknown> & { purchasedAt?: Date | null; deletedAt: Date | null; status?: string }
+    }
+    const purchasedIso = async (id: string) => (await raw("items", id)).purchasedAt?.toISOString() ?? null
+
+    const finish = (listId: string, patch: Record<string, unknown>, clientTime = T2) =>
+      op({ entity: "list", type: "finishShopping", entityId: listId, patch, clientTime })
+    const revert = (listId: string, patch: Record<string, unknown>, clientTime = T2) =>
+      op({ entity: "list", type: "revertHistory", entityId: listId, patch, clientTime })
+
+    const uniqueName = () => `品-${crypto.randomUUID()}`
+
+    it("同期で届いた完了は操作の ID の商品だけを購入済みにする", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const b = await newItem({ name })
+      const list = await newList(name)
+
+      expect(await push2(owner, finish(list.id, { itemIds: [a], checkedEntryIds: [list.checked] }))).toMatchObject({ status: "applied" })
+
+      expect(await purchasedIso(a)).toBe(T2)
+      expect(await purchasedIso(b)).toBeNull()
+      expect((await raw("shoppingLists", list.id)).status).toBe("completed")
+      expect((await raw("listItems", list.unchecked)).deletedAt).not.toBeNull()
+    })
+
+    it("同期の完了と取り消しはカタログの商品の名前を読まない", async () => {
+      // A と同じ名前の B がある。リストの商品の名前と違う名前の C も、ID で送れば当たる（名前で絞らない）
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const b = await newItem({ name })
+      const c = await newItem({ name: uniqueName() })
+      const list = await newList(name)
+
+      await push2(owner, finish(list.id, { itemIds: [a, c], checkedEntryIds: [list.checked] }))
+      expect(await purchasedIso(a)).toBe(T2)
+      expect(await purchasedIso(c)).toBe(T2)
+      expect(await purchasedIso(b)).toBeNull()
+
+      expect(await push2(owner, revert(list.id, { itemIds: [c] }, T3))).toMatchObject({ status: "applied" })
+      expect(await purchasedIso(c)).toBeNull()
+      expect(await purchasedIso(a)).toBe(T2)
+    })
+
+    it("同期で届いた取り消しは操作の ID の商品だけを未購入に戻す", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name, purchasedAt: new Date(T1) })
+      const b = await newItem({ name, purchasedAt: new Date(T1) })
+      const list = await newList(name, { purchasedAt: new Date(T1) })
+
+      expect(await push2(owner, revert(list.id, { itemIds: [a] }))).toMatchObject({ status: "applied" })
+
+      expect(await purchasedIso(a)).toBeNull()
+      expect(await purchasedIso(b)).toBe(T1)
+      const after = await raw("shoppingLists", list.id)
+      expect(after).toMatchObject({ status: "in_progress", purchasedAt: null })
+    })
+
+    it("同期で届いた取り消しは操作の時刻より新しい購入日時を戻さない", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name, purchasedAt: new Date(T1) })
+      const newer = await newItem({ name, purchasedAt: new Date(T1) })
+      // 取り消し（T2）より後（T3）に、別の端末で購入日時を書き換えていた
+      await push2(owner, op({ entity: "item", type: "update", entityId: newer, patch: { purchasedAt: T3 }, clientTime: T3 }))
+      const list = await newList(name, { purchasedAt: new Date(T1) })
+
+      expect(await push2(owner, revert(list.id, { itemIds: [a, newer] }))).toMatchObject({ status: "applied" })
+
+      expect(await purchasedIso(a)).toBeNull()
+      expect(await purchasedIso(newer)).toBe(T3)
+    })
+
+    it("同期で届いた完了は操作の時刻より新しい購入日時を上書きしない（版 2）", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const newer = await newItem({ name })
+      await push2(owner, op({ entity: "item", type: "update", entityId: newer, patch: { purchasedAt: null }, clientTime: T3 }))
+      const list = await newList(name)
+
+      expect(await push2(owner, finish(list.id, { itemIds: [a, newer], checkedEntryIds: [list.checked] }))).toMatchObject({
+        status: "applied",
+      })
+
+      expect(await purchasedIso(a)).toBe(T2)
+      expect(await purchasedIso(newer)).toBeNull()
+      expect((await raw("items", newer)).fieldModifiedAt).toMatchObject({ purchasedAt: T3 })
+    })
+
+    it("ほかのスコープの商品の ID は飛ばす", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const x = await newItem({ name, groupId: otherGroup })
+      const strangers = await newItem({ name, userId: stranger })
+      const mineInGroup = await newItem({ name, groupId: group })
+      const list = await newList(name)
+
+      const ids = { itemIds: [a, x, strangers, mineInGroup], checkedEntryIds: [list.checked] }
+      expect(await push2(owner, finish(list.id, ids))).toEqual({ opId: expect.any(String), status: "applied" })
+
+      expect(await purchasedIso(a)).toBe(T2)
+      expect(await purchasedIso(x)).toBeNull()
+      expect(await purchasedIso(strangers)).toBeNull()
+      // 個人のリストの完了は、自分が入っているグループの商品も変えない（リストと同じスコープだけ）
+      expect(await purchasedIso(mineInGroup)).toBeNull()
+    })
+
+    it("論理削除された商品やない商品の ID は飛ばす", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name, purchasedAt: new Date(T1) })
+      const d = await newItem({ name, purchasedAt: new Date(T1), deletedAt: new Date(T1) })
+      const list = await newList(name, { purchasedAt: new Date(T1) })
+
+      const result = await push2(owner, revert(list.id, { itemIds: [a, d, crypto.randomUUID()] }))
+      expect(result).toEqual({ opId: expect.any(String), status: "applied" })
+
+      expect(await purchasedIso(a)).toBeNull()
+      expect(await purchasedIso(d)).toBe(T1)
+    })
+
+    it("itemIds のない完了・取り消しは断る", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const open = await newList(name)
+      expect(await push2(owner, finish(open.id, { checkedEntryIds: [open.checked] }))).toMatchObject({
+        status: "rejected",
+        reason: "invalid_patch",
+      })
+      expect(await push2(owner, finish(open.id, {}))).toMatchObject({ status: "rejected", reason: "invalid_patch" })
+      expect((await raw("shoppingLists", open.id)).status).toBe("in_progress")
+      expect(await purchasedIso(a)).toBeNull()
+
+      const b = await newItem({ name, purchasedAt: new Date(T1) })
+      const done = await newList(name, { purchasedAt: new Date(T1) })
+      expect(await push2(owner, revert(done.id, {}))).toMatchObject({ status: "rejected", reason: "invalid_patch" })
+      expect((await raw("shoppingLists", done.id)).status).toBe("completed")
+      expect(await purchasedIso(b)).toBe(T1)
+    })
+
+    it("itemIds が上限を超える操作は断る", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const list = await newList(name)
+      const over = [a, ...Array.from({ length: 1000 }, () => crypto.randomUUID())]
+
+      expect(await push2(owner, finish(list.id, { itemIds: over, checkedEntryIds: [list.checked] }))).toMatchObject({
+        status: "rejected",
+        reason: "invalid_patch",
+      })
+      expect((await raw("shoppingLists", list.id)).status).toBe("in_progress")
+      expect(await purchasedIso(a)).toBeNull()
+    })
+
+    it("ほかの端末でチェックが変わった後の完了は conflict にする", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const egg = await newItem({ name: "卵" })
+      const list = await newList(name)
+      // 端末 1 は牛乳と卵をチェックして完了した。その操作が届く前に、端末 2 が卵のチェックを外していた（いまのサーバーは牛乳だけ）
+      const ids = { itemIds: [a, egg], checkedEntryIds: [list.checked, list.unchecked] }
+
+      const result = await push2(owner, finish(list.id, ids))
+      expect(result).toMatchObject({ status: "conflict", reason: "stale", serverRow: { id: list.id, status: "in_progress" } })
+
+      expect((await raw("shoppingLists", list.id)).status).toBe("in_progress")
+      expect((await raw("listItems", list.unchecked)).deletedAt).toBeNull()
+      expect(await purchasedIso(a)).toBeNull()
+      expect(await purchasedIso(egg)).toBeNull()
+    })
+
+    it("同期で届いた完了が途中で失敗したら何も反映しない", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const list = await newList(name)
+      const operation = finish(list.id, { itemIds: [a], checkedEntryIds: [list.checked] })
+
+      await withFailingListUpdate(list.id, async () => {
+        await expect(push2(owner, operation)).rejects.toBeDefined()
+      })
+
+      expect(await purchasedIso(a)).toBeNull()
+      expect((await raw("listItems", list.unchecked)).deletedAt).toBeNull()
+      expect((await raw("shoppingLists", list.id)).status).toBe("in_progress")
+      // 操作の記録も戻るので、再送すれば当たる（duplicate にならない）
+      expect(await push2(owner, operation)).toMatchObject({ status: "applied" })
+      expect(await purchasedIso(a)).toBe(T2)
+    })
+
+    it("同期で届いた取り消しが途中で失敗したら何も反映しない", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name, purchasedAt: new Date(T1) })
+      const list = await newList(name, { purchasedAt: new Date(T1) })
+      const operation = revert(list.id, { itemIds: [a] })
+
+      await withFailingListUpdate(list.id, async () => {
+        await expect(push2(owner, operation)).rejects.toBeDefined()
+      })
+
+      expect(await purchasedIso(a)).toBe(T1)
+      expect((await raw("shoppingLists", list.id)).status).toBe("completed")
+      expect(await push2(owner, operation)).toMatchObject({ status: "applied" })
+      expect(await purchasedIso(a)).toBeNull()
+    })
+
+    it("版 1 の完了は、itemIds があっても今までどおり名前で照合する", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name })
+      const b = await newItem({ name })
+      const list = await newList(name)
+
+      // checkedEntryIds がサーバーと違っても、版 1 では比べない
+      const result = await push1v1(owner, finish(list.id, { itemIds: [a], checkedEntryIds: [] }))
+      expect(result).toMatchObject({ status: "applied" })
+      expect(await purchasedIso(a)).toBe(T2)
+      expect(await purchasedIso(b)).toBe(T2)
+    })
+
+    it("版 1 の取り消しは、itemIds があっても今までどおり名前で照合する", async () => {
+      const name = uniqueName()
+      const a = await newItem({ name, purchasedAt: new Date(T1) })
+      const b = await newItem({ name, purchasedAt: new Date(T1) })
+      const list = await newList(name, { purchasedAt: new Date(T1) })
+
+      expect(await push1v1(owner, revert(list.id, { itemIds: [a] }))).toMatchObject({ status: "applied" })
+      expect(await purchasedIso(a)).toBeNull()
+      expect(await purchasedIso(b)).toBeNull()
+    })
+
+    it("版 1 でも itemIds の形が違えば断る", async () => {
+      const name = uniqueName()
+      const list = await newList(name)
+      expect(await push1v1(owner, finish(list.id, { itemIds: ["x"] }))).toMatchObject({ status: "rejected", reason: "invalid_patch" })
+      expect((await raw("shoppingLists", list.id)).status).toBe("in_progress")
+    })
+
+    /** このリストの更新だけを失敗させて fn を流す（カタログの商品を書き換えた後に失敗させる） */
+    async function withFailingListUpdate(listId: string, fn: () => Promise<void>) {
+      const { db, drizzle } = ctx
+      const fnName = `fail_${listId.replace(/-/g, "")}`
+      await db.execute(
+        drizzle.sql.raw(
+          `CREATE FUNCTION ${fnName}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'fail'; END $$ LANGUAGE plpgsql;
+           CREATE TRIGGER ${fnName} BEFORE UPDATE ON shopping_lists FOR EACH ROW WHEN (OLD.id = '${listId}') EXECUTE FUNCTION ${fnName}();`
+        )
+      )
+      try {
+        await fn()
+      } finally {
+        await db.execute(drizzle.sql.raw(`DROP TRIGGER ${fnName} ON shopping_lists; DROP FUNCTION ${fnName}();`))
+      }
+    }
   })
 })
