@@ -25,7 +25,8 @@
 復旧キー（128 ビット）     ─HKDF→ KEK(recovery)              ─┤ 包む（AES-256-GCM）
                                                               ▼
                                        アカウントの鍵 AK（32 バイト、世代 g）
-                                                              │ 包む
+                                                              │ HKDF で wrapKey と authKey を導く
+                                                              │ wrapKey で包む
                                                               ▼
                                   個人のデータの鍵 DK（32 バイト、版 p<g>）
                                                               │ 暗号化
@@ -40,16 +41,17 @@
 - **KEK の導き方**: HKDF-SHA256。PRF は `info = "shopping-memos/e2ee/kek/passkey/v1"`、`salt = 利用者 ID`。復旧キーは `info = ".../recovery/v1"`、`salt = 利用者 ID`。PRF の出力と復旧キーは十分な乱数なので、遅い KDF（PBKDF2 など）は使わない
 - **復旧キー**: 16 バイトの乱数と、打ち間違いを見つける 2 バイト（SHA-256 の先頭）を Crockford の base32 にして、4 文字ずつ区切って見せる。端末にもサーバーにも置かない（包みだけを置く）。作り直すと古い復旧キーの包みを消す
 - **サーバーの表**（expand。`src/infrastructure/db/drizzle/schema.ts`）
-  - `e2ee_key_sets`: `user_id`（主キー、users を cascade）・`generation`・`auth_key_hash`（下の「鍵を持つことの証し」）・`created_at`・`encryption_started_at`・`migrated_at`（どちらも NULL 可。design-migration.md）
+  - `e2ee_key_sets`: `user_id`（主キー、users を cascade）・`generation`・`auth_key_hash`（下の「鍵を持つことの証し」）・`created_at`・`encryption_started_at`・`migrated_at`（どちらも NULL 可。design-migration.md）・`reset_requested_at`・`reset_execute_after`（作り直しの申し込み。design-recovery.md）
   - `e2ee_key_wraps`: `id`・`user_id`・`kind`（`passkey`・`recovery`・`account`。#304 で `mcp`）・`ref`（credentialId・`recovery`・`account`・トークンの ID）・`target`（`account`・`data`）・`target_version`・`wrapped`（`w1.`、512 文字まで）・`created_at`・`deleted_at`（論理削除。30 日残す）。一意は、消していない行の (`user_id`, `kind`, `ref`, `target`, `target_version`)
-  - `account` の種類は「AK で包んだ DK」。サーバーには `w1.` の包みしかなく、どの鍵も読めない。包みは秘密ではないが、自分の分だけを返す
-- **鍵を持つことの証し（authKey）**: `authKey = HKDF(AK, info = "shopping-memos/e2ee/auth/v1", salt = 利用者 ID)`。サーバーには `SHA-256(authKey)` だけを置く。包みの追加・差し替え・削除（パスキーの削除に伴うものを除く）は、要求に `authKey` を入れたときだけ受け付ける。サーバーは包みの中身を確かめられないので、メールを読めるだけの人やバグのある端末が、正しい包みを壊れた値に差し替えたり消したりして、利用者に鍵をなくさせないため（design-recovery.md）
+  - `account` の種類は「AK から導いた wrapKey で包んだ DK」。サーバーには `w1.` の包みしかなく、どの鍵も読めない。包みは秘密ではないが、自分の分だけを返す
+- **AK から導く鍵**: AK そのものは暗号の処理（AES-GCM の鍵）に直接使わず、HKDF の入力にだけ使う。DK（と、#300 の利用者の秘密鍵）を包む鍵は `wrapKey = HKDF(AK, info = "shopping-memos/e2ee/wrap/v1", salt = 利用者 ID)`。用途ごとに鍵を分け、同じ鍵を 2 つの用途に使わない
+- **鍵を持つことの証し（authKey）**: `authKey = HKDF(AK, info = "shopping-memos/e2ee/auth/v1", salt = 利用者 ID)`。サーバーには `SHA-256(authKey)` だけを置き、比べるときは定数時間で比べる（`crypto.timingSafeEqual`）。`authKey` は要求のログ・エラーの文言・Sentry などに出さない（tRPC の入力のログから外す）。包みの追加・差し替え・削除（パスキーの削除に伴うものを除く）は、要求に `authKey` を入れたときだけ受け付ける。サーバーは包みの中身を確かめられないので、メールを読めるだけの人やバグのある端末が、正しい包みを壊れた値に差し替えたり消したりして、利用者に鍵をなくさせないため（design-recovery.md）
 - **鍵を端末で作る**: 鍵の準備（design-recovery.md の流れ）で、端末が AK・DK を `crypto.getRandomValues` で作り、包みを作って `e2ee.setup` で送る。サーバーは、1 つのトランザクションで `e2ee_key_sets`（まだなければ）とすべての包みを入れ、復旧キーの包みと `account` の包みがそろっていなければ断る（開けない鍵の組を残さない）
 - **同時の準備**: 2 台が同時に準備したら、後から来た端末は自分の鍵を捨てて、サーバーの鍵を開きにいく。端末は、復旧キーを見せる直前に `getKeySet` で鍵の組がまだないことを確かめ、`setup` で負けたら「先ほど表示した復旧キーは使われません。破棄してください」と出してから解除へ進む（データの暗号化は、準備がサーバーで通ってから始める）
 - **サーバーの順番**: 利用者の状態を読む要求（sync.push・sync.merge・`e2ee` の書き込み）は、`e2ee_key_sets` の行を `SELECT … FOR UPDATE` で取ってから進め、同じ利用者の要求を順に当てる（design-migration.md の `completeMigration` と push の競合を防ぐ）
 
 ### #300 への広げ方
-- 利用者の鍵の組（ECDH P-256。WebCrypto で広く使える）を作り、秘密鍵を AK で包んで `e2ee_key_wraps`（`kind = account`、`target = user-keypair`）に置き、公開鍵はサーバーに平文で置く
+- 利用者の鍵の組（ECDH P-256。WebCrypto で広く使える）を作り、秘密鍵を wrapKey で包んで `e2ee_key_wraps`（`kind = account`、`target = user-keypair`）に置き、公開鍵はサーバーに平文で置く
 - グループの鍵は、メンバーの公開鍵ごとに包む。値は `e1.g<鍵の ID>.<本体>`。この change の値の形・包みの表・AK の位置は、そのまま使える
 - グループを消すと行の `group_id` が NULL になる（`onDelete: set null`）。その行は個人の行として扱い、平文なら移行の対象になる（design-migration.md の「移行の対象」）。#300 の後は、グループの鍵で書いた値を個人の鍵で書き直す手順が要る（#300 で決める）
 
@@ -57,6 +59,7 @@
 - MCP のトークン T（32 バイトの乱数）を端末で作り、`KEK(mcp) = HKDF(T, info = ".../mcp/v1", salt = トークンの ID)` で **DK** を包んで `e2ee_key_wraps`（`kind = mcp`、`ref = トークンの ID`、`target = data`）に置く。サーバーは T のハッシュだけを持つ
 - MCP の要求の間だけ、サーバーが T から KEK を導いて DK を解き、`domain/crypto` の同じ関数（WebCrypto。Node でも動く）で値を読み書きする。AAD の作り方も同じ関数を使う
 - トークンを失効したら、その包みを消す。DK の版を上げたら（世代の更新を含む）、MCP の包みはすべて消し、作り直してもらう（T をどこにも置かないので、包み直せない）
+- MCP を有効にした利用者は、MCP の要求の間だけ、サーバーで DK が解かれ、中身が平文になる。この間は E2EE の約束（サーバーでは読めない）が弱まる。そのことを #304 の設定画面の説明と文書に書く（#304 で扱う。12/20 の決定どおり）
 - この change で確かめること: 包みの表が `kind`・`target` で広げられること、domain の暗号の部品が Node でも動くこと（テストを Node の環境で流す）
 
 ## D2: PRF の使い方
@@ -120,6 +123,7 @@
 - PRF の実装の差（D2）。実機での確かめで、返らない提供元が多ければ、復旧キーで開く人が増えるだけで、データは失わない
 - 名前の長さが分かる（D3）
 - 古い値に戻す攻撃（サーバーが前の暗号文を返す）は防がない
+- 鍵の組の有無・移行済みかどうか（`getKeySet`・`migrated_at`）は、サーバーが偽れる。たとえば「鍵の組がない」と偽って、端末に新しい鍵を作らせたり、移行が済む前に平文の値を差し込んだりできる。移行が済むまでは、中身の正しさについてサーバーを信じることになる（中身を読まれないことは、端末が作った鍵で守られる）
 - 2 重の暗号化（`s1.` と `e1.`）で値の大きさが約 1.8 倍になる。`recordBytes`（16KB）に収まることを、メモ 2000 文字の暗号文で確かめる
 
 ## ユーザーが決めた分かれ道（2026-12-21）
