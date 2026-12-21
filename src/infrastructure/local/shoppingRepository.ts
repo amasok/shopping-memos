@@ -12,6 +12,7 @@ import {
 } from "@/modules/shopping/domain/services/catalogMatch"
 import { snapshotListItem } from "@/modules/shopping/domain/services/snapshot"
 import { uniqueNames, type ListStateValues } from "@/modules/shopping/domain/services/listState"
+import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 
 /**
  * 買い物（リスト・リストの商品・履歴）の端末の DB のリポジトリ（#62 O8。openspec の shopping の「端末の DB の…」）
@@ -225,7 +226,9 @@ async function writeListState(store: LocalStore, listId: string, state: ListStat
 /**
  * 買い物を完了する（shopping「ローカルファーストの買い物の完了」「ゲストの買い物の完了」）
  * ゲストもローカルファーストも、サーバーと同じ規則（チェック 0 件はエラー、照合は未購入だけ。179b）。
- * ローカルファーストはキューに finishShopping（場所だけ）を 1 つ積む
+ * ローカルファーストはキューに finishShopping を 1 つ積む。patch には、場所と、端末で購入済みにした商品の ID（itemIds）と、
+ * 照合に使ったチェック済みのリストの商品の ID（checkedEntryIds）を入れる（sync の版 2。#298）。
+ * どちらかが REQUEST_LIMITS.compoundItemIds を超えると、送れない操作になるので完了を断る（ゲストは今のまま）
  */
 export async function finishShopping(
   store: LocalStore,
@@ -242,19 +245,27 @@ export async function finishShopping(
     }
 
     const ids = selectItemsToPurchase(plan.purchaseNames, await candidatesFor(store, list), listScope(list))
+    const removed = new Set(plan.removeEntryIds)
+    const checkedEntryIds = entries.filter((e) => !removed.has(e.id)).map((e) => e.id)
+    if (store.queue && (ids.length > REQUEST_LIMITS.compoundItemIds || checkedEntryIds.length > REQUEST_LIMITS.compoundItemIds)) {
+      throw new Error("一度に完了できる商品の数を超えています")
+    }
     for (const id of ids) await store.db.items.update(id, { purchasedAt: at, updatedAt: at })
 
     await store.db.listItems.bulkDelete(plan.removeEntryIds)
     await writeListState(store, listId, plan.listState)
     if (store.queue) {
-      const patch = location ? { location } : {}
+      const patch = { ...(location ? { location } : {}), itemIds: ids, checkedEntryIds }
       await enqueue(store.db, { entity: "list", entityId: listId, type: "finishShopping", patch, clientTime: at.toISOString() })
     }
   })
   return { historyId: listId }
 }
 
-/** 履歴を取り消す（shopping「端末の DB の履歴の取り消しと削除」）。キューに revertHistory を 1 つ積む */
+/**
+ * 履歴を取り消す（shopping「端末の DB の履歴の取り消しと削除」）。キューに revertHistory を 1 つ積み、patch の itemIds に
+ * 端末で未購入に戻した商品の ID を入れる（sync の版 2。#298）。REQUEST_LIMITS.compoundItemIds を超えると断る（ゲストは今のまま）
+ */
 export async function revertHistory(store: LocalStore, listId: string): Promise<{ revertedItemIds: string[] }> {
   return store.db.transaction("rw", tables(store), async () => {
     const list = await store.db.lists.get(listId)
@@ -265,10 +276,12 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
 
     const at = store.clock.now()
     const ids = selectItemsToUnpurchase(plan.revertNames, await candidatesFor(store, list), listScope(list))
+    if (store.queue && ids.length > REQUEST_LIMITS.compoundItemIds) throw new Error("一度に戻せる商品の数を超えています")
     for (const id of ids) await store.db.items.update(id, { purchasedAt: undefined, updatedAt: at })
     await writeListState(store, listId, plan.listState)
     if (store.queue) {
-      await enqueue(store.db, { entity: "list", entityId: listId, type: "revertHistory", patch: {}, clientTime: at.toISOString() })
+      const patch = { itemIds: ids }
+      await enqueue(store.db, { entity: "list", entityId: listId, type: "revertHistory", patch, clientTime: at.toISOString() })
     }
     return { revertedItemIds: ids }
   })

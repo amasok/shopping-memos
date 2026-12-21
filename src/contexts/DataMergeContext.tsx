@@ -28,6 +28,7 @@ import { REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/s
 import { hasMergeData, splitMergeData } from "@/lib/merge/splitMergeData"
 import { applyTagIdMappings } from "@/lib/merge/applyTagIdMappings"
 import { buildMergeOutcome, collectFailedIds, emptyFailedIds } from "@/lib/merge/mergeOutcome"
+import { planGuestTagMerge } from "@/modules/sync/domain/services/planGuestTagMerge"
 
 const clipNullable = (value: string | null | undefined, max: number) =>
   value == null ? null : clipText(value, max)
@@ -99,6 +100,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
   const mergeInFlight = useRef(false)
 
   const mergeMutation = trpc.sync.merge.useMutation()
+  const utils = trpc.useUtils()
 
   // 初期化時にlocalStorageからマージ完了状態を読み込む
   useEffect(() => {
@@ -197,7 +199,11 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      const payload = {
+      // 取り込みの直前に、自分の個人のタグを読む（#298 の D5）。読めなければ何も送らずに失敗にする
+      // （ゲストのデータは消さず、次の機会にやり直す）
+      const ownTags = await utils.client.catalog.getTags.query({})
+
+      const allPayload = {
         items: localItems.map((item) => ({
           id: item.id,
           name: clipText(item.name, TEXT_LIMITS.itemName),
@@ -240,6 +246,11 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
         })),
       }
 
+      // ゲストのタグを自分のタグと名前で突き合わせる。同じ名前のタグは送らず、商品・リストの商品のタグをその ID に付け替える
+      // （サーバーは名前を読まない。#298 の D5）
+      const tagPlan = planGuestTagMerge(allPayload.tags, ownTags)
+      const payload = applyTagIdMappings({ ...allPayload, tags: tagPlan.tagsToSend }, tagPlan.tagIdMap)
+
       // 件数とボディの上限に収まるように分け、参照される側（タグ → … → 履歴）から順に送る（#116）。
       // 途中で失敗したら、完了の印を付けずにエラーにする。再試行では最初から送り直すが、
       // サーバーは取り込み済みのレコードを失敗に数えないので、件数が重複しない
@@ -271,7 +282,8 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
 
       // 取り込めた分と取り込み済みの分はゲストの DB から消し、取り込めなかったものだけを、このアカウントの分として
       // pendingMerge に移す（ゲストの画面には出さず、このアカウントの次の merge でだけ送り直す。#144）
-      await applyMergeOutcome(user.id, buildMergeOutcome(guest, failed))
+      // 送らなかったタグは取り込めたものと同じに扱って消し、残す商品は付け替えた後の tagIds で残す（#298 の D5）
+      await applyMergeOutcome(user.id, buildMergeOutcome(applyTagIdMappings(guest, tagPlan.tagIdMap), failed))
 
       if (skipped > 0) {
         // 取り込めなかったデータがあれば、リロード後に件数を通知する（「破棄する」で消せる）
@@ -297,7 +309,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
     } finally {
       mergeInFlight.current = false
     }
-  }, [user, mergeMutation])
+  }, [user, mergeMutation, utils.client])
 
   // ログイン後に自動でマージを実行
   // "offline"（#62 O9 の D1）の間は始めず、試みの印も立てない（authenticated に戻ったら merge する）

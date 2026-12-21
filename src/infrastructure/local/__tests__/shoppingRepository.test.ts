@@ -2,7 +2,8 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ShoppingMemosDB, type ShoppingItem, type SyncQueueItem } from "@/lib/db"
-import { createPatchSchemas, legacyCompoundPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
+import { compoundPatchSchemas, createPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
+import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import { createClock } from "../clock"
 import type { LocalStore } from "../repository"
 import {
@@ -39,7 +40,7 @@ function expectValidPatches(items: SyncQueueItem[]) {
         ? createPatchSchemas[op.entity]
         : op.type === "update"
           ? updatePatchSchemas[op.entity]
-          : legacyCompoundPatchSchemas[op.type] // 端末はまだ版 1 で送る（#298 段階 2 で版 2 に替える）
+          : compoundPatchSchemas[op.type] // 端末は版 2 で送る（#298）
     expect(schema.safeParse(op.patch ?? {}).success, `${op.entity} ${op.type}`).toBe(true)
   }
 }
@@ -255,8 +256,17 @@ describe("完了・取り消し・削除（ローカルファースト）", () =
     expect((await database.items.filter((i) => i.name === "卵").first())?.purchasedAt).toBeUndefined()
     expect((await database.listItems.where("listId").equals(list.id).toArray()).map((e) => e.name)).toEqual(["牛乳"])
     expect(await database.lists.get(list.id)).toMatchObject({ status: "completed", completedAt: at, purchasedAt: at, location: "スーパー" })
+    const milkItem = await database.items.filter((i) => i.name === "牛乳").first()
+    const milkEntry = await database.listItems.where("listId").equals(list.id).first()
     const q = await queue()
-    expect(q).toEqual([expect.objectContaining({ entity: "list", type: "finishShopping", entityId: list.id, patch: { location: "スーパー" } })])
+    expect(q).toEqual([
+      expect.objectContaining({
+        entity: "list",
+        type: "finishShopping",
+        entityId: list.id,
+        patch: { location: "スーパー", itemIds: [milkItem?.id], checkedEntryIds: [milkEntry?.id] },
+      }),
+    ])
     expectValidPatches(q)
   })
 
@@ -269,6 +279,10 @@ describe("完了・取り消し・削除（ローカルファースト）", () =
     const fresh = await database.items.filter((i) => i.name === "牛乳" && i.id !== old.id).first()
     expect(fresh?.purchasedAt).toEqual(new Date(NOW))
     expect((await database.items.get(old.id))?.purchasedAt).toEqual(BEFORE)
+    const [op] = await queue()
+    expect(op.patch).toMatchObject({ itemIds: [fresh?.id] })
+    expect(op.patch).not.toHaveProperty("location")
+    expectValidPatches([op])
   })
 
   it("ローカルファーストではチェック 0 件で完了するとエラーになる", async () => {
@@ -308,8 +322,48 @@ describe("完了・取り消し・削除（ローカルファースト）", () =
     expect(row?.purchasedAt).toBeUndefined()
     expect(row?.location).toBeUndefined()
     const q = await queue()
-    expect(q).toEqual([expect.objectContaining({ entity: "list", type: "revertHistory", entityId: list.id })])
+    expect(q).toEqual([
+      expect.objectContaining({ entity: "list", type: "revertHistory", entityId: list.id, patch: { itemIds: [milk?.id] } }),
+    ])
     expectValidPatches(q)
+  })
+
+  it("購入済みにする商品が上限を超えると端末の DB でも完了できない", async () => {
+    const list = await shoppingList([{ name: "牛乳", checked: true }])
+    // リストに入れたときにできた商品と合わせて、未購入の「牛乳」を上限 + 1 件にする
+    await database.items.bulkAdd(
+      Array.from({ length: REQUEST_LIMITS.compoundItemIds }, () => ({
+        id: crypto.randomUUID(), name: "牛乳", quantity: 1, tagIds: [], createdAt: new Date(NOW), updatedAt: new Date(NOW),
+      }))
+    )
+    const before = await database.items.toArray()
+    const entriesBefore = await database.listItems.toArray()
+
+    await expect(finishShopping(local(), list.id, undefined)).rejects.toThrow("一度に完了できる商品の数を超えています")
+
+    expect(await database.items.toArray()).toEqual(before)
+    expect(await database.listItems.toArray()).toEqual(entriesBefore)
+    expect((await database.lists.get(list.id))?.status).toBe("in_progress")
+    expect(await queue()).toEqual([])
+  })
+
+  it("未購入に戻す商品が上限を超えると端末の DB でも取り消せない", async () => {
+    const list = await shoppingList([{ name: "牛乳", checked: true }])
+    await finishShopping(local(), list.id, undefined)
+    await sent()
+    await database.items.bulkAdd(
+      Array.from({ length: REQUEST_LIMITS.compoundItemIds }, () => ({
+        id: crypto.randomUUID(), name: "牛乳", quantity: 1, tagIds: [], purchasedAt: BEFORE, createdAt: new Date(NOW), updatedAt: new Date(NOW),
+      }))
+    )
+    const before = await database.items.toArray()
+    const listBefore = await database.lists.get(list.id)
+
+    await expect(revertHistory(local(), list.id)).rejects.toThrow("一度に戻せる商品の数を超えています")
+
+    expect(await database.items.toArray()).toEqual(before)
+    expect(await database.lists.get(list.id)).toEqual(listBefore)
+    expect(await queue()).toEqual([])
   })
 
   it("購入履歴でないリストは端末の DB でも取り消せない", async () => {

@@ -1,6 +1,6 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { REQUEST_LIMITS, isWithinRecordBytes } from "@/shared/schemas/limits"
-import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
+import { isCompoundOperationType, type SyncPushEntity, type SyncPushOperationType } from "@/shared/schemas/sync"
 
 /**
  * 同期キューへの積み方と圧縮（offline-support.md「キューの圧縮」）
@@ -73,10 +73,14 @@ export function planEnqueue(last: SyncQueueItem | undefined, next: NewOperation)
   return { kind: "append" }
 }
 
-/** sync.push の入力の上限（#72）。キューに積む前に同じ上限で確かめる（サーバーで拒否されて送れない操作を積まない） */
-export function assertWithinPushLimits(op: Pick<NewOperation, "patch" | "fieldTimes">): void {
-  if (op.patch && !isWithinRecordBytes(op.patch)) {
-    throw new QueueLimitError(`1 件のデータは ${REQUEST_LIMITS.recordBytes} バイト以内です`)
+/**
+ * sync.push の入力の上限（#72）。キューに積む前に同じ上限で確かめる（サーバーで拒否されて送れない操作を積まない）。
+ * 複合操作（買い物の完了・履歴の取り消し）の patch は compoundRecordBytes、ほかは recordBytes（#298）
+ */
+export function assertWithinPushLimits(op: Pick<NewOperation, "type" | "patch" | "fieldTimes">): void {
+  const limit = isCompoundOperationType(op.type) ? REQUEST_LIMITS.compoundRecordBytes : REQUEST_LIMITS.recordBytes
+  if (op.patch && !isWithinRecordBytes(op.patch, limit)) {
+    throw new QueueLimitError(`1 件のデータは ${limit} バイト以内です`)
   }
   if (op.fieldTimes && Object.keys(op.fieldTimes).length > REQUEST_LIMITS.pushFieldTimes) {
     throw new QueueLimitError(`fieldTimes は ${REQUEST_LIMITS.pushFieldTimes} 件までです`)
@@ -121,7 +125,7 @@ export async function enqueue(database: ShoppingMemosDB, op: NewOperation): Prom
   })
 }
 
-function withinPushLimits(op: Pick<NewOperation, "patch" | "fieldTimes">): boolean {
+function withinPushLimits(op: Pick<NewOperation, "type" | "patch" | "fieldTimes">): boolean {
   try {
     assertWithinPushLimits(op)
     return true
