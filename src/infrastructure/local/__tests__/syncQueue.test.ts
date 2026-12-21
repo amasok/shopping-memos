@@ -167,6 +167,23 @@ describe("enqueue（Dexie）", () => {
     expect(await all()).toEqual([])
   })
 
+  it("複合操作のパッチは compoundRecordBytes まで積める（#298）", async () => {
+    const ids = Array.from({ length: REQUEST_LIMITS.compoundItemIds }, () => crypto.randomUUID())
+    const op = { entity: "list" as const, entityId: ID, clientTime: T1 }
+    // 1000 件の ID は recordBytes（16KB）を超えるが、複合操作の上限（96KB）には収まる
+    await enqueue(database, { ...op, type: "finishShopping", patch: { itemIds: ids, checkedEntryIds: ids } })
+    await enqueue(database, { ...op, type: "revertHistory", patch: { itemIds: ids } })
+    expect((await all()).map((o) => o.type)).toEqual(["finishShopping", "revertHistory"])
+  })
+
+  it("複合操作のパッチも compoundRecordBytes を超えると積まない（#298）", async () => {
+    const big = "a".repeat(REQUEST_LIMITS.compoundRecordBytes)
+    await expect(
+      enqueue(database, { entity: "list", entityId: ID, clientTime: T1, type: "finishShopping", patch: { location: big } })
+    ).rejects.toBeInstanceOf(QueueLimitError)
+    expect(await all()).toEqual([])
+  })
+
   it("fieldTimes のキーが上限を超えると積まない", async () => {
     const patch = Object.fromEntries(Array.from({ length: REQUEST_LIMITS.pushFieldTimes + 1 }, (_, i) => [`f${i}`, i]))
     await expect(enqueue(database, update(patch))).rejects.toThrow("fieldTimes")

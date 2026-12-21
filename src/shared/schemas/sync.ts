@@ -50,10 +50,10 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
  * サーバーは現在と 1 つ前のバージョンを、少なくとも 30 日間受け付ける（docs/features/offline-support.md）
  *
  * 版 2（#298）: 買い物の完了・履歴の取り消しの patch に、端末が書き換えた商品の ID（itemIds）を入れ、
- * サーバーは名前で照合せずに ID で当てる。段階 1 ではサーバーだけが版 2 を受け付け、端末は版 1 のまま送る
- * （端末を版 2 にするのは、版 2 を受け付けるサーバーが本番に出てから）
+ * サーバーは名前で照合せずに ID で当てる。段階 1 でサーバーが版 2 を受け付け、段階 2 で端末を版 2 にした
+ * （版 1 は段階 3 で断る）
  */
-export const SYNC_PROTOCOL_VERSION = 1
+export const SYNC_PROTOCOL_VERSION = 2
 export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [1, 2]
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"

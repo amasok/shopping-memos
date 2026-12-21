@@ -3,6 +3,7 @@ import { deleteMeta, getMeta, setMeta } from "@/lib/db/meta"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
   CLIENT_TOO_OLD,
+  isCompoundOperationType,
   SYNC_PROTOCOL_VERSION,
   type SyncPullInput,
   type SyncPullOutput,
@@ -12,6 +13,7 @@ import {
 } from "@/shared/schemas/sync"
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
 import { TABLE_OF, applyServerChanges, removeGroupData } from "./applyServerRows"
+import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
 
 /**
@@ -272,15 +274,21 @@ export class SyncEngine {
       if (this.stopped) return
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
-      const batch = await db.transaction("rw", db.syncQueue, async () => {
+      const batch = await db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items], async () => {
         const pending = await db.syncQueue
           .orderBy("seq")
           .filter((op) => op.status === "pending")
           .limit(limit)
           .toArray()
+        // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
+        // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
+        const prepared: SyncQueueItem[] = []
+        for (const op of pending) {
+          prepared.push(needsCompoundBackfill(op) ? { ...op, patch: await backfillCompoundPatch(db, op) } : op)
+        }
         // attempted: 送った印。レスポンスが届かずに pending に戻しても、圧縮の対象にしない（サーバーで処理済みかもしれない）
-        await db.syncQueue.bulkPut(pending.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
-        return pending
+        await db.syncQueue.bulkPut(prepared.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
+        return prepared
       })
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)
@@ -345,6 +353,9 @@ export class SyncEngine {
         } else {
           done.push(op.id)
           if (result?.status === "duplicate") refetch = true
+          // 完了・取り消しの conflict（#298）: 端末はカタログの商品とリストの商品も書き換えているが、serverRow はリストの行だけ。
+          // サーバーのそれらの行は変わっていないので、差分の pull では戻らない。最初から取り直して、サーバーの行に戻す
+          if (result?.status === "conflict" && isCompoundOperationType(op.type)) refetch = true
           if (result?.serverRow && (result.status === "partial" || result.status === "conflict")) rows.push(result)
         }
       }
@@ -355,7 +366,7 @@ export class SyncEngine {
         await applyServerChanges(db, { [TABLE_OF[op.entity]]: [result.serverRow!] })
       }
     })
-    // 再送（duplicate）と拒否（failed）のときは、カーソルを捨てて次の pull を最初から取る。
+    // 再送（duplicate）と拒否（failed）と完了・取り消しの conflict のときは、カーソルを捨てて次の pull を最初から取る。
     // 未送信の間に pull が飛ばした行（applyServerRows）は、push が applied なら updated_at が上がって次の差分で届くが、
     // 再送・拒否ではサーバーの行が変わらず、カーソルの後ろに残ったままになるため（どちらもまれ）
     if (refetch) await deleteMeta(db, "cursor")

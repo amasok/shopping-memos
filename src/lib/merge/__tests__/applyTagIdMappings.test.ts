@@ -20,6 +20,14 @@ describe("applyTagIdMappings", () => {
     expect(result.tags).toEqual([{ id: "t-new" }])
   })
 
+  it("付け替えで同じ ID が重なったら 1 つにする（#298。ゲストの同じ名前のタグを 1 つにまとめたとき）", () => {
+    const result = applyTagIdMappings(
+      { items: [{ id: "i1", tagIds: ["t1", "t2", "t3"] }], listItems: [] },
+      new Map([["t2", "t1"]])
+    )
+    expect(result.items[0].tagIds).toEqual(["t1", "t3"])
+  })
+
   it("付け替えがなければ、同じチャンクをそのまま返す", () => {
     const original = chunk()
     expect(applyTagIdMappings(original, new Map())).toBe(original)
