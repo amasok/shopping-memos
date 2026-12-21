@@ -103,7 +103,7 @@
 
 段階 2 を分けるのは、データを暗号化する前に、鍵の準備と PRF の実機での動きを本番で確かめるため。段階 2 には、メモリだけで鍵を開く解除（PRF・復旧キー）も入れる（復旧キーの作り直し・パスキーの包みの追加に AK が要るため）。端末に鍵を置くのと 24 時間の期限は段階 3。段階 2 で鍵を作った利用者は、段階 3 が出るまで何も変わらない（サーバーは鍵のある利用者に版 3 を求めるので、段階 2 の端末は鍵の準備の後も版 2 で動ける必要がある → **段階 1 のサーバーは、版 3 を求めるのを、その利用者の `encryption_started_at` が入ってからにする**。design-migration.md）。
 
-**戻し方**: リリース C の後は、Instant Rollback で段階 2 のコードに戻さない（`encryption_started_at` のある利用者の同期が `CLIENT_TOO_OLD` で止まり続ける）。問題が出たら、環境変数 `E2EE_START_ENCRYPTION=off` で `startEncryption` を断るようにし（新しく暗号化を始める人を止める）、段階 3 のコードを直して出す。`docs/operations/rollback.md` に書く。
+**戻し方**: リリース C の後は、Instant Rollback で段階 2 のコードに戻さない（`encryption_started_at` のある利用者の同期が `CLIENT_TOO_OLD` で止まり続ける）。問題が出たら、環境変数 `E2EE_START_ENCRYPTION=off` で、まだ暗号化を始めていない利用者（`encryption_started_at` が NULL）の `startEncryption` だけを断るようにし（新しく暗号化を始める人を止める。始めた人と移行済みの人は `e1.` のまま続ける）、段階 3 のコードを直して出す。`docs/operations/rollback.md` に書く。
 
 ## テストの方針
 

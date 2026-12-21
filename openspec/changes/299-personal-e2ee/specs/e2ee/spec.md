@@ -144,6 +144,10 @@
 - **WHEN** `encryption_started_at` のある利用者が、版 2 で sync.pull を呼ぶ
 - **THEN** `CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
 
+#### Scenario: 暗号化を止めるスイッチは始めていない利用者だけを止める
+- **WHEN** `E2EE_START_ENCRYPTION=off` で、`encryption_started_at` のない利用者と、移行済みの利用者が、それぞれ `e2ee.startEncryption` を呼ぶ
+- **THEN** 始めていない利用者は断られて平文で同期を続け、移行済みの利用者は成功が返って `e1.` で同期を続ける
+
 #### Scenario: 鍵を準備しただけの利用者は版 2 でも同期できる
 - **WHEN** 鍵の組があり `encryption_started_at` のない利用者が、版 2 で sync.push を呼ぶ
 - **THEN** 操作は今までどおり当たる
