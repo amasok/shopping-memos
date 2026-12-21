@@ -330,7 +330,8 @@ output: {
   - リポジトリの「対象なし」（`RowNotFoundError`）は、その操作だけ `rejected`（`not_found`）にする（決まって失敗する操作で、キュー全体を止めない）
   - `purchasedAt` の値も、未来なら `serverTime` に丸める。返す `serverTime` は処理の後の時刻（丸めにはリクエストの開始時刻を使う）。`fieldTimes` のキーは 20 個まで
   - 予期しないエラー（DB の障害など）は、リクエスト全体を 500 にする（クライアントがまとめて再送する。適用済みの操作は `duplicate` になる）。1 操作 1 トランザクションで、`statement_timeout` は 30 秒
-  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。今は 1 だけを受け付ける
+  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。今は 1 と 2 を受け付ける（版 2 は #298 段階 1。端末はまだ 1 で送る）
+  - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで、複合操作の patch は 96KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。版 1 の要求は今までどおり名前で照合する（`itemIds` があっても形だけ確かめて使わない）。詳しくは `openspec/changes/298-client-side-name-matching/`
   - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは tRPC と同じ（`finishShopping` は `{ location? }`、`revertHistory` は `{}`）。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
     - `finishShopping`: チェック済みのリストのアイテムと同名の、リストと同じスコープのカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）
     - `revertHistory`: リストのアイテムと同名の、購入済みのカタログのアイテムを未購入に戻し、リストを進行中に戻す

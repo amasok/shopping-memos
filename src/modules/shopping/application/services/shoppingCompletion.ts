@@ -116,10 +116,27 @@ export async function applyFinishPlan(
   options: CompletionWriteOptions = {}
 ): Promise<{ purchasedItemIds: string[]; listUpdated: boolean }> {
   const scope = scopeOf(list)
-  const at = plan.listState.purchasedAt as Date
   const candidates = await findScopedCandidatesByNames(tx, scope, plan.purchaseNames)
   const ids = selectItemsToPurchase(plan.purchaseNames, candidates, scope)
-  const purchasedItemIds = await markItemsPurchased(tx, scope, ids, at, options.opTime)
+  return applyFinishPlanByIds(tx, list, plan, ids, options)
+}
+
+/**
+ * 買い物の完了の計画を、選んだカタログの商品の ID で適用する（sync.push の版 2。#298）。名前は読まない
+ * - itemIds のうち、リストと同じスコープの、論理削除されていない未購入の商品だけを購入済みにする
+ *   （opTime を渡すと LWW。それ以外の ID は何もせず飛ばす）
+ * - 未チェックの商品を論理削除し、リストを完了にする（applyFinishPlan と同じ）
+ * @returns 実際に購入済みにしたカタログの商品の ID と、リストを更新できたか
+ */
+export async function applyFinishPlanByIds(
+  tx: DbExecutor,
+  list: LockedList,
+  plan: OkPlan<FinishShoppingPlan>,
+  itemIds: readonly string[],
+  options: CompletionWriteOptions = {}
+): Promise<{ purchasedItemIds: string[]; listUpdated: boolean }> {
+  const at = plan.listState.purchasedAt as Date
+  const purchasedItemIds = await markItemsPurchased(tx, scopeOf(list), itemIds, at, options.opTime)
 
   if (plan.removeEntryIds.length > 0) {
     await tx
@@ -147,7 +164,24 @@ export async function applyRevertPlan(
   const scope = scopeOf(list)
   const candidates = await findScopedCandidatesByNames(tx, scope, plan.revertNames)
   const ids = selectItemsToUnpurchase(plan.revertNames, candidates, scope)
-  const revertedItemIds = await markItemsUnpurchased(tx, scope, ids, options.opTime)
+  return applyRevertPlanByIds(tx, list, plan, ids, options)
+}
+
+/**
+ * 履歴の取り消しの計画を、選んだカタログの商品の ID で適用する（sync.push の版 2。#298）。名前は読まない
+ * - itemIds のうち、リストと同じスコープの、論理削除されていない購入済みの商品だけを未購入に戻す
+ *   （opTime を渡すと LWW。それ以外の ID は何もせず飛ばす）
+ * - リストを進行中に戻す
+ * @returns 実際に未購入に戻したカタログの商品の ID と、更新したリストの行（更新できなければ undefined）
+ */
+export async function applyRevertPlanByIds(
+  tx: DbExecutor,
+  list: LockedList,
+  plan: OkPlan<RevertHistoryPlan>,
+  itemIds: readonly string[],
+  options: CompletionWriteOptions = {}
+) {
+  const revertedItemIds = await markItemsUnpurchased(tx, scopeOf(list), itemIds, options.opTime)
   const listRow = await writeListState(tx, list.id, plan.listState, options)
   return { revertedItemIds, listRow }
 }
