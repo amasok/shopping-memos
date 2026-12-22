@@ -6,11 +6,13 @@ import { nextCookies } from "better-auth/next-js"
 import { emailOTP } from "better-auth/plugins/email-otp"
 import { passkey } from "@better-auth/passkey"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
-import { and, count, eq, gt, sql } from "drizzle-orm"
+import { and, count, eq, gt, inArray, sql } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
 import { exceedsPasskeyLimit } from "@/modules/identity/domain/services/passkeyPolicy"
+import { purgeAuthRecordsDaily } from "@/modules/identity/infrastructure/authRecordPurge"
+import { LoginEventRepository } from "@/modules/identity/infrastructure/LoginEventRepository"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
@@ -19,6 +21,7 @@ import { clientIpForTurnstile, clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } fro
 import { readOtpEmail } from "./otpEmail"
 import { encryptingAdapter } from "./encryptingAdapter"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
@@ -136,18 +139,23 @@ function replaceBody(ctx: { body?: unknown }, next: Record<string, unknown>): vo
 export function createAuth(deps: AuthDeps) {
   const now = deps.now ?? (() => new Date())
   const { env } = deps
+  /** auth_verifications.identifier に入れる値（#306 の D3） */
+  const hashIdentifier = createKeyedHasher(env.otpEventHmacKey, "authVerificationIdentifier")
 
   /**
    * そのアドレスに期限内のコードがあるか。Better Auth は期限切れの検証の行を、ほかのリクエストのついでに全体から消すので、
    * 期限切れのコードを入れたときに「不一致」になることがある。行がなければ照合に進まず、期限切れと同じ応答にする
+   * identifier は HMAC で持つ（verification.storeIdentifier と同じ関数）。移行の間は、切り替えの前に送ったコードの
+   * 平文の identifier でも引く（#306 の D4。段階 4 で外す）
    */
   async function hasLiveOtp(email: string): Promise<boolean> {
+    const identifier = `sign-in-otp-${email}`
     const rows = await deps.db
       .select({ id: schema.authVerifications.id })
       .from(schema.authVerifications)
       .where(
         and(
-          eq(schema.authVerifications.identifier, `sign-in-otp-${email}`),
+          inArray(schema.authVerifications.identifier, [hashIdentifier(identifier), identifier]),
           gt(schema.authVerifications.expiresAt, new Date())
         )
       )
@@ -155,18 +163,9 @@ export function createAuth(deps: AuthDeps) {
     return rows.length > 0
   }
 
-  /** IP ごとの 24 時間の送信の上限（otp_events の sent を IP で数える） */
-  async function sentFromIpToday(ip: string): Promise<number> {
-    const since = new Date(now().getTime() - 24 * 60 * 60 * 1000)
-    const [row] = await deps.db
-      .select({ n: count() })
-      .from(schema.otpEvents)
-      .where(and(eq(schema.otpEvents.kind, "sent"), eq(schema.otpEvents.ip, ip), gt(schema.otpEvents.createdAt, since)))
-    return row?.n ?? 0
-  }
-
   const { runDetached, checkSendVolume, notifyUser } = createUserNotifier({ ...deps, now })
   const purgeWrapsDaily = createDailyWrapPurge(deps.db)
+  const loginEvents = new LoginEventRepository(deps.db)
 
   /** 本人への制限の通知（A3b）。登録済みのアドレスに 24 時間に 1 通まで（notifyOnce が判定して記録する） */
   async function notifyRestricted(email: string): Promise<void> {
@@ -281,7 +280,7 @@ export function createAuth(deps: AuthDeps) {
           throw new APIError("FORBIDDEN", { code: "TURNSTILE_CHALLENGE_REQUIRED", message: "Interactive challenge required" })
         }
       }
-      if ((await sentFromIpToday(ip)) >= IP_LIMITS.sendPerDay) {
+      if ((await deps.otpEvents.sentFromIpLast24h(ip, now())) >= IP_LIMITS.sendPerDay) {
         throw new APIError("TOO_MANY_REQUESTS", { code: "RATE_LIMITED", message: "Too many requests" })
       }
 
@@ -290,6 +289,11 @@ export function createAuth(deps: AuthDeps) {
       if (deps.recipientAllowlist && !deps.recipientAllowlist.has(email)) return silent
       const decision = await deps.otpEvents.guardSend(email, ip, now())
       if (decision.kind === "silent") return silent
+      // 切り替えの前に送ったコード（平文の identifier）は、新しいコードを作るときに消す。Better Auth が消すのは HMAC の行だけで、
+      // 残すと、新しいコードを使った後に古いコードでもログインできる（#306 の D4。段階 4 で外す）
+      await deps.db
+        .delete(schema.authVerifications)
+        .where(eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
       // 監視は応答と切り離す（送ったときだけトランザクションが増え、見送ったときとの時間の差が広がらないように）
       await runDetached("送信数の監視", checkSendVolume)
 
@@ -337,7 +341,8 @@ export function createAuth(deps: AuthDeps) {
       return
     }
     if (!env.passkey) return
-    await passkeyHooks.after(ctx as unknown as PasskeyHookContext)
+    // 値を返せば、それが応答になる
+    return passkeyHooks.after(ctx as unknown as PasskeyHookContext)
   })
 
   return betterAuth({
@@ -357,28 +362,47 @@ export function createAuth(deps: AuthDeps) {
           passkeys: schema.passkeys,
         },
       }),
-      { findUserIdByEmail: (email) => findUserIdByEmail(deps.db, email) }
+      {
+        findUserIdByEmail: (email) => findUserIdByEmail(deps.db, email),
+        hashRateLimitKey: createKeyedHasher(env.otpEventHmacKey, "rateLimitKey"),
+      }
     ),
     user: {
       modelName: "users",
       fields: { emailVerified: "emailVerifiedFlag" },
-      // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
-      additionalFields: { emailHash: { type: "string", required: false, input: false, returned: false } },
+      additionalFields: {
+        // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
+        emailHash: { type: "string", required: false, input: false, returned: false },
+        // プロフィール画像は使わない（#306 の D9）。以前の値があっても応答に返さない。値はリリース B で消す
+        image: { type: "string", required: false, input: false, returned: false },
+      },
     },
     databaseHooks: {
       session: {
         create: {
           // ログイン（コードでもパスキーでも）のたびに、最後に使った日時を進める（#299 の段階 6 の起点）
-          after: async (session) => {
+          after: async (session, ctx) => {
             await recordUserSeen(deps.db, session.userId, now())
+            // ログイン履歴（#306 の D5）。IP と User-Agent は、作ったセッションの値を使う
+            await loginEvents.record(
+              { userId: session.userId, path: ctx?.path, ipAddress: session.ipAddress, userAgent: session.userAgent },
+              now()
+            )
             // 論理削除から 30 日たった鍵の包みの掃除（1 日に 1 回まで。応答とは切り離す）
             await runDetached("鍵の包みの掃除", () => purgeWrapsDaily(now()))
+            // 期限を過ぎた認証の記録の掃除（#306 の D6）。expires_at は Better Auth が実際の時刻で書くので、now() は使わない
+            await runDetached("認証の記録の掃除", () => purgeAuthRecordsDaily(deps.db, new Date()))
           },
         },
       },
     },
     account: { modelName: "authAccounts" },
-    verification: { modelName: "authVerifications" },
+    verification: {
+      modelName: "authVerifications",
+      // 識別子（sign-in-otp-<メールアドレス>・パスキーのチャレンジ）は HMAC で持つ（#306 の D4）。
+      // 標準の "hashed" は鍵のない SHA-256 で、メールアドレスを総当たりで当てられるので使わない
+      storeIdentifier: { hash: async (identifier) => hashIdentifier(identifier) },
+    },
     session: {
       modelName: "authSessions",
       expiresIn: 60 * 60 * 24 * 30,

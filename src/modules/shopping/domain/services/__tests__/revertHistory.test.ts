@@ -15,22 +15,16 @@ describe("canRevert", () => {
 
 describe("planRevertHistory", () => {
   it("購入日時がないと not_completed", () => {
-    expect(planRevertHistory({ purchasedAt: null, entries: [{ name: "牛乳" }] })).toEqual({
+    expect(planRevertHistory({ purchasedAt: null })).toEqual({
       ok: false,
       reason: "not_completed",
     })
   })
 
-  it("リストの商品の名前を未購入に戻す対象にする（重複は 1 回だけ）", () => {
-    const plan = planRevertHistory({ purchasedAt: PURCHASED, entries: [{ name: "牛乳" }, { name: "卵" }, { name: "牛乳" }] })
-    expect(plan).toMatchObject({ ok: true, revertNames: ["牛乳", "卵"] })
-  })
-
-  it("戻した状態は進行中で、完了日時・購入日時・場所が null", () => {
-    const plan = planRevertHistory({ purchasedAt: PURCHASED, entries: [] })
+  it("戻した状態は進行中で、完了日時・購入日時・場所が null。計画に商品の名前は入らない（#299）", () => {
+    const plan = planRevertHistory({ purchasedAt: PURCHASED })
     expect(plan).toEqual({
       ok: true,
-      revertNames: [],
       listState: { status: ListStatus.IN_PROGRESS, completedAt: null, purchasedAt: null, location: null },
     })
   })

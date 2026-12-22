@@ -36,7 +36,10 @@ function fakeInner() {
 function setup(found: string | null = "u1") {
   const inner = fakeInner()
   const lookup = vi.fn<(email: string) => Promise<string | null>>(async () => found)
-  const adapter = encryptingAdapter(() => inner.adapter, { findUserIdByEmail: lookup })({} as BetterAuthOptions)
+  const adapter = encryptingAdapter(() => inner.adapter, {
+    findUserIdByEmail: lookup,
+    hashRateLimitKey: (key) => `hashed(${key.length})`,
+  })({} as BetterAuthOptions)
   return { adapter, calls: inner.calls, lookup }
 }
 
@@ -122,6 +125,7 @@ describe("encryptingAdapter の攻撃", () => {
       findUserIdByEmail: async () => {
         throw new Error("db down")
       },
+      hashRateLimitKey: (key) => key,
     })({} as BetterAuthOptions)
     await expect(adapter.findOne({ model: "user", where: [EMAIL_EQ] })).rejects.toThrow("db down")
     expect(inner.calls).toEqual([])

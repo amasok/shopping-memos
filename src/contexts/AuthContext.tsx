@@ -27,7 +27,6 @@ export interface User {
   id: string
   name: string
   email: string
-  avatarUrl?: string
 }
 
 /**
@@ -88,12 +87,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const sessionId = data?.user?.id
   const sessionName = data?.user?.name ?? ""
   const sessionEmail = data?.user?.email ?? ""
-  const sessionImage = data?.user?.image ?? undefined
   // 描画のたびに新しいオブジェクトにしない（user を依存にした effect が毎回走らないように）
   const sessionUser = useMemo<User | null>(
-    () =>
-      sessionId ? { id: sessionId, name: sessionName, email: sessionEmail, avatarUrl: sessionImage } : null,
-    [sessionId, sessionName, sessionEmail, sessionImage]
+    () => (sessionId ? { id: sessionId, name: sessionName, email: sessionEmail } : null),
+    [sessionId, sessionName, sessionEmail]
   )
   const errorStatus = (error as { status?: number } | null | undefined)?.status
   const failedNotUnauthorized = !isPending && !sessionUser && !!error && errorStatus !== 401

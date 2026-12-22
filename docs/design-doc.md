@@ -70,7 +70,7 @@ flowchart LR
 
 - Vercel は main と develop だけデプロイする（`vercel.json`）
 - 列の暗号化の鍵（`FIELD_ENCRYPTION_KEYS`・`EMAIL_LOOKUP_KEY` など。#297）は Vercel の Sensitive の環境変数に置き、Production と Preview は同じ値にする（Preview がつながる Neon の develop ブランチは本番から作られ、`DATABASE_URL` の項目も共通のため）。ローカル・テストは固定のテスト用の鍵。既存の値の書き戻しと鍵の入れ替えは保守用の API（`/api/maintenance/encryption`。`MAINTENANCE_TOKEN` が無ければ 404）と `scripts/encryption-maintenance.sh` で行う。手順は `docs/operations/encryption-keys.md`
-- CI: PR と main への push で lint・typecheck・unit test・coverage・build。E2E は main への PR と push だけ（develop への PR はローカルの E2E の件数を本文に書く）
+- CI: PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）
 - 運用の細かい規則は `.claude/rules/team-operation.md`
 
 ## 3. 境界づけられたコンテキストと層
@@ -207,9 +207,15 @@ sequenceDiagram
 | groups / group_members / invite_links / invite_code_attempts | グループ・メンバー・招待・招待コードの総当たり対策 |
 | items / tags / item_tags | カタログ。`groupId` が null なら個人用 |
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |
+| login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306） |
+| otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
+| auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
-- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
+- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
+- 認証の記録の列のうち `auth_sessions` の 2 列・`auth_verifications.value`・`otp_events.ip` は、書き戻しが済むまでの間（#306 の段階 4 まで）、平文の値もそのまま読む
+- 認証の記録の照合は、`OTP_EVENT_HMAC_KEY` から用途ごとに導いた鍵の HMAC で行う（`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key`。`keyedHash.ts`）。`otp_events.email_hash` は `OTP_EVENT_HMAC_KEY` をそのまま鍵にした HMAC
+- 期限を過ぎた認証の記録と、期限の切れたセッション・検証の行は、ログインと `sync.pull` のついでに消す（`authRecordPurge.ts`。プロセスごとに 1 日 1 回まで）。運営者が中身を見るのは調査用の API（`/api/maintenance/auth-records`。`AUTH_INVESTIGATION_TOKEN` が無ければ 404）で、手順は `docs/operations/auth-investigation.md`
 - メールでユーザーを探すときは `users.email_hash`（正規化したアドレスの HMAC-SHA256、NOT NULL・一意のインデックス）だけで引く（`findUserIdByEmail`）。`users.email` は暗号文なので一意の制約を持たない。鍵の入れ替えと状態の確かめは、保守用の API（`src/infrastructure/crypto/backfill.ts` の rekey・status）で流す
 - items・tags・shopping_lists・list_items には同期用の列 `updated_at`（pull のカーソル）・`field_modified_at`（LWW）・`deleted_at`（論理削除・tombstone）がある
 - migration は expand（足すだけ）を先に出し、contract は別のリリースにする（team-operation.md「DB の変更を含むリリース」）

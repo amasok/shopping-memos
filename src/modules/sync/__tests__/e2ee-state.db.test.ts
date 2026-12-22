@@ -114,6 +114,39 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       expect((await itemRow(own.item)).memo).toBe(e1())
     })
 
+    it("名前が e1 のリストも、商品の名前を読まずに完了と取り消しができる", async () => {
+      const user = await fixture.user("migrated")
+      const list = op({ entity: "list", type: "create", patch: { name: e1() } })
+      const item = createItem(e1())
+      const addEntry = (checked: boolean) =>
+        op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: e1(), checked } })
+      const [bought, left] = [addEntry(true), addEntry(false)]
+      for (const operation of [list, item, bought, left]) {
+        expect(await push1(user, operation)).toMatchObject({ status: "applied" })
+      }
+      const finish = op({
+        entity: "list",
+        type: "finishShopping",
+        entityId: list.entityId,
+        patch: { location: e1(), itemIds: [item.entityId], checkedEntryIds: [bought.entityId] },
+        clientTime: "2026-01-02T00:00:00.000Z",
+      })
+      expect(await push1(user, finish)).toMatchObject({ status: "applied" })
+      expect((await itemRow(item.entityId)).purchasedAt).not.toBeNull()
+      const entries = await db.select().from(schema.listItems).where(drizzle.eq(schema.listItems.listId, list.entityId))
+      expect(entries.filter((entry) => entry.deletedAt === null).map((entry) => entry.id)).toEqual([bought.entityId])
+
+      const revert = op({
+        entity: "list",
+        type: "revertHistory",
+        entityId: list.entityId,
+        patch: { itemIds: [item.entityId] },
+        clientTime: "2026-01-03T00:00:00.000Z",
+      })
+      expect(await push1(user, revert)).toMatchObject({ status: "applied" })
+      expect((await itemRow(item.entityId)).purchasedAt).toBeNull()
+    })
+
     it("リストの商品は、親のリストがグループのものなら e1 を断る", async () => {
       const user = await fixture.user("migrated")
       const group = await fixture.group(user)

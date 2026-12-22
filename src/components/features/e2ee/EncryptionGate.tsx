@@ -1,13 +1,16 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
+import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ONBOARDING_PATH } from "@/components/auth/OnboardingGate"
 import { useAuth } from "@/contexts/AuthContext"
 import { useDataMerge } from "@/contexts/DataMergeContext"
 import { isSessionFresh } from "@/lib/auth/passkey"
-import { openWithPasskey, passkeyWrapOf } from "@/modules/e2ee/application/client/keyOperations"
+import { openWithPasskey, passkeyWrapOf, type KeySetWraps } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import type { KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { KeyDialog } from "./KeyDialog"
 import { KeySetupFlow } from "./KeySetupFlow"
 import { E2EE_MESSAGES } from "./messages"
@@ -46,7 +49,26 @@ function write(storage: () => Storage, key: string, value: string): void {
 const session = () => window.sessionStorage
 const local = () => window.localStorage
 
-type Flow = { userId: string; kind: "setup" } | { userId: string; kind: "unlock"; keySet: KeySet; message: string | null }
+type Flow =
+  | { userId: string; kind: "setup" }
+  /** required は、鍵を開くまで閉じられない（データの暗号化が始まった後） */
+  | { userId: string; kind: "unlock"; keySet: KeySetWraps; message: string | null; required: boolean }
+
+/** 端末に置く包みの写し。解除に使わないもの（日時など）は置かない */
+function copyOf(keySet: KeySet): KeySetCopy {
+  return {
+    generation: keySet.generation,
+    encryptionStarted: keySet.encryptionStartedAt !== null,
+    wraps: keySet.wraps.map(({ id, kind, ref, target, targetVersion, wrapped }) => ({
+      id,
+      kind,
+      ref,
+      target,
+      targetVersion,
+      wrapped,
+    })),
+  }
+}
 
 /**
  * ログインの後の、鍵の準備と解除（#299 の段階 2）
@@ -54,6 +76,8 @@ type Flow = { userId: string; kind: "setup" } | { userId: string; kind: "unlock"
  * - 鍵のない利用者には、起動ごとに 1 回、鍵の準備を出す（この段階では「あとで」にできる）
  * - 鍵のある利用者は、ログインで返った PRF の値があればそのまま開く。開けなければ、ログインの直後に 1 回だけ
  *   解除の画面を出す（まだデータを暗号化していないので、開かなくても使える）
+ * - 起動したら、端末に残した鍵を読み戻す。操作したとき・前に出たときに、24 時間の期限を確かめる（design-local.md）
+ * - データの暗号化が始まった利用者は、鍵が閉じている間、閉じられない解除の画面を出す（設定画面だけは使える）
  * - ユーザーが替わったら（ログアウトを含む）、メモリの鍵を捨てる
  *
  * canStart は、ほかの案内（パスキーの登録の勧め）が片づいていて、新しく画面を出してよいか
@@ -69,26 +93,59 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   /** ログインの PRF の値で開けなかった鍵の組と、その案内 */
   const [failed, setFailed] = useState<{ keySet: KeySet; message: string } | null>(null)
 
-  const userId = status === "authenticated" ? (user?.id ?? null) : null
-  const ready =
-    userId !== null &&
-    user?.name !== "" &&
-    (isMergeCompleted || mergeError !== null) &&
-    !SKIP_PATHS.includes(pathname)
+  /** オフラインの表示（status が "offline"）でも、前のユーザーのまま */
+  const userId = user?.id ?? null
+  const usable = userId !== null && user?.name !== "" && !SKIP_PATHS.includes(pathname)
+  const ready = usable && status === "authenticated" && (isMergeCompleted || mergeError !== null)
   const { data: keySet, isSuccess } = useKeySet(ready ? userId : null)
 
   const sessionAt = sessionCreatedAt?.getTime() ?? null
   const isOpen = vault.open !== null && vault.open.userId === userId
   const hasPending = vault.pendingPrfs.length > 0
 
-  const vaultOwner = user?.id ?? null
+  /** 端末に残した鍵を読み戻し終えたユーザーと、そのときの包みの写し */
+  const [restored, setRestored] = useState<{ userId: string; copy: KeySetCopy | null } | null>(null)
+  const isRestored = restored !== null && restored.userId === userId
   useEffect(() => {
-    if (vaultOwner === null) return
-    return () => keyVault.clear()
-  }, [vaultOwner])
+    if (userId === null) return
+    let cancelled = false
+    void (async () => {
+      await deviceKeys.restore(userId, keyVault.epoch())
+      const copy = await deviceKeys.readKeySet(userId)
+      if (!cancelled) setRestored({ userId, copy })
+    })()
+    const use = () => void deviceKeys.use(userId)
+    const useIfVisible = () => {
+      if (document.visibilityState === "visible") use()
+    }
+    document.addEventListener("pointerdown", use)
+    document.addEventListener("keydown", use)
+    document.addEventListener("visibilitychange", useIfVisible)
+    window.addEventListener("pageshow", use)
+    return () => {
+      cancelled = true
+      document.removeEventListener("pointerdown", use)
+      document.removeEventListener("keydown", use)
+      document.removeEventListener("visibilitychange", useIfVisible)
+      window.removeEventListener("pageshow", use)
+      setRestored(null)
+      keyVault.clear()
+    }
+  }, [userId])
+
+  // オフラインでも開けるように、サーバーの包みの写しを端末に置く（鍵を開いて端末の DB ができた後にも、もう一度置く）
+  useEffect(() => {
+    if (!isRestored || userId === null || !keySet) return
+    void deviceKeys.rememberKeySet(userId, keySet.generation, keySet.ready ? copyOf(keySet) : null)
+  }, [isRestored, userId, keySet, isOpen])
 
   // パスキーのログインで PRF の値が返っていれば、もう一度確かめずに開く
-  const shouldTry = ready && isSuccess && !!keySet?.ready && !isOpen && hasPending && failed?.keySet !== keySet
+  const shouldTry =
+    isRestored && ready && isSuccess && !!keySet?.ready && !isOpen && hasPending && failed?.keySet !== keySet
+
+  /** 暗号化が始まっているのに鍵が閉じているときの、開くための鍵の組（サーバーから読めていなければ写し） */
+  const current = keySet === undefined ? (restored?.copy ?? null) : keySet?.ready ? copyOf(keySet) : null
+  const mustOpen = isRestored && usable && !isOpen && !shouldTry && !!current?.encryptionStarted
   useEffect(() => {
     if (!shouldTry || !keySet || userId === null) return
     let cancelled = false
@@ -102,8 +159,8 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
           return
         }
         if (opened) {
+          await deviceKeys.hold(userId, opened, "prf", startedAt)
           opened.accountKey.fill(0)
-          keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey }, startedAt)
           keyVault.clearPendingPrfs()
           write(local, unlockHandledKey(userId), String(sessionAt))
           return
@@ -120,7 +177,14 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   }, [shouldTry, keySet, userId, sessionAt])
 
   function wantedFlow(): Flow | null {
-    if (!canStart || !ready || !isSuccess || userId === null || closedFor === userId) return null
+    if (userId === null || !isRestored) return null
+    // オフラインでは、ほかの案内は出ない（片づいたかも決まらない）
+    if (!canStart && status !== "offline") return null
+    if (mustOpen && current) {
+      if (pathname === "/settings") return null
+      return { userId, kind: "unlock", keySet: current, message: failed?.keySet === keySet ? failed?.message ?? null : null, required: true }
+    }
+    if (!ready || !isSuccess || closedFor === userId) return null
     if (!keySet?.ready) {
       return read(session, setupLaterKey(userId)) === null ? { userId, kind: "setup" } : null
     }
@@ -128,11 +192,12 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
     if (isOpen || shouldTry || pathname === "/settings") return null
     if (sessionCreatedAt === null || !isSessionFresh(sessionCreatedAt)) return null
     if (read(local, unlockHandledKey(userId)) === String(sessionAt)) return null
-    return { userId, kind: "unlock", keySet, message: failed?.keySet === keySet ? failed.message : null }
+    return { userId, kind: "unlock", keySet, message: failed?.keySet === keySet ? failed.message : null, required: false }
   }
 
   // 出し始めた画面は、鍵の組の読み直しでは替えない（準備の完了の画面が、解除に切り替わらないように）
   if (flow !== null && flow.userId !== userId) setFlow(null)
+  else if (flow?.kind === "unlock" && flow.required && pathname === "/settings") setFlow(null)
   else if (flow === null) {
     const wanted = wantedFlow()
     if (wanted) setFlow(wanted)
@@ -158,24 +223,46 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
           setClosedFor(flow.userId)
           setFlow(null)
         }}
-        onExisting={(existing) => setFlow({ userId: flow.userId, kind: "unlock", keySet: existing, message: null })}
+        onExisting={(existing) =>
+          setFlow({ userId: flow.userId, kind: "unlock", keySet: existing, message: null, required: false })
+        }
       />
     )
   }
 
   return (
-    <KeyDialog title="暗号化の鍵" testId="key-unlock" onClose={closeUnlock} closeLabel="あとで">
+    <KeyDialog
+      // 閉じられる画面から切り替わっても、入力の途中を引き継がない
+      key={flow.required ? "required" : "optional"}
+      title="暗号化の鍵"
+      testId="key-unlock"
+      onClose={flow.required ? undefined : closeUnlock}
+      closeLabel="あとで"
+    >
       <UnlockPanel
         userId={flow.userId}
         keySet={flow.keySet}
         api={api}
-        description="いま開かなくても、買い物メモはこれまでどおり使えます。あとから、設定の「暗号化」でも開けます。"
+        description={
+          flow.required
+            ? "個人のデータを表示するために、鍵を開いてください。"
+            : "いま開かなくても、買い物メモはこれまでどおり使えます。あとから、設定の「暗号化」でも開けます。"
+        }
         initialMessage={flow.message}
         onOpened={({ accountKey }) => {
           accountKey.fill(0)
           closeUnlock()
         }}
       />
+      {flow.required && (
+        <Link
+          href="/settings"
+          className="mt-2 flex min-h-11 items-center justify-center text-sm text-gray-600 underline"
+          data-testid="unlock-to-settings"
+        >
+          鍵を開けないとき（設定へ）
+        </Link>
+      )}
     </KeyDialog>
   )
 }

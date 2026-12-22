@@ -1,7 +1,7 @@
 "use client"
 
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
-import { Badge, Button, LoadingSpinner } from "@/components/ui"
+import { Badge, Button, FieldError, LoadingSpinner } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { type ShoppingItem } from "@/lib/db"
@@ -11,6 +11,7 @@ import { OGPPreview } from "./OGPPreview"
 import { Check, Minus, Plus, Trash2, Users, X } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 
 export interface ItemFormProps {
   item?: ShoppingItem | null
@@ -44,6 +45,10 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  // 書けない名前・メモの理由（#299）
+  const nameRule = useFieldRule("itemName")
+  const memoRule = useFieldRule("memo")
+  const tagRule = useFieldRule("tagName")
 
   // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
@@ -76,6 +81,16 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     setIsAddingTag(false)
     setNewTagName("")
     setShowDeleteConfirm(false)
+    nameRule.clear()
+    memoRule.clear()
+    tagRule.clear()
+  }
+
+  // 追加するタグの入力を閉じる
+  const closeTagInput = () => {
+    setIsAddingTag(false)
+    setNewTagName("")
+    tagRule.clear()
   }
 
   const handleQuantityChange = (delta: number) => {
@@ -90,8 +105,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     if (isEditing || groupId === selectedGroupId) return
     setSelectedGroupId(groupId)
     setSelectedTagIds([])
-    setIsAddingTag(false)
-    setNewTagName("")
+    closeTagInput()
   }
 
   const handleTagToggle = (tagId: string) => {
@@ -111,6 +125,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
         setSelectedTagIds((prev) => [...prev, existing.id])
       }
     } else {
+      if (!tagRule.check(trimmed)) return
       // 新しいタグを作成（同じグループに紐付け）
       const groupIdAtCreate = selectedGroupId
       let newTag: Awaited<ReturnType<typeof createTag>>
@@ -127,13 +142,16 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       setSelectedTagIds((prev) => [...prev, newTag.id])
     }
 
-    setNewTagName("")
-    setIsAddingTag(false)
+    closeTagInput()
   }
 
   const handleSubmit = async (e: React.FormEvent, continueAdding = false) => {
     e.preventDefault()
     if (!name.trim()) return
+    // 両方の欄の理由を一度に出す
+    const nameOk = nameRule.check(name.trim())
+    const memoOk = memoRule.check(memo.trim())
+    if (!nameOk || !memoOk) return
 
     setIsSubmitting(true)
     // 保存中に利用者が次のアイテムを入力することがあるため、送った値を控えておく
@@ -217,18 +235,24 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           type="text"
           maxLength={TEXT_LIMITS.itemName}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value)
+            nameRule.clear()
+          }}
           placeholder="例: 牛乳"
           autoFocus
           autoComplete="off"
           data-testid="item-name-input"
+          {...nameRule.inputProps}
           className={cn(
             "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
             "text-lg font-semibold text-gray-900",
             "placeholder:font-normal placeholder:text-gray-400",
-            "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+            "aria-invalid:border-red-500"
           )}
         />
+        <FieldError id={nameRule.errorId} message={nameRule.error} />
       </div>
 
       {/* 数量 */}
@@ -287,18 +311,24 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
           id={memoInputId}
           maxLength={TEXT_LIMITS.memo}
           value={memo}
-          onChange={(e) => setMemo(e.target.value)}
+          onChange={(e) => {
+            setMemo(e.target.value)
+            memoRule.clear()
+          }}
           placeholder="例: 低脂肪タイプ"
           rows={2}
           data-testid="item-memo-input"
+          {...memoRule.inputProps}
           className={cn(
             "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
             "text-base font-medium text-gray-900",
             "placeholder:font-normal placeholder:text-gray-400",
             "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+            "aria-invalid:border-red-500",
             "resize-none"
           )}
         />
+        <FieldError id={memoRule.errorId} message={memoRule.error} />
         {extractFirstUrl(memo) && (
           <OGPPreview url={extractFirstUrl(memo)!} fallback="link" />
         )}
@@ -409,23 +439,25 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
               type="text"
               value={newTagName}
               maxLength={TEXT_LIMITS.tagName}
-              onChange={(e) => setNewTagName(e.target.value)}
+              onChange={(e) => {
+                setNewTagName(e.target.value)
+                tagRule.clear()
+              }}
               placeholder="新しいタグ名"
               autoFocus
+              {...tagRule.inputProps}
               className={cn(
                 "flex-1 rounded-lg border-2 border-gray-300 px-3 py-2 text-sm",
                 "font-medium text-gray-900",
-                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+                "aria-invalid:border-red-500"
               )}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault()
                   handleAddTag()
                 }
-                if (e.key === "Escape") {
-                  setIsAddingTag(false)
-                  setNewTagName("")
-                }
+                if (e.key === "Escape") closeTagInput()
               }}
             />
             <button
@@ -442,10 +474,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
             </button>
             <button
               type="button"
-              onClick={() => {
-                setIsAddingTag(false)
-                setNewTagName("")
-              }}
+              onClick={closeTagInput}
               className="flex h-9 w-9 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
               aria-label="キャンセル"
             >
@@ -453,6 +482,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
             </button>
           </div>
         )}
+        <FieldError id={tagRule.errorId} message={tagRule.error} />
 
         {selectedTagIds.length > 0 && (
           <div className="mt-3 flex items-center gap-2">

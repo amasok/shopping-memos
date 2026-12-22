@@ -40,7 +40,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           {...props}
         />
         {error && (
-          <p id={`${inputId}-error`} className="mt-1.5 text-sm font-medium text-red-600">
+          <p id={`${inputId}-error`} role="alert" className="mt-1.5 text-sm font-medium text-red-600">
             {error}
           </p>
         )}

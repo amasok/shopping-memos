@@ -59,6 +59,7 @@ function Probe() {
       <span data-testid="loading">{String(isLoading)}</span>
       <span data-testid="known">{String(sessionKnown)}</span>
       <span data-testid="user">{user ? `${user.id}:${user.name}:${user.email}` : "none"}</span>
+      <span data-testid="user-keys">{Object.keys(user ?? {}).join(",")}</span>
       <button onClick={() => void login()}>login</button>
       <button onClick={() => void logout()}>logout</button>
       <button onClick={() => void logoutAllDevices()}>logout-all</button>
@@ -125,6 +126,13 @@ describe("AuthContext", () => {
     renderProbe()
     expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     expect(screen.getByTestId("user")).toHaveTextContent("u1::a@example.com")
+  })
+
+  it("セッションに画像の URL があっても user に入れない（#306）", () => {
+    const user = { id: "u1", name: "ママ", email: "a@example.com", image: "https://lh3.googleusercontent.com/a" }
+    state.session = { data: { user }, isPending: false, error: null }
+    renderProbe()
+    expect(screen.getByTestId("user-keys").textContent).toBe("id,name,email")
   })
 
   it("セッションがなければ unauthenticated", () => {

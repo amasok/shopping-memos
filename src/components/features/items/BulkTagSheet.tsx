@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { BottomSheet, Button } from "@/components/ui"
+import { BottomSheet, Button, FieldError } from "@/components/ui"
 import { useToast } from "@/contexts/ToastContext"
 import { useTagMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { cn } from "@/lib/utils"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 
@@ -43,6 +44,7 @@ function BulkTagForm({ tags, groupId, disabled, onApply }: Omit<BulkTagSheetProp
   const [created, setCreated] = useState<ScopeTag[]>([])
   const [newName, setNewName] = useState("")
   const [isCreating, setIsCreating] = useState(false)
+  const tagRule = useFieldRule("tagName")
 
   const scopeTags = tags.filter((tag) => tag.groupId === groupId)
   const shown = [...scopeTags, ...created.filter((c) => !scopeTags.some((t) => t.id === c.id))]
@@ -64,6 +66,7 @@ function BulkTagForm({ tags, groupId, disabled, onApply }: Omit<BulkTagSheetProp
       setNewName("")
       return
     }
+    if (!tagRule.check(name)) return
     setIsCreating(true)
     try {
       const tag = await createTag({ name, groupId })
@@ -106,7 +109,7 @@ function BulkTagForm({ tags, groupId, disabled, onApply }: Omit<BulkTagSheetProp
       )}
 
       <form
-        className="flex gap-2"
+        className="flex flex-wrap gap-2"
         onSubmit={(e) => {
           e.preventDefault()
           void handleAdd()
@@ -115,15 +118,20 @@ function BulkTagForm({ tags, groupId, disabled, onApply }: Omit<BulkTagSheetProp
         <input
           type="text"
           value={newName}
-          onChange={(e) => setNewName(e.target.value)}
+          onChange={(e) => {
+            setNewName(e.target.value)
+            tagRule.clear()
+          }}
           placeholder="新しいタグ"
           maxLength={TEXT_LIMITS.tagName}
           data-testid="bulk-tag-new-input"
-          className="flex-1 rounded-lg border-2 border-gray-200 px-3 py-2 text-base focus:border-blue-500 focus:outline-none"
+          {...tagRule.inputProps}
+          className="min-w-0 flex-1 rounded-lg border-2 border-gray-200 px-3 py-2 text-base focus:border-blue-500 focus:outline-none aria-invalid:border-red-500"
         />
         <Button type="submit" variant="secondary" disabled={disabled || isCreating || !newName.trim()} data-testid="bulk-tag-new-add">
           追加
         </Button>
+        <FieldError id={tagRule.errorId} message={tagRule.error} className="mt-0 w-full" />
       </form>
 
       <Button

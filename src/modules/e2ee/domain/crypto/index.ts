@@ -6,9 +6,11 @@ export {
   derivePasskeyKek,
   deriveRecoveryKek,
   deriveWrapKey,
+  exportAccountKey,
   generateAccountKey,
   generateDataKey,
   hashAuthKey,
+  importAccountKey,
   importAesKey,
 } from "./keys"
 export { decryptValue, encryptValue, type ValueKey } from "./value"

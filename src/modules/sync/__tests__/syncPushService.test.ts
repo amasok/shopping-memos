@@ -103,7 +103,7 @@ vi.mock("@/modules/shopping/application/services/shoppingCompletion", () => ({
   readListEntries: async (_tx: unknown, listId: string) =>
     [...(state.tables.get("list_items")?.values() ?? [])]
       .filter((r) => r.listId === listId && !r.deletedAt)
-      .map((r) => ({ id: r.id, name: r.name, checked: r.checked })),
+      .map((r) => ({ id: r.id, checked: r.checked })),
   applyFinishPlanByIds: async (_tx: unknown, list: unknown, plan: unknown, itemIds: unknown, options: unknown) => {
     state.scoped.push(["finishByIds", list, plan, itemIds, options])
     return { purchasedItemIds: [], listUpdated: true }
@@ -433,7 +433,7 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
     return rows("list_items").get(id)!
   }
 
-  it("完了: チェック済みの名前・未チェックの ID・完了の状態の計画を、操作の時刻で適用に渡す", async () => {
+  it("完了: 未チェックの ID・完了の状態の計画を、操作の時刻で適用に渡す", async () => {
     const list = putList({ id: crypto.randomUUID() })
     const milk = putListItem(list.id as string, "牛乳", true)
     const egg = putListItem(list.id as string, "卵", false)
@@ -445,7 +445,6 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
         { id: list.id, userId: ME, groupId: null, status: "in_progress", purchasedAt: null },
         {
           ok: true,
-          purchaseNames: ["牛乳"],
           removeEntryIds: [egg.id],
           listState: { status: "completed", completedAt: new Date(T2), purchasedAt: new Date(T2), location: "店" },
         },
@@ -467,7 +466,7 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
     expect(state.scoped).toEqual([])
   })
 
-  it("取り消し: リストのアイテムの名前と進行中の状態の計画を、操作の時刻で適用に渡す", async () => {
+  it("取り消し: 進行中の状態の計画を、操作の時刻で適用に渡す", async () => {
     const list = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1), fieldModifiedAt: { status: T1, name: T1 } })
     putListItem(list.id as string, "牛乳", true)
     expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, patch: { itemIds: [] }, clientTime: T2 }))).toMatchObject({
@@ -479,7 +478,6 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
         { id: list.id, userId: ME, groupId: null, status: "completed", purchasedAt: new Date(T1) },
         {
           ok: true,
-          revertNames: ["牛乳"],
           listState: { status: "in_progress", completedAt: null, purchasedAt: null, location: null },
         },
         [],

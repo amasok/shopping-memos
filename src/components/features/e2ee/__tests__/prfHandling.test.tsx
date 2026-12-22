@@ -71,6 +71,7 @@ describe("PRF の値を使っている途中で捨てる", () => {
     await click("encryption-add-passkey")
     await act(async () => void vi.advanceTimersByTime(PENDING_PRF_TTL_MS + 1))
     await act(async () => openByRecoveryKey(text))
+    await click("unlock-offer-skip")
     expect(await screen.findByTestId("encryption-notice")).toHaveTextContent("このパスキーを追加できませんでした")
     expect(server.api.addWrap).not.toHaveBeenCalled()
   })

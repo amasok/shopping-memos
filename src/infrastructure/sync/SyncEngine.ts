@@ -1,5 +1,6 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, getMeta, setMeta } from "@/lib/db/meta"
+import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
   CLIENT_TOO_OLD,
@@ -467,9 +468,9 @@ export class SyncEngine {
 
   // ---- 送信できなかった変更（#62 O9 の D8） ----
 
-  /** 送信できなかった変更の一覧（積んだ順） */
-  listFailed(): Promise<FailedOperationView[]> {
-    return listFailedOperations(this.options.db)
+  /** 送信できなかった変更の一覧（積んだ順）。key は開いている個人の鍵（閉じていれば null。暗号化した名前を解いて出す。#299） */
+  listFailed(key: ValueKey | null = null): Promise<FailedOperationView[]> {
+    return listFailedOperations(this.options.db, key)
   }
 
   /**

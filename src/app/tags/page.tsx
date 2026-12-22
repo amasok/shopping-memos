@@ -4,7 +4,7 @@ import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
-import { BottomSheet, Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
+import { BottomSheet, Button, EmptyState, FieldError, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { Pencil, Plus, Tag as TagIcon, Trash2, X } from "lucide-react"
 import { useState } from "react"
 import { useGroups, useTags, useItems, useTagMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 
 export default function TagsPage() {
   const { user } = useAuth()
@@ -22,6 +23,13 @@ export default function TagsPage() {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [editingTag, setEditingTag] = useState<Tag | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
+  // 書けない名前の理由（#299）
+  const newTagRule = useFieldRule("tagName")
+  const closeTagInput = () => {
+    setNewTagName("")
+    setIsAdding(false)
+    newTagRule.clear()
+  }
 
   // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
@@ -49,10 +57,10 @@ export default function TagsPage() {
     // 重複チェック（同じグループ内で）。グループの切り替えの直後は前のグループのタグが残ることがあるので、groupId も見る (#263)
     const existing = tags?.find((t) => t.name === trimmed && t.groupId === selectedGroupId)
     if (existing) {
-      setNewTagName("")
-      setIsAdding(false)
+      closeTagInput()
       return
     }
+    if (!newTagRule.check(trimmed)) return
 
     try {
       await createTag({ name: trimmed, groupId: selectedGroupId })
@@ -61,8 +69,7 @@ export default function TagsPage() {
       showError("タグを追加できませんでした")
       return
     }
-    setNewTagName("")
-    setIsAdding(false)
+    closeTagInput()
   }
 
   const handleDeleteTag = async (id: string) => {
@@ -127,29 +134,31 @@ export default function TagsPage() {
               タグを追加
             </Button>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={newTagName}
                 maxLength={TEXT_LIMITS.tagName}
-                onChange={(e) => setNewTagName(e.target.value)}
+                onChange={(e) => {
+                  setNewTagName(e.target.value)
+                  newTagRule.clear()
+                }}
                 placeholder="新しいタグ名"
                 autoFocus
                 data-testid="tag-name-input"
+                {...newTagRule.inputProps}
                 className={cn(
-                  "flex-1 rounded-lg border-2 border-gray-300 px-4 py-3",
+                  "min-w-0 flex-1 rounded-lg border-2 border-gray-300 px-4 py-3",
                   "text-base font-medium text-gray-900",
-                  "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+                  "aria-invalid:border-red-500"
                 )}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault()
                     handleAddTag()
                   }
-                  if (e.key === "Escape") {
-                    setIsAdding(false)
-                    setNewTagName("")
-                  }
+                  if (e.key === "Escape") closeTagInput()
                 }}
               />
               <Button onClick={handleAddTag} disabled={!newTagName.trim()} data-testid="tag-add-submit">
@@ -157,15 +166,13 @@ export default function TagsPage() {
               </Button>
               <button
                 type="button"
-                onClick={() => {
-                  setIsAdding(false)
-                  setNewTagName("")
-                }}
+                onClick={closeTagInput}
                 className="flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
                 aria-label="キャンセル"
               >
                 <X className="h-5 w-5" />
               </button>
+              <FieldError id={newTagRule.errorId} message={newTagRule.error} className="mt-0 w-full" />
             </div>
           )}
 
@@ -285,17 +292,20 @@ function TagEditForm({
   const [name, setName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const { showError } = useToast()
+  const nameRule = useFieldRule("tagName")
 
   // 前回のtag.idを追跡して変更時のみ更新（レンダリング中に同期）
   const [prevTagId, setPrevTagId] = useState<string | null>(null)
   if (tag && tag.id !== prevTagId) {
     setPrevTagId(tag.id)
     setName(tag.name)
+    nameRule.clear()
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!tag || !name.trim()) return
+    if (!nameRule.check(name.trim())) return
 
     setIsSubmitting(true)
     try {
@@ -324,15 +334,21 @@ function TagEditForm({
           type="text"
           maxLength={TEXT_LIMITS.tagName}
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value)
+            nameRule.clear()
+          }}
           autoFocus
           data-testid="tag-edit-name-input"
+          {...nameRule.inputProps}
           className={cn(
             "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
             "text-lg font-semibold text-gray-900",
-            "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+            "aria-invalid:border-red-500"
           )}
         />
+        <FieldError id={nameRule.errorId} message={nameRule.error} />
       </div>
 
       <Button

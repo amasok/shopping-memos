@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { emailLookupHash, findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -61,10 +62,15 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
         .where(drizzle.inArray(schema.otpEvents.emailHash, emails.map((e) => repo.hashEmail(e))))
       await db
         .delete(schema.authVerifications)
-        .where(drizzle.inArray(schema.authVerifications.identifier, emails.map((e) => `sign-in-otp-${e}`)))
+        .where(drizzle.inArray(schema.authVerifications.identifier, emails.map(otpIdentifier)))
     }
     await client.end()
   })
+
+  /** そのアドレスのコードの行の identifier（メールアドレスの HMAC。#306） */
+  function otpIdentifier(email: string): string {
+    return createKeyedHasher(resolveAuthEnv({}).otpEventHmacKey, "authVerificationIdentifier")(`sign-in-otp-${email}`)
+  }
 
   let ipSeq = 0
   /**
@@ -211,7 +217,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       await db
         .update(schema.authVerifications)
         .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(drizzle.eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
+        .where(drizzle.eq(schema.authVerifications.identifier, otpIdentifier(email)))
 
       const res = await t.signIn(email, t.lastOtp(email)!, ip)
       expect(res.status).toBe(400)
@@ -270,7 +276,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       await t.apiSend(email, ip)
       await db
         .delete(schema.authVerifications)
-        .where(drizzle.eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
+        .where(drizzle.eq(schema.authVerifications.identifier, otpIdentifier(email)))
       expect(await t.apiSignIn(email, t.lastOtp(email)!, ip)).toBe("OTP_EXPIRED")
     })
 
@@ -308,7 +314,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       const rows = await db
         .select()
         .from(schema.authVerifications)
-        .where(drizzle.eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
+        .where(drizzle.eq(schema.authVerifications.identifier, otpIdentifier(email)))
       expect(rows).toHaveLength(1)
       expect(rows[0].value).not.toContain(otp)
       expect(rows[0].value.split(":")[0]).toBe(await server.createOtpHasher(resolveAuthEnv({}).secret)(otp))
@@ -484,7 +490,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
       const rows = await db
         .select()
         .from(schema.authVerifications)
-        .where(drizzle.eq(schema.authVerifications.identifier, `sign-in-otp-${outside}`))
+        .where(drizzle.eq(schema.authVerifications.identifier, otpIdentifier(outside)))
       expect(rows).toHaveLength(0)
     })
 
@@ -519,6 +525,7 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
           id: crypto.randomUUID(),
           emailHash: hmac.hashEmail(email),
           ip,
+          ipHash: hmac.hashIp(ip),
           kind: "sent",
           createdAt: new Date(Date.now() - (i + 1) * 30 * MIN),
         }

@@ -16,7 +16,6 @@ export interface Context {
     id: string
     name?: string | null
     email?: string | null
-    image?: string | null
   }
   /** セッションを作った時刻（直近のログインを求める操作に使う。#299）。なければ直近のログインではない扱い */
   sessionCreatedAt?: Date | string
@@ -44,7 +43,6 @@ export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "re
       id: session.user.id,
       name: session.user.name,
       email: session.user.email,
-      image: session.user.image,
     },
   }
 }

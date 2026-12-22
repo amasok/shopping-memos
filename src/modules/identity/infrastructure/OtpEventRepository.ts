@@ -1,11 +1,13 @@
 import { createHmac, randomUUID } from "node:crypto"
-import { and, count, desc, eq, gt, inArray, isNull, lt, lte, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { normalizeEmail } from "@/shared/schemas/email"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { otpEvents } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
+import { decodeEncryptedValue, EncryptedValueError } from "@/infrastructure/db/drizzle/encryptedText"
 import {
   OTP_POLICY,
   decideSend,
@@ -37,23 +39,46 @@ const UNKNOWN_IP_KEY = "unknown"
 const READ_LIMIT_PER_IP = 500
 /** 最新の sent の後の attempted（1 つのコードの 3 回の判定用。ロックの中で記録するので 3 件を超えない） */
 const READ_LIMIT_ATTEMPTS_ON_CODE = 100
+/** ip を読めなかった行の IP。HMAC の値（43 文字）と重ならないので、どの IP の回数にも数えない */
+const UNREADABLE_IP_HASH = "unreadable"
+
+/**
+ * 移行の間の行（ip_hash が NULL）の ip だけを、DB の値のまま読む。ip_hash のある行の ip は読まない
+ * （復号できない行が 1 つあるだけで、そのアドレスの送信と照合が失敗するのを防ぐため。#306 の D4。段階 4 で消す）
+ */
+const legacyIpColumn = sql<string | null>`CASE WHEN ${otpEvents.ipHash} IS NULL THEN ${otpEvents.ip} END`
+
+/** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す。HMAC の鍵が要らないので、期限の掃除（authRecordPurge）でも使う */
+export async function purgeExpiredOtpEvents(db: Db, now: Date): Promise<number> {
+  const cutoff = new Date(now.getTime() - OTP_POLICY.retentionMs)
+  const deleted = await db
+    .delete(otpEvents)
+    .where(lt(otpEvents.createdAt, cutoff))
+    .returning({ id: otpEvents.id })
+  return deleted.length
+}
 
 /**
  * otp_events の読み書き（#61 A3a 1.3。design の D2・D4）
  *
  * - アドレスは OTP_EVENT_HMAC_KEY を鍵にした HMAC-SHA256 で持ち、平文は残さない
+ * - IP は暗号文（ip）と HMAC（ip_hash）で持ち、絞り込み・回数の計算・policy への引数はすべて ip_hash の値で行う（#306）。
+ *   切り替えの前の行（ip_hash が NULL で ip が平文）も数え、上限とロックをゆるめない
  * - 判定は、アドレスの advisory lock（トランザクションの間）の中で「読む → otpAbusePolicy で判定 → 進むときだけ記録する」の順に行う。
  *   同じアドレスのリクエストは直列になるので、同時の送信・照合でも数えもれがない
  * - 30 日より古い記録は、送信の記録のついでに、プロセスごとに 1 日 1 回まとめて消す（定期ジョブを足さない）
  */
 export class OtpEventRepository {
   private lastPurgedAt = 0
+  /** ip_hash の値 */
+  readonly hashIp: (ip: string) => string
 
   constructor(
     private readonly db: Db,
     private readonly hmacKey: string
   ) {
     if (!hmacKey) throw new Error("OTP_EVENT_HMAC_KEY がありません")
+    this.hashIp = createKeyedHasher(hmacKey, "otpEventsIp")
   }
 
   /**
@@ -72,7 +97,7 @@ export class OtpEventRepository {
     const emailHash = this.hashEmail(email)
     const decision = await this.db.transaction(async (tx) => {
       const events = await this.lockAndRead(tx, emailHash, ip, now)
-      const result = decideSend(events, ip, now)
+      const result = decideSend(events, this.hashIp(ip), now)
       if (result.kind === "send") await this.insert(tx, emailHash, ip, "sent", now)
       return result
     })
@@ -85,7 +110,7 @@ export class OtpEventRepository {
     const emailHash = this.hashEmail(email)
     return this.db.transaction(async (tx) => {
       const events = await this.lockAndRead(tx, emailHash, ip, now)
-      const result = decideVerify(events, ip, now)
+      const result = decideVerify(events, this.hashIp(ip), now)
       if (result.kind === "verify") {
         await this.insert(tx, emailHash, ip, "attempted", now)
         if (result.locksAfter) await this.insert(tx, emailHash, ip, "locked", now)
@@ -101,6 +126,16 @@ export class OtpEventRepository {
       await this.lock(tx, emailHash)
       await this.insert(tx, emailHash, ip, "unlocked", now)
     })
+  }
+
+  /** この IP からの、アドレスを問わない直近 24 時間の送信の数（IP ごとの 1 日の上限の判定） */
+  async sentFromIpLast24h(ip: string, now: Date = new Date()): Promise<number> {
+    const since = new Date(now.getTime() - DAY)
+    const [row] = await this.db
+      .select({ n: count() })
+      .from(otpEvents)
+      .where(and(eq(otpEvents.kind, "sent"), this.fromIpCondition(ip), gt(otpEvents.createdAt, since)))
+    return row?.n ?? 0
   }
 
   /**
@@ -180,9 +215,7 @@ export class OtpEventRepository {
         .orderBy(desc(otpEvents.createdAt))
         .limit(1)
       if (!shouldAlert({ sentLast24h, lastAlertedAt: last?.createdAt, now })) return { alert: false, sentLast24h }
-      await tx
-        .insert(otpEvents)
-        .values({ id: randomUUID(), emailHash: null, ip: UNKNOWN_IP_KEY, kind: "alerted", createdAt: now })
+      await this.insert(tx, null, UNKNOWN_IP_KEY, "alerted", now)
       return { alert: true, sentLast24h }
     })
   }
@@ -203,7 +236,7 @@ export class OtpEventRepository {
   async guardPasskeyRegistration(email: string, ip: string, now: Date = new Date()): Promise<PasskeyRegistrationDecision> {
     const emailHash = this.hashEmail(email)
     return this.db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`passkey-registration-ip:${ip}`}, 0))`)
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`passkey-registration-ip:${this.hashIp(ip)}`}, 0))`)
       await this.lock(tx, emailHash)
       const decision = decidePasskeyRegistration(await this.countPasskeyRegistrations(tx, emailHash, ip, now))
       if (decision.kind === "allow") await this.insert(tx, emailHash, ip, "passkey_registered", now)
@@ -213,10 +246,7 @@ export class OtpEventRepository {
 
   /** パスキーの追加・削除の通知を送った（送信数の監視に数える。#61 A5 の D4） */
   async recordPasskeyNotified(email: string, now: Date = new Date()): Promise<void> {
-    const emailHash = this.hashEmail(email)
-    await this.db
-      .insert(otpEvents)
-      .values({ id: randomUUID(), emailHash, ip: UNKNOWN_IP_KEY, kind: "passkey_notified", createdAt: now })
+    await this.insert(this.db, this.hashEmail(email), UNKNOWN_IP_KEY, "passkey_notified", now)
   }
 
   private async countPasskeyRegistrations(
@@ -238,18 +268,13 @@ export class OtpEventRepository {
     const [byIp] = await db
       .select({ n: count() })
       .from(otpEvents)
-      .where(and(registered, eq(otpEvents.ip, ip)))
+      .where(and(registered, this.fromIpCondition(ip)))
     return { userCount: byUser?.n ?? 0, ipCount: byIp?.n ?? 0 }
   }
 
   /** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す */
   async purgeExpired(now: Date = new Date()): Promise<number> {
-    const cutoff = new Date(now.getTime() - OTP_POLICY.retentionMs)
-    const deleted = await this.db
-      .delete(otpEvents)
-      .where(lt(otpEvents.createdAt, cutoff))
-      .returning({ id: otpEvents.id })
-    return deleted.length
+    return purgeExpiredOtpEvents(this.db, now)
   }
 
   private async purgeExpiredOncePerDay(now: Date): Promise<void> {
@@ -260,6 +285,29 @@ export class OtpEventRepository {
     } catch (error) {
       // 掃除に失敗しても送信は止めない（次の日にまた試す）
       console.error(`[otp-events] 古い記録の削除に失敗しました: ${safeErrorSummary(error)}`)
+    }
+  }
+
+  /**
+   * この IP の行の条件。移行の間は、切り替えの前の行（ip_hash が NULL で ip が平文）も拾う（#306 の D4。段階 4 で外す）。
+   * ip は暗号化する列なので eq では比べられない（値が暗号化される）。生の SQL で、値はプレースホルダで渡す
+   */
+  private fromIpCondition(ip: string): SQL {
+    return sql`(${otpEvents.ipHash} = ${this.hashIp(ip)} OR (${otpEvents.ipHash} IS NULL AND ${otpEvents.ip} = ${ip}))`
+  }
+
+  /** 行の IP の HMAC。ip_hash が NULL の行は、ip（平文か、書き戻しの後なら暗号文）から作る */
+  private rowIpHash(row: { ipHash: string | null; legacyIp: string | null }): string {
+    if (row.ipHash !== null) return row.ipHash
+    if (row.legacyIp === null) return UNREADABLE_IP_HASH
+    try {
+      return this.hashIp(
+        decodeEncryptedValue(row.legacyIp, { table: "otp_events", column: "ip" }, { acceptPlaintext: true })
+      )
+    } catch (error) {
+      // 復号できない行があっても、送信と照合は止めない（アドレス全体の回数には数える）
+      if (error instanceof EncryptedValueError) return UNREADABLE_IP_HASH
+      throw error
     }
   }
 
@@ -276,13 +324,19 @@ export class OtpEventRepository {
   private async lockAndRead(tx: Tx, emailHash: string, ip: string, now: Date): Promise<OtpEventRecord[]> {
     await this.lock(tx, emailHash)
     const since = new Date(now.getTime() - OTP_POLICY.windowMs)
-    const columns = { id: otpEvents.id, kind: otpEvents.kind, ip: otpEvents.ip, createdAt: otpEvents.createdAt }
+    const columns = {
+      id: otpEvents.id,
+      kind: otpEvents.kind,
+      ipHash: otpEvents.ipHash,
+      legacyIp: legacyIpColumn,
+      createdAt: otpEvents.createdAt,
+    }
     const ofAddress = eq(otpEvents.emailHash, emailHash)
 
     const fromIp = await tx
       .select(columns)
       .from(otpEvents)
-      .where(and(ofAddress, eq(otpEvents.ip, ip), gt(otpEvents.createdAt, since)))
+      .where(and(ofAddress, this.fromIpCondition(ip), gt(otpEvents.createdAt, since)))
       .orderBy(desc(otpEvents.createdAt))
       .limit(READ_LIMIT_PER_IP)
     const latestOf = async (kind: OtpEventKind) =>
@@ -309,12 +363,21 @@ export class OtpEventRepository {
 
     const byId = new Map<string, OtpEventRecord>()
     for (const r of [...fromIp, ...lastSent, ...lastUnlocked, ...attemptsOnCode]) {
-      byId.set(r.id, { kind: r.kind as OtpEventKind, ip: r.ip, createdAt: r.createdAt })
+      byId.set(r.id, { kind: r.kind as OtpEventKind, ip: this.rowIpHash(r), createdAt: r.createdAt })
     }
     return [...byId.values()]
   }
 
-  private async insert(tx: Tx, emailHash: string, ip: string, kind: OtpEventKind, now: Date): Promise<void> {
-    await tx.insert(otpEvents).values({ id: randomUUID(), emailHash, ip, kind, createdAt: now })
+  /** 記録を書く。ip は列の型が暗号化し、ip_hash をいつも一緒に書く */
+  private async insert(
+    db: Db | Tx,
+    emailHash: string | null,
+    ip: string,
+    kind: OtpEventKind,
+    now: Date
+  ): Promise<void> {
+    await db
+      .insert(otpEvents)
+      .values({ id: randomUUID(), emailHash, ip, ipHash: this.hashIp(ip), kind, createdAt: now })
   }
 }

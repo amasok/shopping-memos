@@ -391,8 +391,7 @@ export class SyncPushService {
     patch: RevertHistoryPatch,
     opTime: string
   ): Promise<Outcome> {
-    const entries = await readListEntries(tx, row.id)
-    const plan = planRevertHistory({ purchasedAt: row.purchasedAt as Date | null, entries })
+    const plan = planRevertHistory({ purchasedAt: row.purchasedAt as Date | null })
     if (!plan.ok) {
       return { status: "conflict", reason: "not_completed", serverRow: await toServerRow(tx, "list", row.id) }
     }

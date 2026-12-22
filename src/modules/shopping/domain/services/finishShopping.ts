@@ -1,10 +1,9 @@
 import { ListStatus, canTransition } from "../value-objects/ListStatus"
-import { uniqueNames, type ListStateValues } from "./listState"
+import type { ListStateValues } from "./listState"
 
-/** 完了の計画に使うリストの商品 */
+/** 完了の計画に使うリストの商品。名前は使わない（サーバーは暗号化した名前を読めない。#299） */
 export interface FinishEntry {
   id: string
-  name: string
   checked: boolean
 }
 
@@ -13,8 +12,6 @@ export type FinishShoppingPlan =
       ok: true
       /** 完了後のリストの状態 */
       listState: ListStateValues
-      /** カタログの商品を購入済みにする名前（チェック済みの商品の名前。重複なし） */
-      purchaseNames: string[]
       /** リストから外す商品（未チェック）の ID */
       removeEntryIds: string[]
     }
@@ -25,7 +22,7 @@ export type FinishShoppingPlan =
  *
  * - 進行中のリストだけ完了できる（in_progress → completed の一方通行。canTransition）
  * - チェック済みの商品が 0 件なら完了しない（no_checked_items。画面は確認ダイアログでリストの削除を選ばせる）
- * - チェック済みの商品の名前のカタログの商品を購入済みにし、未チェックの商品をリストから外す
+ * - 未チェックの商品をリストから外す。購入済みにするカタログの商品は、端末が名前で選ぶ（catalogMatch）
  */
 export function planFinishShopping(input: {
   status: string
@@ -36,8 +33,7 @@ export function planFinishShopping(input: {
   if (!canTransition(input.status as ListStatus, ListStatus.COMPLETED)) {
     return { ok: false, reason: "not_in_progress" }
   }
-  const purchaseNames = uniqueNames(input.entries.filter((e) => e.checked))
-  if (purchaseNames.length === 0) {
+  if (!input.entries.some((e) => e.checked)) {
     return { ok: false, reason: "no_checked_items" }
   }
   return {
@@ -48,7 +44,6 @@ export function planFinishShopping(input: {
       purchasedAt: input.at,
       location: input.location ?? null,
     },
-    purchaseNames,
     removeEntryIds: input.entries.filter((e) => !e.checked).map((e) => e.id),
   }
 }

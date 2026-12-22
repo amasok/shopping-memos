@@ -89,6 +89,24 @@ describe("タグの書き込みの失敗（#259）", () => {
     await waitFor(() => expect(screen.getByTestId("tag-edit-submit")).not.toBeDisabled())
   })
 
+  it("書けないタグの名前は、追加も変更も送らず、欄に理由を出す（#299）", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("tag-add-button"))
+    const added = screen.getByTestId("tag-name-input")
+    fireEvent.change(added, { target: { value: "\u200b" } })
+    fireEvent.click(screen.getByTestId("tag-add-submit"))
+    expect(added).toHaveAccessibleDescription("見えない文字だけのタグ名は使えません")
+
+    fireEvent.click(screen.getByTestId("tag-edit-t1"))
+    const edited = await screen.findByTestId("tag-edit-name-input")
+    fireEvent.change(edited, { target: { value: "食\u0000品" } })
+    fireEvent.click(screen.getByTestId("tag-edit-submit"))
+    expect(edited).toHaveAccessibleDescription("タグ名に使えない文字が含まれています")
+
+    expect(h.createTag).not.toHaveBeenCalled()
+    expect(h.updateTag).not.toHaveBeenCalled()
+  })
+
   it("タグの削除に失敗すると確認は開いたまま", async () => {
     renderPage()
     fireEvent.click(screen.getByTestId("tag-delete-t1"))

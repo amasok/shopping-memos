@@ -10,6 +10,7 @@ import { Input, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { useGroups, useItems, useTags, useListMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useState } from "react"
 
@@ -30,6 +31,7 @@ function NewListPageContent() {
   const { selectedGroupId: contextGroupId, setSelectedGroupId: setContextGroupId } = useGroup()
 
   const [listName, setListName] = useState("")
+  const listNameRule = useFieldRule("listName")
   // URLにgroupIdがある場合はそれを使用、なければContextの値を使用
   const [selectedGroupId, setSelectedGroupIdLocal] = useState<string | undefined>(
     urlGroupId ?? contextGroupId
@@ -66,9 +68,13 @@ function NewListPageContent() {
     selectedItemIds: string[]
     newItems: { name: string; quantity: number; memo?: string; tagIds: string[] }[]
   }) => {
+    // 書けない名前なら欄に理由を出し、作らない（ItemSelector が失敗の知らせを出し、選んだ商品は残る。#299）
+    const name = listName.trim() || "買い物リスト"
+    if (!listNameRule.check(name)) throw new Error("リスト名が決まりに合いません")
+
     // リストを作成（itemIdsを渡すと自動的にアイテムが追加される）
     const list = await createList({
-      name: listName || "買い物リスト",
+      name,
       groupId: selectedGroupId,
       itemIds: data.selectedItemIds,
     })
@@ -121,7 +127,11 @@ function NewListPageContent() {
             name="listName"
             value={listName}
             maxLength={TEXT_LIMITS.listName}
-            onChange={(e) => setListName(e.target.value)}
+            onChange={(e) => {
+              setListName(e.target.value)
+              listNameRule.clear()
+            }}
+            error={listNameRule.error ?? undefined}
             placeholder="例: スーパーで買い物"
             data-testid="list-name-input"
           />

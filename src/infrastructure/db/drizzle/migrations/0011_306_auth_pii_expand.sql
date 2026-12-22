@@ -1,0 +1,2 @@
+ALTER TABLE "otp_events" ADD COLUMN "ip_hash" text;--> statement-breakpoint
+CREATE INDEX "otp_events_email_ip_hash_kind_created_idx" ON "otp_events" USING btree ("email_hash","ip_hash","kind","created_at");

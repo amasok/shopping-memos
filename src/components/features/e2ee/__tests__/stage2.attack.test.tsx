@@ -220,6 +220,11 @@ describe("包みの作り直しの途中の失敗", () => {
     await act(async () => void render(<EncryptionGate />))
     await screen.findByTestId("recovery-key-input")
     await act(async () => openByRecoveryKey(text))
+    // 黙って期限なしで置かず、送れなかったことを出して選んでもらう
+    await screen.findByTestId("unlock-offer")
+    expect(screen.getByTestId("e2ee-error")).toHaveTextContent("通信できませんでした")
+    expect(keyVault.getSnapshot().open).toBeNull()
+    await click("unlock-offer-skip")
     await waitFor(() => expect(keyVault.getSnapshot().open).not.toBeNull())
     expect(server.api.deleteWrap).toHaveBeenCalledTimes(1)
     const secret = (await parseRecoveryKey(text))!

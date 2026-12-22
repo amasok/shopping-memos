@@ -30,9 +30,15 @@ const prf = (fill: number, credentialId = "AAAAAAAAAAAAAAAAAAAAAA"): PasskeyPrf 
   output: new Uint8Array(32).fill(fill),
 })
 
+const openVault = (dataKey: CryptoKey) =>
+  ({ userId: USER, generation: 1, method: "prf", dataKey, lastUsedAt: Date.now() }) as const
+
 async function setup(passkeys: PasskeyPrf[] = [prf(1)]) {
   const recovery = await generateRecoveryKey()
-  const { input, dataKey } = await createKeySet({
+  const {
+    input,
+    opened: { dataKey },
+  } = await createKeySet({
     userId: USER,
     generation: 1,
     recoverySecret: recovery.secret,
@@ -137,12 +143,12 @@ describe("メモリの置き場", () => {
     expect(value.output.every((b) => b === 0)).toBe(true)
   })
 
-  it("鍵を開いても、端末の保存場所には何も書かない。clear で鍵も PRF の値も捨てる", async () => {
+  it("メモリの置き場からは、端末の保存場所に何も書かない。clear で鍵も PRF の値も捨てる", async () => {
     localStorage.clear()
     sessionStorage.clear()
     const { dataKey } = await setup()
     keyVault.addPendingPrf(prf(5))
-    keyVault.setOpen({ userId: USER, generation: 1, dataKey }, keyVault.epoch())
+    keyVault.setOpen(openVault(dataKey), keyVault.epoch())
     expect(keyVault.getSnapshot().open).not.toBeNull()
     expect(localStorage).toHaveLength(0)
     expect(sessionStorage).toHaveLength(0)
@@ -171,7 +177,7 @@ describe("使っている途中で捨てたとき", () => {
     const { dataKey } = await setup()
     const startedAt = keyVault.epoch()
     keyVault.clear()
-    keyVault.setOpen({ userId: USER, generation: 1, dataKey }, startedAt)
+    keyVault.setOpen(openVault(dataKey), startedAt)
     expect(keyVault.getSnapshot().open).toBeNull()
   })
 })

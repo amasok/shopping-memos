@@ -119,13 +119,17 @@ describe.skipIf(!TEST_DB_URL)("Turnstile と回数の順番・ヘッダの偽り
       return { status: res.status, text, code }
     }
     async function seed(email: string, kind: "sent" | "attempted", count: number, ipFor?: (i: number) => string) {
-      const rows = Array.from({ length: count }, (_, i) => ({
-        id: crypto.randomUUID(),
-        emailHash: repo.hashEmail(email),
-        ip: ipFor ? ipFor(i) : `198.52.${Math.floor(i / 250)}.${(i % 250) + 1}`,
-        kind,
-        createdAt: new Date(clock - (count - i + 1) * MIN),
-      }))
+      const rows = Array.from({ length: count }, (_, i) => {
+        const ip = ipFor ? ipFor(i) : `198.52.${Math.floor(i / 250)}.${(i % 250) + 1}`
+        return {
+          id: crypto.randomUUID(),
+          emailHash: repo.hashEmail(email),
+          ip,
+          ipHash: repo.hashIp(ip),
+          kind,
+          createdAt: new Date(clock - (count - i + 1) * MIN),
+        }
+      })
       await db.insert(schema.otpEvents).values(rows)
     }
     return { calls, mails, notices, send, seed }

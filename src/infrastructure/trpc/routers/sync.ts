@@ -13,6 +13,7 @@ import {
 } from "@/shared/schemas/sync"
 import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
 import { db } from "@/infrastructure/db/drizzle/client"
+import { purgeAuthRecordsInBackground } from "@/modules/identity/infrastructure/authRecordPurge"
 import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
@@ -69,6 +70,8 @@ export const syncRouter = router({
       assertSupportedVersion(input.protocolVersion)
       // 最後に使った日時（1 日に 1 回まで。#299）。失敗しても pull は止めない
       await recordUserSeen(db, ctx.userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
+      // 期限を過ぎた認証の記録の掃除（#306）。応答と切り離し、失敗しても pull は止めない
+      purgeAuthRecordsInBackground(db, new Date())
       try {
         return await withClientVersion(syncPullService.pull(ctx.userId, input.cursor, input.protocolVersion))
       } catch (error) {

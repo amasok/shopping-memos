@@ -1,13 +1,12 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
 
 /**
  * 暗号化の鍵の準備と解除（#299 の段階 2。tasks 2.6）
  *
- * CDP の仮想の認証器を、PRF あり・なしの 2 通りで使う。鍵は画面を読み込み直すと消えるので、
- * 開いているかは、読み込み直さずに移った設定画面で確かめる。
+ * CDP の仮想の認証器を、PRF あり・なしの 2 通りで使う。鍵は端末の DB に残る（段階 3 の 3.1）。
  * E2E_SCREENSHOT_DIR を指定すると、主な画面をスマホの幅で保存する
  */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 } })
@@ -83,6 +82,32 @@ async function noteRecoveryKey(page: Page): Promise<string> {
   return key
 }
 
+/** 端末に置いた鍵の、最後に使った時刻を minutes 分だけ前にずらし、置かれた形を返す */
+async function changeStoredKey(page: Page, minutes: number) {
+  return page.evaluate(async (minutes) => {
+    const done = <T,>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    const name = (await indexedDB.databases()).find((db) => db.name?.startsWith("ShoppingMemosDB-u-"))?.name
+    if (!name) throw new Error("no user DB")
+    const db = await done(indexedDB.open(name))
+    try {
+      const store = () => db.transaction("keyStore", "readwrite").objectStore("keyStore")
+      const key = await done(store().get("key"))
+      if (minutes > 0) await done(store().put({ ...key, lastUsedAt: key.lastUsedAt - minutes * 60_000 }))
+      const exportable = await crypto.subtle.exportKey("raw", key.dataKey).then(
+        () => true,
+        () => false
+      )
+      return { method: key.method, exportable, hasAccountKey: "accountKey" in key }
+    } finally {
+      db.close()
+    }
+  }, minutes)
+}
+
 async function logout(page: Page) {
   await page.goto("/settings")
   await page.getByTestId("logout-button").click()
@@ -126,13 +151,37 @@ test("PRF のあるパスキーなら包みができ、次のパスキーのロ�
   await page.getByTestId("encryption-section").scrollIntoViewIfNeeded()
   await shot(page, "06-settings-open")
 
-  // 読み込み直すと鍵は消え、パスキーで開き直せる
+  await expect(page.getByTestId("encryption-device-protection")).toContainText("最後に使ってから 24 時間が過ぎた後に")
+
+  // 読み込み直しても開いたまま。端末に置いた鍵は取り出せず、アカウントの鍵は置かない
+  await page.reload()
+  await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+  expect(await changeStoredKey(page, 0)).toEqual({ method: "prf", exportable: false, hasAccountKey: false })
+
+  // 最後に使ってから 24 時間を過ぎると閉じ、パスキーで開き直せる
+  await changeStoredKey(page, 24 * 60 + 1)
   await page.reload()
   await expect(page.getByTestId("encryption-open-state")).toContainText("閉じています")
+  await page.getByTestId("encryption-section").scrollIntoViewIfNeeded()
+  await shot(page, "11-settings-expired")
   await page.getByTestId("encryption-unlock").click()
   await shot(page, "07-unlock-passkey")
   await page.getByTestId("unlock-passkey").click()
   await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+
+  // データの暗号化が始まった利用者は、期限が切れたら、開くまで閉じられない画面で解除を求める
+  await trpcMutation(page.request, "e2ee.startEncryption", undefined)
+  await changeStoredKey(page, 24 * 60 + 1)
+  await page.goto("/")
+  await expect(page.getByTestId("key-unlock")).toBeVisible()
+  await expect(page.getByTestId("key-dialog-close")).toHaveCount(0)
+  await shot(page, "14-unlock-required")
+  await page.getByTestId("unlock-to-settings").click()
+  await page.waitForURL(`${E2E_ORIGIN}/settings`)
+  await expect(page.getByTestId("key-unlock")).toHaveCount(0)
+  await page.goto("/")
+  await page.getByTestId("unlock-passkey").click()
+  await expect(page.getByTestId("key-unlock")).toHaveCount(0)
 })
 
 test("PRF のないパスキーなら復旧キーの包みだけで、ログインの後に復旧キーを求める", async ({ page }) => {
@@ -154,12 +203,27 @@ test("PRF のないパスキーなら復旧キーの包みだけで、ログイ�
   await page.getByTestId("recovery-key-input").fill(recoveryKey.toLowerCase())
   await shot(page, "08-unlock-recovery")
   await page.getByTestId("unlock-recovery-submit").click()
+  // この端末のパスキーで開けるかを 1 回確かめ、開けなければ、鍵を置いたままにする
+  await expect(page.getByTestId("unlock-offer")).toBeVisible()
+  await shot(page, "12-unlock-offer")
+  await page.getByTestId("unlock-offer-passkey").click()
+  await expect(page.getByTestId("e2ee-error")).toContainText("暗号化の鍵を開くのには使えません")
+  await page.getByTestId("unlock-offer-skip").click()
   await expect(page.getByTestId("key-unlock")).toHaveCount(0)
 
+  // 48 時間たっても開いたまま
+  await changeStoredKey(page, 48 * 60)
   await page.goto("/settings")
+  await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+  await expect(page.getByTestId("encryption-device-protection")).toContainText(
+    "この端末では、端末の中のデータは暗号化されません"
+  )
   await expect(page.getByTestId("encryption-passkey")).toContainText("鍵を開けない")
   await page.getByTestId("encryption-section").scrollIntoViewIfNeeded()
-  await shot(page, "09-settings-closed")
+  await shot(page, "09-settings-persistent")
+  await page.getByTestId("encryption-recreate-recovery").click()
+  await shot(page, "13-continue-with-device-key")
+  await page.getByTestId("key-dialog-close").click()
   await page.getByTestId("reset-details").click()
   await page.getByTestId("reset-open").click()
   await shot(page, "10-reset-request")

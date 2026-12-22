@@ -1,5 +1,6 @@
 export { Button, type ButtonProps } from "./Button"
 export { Input, type InputProps } from "./Input"
+export { FieldError } from "./FieldError"
 export { Checkbox, type CheckboxProps } from "./Checkbox"
 export { Badge, type BadgeProps } from "./Badge"
 export { PageContainer, type PageContainerProps } from "./PageContainer"

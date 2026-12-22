@@ -119,7 +119,10 @@ export const verificationTokens = pgTable(
 // 共存させるため、別の名前にする。key は Better Auth のフィールド名に合わせる（drizzleAdapter が key で引く）
 // ------------------------------------------------------------
 
-/** Better Auth のセッション（データベースセッション） */
+/**
+ * Better Auth のセッション（データベースセッション）。
+ * IP と User-Agent は暗号文（#306）。移行の間は平文の行も読む（読めないと、そのセッションの要求が全部失敗するため）
+ */
 export const authSessions = pgTable(
   "auth_sessions",
   {
@@ -128,8 +131,8 @@ export const authSessions = pgTable(
     token: text("token").notNull().unique(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
+    ipAddress: encryptedText("auth_sessions", "ip_address", { acceptPlaintext: true }),
+    userAgent: encryptedText("auth_sessions", "user_agent", { acceptPlaintext: true }),
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -160,13 +163,17 @@ export const authAccounts = pgTable(
   (table) => [index("auth_accounts_user_idx").on(table.userId)]
 )
 
-/** Better Auth の検証（メールの OTP。value はハッシュ） */
+/**
+ * Better Auth の検証（メールの OTP とパスキーのチャレンジ）
+ * - identifier: 元の識別子（メールアドレスを含む）の HMAC（#306。crypto/keyedHash.ts）
+ * - value: 暗号文。中身は OTP のハッシュか、パスキーの登録の JSON（メールアドレスを含む）
+ */
 export const authVerifications = pgTable(
   "auth_verifications",
   {
     id: text("id").primaryKey(),
     identifier: text("identifier").notNull(),
-    value: text("value").notNull(),
+    value: encryptedText("auth_verifications", "value", { acceptPlaintext: true }).notNull(),
     expiresAt: timestamp("expires_at").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -195,7 +202,10 @@ export const passkeys = pgTable(
   (table) => [index("passkeys_user_idx").on(table.userId)]
 )
 
-/** Better Auth のレート制限（storage: "database"。サーバーレスでメモリを共有できないため） */
+/**
+ * Better Auth のレート制限（storage: "database"。サーバーレスでメモリを共有できないため）。
+ * key は「IP とパス」の HMAC（#306。encryptingAdapter が置き換える）
+ */
 export const rateLimits = pgTable("rate_limits", {
   id: text("id").primaryKey(),
   key: text("key").notNull().unique(),
@@ -206,7 +216,9 @@ export const rateLimits = pgTable("rate_limits", {
 /**
  * OTP の送信・照合・制限の記録（#72。設計書「#### OTP 送信の乱用対策」、61-a3 の design の D4）
  * - email_hash: OTP_EVENT_HMAC_KEY を鍵にした HMAC-SHA256。管理者への知らせ（alerted）だけは特定のアドレスに結びつかないので NULL
- * - ip: IP が取れないときは固定の値 'unknown'（NULL にすると (email_hash, ip) の照合が効かない）
+ * - ip: 暗号文（#306。不正ログインの調査で見るためだけに持つ）。IP が取れないときは固定の値 'unknown' を暗号化する
+ * - ip_hash: ip の HMAC（crypto/keyedHash.ts）。回数の計算・照合はこの列で行う。
+ *   NULL は、切り替えの前のコードが書いた行だけ（ip は平文）。#306 の段階 4 で NOT NULL にする
  * - kind: sent（送信）/ attempted（照合の前に記録）/ locked / unlocked / notified（本人への制限の通知）/ alerted（管理者への知らせ）
  * 判定には直近 24 時間、保持は 30 日
  */
@@ -215,15 +227,23 @@ export const otpEvents = pgTable(
   {
     id: text("id").primaryKey(),
     emailHash: text("email_hash"),
-    ip: text("ip").notNull(),
+    ip: encryptedText("otp_events", "ip", { acceptPlaintext: true }).notNull(),
+    ipHash: text("ip_hash"),
     kind: text("kind").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("otp_events_email_kind_created_idx").on(table.emailHash, table.kind, table.createdAt),
+    // 切り替えの前の平文の行を引くためのもの。暗号文には効かない（消すのは #306 の後の別の Issue）
     index("otp_events_email_ip_kind_created_idx").on(
       table.emailHash,
       table.ip,
+      table.kind,
+      table.createdAt
+    ),
+    index("otp_events_email_ip_hash_kind_created_idx").on(
+      table.emailHash,
+      table.ipHash,
       table.kind,
       table.createdAt
     ),
@@ -235,6 +255,54 @@ export const otpEvents = pgTable(
       sql`${table.kind} in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified')`
     ),
     check("otp_events_email_hash_check", sql`${table.kind} = 'alerted' or ${table.emailHash} is not null`),
+  ]
+)
+
+/**
+ * ログイン履歴（#306 の D5）。ログインに成功してセッションを作るたびに 1 件。不正ログインの調査で見るためだけに持つ
+ * - ip・user_agent: 暗号文。IP が取れなければ 'unknown'、User-Agent がなければ空文字を暗号化する
+ * 保持は 90 日（loginHistoryPolicy.ts）
+ */
+export const loginEvents = pgTable(
+  "login_events",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    method: text("method").notNull(),
+    ip: encryptedText("login_events", "ip").notNull(),
+    userAgent: encryptedText("login_events", "user_agent").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    index("login_events_user_created_idx").on(table.userId, table.createdAt),
+    // 期限の掃除に使う
+    index("login_events_created_idx").on(table.createdAt),
+    check("login_events_method_check", sql`${table.method} in ('email-otp', 'passkey', 'other')`),
+  ]
+)
+
+/**
+ * 運営者が認証の記録を復号して見た記録（#306 の D7）
+ * - reason: 見た理由。ip: 要求元。どちらも暗号文
+ * 保持は 365 日（loginHistoryPolicy.ts）
+ */
+export const authRecordViews = pgTable(
+  "auth_record_views",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reason: encryptedText("auth_record_views", "reason").notNull(),
+    ip: encryptedText("auth_record_views", "ip").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    index("auth_record_views_user_created_idx").on(table.userId, table.createdAt),
+    // 全利用者の直近の閲覧の件数と、期限の掃除に使う
+    index("auth_record_views_created_idx").on(table.createdAt),
   ]
 )
 

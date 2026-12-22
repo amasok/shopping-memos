@@ -78,6 +78,20 @@
       "when": 1797897444031,
       "tag": "0010_299_e2ee_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797911846980,
+      "tag": "0011_306_auth_pii_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797914933046,
+      "tag": "0012_306_login_history",
+      "breakpoints": true
     }
   ]
 }

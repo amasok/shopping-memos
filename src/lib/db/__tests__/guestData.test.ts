@@ -51,6 +51,7 @@ async function seedEveryTable() {
     id: "q1", seq: 1, entity: "item", entityId: "i1", type: "create", patch: {}, clientTime: NOW.toISOString(), retryCount: 0, status: "pending",
   })
   await db.meta.add({ key: "cursor", value: "c1" })
+  await db.keyStore.add({ id: "keySet", generation: 1, wraps: [], encryptionStarted: false })
   await db.pendingMerge.add({
     key: "user-x:items:p1",
     entity: "items",
