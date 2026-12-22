@@ -5,7 +5,7 @@ import { Lock } from "lucide-react"
 import { Button } from "@/components/ui"
 import { KeyDialog } from "@/components/features/e2ee/KeyDialog"
 import { KeySetupFlow } from "@/components/features/e2ee/KeySetupFlow"
-import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
+import { DEVICE_PROTECTION, E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
 import { RecreateRecoveryFlow } from "@/components/features/e2ee/RecreateRecoveryFlow"
 import { ResetPendingNotice, ResetRequest, resetState } from "@/components/features/e2ee/ResetSection"
 import { UnlockPanel } from "@/components/features/e2ee/UnlockPanel"
@@ -14,8 +14,10 @@ import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { authClient } from "@/infrastructure/auth/client"
-import { passkeyWrapOf } from "@/modules/e2ee/application/client/keyOperations"
+import { openablePasskeys, passkeyWrapOf } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { ensurePasskeyWrap } from "@/modules/e2ee/application/client/passkeyWraps"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { evaluatePrf } from "@/modules/e2ee/infrastructure/webauthnPrf"
 
 const HINT_ID = "encryption-online-only-hint"
@@ -57,7 +59,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
 
   const passkeys = Array.isArray(passkeyData) ? passkeyData : []
   const ready = keySet?.ready ? keySet : null
-  const isOpen = vault.open?.userId === userId
+  const open = vault.open?.userId === userId ? vault.open : null
   const disabled = onlineOnly.disabled || busy
   const hintId = onlineOnly.disabled ? HINT_ID : undefined
 
@@ -86,6 +88,35 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
     setFlow({ kind: "add-passkey", keySet: current })
   }
 
+  /** パスキーで開けない端末を、パスキーで開ける端末に替える（置いてあるアカウントの鍵を消し、24 時間の期限を付ける） */
+  async function protectWithPasskey(current: KeySet) {
+    if (busy) return
+    setNotice(null)
+    setBusy(true)
+    try {
+      const startedAt = keyVault.epoch()
+      const openable = openablePasskeys(current)
+      const result = await evaluatePrf(openable.length > 0 ? openable : passkeys.map((p) => p.credentialID))
+      if (result.status !== "ok") {
+        setNotice(
+          result.status === "cancelled" ? E2EE_MESSAGES.passkeyCancelled : E2EE_MESSAGES.passkeyUnsupported
+        )
+        return
+      }
+      const opened = await deviceKeys.openStored(userId)
+      const works =
+        opened !== null && (await ensurePasskeyWrap(api, { userId, keySet: current, opened, prf: result.prf }))
+      if (opened && works) await deviceKeys.hold(userId, opened, "prf", startedAt)
+      opened?.accountKey.fill(0)
+      result.prf.output.fill(0)
+      setNotice(works ? "この端末をパスキーで守るようにしました" : E2EE_MESSAGES.protectFailed)
+    } catch {
+      setNotice(E2EE_MESSAGES.protectFailed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <OnlineOnlyHint id={HINT_ID} hint={onlineOnly.hint} className="mt-2" />
@@ -96,8 +127,27 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
       <p className="mt-1 text-sm leading-relaxed text-gray-600">{E2EE_MESSAGES.notYet}。</p>
       {ready && (
         <p className="mt-1 text-sm text-gray-600" data-testid="encryption-open-state">
-          この端末の鍵: {isOpen ? "開いています" : "閉じています"}
+          この端末の鍵: {open ? "開いています" : "閉じています"}
         </p>
+      )}
+      {ready && open && (
+        <div className="mt-3 rounded-lg bg-gray-50 p-3" data-testid="encryption-device-protection">
+          <h3 className="text-sm font-semibold text-gray-900">暗号化が始まった後に、この端末で守れる範囲</h3>
+          <p className="mt-1 text-sm leading-relaxed text-gray-700">{DEVICE_PROTECTION[open.method]}</p>
+          {open.method === "persistent" && passkeys.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              disabled={disabled}
+              aria-describedby={hintId}
+              onClick={() => void protectWithPasskey(ready)}
+              data-testid="encryption-protect"
+            >
+              パスキーで守る
+            </Button>
+          )}
+        </div>
       )}
 
       {ready && resetState(ready) !== "none" && (
@@ -161,7 +211,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
           暗号化の鍵を準備する
         </Button>
       )}
-      {ready && !isOpen && (
+      {ready && !open && (
         <Button
           variant="secondary"
           className="mt-3 w-full"

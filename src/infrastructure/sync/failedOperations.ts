@@ -1,5 +1,9 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, setMeta } from "@/lib/db/meta"
+import { readableText } from "@/modules/e2ee/application/client/readableText"
+import type { ValueKey } from "@/modules/e2ee/domain/crypto"
+import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import type { SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
 
@@ -37,7 +41,20 @@ const REASON_TEXT = new Map<string, string>(Object.entries({
   invalid_reference: "関係するデータが見つかりません",
   invalid_patch: "内容が正しくありません",
   [INVALID_INPUT_ERROR]: "内容が正しくありません",
+  // 暗号化した値の拒否（#299）
+  [E2EE_WRITE_REJECTIONS.keyOutdated]: "暗号化の鍵が新しくなりました。この変更は送れません",
+  [E2EE_WRITE_REJECTIONS.notAllowedInGroup]: "グループのデータは暗号化して送れません",
+  [E2EE_WRITE_REJECTIONS.noKeys]: "暗号化の鍵が準備されていません",
+  [E2EE_WRITE_REJECTIONS.plaintextRejected]: "暗号化されていない変更は送れません",
 }))
+
+/** キューの entity の、暗号化した値の置き場所のテーブル（SQL の名前） */
+const E2EE_TABLE_OF: Record<SyncQueueItem["entity"], E2eeTable> = {
+  item: "items",
+  tag: "tags",
+  list: "shopping_lists",
+  listItem: "list_items",
+}
 
 export const UNKNOWN_REASON_TEXT = "サーバーが受け付けませんでした"
 
@@ -61,20 +78,26 @@ function isCheckOnly(op: SyncQueueItem): boolean {
   return keys.length === 1 && keys[0] === "checked"
 }
 
-/** 対象の名前（パッチの name、なければ端末の行の name、それもなければ「（名前なし）」）＋操作 */
-export function describeOperation(op: SyncQueueItem, rowName?: unknown): string {
-  const name = nameOf(op.patch?.name) ?? nameOf(rowName) ?? NO_NAME
+/**
+ * 対象の名前（パッチの name、なければ端末の行の name、それもなければ「（名前なし）」）＋操作。
+ * 名前が `e1.` なら key で解き、解けなければ「（読めない値）」にする（#299）
+ */
+export async function describeOperation(op: SyncQueueItem, rowName?: unknown, key: ValueKey | null = null): Promise<string> {
+  const stored = nameOf(op.patch?.name) ?? nameOf(rowName)
+  const name = stored
+    ? await readableText(stored, { table: E2EE_TABLE_OF[op.entity], column: "name", rowId: op.entityId }, key)
+    : NO_NAME
   const action = isCheckOnly(op) ? "のチェック" : ACTION_TEXT[op.type]
   return `${name} ${action}`
 }
 
-/** キューの failed を積んだ順に読み、表示の形にする */
-export async function listFailedOperations(db: ShoppingMemosDB): Promise<FailedOperationView[]> {
+/** キューの failed を積んだ順に読み、表示の形にする。key は開いている個人の鍵（閉じていれば null） */
+export async function listFailedOperations(db: ShoppingMemosDB, key: ValueKey | null = null): Promise<FailedOperationView[]> {
   const failed = (await db.syncQueue.where("status").equals("failed").toArray()).sort((a, b) => a.seq - b.seq)
   return Promise.all(
     failed.map(async (op) => {
       const row = (await db.table(TABLE_OF[op.entity]).get(op.entityId)) as { name?: unknown } | undefined
-      return { opId: op.id, label: describeOperation(op, row?.name), reason: describeFailureReason(op.lastError) }
+      return { opId: op.id, label: await describeOperation(op, row?.name, key), reason: describeFailureReason(op.lastError) }
     })
   )
 }

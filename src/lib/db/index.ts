@@ -1,4 +1,5 @@
-import Dexie, { type EntityTable } from "dexie"
+import Dexie, { type EntityTable, type Table } from "dexie"
+import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
 import { attachVersionHandlers } from "./versionEvents"
 
@@ -120,6 +121,9 @@ export interface PendingMergeRecord {
   createdAt: Date
 }
 
+/** この端末の暗号化の鍵と、サーバーの包みの写し（v11。ユーザー DB だけ）。読み書きは deviceKeyStore.ts */
+export type KeyStoreRecord = ({ id: "key" } & DeviceKey) | ({ id: "keySet" } & KeySetCopy)
+
 /** ゲストの DB の名前（ログイン中はユーザーごとの DB。userDb.ts） */
 export const GUEST_DB_NAME = "ShoppingMemosDB"
 
@@ -134,6 +138,7 @@ export class ShoppingMemosDB extends Dexie {
   syncQueue!: EntityTable<SyncQueueItem, "id">
   pendingMerge!: EntityTable<PendingMergeRecord, "key">
   meta!: EntityTable<MetaRecord, "key">
+  keyStore!: Table<KeyStoreRecord, KeyStoreRecord["id"]>
 
   constructor(name: string = GUEST_DB_NAME) {
     super(name)
@@ -276,6 +281,9 @@ export class ShoppingMemosDB extends Dexie {
       await tx.table("lists").toCollection().modify(fillUpdatedAt)
       await tx.table("listItems").toCollection().modify(fillUpdatedAt)
     })
+
+    // v11: この端末の暗号化の鍵（#299 の段階 3。ユーザー DB だけで使う）。ほかの表は v10 のまま
+    this.version(11).stores({ keyStore: "id" })
 
     attachVersionHandlers(this)
   }

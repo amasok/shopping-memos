@@ -3,38 +3,30 @@ import { planFinishShopping } from "../finishShopping"
 import { ListStatus } from "../../value-objects/ListStatus"
 
 const AT = new Date("2026-01-02T00:00:00.000Z")
-const entry = (id: string, name: string, checked: boolean) => ({ id, name, checked })
+const entry = (id: string, checked: boolean) => ({ id, checked })
 
 describe("planFinishShopping", () => {
   it("進行中でないリストは not_in_progress", () => {
-    expect(planFinishShopping({ status: ListStatus.COMPLETED, entries: [entry("a", "牛乳", true)], at: AT })).toEqual({
+    expect(planFinishShopping({ status: ListStatus.COMPLETED, entries: [entry("a", true)], at: AT })).toEqual({
       ok: false,
       reason: "not_in_progress",
     })
   })
 
-  it("チェック済みの商品の名前を購入済みにし、未チェックの商品を外す", () => {
+  it("未チェックの商品を外す。計画に商品の名前は入らない（#299）", () => {
     const plan = planFinishShopping({
       status: ListStatus.IN_PROGRESS,
-      entries: [entry("milk", "牛乳", true), entry("egg", "卵", false), entry("bread", "パン", true)],
+      entries: [entry("milk", true), entry("egg", false), entry("bread", true)],
       at: AT,
     })
-    expect(plan).toMatchObject({ ok: true, purchaseNames: ["牛乳", "パン"], removeEntryIds: ["egg"] })
-  })
-
-  it("同じ名前のチェック済みの商品が複数あっても、名前は 1 回だけ", () => {
-    const plan = planFinishShopping({
-      status: ListStatus.IN_PROGRESS,
-      entries: [entry("a", "牛乳", true), entry("b", "牛乳", true)],
-      at: AT,
-    })
-    expect(plan).toMatchObject({ ok: true, purchaseNames: ["牛乳"] })
+    expect(plan).toMatchObject({ ok: true, removeEntryIds: ["egg"] })
+    expect(Object.keys(plan).sort()).toEqual(["listState", "ok", "removeEntryIds"])
   })
 
   it("全部チェック済みなら外す商品は 0 件", () => {
     const plan = planFinishShopping({
       status: ListStatus.IN_PROGRESS,
-      entries: [entry("a", "牛乳", true), entry("b", "卵", true)],
+      entries: [entry("a", true), entry("b", true)],
       at: AT,
     })
     expect(plan).toMatchObject({ ok: true, removeEntryIds: [] })
@@ -43,7 +35,7 @@ describe("planFinishShopping", () => {
   it("チェック 0 件なら no_checked_items（179b「チェック 0 件の完了」）", () => {
     const plan = planFinishShopping({
       status: ListStatus.IN_PROGRESS,
-      entries: [entry("a", "牛乳", false), entry("b", "卵", false)],
+      entries: [entry("a", false), entry("b", false)],
       at: AT,
     })
     expect(plan).toEqual({ ok: false, reason: "no_checked_items" })
@@ -66,7 +58,7 @@ describe("planFinishShopping", () => {
   it("リストの状態は完了になり、完了日時と購入日時に時刻、場所に指定した値が入る", () => {
     const plan = planFinishShopping({
       status: ListStatus.IN_PROGRESS,
-      entries: [entry("a", "牛乳", true)],
+      entries: [entry("a", true)],
       at: AT,
       location: "スーパー",
     })
@@ -77,7 +69,7 @@ describe("planFinishShopping", () => {
   })
 
   it("場所を指定しなければ null", () => {
-    const plan = planFinishShopping({ status: ListStatus.IN_PROGRESS, entries: [entry("a", "牛乳", true)], at: AT })
+    const plan = planFinishShopping({ status: ListStatus.IN_PROGRESS, entries: [entry("a", true)], at: AT })
     expect(plan).toMatchObject({ ok: true, listState: { location: null } })
   })
 })

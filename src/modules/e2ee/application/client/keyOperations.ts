@@ -39,7 +39,7 @@ export interface KeySetWraps {
 
 export interface OpenedKeys {
   generation: number
-  /** アカウントの鍵。包みの変更にだけ使い、メモリにも残さない */
+  /** アカウントの鍵。包みの変更と、パスキーで開けない端末に置くためだけに使い、メモリには残さない */
   accountKey: Bytes
   /** 個人のデータの鍵（取り出せない） */
   dataKey: CryptoKey
@@ -101,13 +101,13 @@ export async function createPasskeyWrap(params: {
   return wrapAccountKey(kek, passkeySlot(params.prf.credentialId), params.userId, params.generation, params.accountKey)
 }
 
-/** 新しい鍵の組を作る。input（包みとハッシュだけ）をサーバーに送り、dataKey を端末のメモリに持つ */
+/** 新しい鍵の組を作る。input（包みとハッシュだけ）をサーバーに送り、opened を端末に持つ */
 export async function createKeySet(params: {
   userId: string
   generation: number
   recoverySecret: Bytes
   passkeys: readonly PasskeyPrf[]
-}): Promise<{ input: E2eeSetupInput; dataKey: CryptoKey }> {
+}): Promise<{ input: E2eeSetupInput; opened: OpenedKeys }> {
   const { userId, generation, recoverySecret, passkeys } = params
   const accountKey = generateAccountKey()
   const rawDataKey = generateDataKey()
@@ -128,9 +128,11 @@ export async function createKeySet(params: {
         }))
       ),
     }
-    return { input, dataKey: await importAesKey(rawDataKey) }
-  } finally {
+    return { input, opened: { generation, accountKey, dataKey: await importAesKey(rawDataKey) } }
+  } catch (error) {
     accountKey.fill(0)
+    throw error
+  } finally {
     rawDataKey.fill(0)
   }
 }

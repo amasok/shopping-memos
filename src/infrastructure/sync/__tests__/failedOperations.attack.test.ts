@@ -63,23 +63,23 @@ describe("describeFailureReason の攻撃", () => {
 })
 
 describe("describeOperation の攻撃", () => {
-  it("名前が空白だけ・数値・null のときは端末の行の名前→（名前なし）に落ちる", () => {
-    expect(describeOperation(op(1, { patch: { name: "   " } }), "卵")).toBe("卵 を変更")
-    expect(describeOperation(op(1, { patch: { name: 5 } }), undefined)).toBe("（名前なし） を変更")
-    expect(describeOperation(op(1, { patch: { name: null } }), null)).toBe("（名前なし） を変更")
-    expect(describeOperation(op(1, { patch: { name: "" } }), "")).toBe("（名前なし） を変更")
+  it("名前が空白だけ・数値・null のときは端末の行の名前→（名前なし）に落ちる", async () => {
+    expect(await describeOperation(op(1, { patch: { name: "   " } }), "卵")).toBe("卵 を変更")
+    expect(await describeOperation(op(1, { patch: { name: 5 } }), undefined)).toBe("（名前なし） を変更")
+    expect(await describeOperation(op(1, { patch: { name: null } }), null)).toBe("（名前なし） を変更")
+    expect(await describeOperation(op(1, { patch: { name: "" } }), "")).toBe("（名前なし） を変更")
   })
 
-  it("名前の HTML はそのままの文字列で返す（描画側が文字として描く）", () => {
-    expect(describeOperation(op(1, { type: "create", patch: { name: "<script>alert(1)</script>" } }))).toBe(
+  it("名前の HTML はそのままの文字列で返す（描画側が文字として描く）", async () => {
+    expect(await describeOperation(op(1, { type: "create", patch: { name: "<script>alert(1)</script>" } }))).toBe(
       "<script>alert(1)</script> を追加"
     )
   })
 
-  it("checked だけでも listItem の update 以外は「のチェック」にしない", () => {
-    expect(describeOperation(op(1, { entity: "item", patch: { checked: true } }), "パン")).toBe("パン を変更")
-    expect(describeOperation(op(1, { entity: "listItem", type: "create", patch: { checked: true } }), "パン")).toBe("パン を追加")
-    expect(describeOperation(op(1, { entity: "listItem", type: "delete" }), "パン")).toBe("パン を削除")
+  it("checked だけでも listItem の update 以外は「のチェック」にしない", async () => {
+    expect(await describeOperation(op(1, { entity: "item", patch: { checked: true } }), "パン")).toBe("パン を変更")
+    expect(await describeOperation(op(1, { entity: "listItem", type: "create", patch: { checked: true } }), "パン")).toBe("パン を追加")
+    expect(await describeOperation(op(1, { entity: "listItem", type: "delete" }), "パン")).toBe("パン を削除")
   })
 })
 

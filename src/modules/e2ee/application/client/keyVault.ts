@@ -1,16 +1,19 @@
+import type { UnlockMethod } from "../../domain/deviceKey"
 import type { PasskeyPrf } from "./keyOperations"
 
 /**
- * 開いた鍵を、このタブのメモリだけに持つ所（#299 の段階 2）。
- * IndexedDB・localStorage・sessionStorage には置かない。画面を読み込み直すと消える。
+ * 開いた鍵を、このタブのメモリに持つ所（#299 の段階 2）。
+ * ここからは IndexedDB・localStorage・sessionStorage に置かない（端末に残すのは deviceKeys.ts）。
  * アカウントの鍵（AK）は持たない。包みを変える操作は、その場で開き直して行う（design-recovery.md）
  */
 
 export interface OpenVault {
   userId: string
   generation: number
+  method: UnlockMethod
   /** 個人のデータの鍵（取り出せない CryptoKey） */
   dataKey: CryptoKey
+  lastUsedAt: number
 }
 
 /** 使われなかった PRF の値を捨てるまでの長さ */
@@ -45,6 +48,16 @@ export const keyVault = {
   /** startedAt は、鍵を開き始めたときの epoch()。その後に clear されていたら、前のユーザーの鍵なので持たない */
   setOpen(open: OpenVault, startedAt: number): void {
     if (startedAt === epoch) update({ ...state, open })
+  },
+
+  /** 最後に使った時刻を進める。画面には出ない値なので、知らせない */
+  touch(at: number): void {
+    if (state.open) state.open.lastUsedAt = at
+  },
+
+  /** 開いた鍵だけを捨てる（期限切れ・ほかのタブで消えたとき） */
+  close(): void {
+    if (state.open) update({ ...state, open: null })
   },
 
   /** 同じパスキーの値は新しいもので置き換える */
