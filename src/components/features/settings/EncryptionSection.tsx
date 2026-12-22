@@ -105,7 +105,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
 
       {ready && passkeys.length > 0 && (
         <>
-          <h3 className="mt-4 text-sm font-semibold text-gray-900">鍵を開けるパスキー</h3>
+          <h3 className="mt-4 text-sm font-semibold text-gray-900">パスキーごとの状態</h3>
           <ul className="mt-1 divide-y divide-gray-100">
             {passkeys.map((passkey) => {
               const openable = passkeyWrapOf(ready, passkey.credentialID) !== undefined
