@@ -9,8 +9,9 @@ import {
   itemTags,
   shoppingLists,
   listItems,
+  e2eeKeySets,
 } from "@/infrastructure/db/drizzle/schema"
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { z } from "@/shared/schemas/z"
 import {
@@ -59,6 +60,8 @@ const seedItemsSchema = z.object({
     )
     .max(100),
 })
+
+const ageKeyResetSchema = z.object({ userId: id, days: z.number().int().min(1).max(30) })
 
 const getUserSchema = z.object({ email: z.string().max(254) })
 
@@ -332,6 +335,24 @@ export async function POST(request: Request) {
         }
 
         return NextResponse.json({ success: true, count: itemList.length })
+      }
+
+      // 作り直しの申し込み（#299）を days 日前にしたことにする（7 日の猶予を待たずに実行を確かめるため）
+      case "age-key-reset": {
+        const parsed = ageKeyResetSchema.safeParse(data)
+        if (!parsed.success) return badRequest()
+        const { userId: resetUserId, days } = parsed.data
+        if (!(await isE2EUserId(resetUserId))) return forbidden()
+
+        await db
+          .update(e2eeKeySets)
+          .set({
+            resetRequestedAt: sql`${e2eeKeySets.resetRequestedAt} - make_interval(days => ${days}::int)`,
+            resetExecuteAfter: sql`${e2eeKeySets.resetExecuteAfter} - make_interval(days => ${days}::int)`,
+          })
+          .where(eq(e2eeKeySets.userId, resetUserId))
+
+        return NextResponse.json({ success: true })
       }
 
       case "get-user": {

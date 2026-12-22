@@ -108,6 +108,16 @@ export async function seedItems(data: {
   }
 }
 
+/** 作り直しの申し込み（#299）を days 日前にしたことにする */
+export async function ageKeyReset(data: { userId: string; days: number }): Promise<void> {
+  const res = await fetch(SEED_API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...e2eHeaders() },
+    body: JSON.stringify({ action: "age-key-reset", data }),
+  })
+  if (!res.ok) throw new Error(`age-key-reset failed: ${res.status} ${await res.text()}`)
+}
+
 /** メールアドレスからユーザー情報を取得 */
 export async function getUser(email: string): Promise<{ id: string; name: string; email: string }> {
   const res = await fetch(SEED_API_URL, {
