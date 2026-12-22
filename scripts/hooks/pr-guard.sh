@@ -15,7 +15,7 @@
 # 見分け方はわざと広くしている: 引用符を外し、パス付きの git・gh も同じに扱ったうえで、
 #   - 「git」と「push」の両方の語がある (bash -c "git push"、git -c alias.p=push p、/usr/bin/git push なども)
 #   - 「gh」と「pr create」(別名の「pr new」も)、または GitHub の PR を作る API (pulls への POST・createPullRequest) がある
-# なら止める。そのため `grep "git push" file` のような読むだけのコマンドも止まる (その時は言い方を変える)。
+# なら止める (ほかのリポジトリのフォルダにいるとはっきり分かるときは通す。下に条件)。そのため `grep "git push" file` のような読むだけのコマンドも止まる (その時は言い方を変える)。
 set -u
 
 input=$(cat)
@@ -43,6 +43,32 @@ if hit:
 ')
 
 [ "$reason" = deny ] || exit 0
+
+# ほかのリポジトリでの push と PR の作成は止めない。次の両方に当たるときだけ通し、判断がつかないときは止める。
+#   - 今のフォルダのリポジトリに remote があり、どれも shopping-memos を指していない
+#   - コマンドに、フォルダやリポジトリを変えるもの (cd・pushd・-C・--git-dir・--work-tree・-R・--repo・GIT_*=・GH_*= など) も、
+#     パスや URL としての shopping-memos も、createPullRequest (リポジトリを ID で指す) もない
+cwd=$(printf '%s' "$input" | python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)
+cwd = d.get("cwd")
+n = re.sub(r"[\"'"'"'`\\(){};&|]", " ", d["tool_input"]["command"])
+moves = (r"(?<![\w.-])(cd|pushd|popd|chdir)(?![\w-])"
+         r"|(?<!\S)-[A-Za-z]*[CR]"
+         r"|--(git-dir|work-tree|repo|repository|chdir)(?![\w-])"
+         r"|(?<!\w)(GIT|GH)_\w+="
+         r"|(?i:[/:]shopping-memos)"
+         r"|createPullRequest")
+if isinstance(cwd, str) and cwd.startswith("/") and not re.search(moves, n):
+    print(cwd)
+' 2>/dev/null)
+if [ -n "$cwd" ]; then
+	urls=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$cwd" config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
+	if [ -n "$urls" ] && ! grep -qi 'shopping-memos' <<<"$urls"; then
+		exit 0
+	fi
+fi
+
 python3 -c 'import json,sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": "PreToolUse",
