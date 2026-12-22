@@ -244,7 +244,8 @@ export async function finishShopping(
       throw new Error(plan.reason === "no_checked_items" ? "購入済みのアイテムがありません" : "このリストは既に完了しています")
     }
 
-    const ids = selectItemsToPurchase(plan.purchaseNames, await candidatesFor(store, list), listScope(list))
+    const purchaseNames = uniqueNames(entries.filter((e) => e.checked))
+    const ids = selectItemsToPurchase(purchaseNames, await candidatesFor(store, list), listScope(list))
     const removed = new Set(plan.removeEntryIds)
     const checkedEntryIds = entries.filter((e) => !removed.has(e.id)).map((e) => e.id)
     if (store.queue && (ids.length > REQUEST_LIMITS.compoundItemIds || checkedEntryIds.length > REQUEST_LIMITS.compoundItemIds)) {
@@ -271,11 +272,11 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
     const list = await store.db.lists.get(listId)
     if (!list) throw new Error("履歴が見つかりません")
     const entries = await store.db.listItems.where("listId").equals(listId).toArray()
-    const plan = planRevertHistory({ purchasedAt: list.purchasedAt, entries })
+    const plan = planRevertHistory({ purchasedAt: list.purchasedAt })
     if (!plan.ok) throw new Error("この履歴は既にリストに戻っています")
 
     const at = store.clock.now()
-    const ids = selectItemsToUnpurchase(plan.revertNames, await candidatesFor(store, list), listScope(list))
+    const ids = selectItemsToUnpurchase(uniqueNames(entries), await candidatesFor(store, list), listScope(list))
     if (store.queue && ids.length > REQUEST_LIMITS.compoundItemIds) throw new Error("一度に戻せる商品の数を超えています")
     for (const id of ids) await store.db.items.update(id, { purchasedAt: undefined, updatedAt: at })
     await writeListState(store, listId, plan.listState)

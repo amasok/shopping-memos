@@ -32,10 +32,10 @@ export interface CompletionWriteOptions {
 
 type OkPlan<P> = Extract<P, { ok: true }>
 
-/** リストの、リストから外していない商品を読む（リストの行をロックしてから呼ぶ） */
+/** リストの、リストから外していない商品の ID とチェックを読む（リストの行をロックしてから呼ぶ）。名前は読まない（#299） */
 export async function readListEntries(tx: DbExecutor, listId: string): Promise<FinishEntry[]> {
   return tx
-    .select({ id: listItems.id, name: listItems.name, checked: listItems.checked })
+    .select({ id: listItems.id, checked: listItems.checked })
     .from(listItems)
     .where(and(eq(listItems.listId, listId), notDeleted(listItems)))
 }
