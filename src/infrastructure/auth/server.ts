@@ -11,6 +11,8 @@ import * as schema from "@/infrastructure/db/drizzle/schema"
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
 import { exceedsPasskeyLimit } from "@/modules/identity/domain/services/passkeyPolicy"
+import { purgeAuthRecordsDaily } from "@/modules/identity/infrastructure/authRecordPurge"
+import { LoginEventRepository } from "@/modules/identity/infrastructure/LoginEventRepository"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
@@ -163,6 +165,7 @@ export function createAuth(deps: AuthDeps) {
 
   const { runDetached, checkSendVolume, notifyUser } = createUserNotifier({ ...deps, now })
   const purgeWrapsDaily = createDailyWrapPurge(deps.db)
+  const loginEvents = new LoginEventRepository(deps.db)
 
   /** 本人への制限の通知（A3b）。登録済みのアドレスに 24 時間に 1 通まで（notifyOnce が判定して記録する） */
   async function notifyRestricted(email: string): Promise<void> {
@@ -338,7 +341,8 @@ export function createAuth(deps: AuthDeps) {
       return
     }
     if (!env.passkey) return
-    await passkeyHooks.after(ctx as unknown as PasskeyHookContext)
+    // 値を返せば、それが応答になる
+    return passkeyHooks.after(ctx as unknown as PasskeyHookContext)
   })
 
   return betterAuth({
@@ -366,17 +370,28 @@ export function createAuth(deps: AuthDeps) {
     user: {
       modelName: "users",
       fields: { emailVerified: "emailVerifiedFlag" },
-      // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
-      additionalFields: { emailHash: { type: "string", required: false, input: false, returned: false } },
+      additionalFields: {
+        // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
+        emailHash: { type: "string", required: false, input: false, returned: false },
+        // プロフィール画像は使わない（#306 の D9）。以前の値があっても応答に返さない。値はリリース B で消す
+        image: { type: "string", required: false, input: false, returned: false },
+      },
     },
     databaseHooks: {
       session: {
         create: {
           // ログイン（コードでもパスキーでも）のたびに、最後に使った日時を進める（#299 の段階 6 の起点）
-          after: async (session) => {
+          after: async (session, ctx) => {
             await recordUserSeen(deps.db, session.userId, now())
+            // ログイン履歴（#306 の D5）。IP と User-Agent は、作ったセッションの値を使う
+            await loginEvents.record(
+              { userId: session.userId, path: ctx?.path, ipAddress: session.ipAddress, userAgent: session.userAgent },
+              now()
+            )
             // 論理削除から 30 日たった鍵の包みの掃除（1 日に 1 回まで。応答とは切り離す）
             await runDetached("鍵の包みの掃除", () => purgeWrapsDaily(now()))
+            // 期限を過ぎた認証の記録の掃除（#306 の D6）。expires_at は Better Auth が実際の時刻で書くので、now() は使わない
+            await runDetached("認証の記録の掃除", () => purgeAuthRecordsDaily(deps.db, new Date()))
           },
         },
       },

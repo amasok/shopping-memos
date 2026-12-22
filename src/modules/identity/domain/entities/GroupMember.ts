@@ -35,6 +35,5 @@ export interface GroupMemberWithUser extends GroupMember {
     id: string
     name: string | null
     email: string
-    image: string | null
   }
 }

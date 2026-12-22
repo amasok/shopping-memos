@@ -229,6 +229,23 @@ describe("パスキーでの確かめ（verify-authentication）", () => {
     expect(deps.recordUnlocked).toHaveBeenCalledWith("taro@example.com", "10.0.0.1", NOW)
   })
 
+  it("ログインの応答から、画像の URL と email の HMAC を外す（ほかの項目は残す。#306）", async () => {
+    const returned = {
+      session: { id: "s1" },
+      user: { id: "u1", name: "太郎", image: "https://lh3.googleusercontent.com/a", emailHash: "h" },
+    }
+    await expect(hooks().after(ctx(PASSKEY_PATHS.verifyAuthentication, { context: { returned } }))).resolves.toEqual({
+      session: { id: "s1" },
+      user: { id: "u1", name: "太郎" },
+    })
+  })
+
+  it.each([[new Error("x")], [undefined], [null], [{ status: false }]])("失敗の応答は変えない", async (returned) => {
+    await expect(
+      hooks().after(ctx(PASSKEY_PATHS.verifyAuthentication, { context: { returned } }))
+    ).resolves.toBeUndefined()
+  })
+
   it("セッションができなかったら何もしない", async () => {
     await hooks().after(ctx(PASSKEY_PATHS.verifyAuthentication, { context: { newSession: null } }))
     expect(deps.recordUnlocked).not.toHaveBeenCalled()

@@ -402,6 +402,8 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
 
   it("schema の暗号化する列をすべて対象にする", () => {
     expect(ctx.backfill.backfillTargets().map((t) => `${t.table}.${t.column}`)).toEqual([
+      "auth_record_views.ip",
+      "auth_record_views.reason",
       "auth_sessions.ip_address",
       "auth_sessions.user_agent",
       "auth_verifications.value",
@@ -410,6 +412,8 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       "items.name",
       "list_items.memo",
       "list_items.name",
+      "login_events.ip",
+      "login_events.user_agent",
       "otp_events.ip",
       "passkeys.name",
       "shopping_lists.location",

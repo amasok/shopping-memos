@@ -78,6 +78,20 @@ function replaceBody(ctx: { body?: unknown }, next: Record<string, unknown>): vo
   Object.assign(body, next)
 }
 
+/**
+ * パスキーのログインの応答（{ session, user }）から、画像の URL と email の HMAC を外す（#306 の D9）。
+ * プラグインは users の行をそのまま返し、additionalFields の returned: false が効かないため。失敗の応答なら何も返さない
+ */
+function withoutHiddenUserFields(returned: unknown): Record<string, unknown> | undefined {
+  if (!returned || typeof returned !== "object" || returned instanceof Error) return undefined
+  const { user, ...rest } = returned as { user?: unknown }
+  if (!user || typeof user !== "object") return undefined
+  const visible: Record<string, unknown> = { ...user }
+  delete visible.image
+  delete visible.emailHash
+  return { ...rest, user: visible }
+}
+
 export function createPasskeyHooks(deps: PasskeyHookDeps) {
   /** セッションがあり、作ってから 600 秒未満であることを確かめる */
   async function requireFreshSession(ctx: PasskeyHookContext): Promise<{ userId: string; email: string }> {
@@ -147,7 +161,8 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
     return undefined
   }
 
-  async function after(ctx: PasskeyHookContext): Promise<void> {
+  /** 値を返したときは、それを応答にする */
+  async function after(ctx: PasskeyHookContext): Promise<Record<string, unknown> | undefined> {
     if (ctx.path === PASSKEY_PATHS.verifyRegistration) {
       // 成功したときだけ（returned がパスキーの行）。失敗は APIError
       const returned = ctx.context.returned as { id?: unknown; userId?: unknown; name?: unknown } | null | undefined
@@ -175,8 +190,8 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
     if (ctx.path === PASSKEY_PATHS.verifyAuthentication) {
       // パスキーでログインしたら、コードでログインしたときと同じくロック・チャレンジの段階を解除する
       const email = normalizeEmail(ctx.context.newSession?.user?.email)
-      if (!email) return
-      await deps.recordUnlocked(email, deps.clientIp(ctx), deps.now())
+      if (email) await deps.recordUnlocked(email, deps.clientIp(ctx), deps.now())
+      return withoutHiddenUserFields(ctx.context.returned)
     }
   }
 

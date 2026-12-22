@@ -74,14 +74,17 @@ describe("tRPC の route（#61 A3a 3.3）", () => {
 describe("createContext（#61 A3a 3.3）", () => {
   beforeEach(() => getSession.mockReset())
 
-  it("セッションがあれば、そのユーザーの ID と情報を入れる", async () => {
-    getSession.mockResolvedValue({ user: { id: "u1", name: "花子", email: "h@example.com", image: null }, session: { createdAt: CREATED_AT } })
+  it("セッションがあれば、そのユーザーの ID と情報を入れる（画像の URL は入れない。#306）", async () => {
+    getSession.mockResolvedValue({
+      user: { id: "u1", name: "花子", email: "h@example.com", image: "https://lh3.googleusercontent.com/a" },
+      session: { createdAt: CREATED_AT },
+    })
     const req = new Request(`${APP_ORIGIN}/api/trpc/x`, { headers: { cookie: "better-auth.session_token=tok" } })
     await expect(createContext({ req })).resolves.toEqual({
       clientIp: "unknown",
       sessionCreatedAt: CREATED_AT,
       userId: "u1",
-      user: { id: "u1", name: "花子", email: "h@example.com", image: null },
+      user: { id: "u1", name: "花子", email: "h@example.com" },
     })
     expect(getSession.mock.calls[0][0].headers).toBe(req.headers)
   })

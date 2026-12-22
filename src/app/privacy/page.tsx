@@ -39,6 +39,9 @@ export default function PrivacyPolicyPage() {
                 <li>
                   <strong>グループ情報</strong>：グループ名、メンバー情報
                 </li>
+                <li>
+                  <strong>ログインの記録</strong>：ログインしたときの日時、ログインの方法、IP アドレス、ブラウザの情報（種類やバージョンなど）。ログインコードの送信と入力、パスキーの登録のときの日時と IP アドレス
+                </li>
               </ul>
             </section>
 
@@ -51,6 +54,7 @@ export default function PrivacyPolicyPage() {
                 <li>本アプリの機能提供（買い物リストの管理、同期）</li>
                 <li>グループメンバー間でのデータ共有</li>
                 <li>ユーザー認証とアカウント管理</li>
+                <li>不正ログインの防止と調査</li>
               </ul>
             </section>
 
@@ -71,6 +75,9 @@ export default function PrivacyPolicyPage() {
               <p className="text-gray-700 leading-relaxed">
                 ゲストモード（未ログイン）では、データはお使いのデバイスにのみ保存されます。
                 ログイン後は、データはサーバーに安全に保存され、複数デバイス間で同期されます。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                ログインの記録のうち、IP アドレスとブラウザの情報は、暗号化して保存します。ログインの履歴は 90 日、ログインコードの送信と入力・パスキーの登録の記録は 30 日、ログイン中の端末の情報は、ログアウトするか期限が切れるまで残し、期限を過ぎたものは順に削除します。運営者がこれらの内容を見るのは、不正ログインの調査に必要なときだけです。
               </p>
             </section>
 

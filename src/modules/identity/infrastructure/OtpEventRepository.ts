@@ -48,6 +48,16 @@ const UNREADABLE_IP_HASH = "unreadable"
  */
 const legacyIpColumn = sql<string | null>`CASE WHEN ${otpEvents.ipHash} IS NULL THEN ${otpEvents.ip} END`
 
+/** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す。HMAC の鍵が要らないので、期限の掃除（authRecordPurge）でも使う */
+export async function purgeExpiredOtpEvents(db: Db, now: Date): Promise<number> {
+  const cutoff = new Date(now.getTime() - OTP_POLICY.retentionMs)
+  const deleted = await db
+    .delete(otpEvents)
+    .where(lt(otpEvents.createdAt, cutoff))
+    .returning({ id: otpEvents.id })
+  return deleted.length
+}
+
 /**
  * otp_events の読み書き（#61 A3a 1.3。design の D2・D4）
  *
@@ -264,12 +274,7 @@ export class OtpEventRepository {
 
   /** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す */
   async purgeExpired(now: Date = new Date()): Promise<number> {
-    const cutoff = new Date(now.getTime() - OTP_POLICY.retentionMs)
-    const deleted = await this.db
-      .delete(otpEvents)
-      .where(lt(otpEvents.createdAt, cutoff))
-      .returning({ id: otpEvents.id })
-    return deleted.length
+    return purgeExpiredOtpEvents(this.db, now)
   }
 
   private async purgeExpiredOncePerDay(now: Date): Promise<void> {

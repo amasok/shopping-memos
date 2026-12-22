@@ -15,7 +15,6 @@ import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
 import { InstallPrompt } from "@/components/pwa/InstallPrompt"
 import { cn } from "@/lib/utils"
 import { Check, ChevronRight, FileText, LogIn, LogOut, Palette, Shield, Tag, User, Users } from "lucide-react"
-import Image from "next/image"
 import Link from "next/link"
 
 interface SettingItem {
@@ -87,22 +86,13 @@ export default function SettingsPage() {
           ) : user ? (
             <div className="rounded-xl bg-card p-4 shadow-sm">
               <div className="flex items-center gap-3">
-                {user.avatarUrl ? (
-                  <Image
-                    src={user.avatarUrl}
-                    alt={user.name}
-                    width={48}
-                    height={48}
-                    className="h-12 w-12 rounded-full"
-                  />
-                ) : (
-                  <div
-                    className="flex h-12 w-12 items-center justify-center rounded-full"
-                    style={{ backgroundColor: "var(--theme-primary-light)" }}
-                  >
-                    <User className="h-6 w-6" style={{ color: "var(--theme-primary)" }} />
-                  </div>
-                )}
+                <div
+                  className="flex h-12 w-12 items-center justify-center rounded-full"
+                  style={{ backgroundColor: "var(--theme-primary-light)" }}
+                  data-testid="account-icon"
+                >
+                  <User className="h-6 w-6" style={{ color: "var(--theme-primary)" }} />
+                </div>
                 <div className="flex-1">
                   <p className="font-semibold text-gray-900" data-testid="account-name">{user.name}</p>
                   <p className="text-sm text-gray-500" data-testid="account-email">{user.email}</p>

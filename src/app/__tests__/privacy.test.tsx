@@ -19,4 +19,16 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("設定画面の「URL のプレビューを表示する」を切ると、URL を送りません")
     expect(container).not.toHaveTextContent(/PRF|E2EE/)
   })
+
+  it("ログインのときに記録する情報・目的・残す期間・暗号化して保存することが書いてある（#306）", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent(
+      "ログインの記録：ログインしたときの日時、ログインの方法、IP アドレス、ブラウザの情報（種類やバージョンなど）"
+    )
+    expect(container).toHaveTextContent("不正ログインの防止と調査")
+    expect(container).toHaveTextContent("IP アドレスとブラウザの情報は、暗号化して保存します")
+    expect(container).toHaveTextContent("ログインの履歴は 90 日")
+    expect(container).toHaveTextContent("ログインコードの送信と入力・パスキーの登録の記録は 30 日")
+    expect(container).toHaveTextContent("ログアウトするか期限が切れるまで残し")
+  })
 })
