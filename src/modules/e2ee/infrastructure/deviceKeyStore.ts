@@ -78,10 +78,8 @@ export const deviceKeyStore: DeviceKeyStore = {
 
   expire: (userId, now) => changeKey(userId, (key) => (isUnlockExpired(key, now) ? null : key)),
 
-  async remove(userId) {
-    const db = await existingDb(userId)
-    await db?.keyStore.delete("key")
-  },
+  // 後始末でも使うので、clear と同じく Service Worker の入れ替えを待たない（#354）
+  remove: (userId) => withOwnConnection(userId, (db) => db.keyStore.delete("key"), undefined),
 
   async readKeySet(userId) {
     const db = await existingDb(userId)

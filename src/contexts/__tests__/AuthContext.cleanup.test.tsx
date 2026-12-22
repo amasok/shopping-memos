@@ -486,6 +486,111 @@ describe("後始末で同期のロックを取れないとき（#354）", () => 
     expect(readIds(PENDING_USER_DB_DELETION_KEY)).toEqual([])
   })
 
+  it.each([
+    ["ロックを取れても", true],
+    ["期限を過ぎても", false],
+  ])("ほかのタブで入り直した人の鍵と DB も消さない（セッション切れ。%s）", async (_label, isReleased) => {
+    await addTag(A)
+    await storeKey(A)
+    storeKnown(A)
+    renderProbe()
+    await waitForLock()
+
+    // このタブのセッションには伝わらない
+    storeKnown(A)
+    await getUserDb(A).syncQueue.add(op("q1"))
+    if (isReleased) release()
+    await settle()
+
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+    expect(await deviceKeyStore.read(A)).not.toBeNull()
+    expect(readOfflineUser()?.id).toBe(A)
+  })
+
+  it.each([
+    ["logout-discard", { user: { id: A } }],
+    ["違うユーザーへの切り替え", { user: { id: B } }],
+  ])("ほかのタブで入り直した人の DB も消さない（%s）", async (button, session) => {
+    await addTag(A)
+    await storeKey(A)
+    storeKnown(A)
+    state.session = { data: session, isPending: false, error: null }
+    renderProbe()
+    if (session.user.id === A) await act(async () => screen.getByText(button).click())
+    await waitForLock()
+
+    localStorage.setItem(
+      "lastKnownUser",
+      JSON.stringify({ id: A, name: "A", email: "a@example.com", verifiedAt: Date.now() + 1000 })
+    )
+    localStorage.removeItem(PENDING_USER_DB_DELETION_KEY)
+    release()
+    await settle()
+
+    expect(await getUserDb(A).tags.count()).toBe(1)
+    expect(await deviceKeyStore.read(A)).not.toBeNull()
+    expect(knownId()).toBe(A)
+    expect(readIds(PENDING_USER_DB_DELETION_KEY)).toEqual([])
+  })
+
+  it("セッション切れの後始末を待つ間にほかのタブが積んだ変更は、ロックを取れても消さない", async () => {
+    await addTag(A)
+    await storeKey(A)
+    storeKnown(A)
+    renderProbe()
+    await waitForLock()
+    await getUserDb(A).syncQueue.add(op("q1"))
+    release()
+    await settle()
+
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+    expect(knownId()).toBe(A)
+    expect(readOfflineUser()).toBeNull()
+    expect(await deviceKeyStore.read(A)).toBeNull()
+    expect(readIds(PENDING_USER_DB_DELETION_KEY)).toEqual([])
+  })
+
+  it("破棄を選ばないログアウトの後始末を待つ間にほかのタブが積んだ変更は、ロックを取れても消さない", async () => {
+    await addTag(A)
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    renderProbe()
+    await act(async () => screen.getByText("logout").click())
+    await waitForLock()
+    await getUserDb(A).syncQueue.add(op("q1"))
+    release()
+    await waitFor(() => expect(outcomes).toEqual(["logout:ok"]))
+
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+    expect(knownId()).toBeNull()
+    expect(readIds(PENDING_USER_DB_DELETION_KEY)).toEqual([A])
+    expect(readIds(PENDING_USER_DB_DELETION_RECHECK_KEY)).toEqual([A])
+  })
+
+  it("後始末を待つ間に取り直しが始まって通信が切れても、セッション切れの人をログイン中として出さない", async () => {
+    await addTag(A)
+    storeKnown(A)
+    renderProbe()
+    await waitForLock()
+    act(() => state.setSession({ data: null, isPending: true, error: null }))
+    act(() => state.setSession({ data: null, isPending: false, error: new TypeError("Failed to fetch") }))
+    await settle()
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+  })
+
+  it("「消す」の後始末を待つ間にほかのタブで入り直した人の DB も消さない", async () => {
+    await getUserDb(A).syncQueue.add(op("q1"))
+    storeKnown(A)
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
+    act(() => screen.getByText("discard-expired").click())
+    await waitForLock()
+    storeKnown(A)
+    release()
+    await settle()
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+    expect(readOfflineUser()?.id).toBe(A)
+  })
+
   it("「消す」の後始末を待つ間に入り直した人の DB も消さない", async () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)

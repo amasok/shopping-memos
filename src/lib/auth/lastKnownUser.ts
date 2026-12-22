@@ -71,6 +71,15 @@ export function readLastKnownUser(now: number = Date.now()): LastKnownUser | nul
   return parsed
 }
 
+/**
+ * そのユーザーが since（前に読んだ verifiedAt）より後に、ログイン中だと確かめ直されたか。
+ * ほかのタブで入り直したことは、このタブのセッションには伝わらないので、後始末の途中はこれで確かめる（#354）
+ */
+export function isVerifiedAfter(userId: string, since: number): boolean {
+  const known = readLastKnownUser()
+  return known?.id === userId && known.verifiedAt > since
+}
+
 /** "offline" に使えるか（最後に確かめてから 30 日以内） */
 export function isFreshForOffline(user: LastKnownUser, now: number = Date.now()): boolean {
   return now - user.verifiedAt <= OFFLINE_SESSION_MAX_AGE_MS

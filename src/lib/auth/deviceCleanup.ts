@@ -201,6 +201,12 @@ async function mayHaveResetCopy(userId: string, timeoutMs: number): Promise<bool
   return !checked || found
 }
 
+/** 送っていない変更があるか。数えられなければ、あるものとして DB を残す */
+async function mayHaveUnsentChanges(userId: string, timeoutMs: number): Promise<boolean> {
+  const count = await countQueue(userId, timeoutMs).catch(() => null)
+  return count !== 0
+}
+
 export interface CleanupOptions {
   /** 作り直しの写しも消す（利用者が、消えると確かめたときだけ） */
   discardResetCopy?: boolean
@@ -213,10 +219,10 @@ export interface CleanupOptions {
    */
   abortIf?: () => boolean
   /**
-   * DB を消せずに残ったとき、次の起動でどうするか（#354）
+   * DB を消せずに残ったとき、次の起動でどうするか（#354）。"delete" 以外は、ロックの中でも消す直前に数え直す
    * - "delete"（既定）: そのまま消す（破棄を選んだログアウト・違うユーザーへの切り替え・知らせの「消す」）
    * - "recount": 送っていない変更を数え直し、0 件のときだけ消す（破棄を選んでいないログアウト）
-   * - "sessionEnded": ロックを取れなければ記録に入れず、lastKnownUser を残して、セッション切れの判定からやり直す
+   * - "sessionEnded": ロックを取れないか、送っていない変更があれば、記録に入れず、lastKnownUser を残して、セッション切れの判定からやり直す
    */
   ifLeft?: "delete" | "recount" | "sessionEnded"
 }
@@ -269,14 +275,22 @@ async function deleteLockedUserDb(
   { discardResetCopy = false, ifLeft = "delete" }: CleanupOptions
 ): Promise<CleanupOutcome> {
   if (isAborted()) return "aborted"
-  await dropKeys(userId, timeoutMs)
+  // セッション切れで残すことになったら、包みの写しは要る（lockUserDevice）。DB を消せば一緒に消える
+  if (ifLeft === "sessionEnded") await lockUserDevice(userId, timeoutMs)
+  else await dropKeys(userId, timeoutMs)
   // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
   if (isAborted()) return "aborted"
   // DB を消せずに残るときも、確かめたとおり写しは消す
   if (discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
   const keep = !discardResetCopy && (await mayHaveResetCopy(userId, timeoutMs))
+  // 破棄を選んでいなければ、ロックを待つ間にほかのタブが積んだ変更を、数えずに消さない
+  const hasUnsent = ifLeft !== "delete" && (await mayHaveUnsentChanges(userId, timeoutMs))
   if (isAborted()) return "aborted"
-  if (!keep && (await deleteUserDbWithin(userId, timeoutMs))) {
+  if (hasUnsent && ifLeft === "sessionEnded") {
+    markSessionEnded(userId)
+    return "sessionEnded"
+  }
+  if (!keep && !hasUnsent && (await deleteUserDbWithin(userId, timeoutMs))) {
     forgetPendingUserDbDeletion(userId)
     return "done"
   }
@@ -344,9 +358,7 @@ async function retryUserDbDeletion(userId: string, timeoutMs: number): Promise<v
   await dropKeys(userId, timeoutMs)
   if (await mayHaveResetCopy(userId, timeoutMs)) return
   if (readIds(PENDING_USER_DB_DELETION_RECHECK_KEY).includes(userId)) {
-    // 数えられなければ、変更があるときと同じく残す
-    const count = await countQueue(userId, timeoutMs).catch(() => null)
-    if (count !== 0) return
+    if (await mayHaveUnsentChanges(userId, timeoutMs)) return
   }
   if (!isDeletionPending(userId)) return
   if (await deleteUserDbWithin(userId, timeoutMs)) forgetPendingUserDbDeletion(userId)
