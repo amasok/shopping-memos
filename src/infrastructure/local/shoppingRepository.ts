@@ -1,5 +1,16 @@
 import type { ListItem, ShoppingItem, ShoppingList } from "@/lib/db"
-import { createRecord, deleteRecord, recordOperation, updateRecord, type LocalStore } from "./repository"
+import {
+  createRecord,
+  deleteRecord,
+  newRowId,
+  openIn,
+  recordOperation,
+  sealFor,
+  updateRecord,
+  writeLocal,
+  type LocalStore,
+  type WritingStore,
+} from "./repository"
 import { createItem } from "./catalogRepository"
 import { planFinishShopping } from "@/modules/shopping/domain/services/finishShopping"
 import { planRevertHistory } from "@/modules/shopping/domain/services/revertHistory"
@@ -61,6 +72,12 @@ async function getOpenList(store: LocalStore, listId: string): Promise<ShoppingL
   return list
 }
 
+/** リストの商品を読める形で読む（個人の行かは、親のリストで決める） */
+async function readEntries(store: WritingStore, list: ShoppingList): Promise<ListItem[]> {
+  const entries = await store.db.listItems.where("listId").equals(list.id).toArray()
+  return openIn(store, "listItems", entries, () => !list.groupId)
+}
+
 /** 名前もメモも読めるか。解けない値（#299）は、ほかの行に写さない */
 const isReadable = (item: Pick<ShoppingItem, "name" | "memo">) =>
   item.name !== UNREADABLE_TEXT && item.memo !== UNREADABLE_TEXT
@@ -71,7 +88,7 @@ async function addSnapshot(store: LocalStore, list: ShoppingList, item: Pick<Sho
   const snap = snapshotListItem(
     { name: item.name, quantity: item.quantity, memo: item.memo, tagIds: item.tagIds },
     { id: list.id, groupId: list.groupId },
-    crypto.randomUUID()
+    newRowId(store)
   )
   const now = store.clock.now()
   const record: Omit<ListItem, "updatedAt"> = {
@@ -98,7 +115,7 @@ async function addSnapshot(store: LocalStore, list: ShoppingList, item: Pick<Sho
 
 export async function createList(store: LocalStore, input: CreateListInput): Promise<ShoppingList> {
   assertField("listName", input.name)
-  return store.db.transaction("rw", tables(store), async () => {
+  return writeLocal(store, tables(store), async (store) => {
     const now = store.clock.now()
     const groupId = input.groupId ?? undefined
     const patch: Record<string, unknown> = { name: input.name }
@@ -106,25 +123,22 @@ export async function createList(store: LocalStore, input: CreateListInput): Pro
     const list = await createRecord<ShoppingList>(
       store,
       "lists",
-      { id: crypto.randomUUID(), name: input.name, status: "in_progress", groupId, createdAt: now },
+      { id: newRowId(store), name: input.name, status: "in_progress", groupId, createdAt: now },
       patch
     )
 
     // 選んだ商品（端末にないものは飛ばし、グループが違えば断る。サーバーの createList と同じ）
-    for (const itemId of input.itemIds ?? []) {
-      const item = await store.db.items.get(itemId)
-      if (!item) continue
-      if (item.groupId !== groupId) throw new Error("このアイテムをリストに追加する権限がありません")
-      await addSnapshot(store, list, item)
-    }
+    const chosen = (await store.db.items.bulkGet(input.itemIds ?? [])).filter((item) => item !== undefined)
+    if (chosen.some((item) => item.groupId !== groupId)) throw new Error("このアイテムをリストに追加する権限がありません")
+    for (const item of openIn(store, "items", chosen)) await addSnapshot(store, list, item)
 
     // タグで選ぶ商品（同じグループ・未購入・どれかのタグ）。読めないものは飛ばす
     if (input.tagIds && input.tagIds.length > 0) {
       const tagIds = input.tagIds
       const tagged = await store.db.items
-        .filter((i) => !i.purchasedAt && i.groupId === groupId && isReadable(i) && i.tagIds.some((t) => tagIds.includes(t)))
+        .filter((i) => !i.purchasedAt && i.groupId === groupId && i.tagIds.some((t) => tagIds.includes(t)))
         .toArray()
-      for (const item of tagged) await addSnapshot(store, list, item)
+      for (const item of openIn(store, "items", tagged).filter(isReadable)) await addSnapshot(store, list, item)
     }
     return list
   })
@@ -148,12 +162,13 @@ export interface DeleteListOptions {
  * （shopping「リストと同じ名前の未購入の商品も消すリストの削除」。照合はリストの groupId。リストの商品の groupId は使わない）
  */
 export async function deleteList(store: LocalStore, listId: string, options: DeleteListOptions = {}): Promise<void> {
-  await store.db.transaction("rw", tables(store), async () => {
+  await writeLocal(store, tables(store), async (store) => {
     const list = await store.db.lists.get(listId)
     if (!list) return
     const entries = await store.db.listItems.where("listId").equals(listId).toArray()
     if (options.deleteCatalogItems) {
-      const ids = selectItemsToDeleteWithList(uniqueNames(entries), await candidatesFor(store, list), listScope(list))
+      const names = uniqueNames(openIn(store, "listItems", entries, () => !list.groupId))
+      const ids = selectItemsToDeleteWithList(names, await candidatesFor(store, list), listScope(list))
       for (const id of ids) await deleteRecord(store, "items", id)
     }
     if (list.status === "in_progress") {
@@ -166,18 +181,18 @@ export async function deleteList(store: LocalStore, listId: string, options: Del
 }
 
 export async function addItemToList(store: LocalStore, input: { listId: string; itemId: string }): Promise<ListItem> {
-  return store.db.transaction("rw", tables(store), async () => {
+  return writeLocal(store, tables(store), async (store) => {
     const list = await getOpenList(store, input.listId)
     const item = await store.db.items.get(input.itemId)
     if (!item) throw new Error("アイテムが見つかりません")
     if (item.groupId !== list.groupId) throw new Error("このアイテムをリストに追加する権限がありません")
-    return addSnapshot(store, list, item)
+    return addSnapshot(store, list, openIn(store, "items", [item])[0])
   })
 }
 
 /** 新しい商品をリストに入れる（カタログにも作り、リストから外したときに「買いたいもの」に戻れるようにする） */
 export async function addNewItemToList(store: LocalStore, input: AddNewItemToListInput): Promise<ListItem> {
-  return store.db.transaction("rw", tables(store), async () => {
+  return writeLocal(store, tables(store), async (store) => {
     const list = await getOpenList(store, input.listId)
     const item = await createItem(store, {
       name: input.name,
@@ -191,7 +206,7 @@ export async function addNewItemToList(store: LocalStore, input: AddNewItemToLis
 }
 
 export async function removeItemFromList(store: LocalStore, listItemId: string): Promise<void> {
-  await store.db.transaction("rw", tables(store), async () => {
+  await writeLocal(store, tables(store), async (store) => {
     const entry = await store.db.listItems.get(listItemId)
     if (!entry) return
     await getOpenList(store, entry.listId)
@@ -200,7 +215,7 @@ export async function removeItemFromList(store: LocalStore, listItemId: string):
 }
 
 export async function checkItem(store: LocalStore, listItemId: string, checked: boolean): Promise<void> {
-  await store.db.transaction("rw", tables(store), async () => {
+  await writeLocal(store, tables(store), async (store) => {
     const entry = await store.db.listItems.get(listItemId)
     if (!entry) throw new Error("アイテムが見つかりません")
     await getOpenList(store, entry.listId)
@@ -209,9 +224,11 @@ export async function checkItem(store: LocalStore, listItemId: string, checked: 
 }
 
 /** 端末の DB の、リストと同じ groupId のカタログの商品（照合の候補）。名前の読めない商品は、別の商品と取り違えるので入れない */
-async function candidatesFor(store: LocalStore, list: ShoppingList): Promise<CatalogCandidate[]> {
-  const rows = await store.db.items.filter((i) => i.groupId === list.groupId && i.name !== UNREADABLE_TEXT).toArray()
-  return rows.map((i) => ({ id: i.id, name: i.name, userId: LOCAL_OWNER, groupId: i.groupId, purchasedAt: i.purchasedAt }))
+async function candidatesFor(store: WritingStore, list: ShoppingList): Promise<CatalogCandidate[]> {
+  const rows = await store.db.items.filter((i) => i.groupId === list.groupId).toArray()
+  return openIn(store, "items", rows)
+    .filter((i) => i.name !== UNREADABLE_TEXT)
+    .map((i) => ({ id: i.id, name: i.name, userId: LOCAL_OWNER, groupId: i.groupId, purchasedAt: i.purchasedAt }))
 }
 
 const listScope = (list: ShoppingList) => ({ userId: LOCAL_OWNER, groupId: list.groupId })
@@ -227,8 +244,9 @@ function localListState(state: ListStateValues): Partial<ShoppingList> {
 }
 
 /** リストの状態を書き、updatedAt を更新する（キューには積まない。複合操作が運ぶ） */
-async function writeListState(store: LocalStore, listId: string, state: ListStateValues) {
-  await store.db.lists.update(listId, { ...localListState(state), updatedAt: store.clock.now() })
+async function writeListState(store: WritingStore, list: ShoppingList, state: ListStateValues) {
+  const changes = await sealFor(store, "lists", list, { ...localListState(state) })
+  await store.db.lists.update(list.id, { ...changes, updatedAt: store.clock.now() })
 }
 
 /**
@@ -245,9 +263,9 @@ export async function finishShopping(
   requestedLocation: string | null | undefined
 ): Promise<{ historyId: string }> {
   const location = requestedLocation && fieldError("location", requestedLocation) === null ? requestedLocation : null
-  await store.db.transaction("rw", tables(store), async () => {
+  await writeLocal(store, tables(store), async (store) => {
     const list = await getList(store, listId)
-    const entries = await store.db.listItems.where("listId").equals(listId).toArray()
+    const entries = await readEntries(store, list)
     const at = store.clock.now()
     const plan = planFinishShopping({ status: list.status, entries, at, location })
     if (!plan.ok) {
@@ -264,7 +282,7 @@ export async function finishShopping(
     for (const id of ids) await store.db.items.update(id, { purchasedAt: at, updatedAt: at })
 
     await store.db.listItems.bulkDelete(plan.removeEntryIds)
-    await writeListState(store, listId, plan.listState)
+    await writeListState(store, list, plan.listState)
     const patch = { ...(location ? { location } : {}), itemIds: ids, checkedEntryIds }
     await recordOperation(store, "lists", list, { type: "finishShopping", patch, clientTime: at.toISOString() })
   })
@@ -276,10 +294,10 @@ export async function finishShopping(
  * 端末で未購入に戻した商品の ID を入れる（sync の版 2。#298）。REQUEST_LIMITS.compoundItemIds を超えると断る（ゲストは今のまま）
  */
 export async function revertHistory(store: LocalStore, listId: string): Promise<{ revertedItemIds: string[] }> {
-  return store.db.transaction("rw", tables(store), async () => {
+  return writeLocal(store, tables(store), async (store) => {
     const list = await store.db.lists.get(listId)
     if (!list) throw new Error("履歴が見つかりません")
-    const entries = await store.db.listItems.where("listId").equals(listId).toArray()
+    const entries = await readEntries(store, list)
     const plan = planRevertHistory({ purchasedAt: list.purchasedAt })
     if (!plan.ok) throw new Error("この履歴は既にリストに戻っています")
 
@@ -287,7 +305,7 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
     const ids = selectItemsToUnpurchase(uniqueNames(entries), await candidatesFor(store, list), listScope(list))
     if (store.queue && ids.length > REQUEST_LIMITS.compoundItemIds) throw new Error("一度に戻せる商品の数を超えています")
     for (const id of ids) await store.db.items.update(id, { purchasedAt: undefined, updatedAt: at })
-    await writeListState(store, listId, plan.listState)
+    await writeListState(store, list, plan.listState)
     await recordOperation(store, "lists", list, { type: "revertHistory", patch: { itemIds: ids }, clientTime: at.toISOString() })
     return { revertedItemIds: ids }
   })
@@ -298,13 +316,11 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
  * キューにはカタログの商品とリストの delete だけを積む（完了したリストの商品の delete はサーバーが断るため）
  */
 export async function deleteHistory(store: LocalStore, listId: string): Promise<void> {
-  await store.db.transaction("rw", tables(store), async () => {
+  await writeLocal(store, tables(store), async (store) => {
     const list = await store.db.lists.get(listId)
     if (!list || !list.purchasedAt) throw new Error("履歴が見つかりません")
-    const entries = await store.db.listItems.where("listId").equals(listId).toArray()
-    const names = new Set(entries.map((e) => e.name).filter((name) => name !== UNREADABLE_TEXT))
-    const matched = await store.db.items.filter((i) => i.groupId === list.groupId && names.has(i.name)).toArray()
-    for (const item of matched) await deleteRecord(store, "items", item.id)
+    const names = new Set((await readEntries(store, list)).map((e) => e.name))
+    for (const item of await candidatesFor(store, list)) if (names.has(item.name)) await deleteRecord(store, "items", item.id)
     await deleteList(store, listId)
   })
 }

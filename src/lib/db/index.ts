@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable, type Table } from "dexie"
+import Dexie, { type EntityTable, type PromiseExtended, type Table } from "dexie"
 import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
 import type { ResetCopy } from "@/modules/e2ee/domain/resetCopy"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
@@ -149,7 +149,11 @@ export class ShoppingMemosDB extends Dexie {
   meta!: EntityTable<MetaRecord, "key">
   keyStore!: Table<KeyStoreRecord, KeyStoreRecord["id"]>
 
-  constructor(name: string = GUEST_DB_NAME) {
+  /** beforeOpen は、開く前に待つもの（待たなくてよければ null を返す） */
+  constructor(
+    name: string = GUEST_DB_NAME,
+    private readonly beforeOpen?: () => Promise<void> | null
+  ) {
     super(name)
 
     this.version(1).stores({
@@ -294,7 +298,33 @@ export class ShoppingMemosDB extends Dexie {
     // v11: この端末の暗号化の鍵（#299 の段階 3。ユーザー DB だけで使う）。ほかの表は v10 のまま
     this.version(11).stores({ keyStore: "id" })
 
+    // v12: 個人の行の名前を `e1.` のまま入れる（#299 の段階 4）ので、並びにも検索にも使えない name の索引を外す。
+    // 値の書き換えには鍵が要るので、ここではせず、鍵が開いている同期の最初に行う（personalValues.ts の sealLocalRows）
+    this.version(12).stores({
+      tags: "id, groupId, createdAt",
+      items: "id, groupId, createdAt, purchasedAt, *tagIds",
+    })
+
     attachVersionHandlers(this)
+  }
+
+  /** 表を読み書きすると、Dexie が自動で呼ぶ */
+  override open(): PromiseExtended<Dexie> {
+    const waiting = this.beforeOpen?.()
+    if (!waiting) return super.open()
+    const { closedCount } = this
+    return Dexie.Promise.resolve(waiting).then(() => {
+      // 待つ間に閉じられた（ログアウトで消したなど）。開くと、空の DB を作り直してしまう
+      if (this.closedCount !== closedCount) throw new Dexie.DatabaseClosedError()
+      return super.open()
+    })
+  }
+
+  private closedCount = 0
+
+  override close(options?: { disableAutoOpen: boolean }): void {
+    this.closedCount += 1
+    super.close(options)
   }
 }
 

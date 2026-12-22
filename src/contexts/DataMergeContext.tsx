@@ -191,7 +191,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
         api: e2eeApi,
         keys: deviceKeys,
         // ほかの端末で作り直されていたら、端末に残った個人の行を先に片づける（同期のロックを取る）
-        retire: (generation, readable) => retireUserData(user.id, generation, readable),
+        retire: (generation, key) => retireUserData(user.id, generation, key),
       })
       const hasKeySet = (await e2eeApi.getKeySet()) !== null
       const cipher = hasKeySet ? await session.begin() : null

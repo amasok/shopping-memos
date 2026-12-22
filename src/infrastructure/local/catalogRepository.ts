@@ -1,6 +1,6 @@
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { assertField } from "@/modules/e2ee/domain/fieldRules"
-import { createRecord, deleteRecord, updateRecord, type LocalStore } from "./repository"
+import { createRecord, deleteRecord, newRowId, updateRecord, writeLocal, type LocalStore } from "./repository"
 
 /**
  * カタログ（商品・タグ）の端末の DB のリポジトリ（#62 O7。openspec の catalog「ローカルファーストの書き込みと同期のキュー」）
@@ -42,7 +42,7 @@ export async function createItem(store: LocalStore, input: CreateItemInput): Pro
   assertField("memo", input.memo)
   const now = store.clock.now()
   const record: Omit<ShoppingItem, "updatedAt"> = {
-    id: crypto.randomUUID(),
+    id: newRowId(store),
     name: input.name,
     quantity: input.quantity,
     memo: input.memo ?? undefined,
@@ -92,7 +92,7 @@ export async function createTag(store: LocalStore, input: CreateTagInput): Promi
   assertField("tagName", input.name)
   const now = store.clock.now()
   const record: Omit<Tag, "updatedAt"> = {
-    id: crypto.randomUUID(),
+    id: newRowId(store),
     name: input.name,
     groupId: input.groupId ?? undefined,
     createdAt: now,
@@ -112,12 +112,12 @@ export async function updateTag(store: LocalStore, input: { id: string; name: st
  */
 export async function deleteTag(store: LocalStore, id: string): Promise<void> {
   const { db } = store
-  await db.transaction("rw", [db.tags, db.items, db.syncQueue], async () => {
-    await deleteRecord(store, "tags", id)
+  await writeLocal(store, [db.tags, db.items, db.syncQueue], async (writing) => {
+    await deleteRecord(writing, "tags", id)
     const tagged = await db.items.where("tagIds").equals(id).toArray()
     for (const item of tagged) {
       const tagIds = item.tagIds.filter((tagId) => tagId !== id)
-      await updateRecord<ShoppingItem>(store, "items", item.id, { tagIds }, { tagIds })
+      await updateRecord<ShoppingItem>(writing, "items", item.id, { tagIds }, { tagIds })
     }
   })
 }

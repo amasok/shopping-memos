@@ -9,6 +9,7 @@ import { Header } from "@/components/layouts/Header"
 import { Input, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
+import { useToast } from "@/contexts/ToastContext"
 import { useGroups, useItems, useTags, useListMutations } from "@/hooks/data"
 import { useFieldRule } from "@/hooks/useFieldRule"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -54,7 +55,8 @@ function NewListPageContent() {
   const { groups } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
-  const { createList } = useListMutations()
+  const { createList, addNewItemToList } = useListMutations()
+  const { showError } = useToast()
 
   const isLoading = isItemsLoading || isTagsLoading
 
@@ -81,17 +83,22 @@ function NewListPageContent() {
 
     // カタログアイテムは削除しない - リストから外した時に戻れるようにする
 
-    // 新規アイテムがある場合はリスト詳細ページに遷移してから追加
-    // (addNewItemToListはlistIdが必要なので、リスト作成後にリダイレクト)
-    if (data.newItems.length > 0) {
-      // 新規アイテム情報をsessionStorageに保存してリスト詳細ページで処理
-      sessionStorage.setItem(
-        `newListItems_${list?.id}`,
-        JSON.stringify(data.newItems)
-      )
+    // 新しい商品は、移る前にここで入れる（詳細の画面に引き継ぐために名前とメモを平文で端末に置かない。#299）
+    const listId = list?.id ?? ""
+    let added = 0
+    try {
+      for (const item of data.newItems) {
+        await addNewItemToList({ listId, ...item })
+        added += 1
+      }
+    } catch (error) {
+      // リストはできているので、作り直させずに詳細へ移り、足りない分をそこで足してもらう
+      console.error("Failed to add new items:", error)
+      const rest = data.newItems.slice(added).map((item) => item.name)
+      showError(`リストに入れられなかった商品があります: ${rest.join("、")}`)
     }
 
-    router.push(listDetailHref(list?.id ?? ""))
+    router.push(listDetailHref(listId))
   }
 
   if (isLoading) {

@@ -37,7 +37,10 @@ async function changeKey(
   })
 }
 
-/** 後始末のとき、画面の使っている接続が閉じられていても読み書きできるように、別の接続を使う。DB がなければ missing */
+/**
+ * 後始末のとき、画面の使っている接続が閉じられていても読み書きできるように、別の接続を使う。DB がなければ missing。
+ * getUserDb と違い、Service Worker が新しくなるのを待たない（オフラインでもログアウトの後始末を止めないため。`e1.` は書かない）
+ */
 async function withOwnConnection<T>(
   userId: string,
   work: (db: ShoppingMemosDB) => PromiseLike<T>,

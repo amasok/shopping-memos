@@ -1,7 +1,7 @@
 "use client"
 
-import { useLiveQuery } from "dexie-react-hooks"
 import { useCatalogSource } from "./useCatalogSource"
+import { useStoreQuery } from "./useStoreQuery"
 import { queryItems } from "./catalogQueries"
 
 interface UseItemsOptions {
@@ -29,19 +29,18 @@ export function useItems(options: UseItemsOptions = {}) {
   const tagKey = tagIds?.join(",") ?? ""
 
   // 端末の DB（ゲスト DB・ユーザー DB）のクエリ
-  const localItems = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryItems(store.db, {
+  const localItems = useStoreQuery(
+    store,
+    (reader) =>
+      queryItems(reader, {
         groupId: effectiveGroupId,
         tagIds,
         includePurchased,
         purchasedOnly,
         includeInActiveLists,
-      })
-    },
+      }),
     // tagIds は内容（tagKey）で比べる（配列は描画ごとに別のものになるため）
-    [store, effectiveGroupId, tagKey, includePurchased, purchasedOnly, includeInActiveLists]
+    [effectiveGroupId, tagKey, includePurchased, purchasedOnly, includeInActiveLists]
   )
 
   return {

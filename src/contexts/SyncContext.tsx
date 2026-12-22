@@ -32,8 +32,10 @@ export const CONFLICT_TOAST_TEXT = "他の端末の変更を反映しました"
 export interface SyncContextValue extends SyncEngineState {
   /** ログイン中の同期エンジン（ゲスト・merge の前は null） */
   engine: SyncEngine | null
-  /** キューに積む個人の値を暗号化する鍵（LocalStore の sealingKey。engine があれば必ずある） */
+  /** 端末の DB とキューに入れる個人の値を暗号化する鍵（LocalStore の sealingKey。engine があれば必ずある） */
   sealingKey: LocalStore["sealingKey"]
+  /** 端末の DB の個人の値を解く鍵（LocalStore の openKey。engine があれば必ずある） */
+  openKey: LocalStore["openKey"]
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -79,7 +81,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       api: e2eeApi,
       keys: deviceKeys,
       // エンジンの同期の中（ロックを取った後）で呼ばれるので、ロックを取らないほうを使う
-      retire: (generation, readable) => retirePersonalData(getUserDb(userId), userId, generation, readable),
+      retire: (generation, key) => retirePersonalData(getUserDb(userId), userId, generation, key),
     })
     const transport: SyncTransport = {
       // 別のタブで利用者が替わっていたら、サーバーが断る（この利用者の変更と鍵を、別の利用者に使わない）
@@ -127,7 +129,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       })
       .catch((error) => console.error("Sync start failed:", error))
 
-    // 鍵が閉じている間は同期しないので、開いたら（開き直したら）すぐに同期する
+    // 鍵が閉じている間に送れなかった変更と、取り直しが要る行があるので、開いたら（開き直したら）すぐに同期する
     let openedKey = session.currentKey()?.key
     const unsubscribeKey = keyVault.subscribe(() => {
       const key = session.currentKey()?.key
@@ -178,7 +180,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   return (
     <SyncContext.Provider
-      value={{ ...state, engine, sealingKey: running?.session.sealingKey, sync, requestSync, discardFailed }}
+      value={{
+        ...state,
+        engine,
+        sealingKey: running?.session.sealingKey,
+        openKey: running?.session.currentKey,
+        sync,
+        requestSync,
+        discardFailed,
+      }}
     >
       {children}
     </SyncContext.Provider>

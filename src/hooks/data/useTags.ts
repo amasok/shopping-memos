@@ -1,7 +1,7 @@
 "use client"
 
-import { useLiveQuery } from "dexie-react-hooks"
 import { useCatalogSource } from "./useCatalogSource"
+import { useStoreQuery } from "./useStoreQuery"
 import { queryTags } from "./catalogQueries"
 
 interface UseTagsOptions {
@@ -22,13 +22,7 @@ export function useTags(options: UseTagsOptions = {}) {
   const effectiveGroupId = "groupId" in options ? groupId : selectedGroupId
 
   // 端末の DB（ゲスト DB・ユーザー DB）のクエリ
-  const localTags = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryTags(store.db, { groupId: effectiveGroupId })
-    },
-    [store, effectiveGroupId]
-  )
+  const localTags = useStoreQuery(store, (reader) => queryTags(reader, { groupId: effectiveGroupId }), [effectiveGroupId])
 
   return {
     tags: localTags ?? [],

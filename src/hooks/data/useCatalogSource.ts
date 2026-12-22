@@ -48,7 +48,7 @@ export function useCatalogSource(): CatalogSource {
   const { user, isLoading: isAuthLoading } = useAuth()
   const { selectedGroupId } = useGroup()
   const { isMergeCompleted } = useDataMerge()
-  const { engine, sealingKey, requestSync, lastSyncAt } = useSync()
+  const { engine, sealingKey, openKey, requestSync, lastSyncAt } = useSync()
   // ゲストの DB の準備（移行と初期タグの作成。DBProvider）が終わるまで、ゲストの DB を読み書きしない（#183）。
   // Dexie の liveQuery は最初の読み込みの途中の書き込みを拾わないので、移行と重なると古いデータが画面に残る
   const { isReady: guestDbReady } = useDB()
@@ -59,10 +59,10 @@ export function useCatalogSource(): CatalogSource {
   const store = useMemo<LocalStore | null>(() => {
     if (mode === "guest") return guestDbReady ? guestStore : null
     if (mode === "local" && engine && userId) {
-      return { db: getUserDb(userId), clock: engine.getClock(), queue: true, sealingKey }
+      return { db: getUserDb(userId), clock: engine.getClock(), queue: true, sealingKey, openKey }
     }
     return null
-  }, [mode, engine, sealingKey, userId, guestDbReady])
+  }, [mode, engine, sealingKey, openKey, userId, guestDbReady])
 
   const afterWrite = useCallback(() => {
     if (mode === "local") requestSync()

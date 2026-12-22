@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   query: "",
   items: [] as Item[],
   createList: vi.fn(),
+  addNewItemToList: vi.fn(),
+  showError: vi.fn(),
   push: vi.fn(),
 }))
 
@@ -27,12 +29,12 @@ vi.mock("@/components/features/groups/GroupSelector", () => ({
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "u" } }) }))
 vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: undefined, setSelectedGroupId: vi.fn() }) }))
-vi.mock("@/contexts/ToastContext", () => ({ useToast: () => ({ showError: vi.fn(), showToast: vi.fn() }) }))
+vi.mock("@/contexts/ToastContext", () => ({ useToast: () => ({ showError: h.showError, showToast: vi.fn() }) }))
 vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [{ id: "g1", name: "家族" }], isLoading: false }),
   useItems: ({ groupId }: { groupId?: string }) => ({ items: h.items.filter((i) => i.groupId === groupId), isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
-  useListMutations: () => ({ createList: h.createList }),
+  useListMutations: () => ({ createList: h.createList, addNewItemToList: h.addNewItemToList }),
   useTagMutations: () => ({ createTag: vi.fn() }),
 }))
 
@@ -48,6 +50,8 @@ beforeEach(() => {
   h.query = ""
   h.items = []
   h.createList.mockReset().mockResolvedValue({ id: "list-1" })
+  h.addNewItemToList.mockReset().mockResolvedValue(undefined)
+  h.showError.mockReset()
   h.push.mockReset()
 })
 afterEach(cleanup)
@@ -169,14 +173,26 @@ describe("リストの作成画面の自動確定と空のリスト", () => {
   })
 })
 
-describe("自動確定した新しい商品の引き継ぎ", () => {
-  it("名前を入れたまま作成すると、その商品を詳細へ引き継ぐ保存に 1 件だけ入れて詳細へ移る", async () => {
+describe("自動確定した新しい商品", () => {
+  it("名前を入れたまま作成すると、その商品をリストに 1 件だけ入れてから詳細へ移り、平文を sessionStorage に残さない（#299）", async () => {
     sessionStorage.clear()
     render(<NewListPage />)
     fireEvent.change(nameInput(), { target: { value: "牛乳" } })
     fireEvent.click(submit())
     await waitFor(() => expect(h.push).toHaveBeenCalledTimes(1))
-    const saved = JSON.parse(sessionStorage.getItem("newListItems_list-1") ?? "[]")
-    expect(saved).toEqual([{ name: "牛乳", quantity: 1, tagIds: [] }])
+    expect(h.addNewItemToList.mock.calls).toEqual([[{ listId: "list-1", name: "牛乳", quantity: 1, tagIds: [] }]])
+    expect(h.addNewItemToList.mock.invocationCallOrder[0]).toBeLessThan(h.push.mock.invocationCallOrder[0])
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it("新しい商品を入れられなくても、入れられなかった名前を知らせて詳細へ移る（リストを二重に作らせない）", async () => {
+    h.addNewItemToList.mockRejectedValueOnce(new Error("boom"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    render(<NewListPage />)
+    fireEvent.change(nameInput(), { target: { value: "牛乳" } })
+    fireEvent.click(submit())
+    await waitFor(() => expect(h.push).toHaveBeenCalledTimes(1))
+    expect(h.showError).toHaveBeenCalledWith(expect.stringContaining("牛乳"))
+    expect(h.createList).toHaveBeenCalledTimes(1)
   })
 })

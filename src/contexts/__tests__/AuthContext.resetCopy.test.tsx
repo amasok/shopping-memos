@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
+import { newValueKey } from "@/test/valueKey"
 
 /** 作り直しの待ちの写しがある端末のログアウト（#299 の 3.7） */
 const A = "user-a"
@@ -50,7 +51,7 @@ beforeEach(async () => {
   Object.defineProperty(window, "location", { configurable: true, value: { ...window.location, assign } })
   const at = new Date()
   await getUserDb(A).tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
-  await saveResetCopy(getUserDb(A), A, 1)
+  await saveResetCopy(getUserDb(A), A, await newValueKey(1))
   await act(async () => {
     render(
       <AuthProvider>
@@ -89,7 +90,7 @@ describe("作り直しの待ちの写しがある端末", () => {
       id: "q1", seq: 1, entity: "tag", entityId: "t1", type: "create", patch: { name: "食品" },
       clientTime: new Date().toISOString(), retryCount: 0, status: "pending",
     })
-    state.sync.mockImplementationOnce(async () => retirePersonalData(getUserDb(A), A, 2, true))
+    state.sync.mockImplementationOnce(async () => retirePersonalData(getUserDb(A), A, 2, await newValueKey(1)))
     await press("start")
     await screen.findByText(/ログアウトすると消え、戻せません/)
     await press("消してログアウトに進む")

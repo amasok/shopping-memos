@@ -1,5 +1,8 @@
-/** キャッシュ名の接頭辞。互換性のない変更をしたら CACHE_VERSION を上げる */
-export const CACHE_VERSION = "v1"
+/**
+ * キャッシュ名の接頭辞。互換性のない変更をしたら CACHE_VERSION を上げる。
+ * v2: 端末の DB に `e1.` を入れる前の版（#299 の段階 3 まで）の HTML を、通信が遅いときにも出さない
+ */
+export const CACHE_VERSION = "v2"
 export const CACHE_PREFIX = `sm-${CACHE_VERSION}-`
 
 export const CACHE_NAMES = {

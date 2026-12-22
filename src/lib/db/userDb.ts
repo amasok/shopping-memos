@@ -1,4 +1,5 @@
 import Dexie from "dexie"
+import { waitForCurrentServiceWorker } from "@/lib/sw/currentServiceWorker"
 import { ShoppingMemosDB } from "./index"
 
 /**
@@ -16,7 +17,8 @@ export function userDbName(userId: string): string {
 export function getUserDb(userId: string): ShoppingMemosDB {
   let instance = instances.get(userId)
   if (!instance) {
-    instance = new ShoppingMemosDB(userDbName(userId))
+    // 前の版のアプリと同時に開くと、`e1.` の値を壊される（#299 の段階 4）
+    instance = new ShoppingMemosDB(userDbName(userId), waitForCurrentServiceWorker)
     instances.set(userId, instance)
   }
   return instance

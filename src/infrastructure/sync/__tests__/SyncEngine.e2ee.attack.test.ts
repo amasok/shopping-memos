@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
+import { queryItems } from "@/hooks/data/catalogQueries"
 import { updateItem } from "@/infrastructure/local/catalogRepository"
 import { createClock } from "@/infrastructure/local/clock"
 import { addItemToList, createList, finishShopping } from "@/infrastructure/local/shoppingRepository"
@@ -51,7 +52,9 @@ async function setup() {
     db: database, transport: { push, pull }, e2ee: session, lockName: "e2ee-attack", locks: null, setTimer: () => 0, clearTimer: () => {},
   })
   engines.push(instance)
-  const store: LocalStore = { db: database, clock: createClock(0, () => Date.parse(TIME)), queue: true, sealingKey: session.sealingKey }
+  const store: LocalStore = {
+    db: database, clock: createClock(0, () => Date.parse(TIME)), queue: true, sealingKey: session.sealingKey, openKey: session.currentKey,
+  }
   return { server, device, session, push, pull, instance, store }
 }
 const wireOf = (push: { mock: { calls: Array<[SyncPushInput]> } }) => JSON.stringify(push.mock.calls)
@@ -142,7 +145,7 @@ describe("読めない値", () => {
     context.pull.mockResolvedValue(page({ items: [bad] as never }))
     await context.instance.sync()
     context.pull.mockResolvedValue(page())
-    expect(await database.items.get(ITEM)).toMatchObject({ name: UNREADABLE_TEXT, memo: UNREADABLE_TEXT })
+    expect(await queryItems(context.store, { groupId: undefined })).toMatchObject([{ id: ITEM, name: UNREADABLE_TEXT, memo: UNREADABLE_TEXT }])
     return context
   }
 

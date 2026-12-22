@@ -20,6 +20,11 @@ export interface MetaValues {
    * ほかの端末で作り直されていて、端末の個人の行はサーバーにない（retirePersonalData が片づける）
    */
   dataGeneration: number
+  /**
+   * 鍵が閉じている間に、個人の行の平文を受けて入れずに飛ばした印（#299 の段階 4）。カーソルを進めるのと同じ
+   * トランザクションで付ける。鍵が開いたら、カーソルを捨てて最初から取り直す（SyncEngine）
+   */
+  heldPlaintext: boolean
 }
 
 export type MetaKey = keyof MetaValues

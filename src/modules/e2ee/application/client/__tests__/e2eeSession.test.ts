@@ -40,6 +40,27 @@ describe("暗号化の開始", () => {
     expect(server.api.getKeySet).not.toHaveBeenCalled()
   })
 
+  it("鍵が閉じている間の同期は、始めたと知っていて、作り直しを知らないときだけできる", async () => {
+    const server = createFakeServer()
+    const { key } = device.state
+    device.state.key = null
+    // 始めたと知らない
+    expect(sessionOf(server).closedGeneration()).toBeNull()
+
+    device.state.started = true
+    const session = sessionOf(server)
+    await session.load()
+    expect(session.closedGeneration()).toBe(1)
+    device.state.key = key
+    expect(session.closedGeneration()).toBeNull()
+
+    // 作り直されたと知って鍵を捨てた後は、前の世代の値を送らない
+    server.state.keySet!.generation = 2
+    await session.begin()
+    expect(device.state.key).toBeNull()
+    expect(session.closedGeneration()).toBeNull()
+  })
+
   it("暗号化を止めるスイッチは始めていない利用者だけを止める（平文で同期を続ける）", async () => {
     const server = createFakeServer()
     server.state.canStart = false

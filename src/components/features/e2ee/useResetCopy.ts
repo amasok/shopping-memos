@@ -61,7 +61,7 @@ export function useRetiredData(
         // 端末に残した鍵を読み戻してから決める（読める行を、読めないものとして捨てないように）
         await deviceKeys.restore(userId, keyVault.epoch(userId))
         const key = deviceKeys.currentKey(userId)
-        await retireUserData(userId, generation, key !== null && key.version < generation)
+        await retireUserData(userId, generation, key !== null && key.version < generation ? key : null)
       } catch {
         ok = false
       }
