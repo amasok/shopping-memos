@@ -129,6 +129,20 @@ describe("複数の端末・世代の変化", () => {
     expect(device.state.key).toBeNull()
   })
 
+  it("平文の行を受け取る間に同期を止めたら、送らない", async () => {
+    const server = createFakeServer(rowsOf(1))
+    const session = sessionOf(server)
+    await session.begin()
+    let stopped = false
+    const real = server.api.pendingRows.getMockImplementation()!
+    server.api.pendingRows.mockImplementationOnce(async (input) => {
+      stopped = true
+      return real(input)
+    })
+    expect(await session.migrate(() => stopped)).toBe("paused")
+    expect(server.api.reencrypt).not.toHaveBeenCalled()
+  })
+
   it("暗号化している間に鍵が閉じても、そのまとまりを送った後は止まる", async () => {
     const server = createFakeServer(rowsOf(E2EE_MIGRATION_BATCH + 1))
     const session = sessionOf(server)
