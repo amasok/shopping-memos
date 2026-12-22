@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { createSoftAuthenticator, type SoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
@@ -77,7 +78,10 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
         .delete(schema.otpEvents)
         .where(drizzle.inArray(schema.otpEvents.emailHash, emails.map((e) => repo.hashEmail(e))))
     }
-    if (ips.length) await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.ip, ips))
+    if (ips.length) {
+      const hashIp = createKeyedHasher(resolveAuthEnv({}).otpEventHmacKey, "otpEventsIp")
+      await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.ipHash, ips.map(hashIp)))
+    }
     await client.end()
   })
 
@@ -790,6 +794,7 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
           id: crypto.randomUUID(),
           emailHash: t.repo.hashEmail(others[i % 2]),
           ip: t.ip,
+          ipHash: t.repo.hashIp(t.ip),
           kind: "passkey_registered",
           createdAt: new Date(Date.now() - (i + 1) * MIN),
         }))
@@ -909,6 +914,7 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
         id: crypto.randomUUID(),
         emailHash: t.repo.hashEmail(email),
         ip: attacked,
+        ipHash: t.repo.hashIp(attacked),
         kind: "locked",
         createdAt: new Date(Date.now() + 30 * 1000),
       })

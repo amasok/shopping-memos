@@ -38,7 +38,10 @@ function fakeInner() {
 function setup(found: string | null = "u1") {
   const inner = fakeInner()
   const lookup = vi.fn<(email: string) => Promise<string | null>>(async () => found)
-  const adapter = encryptingAdapter(() => inner.adapter, { findUserIdByEmail: lookup })({} as BetterAuthOptions)
+  const adapter = encryptingAdapter(() => inner.adapter, {
+    findUserIdByEmail: lookup,
+    hashRateLimitKey: (key) => `h${key.length}`,
+  })({} as BetterAuthOptions)
   return { adapter, calls: inner.calls, lookup }
 }
 
@@ -131,6 +134,68 @@ describe("encryptingAdapter", () => {
       { model: "verification", where: [{ field: "email", value: "x" }] },
       { model: "session", data: { email: "x", userId: "u1" } },
     ])
+  })
+
+  describe("回数制限のキー（#306）", () => {
+    const KEY = "203.0.113.5|/sign-in/email-otp"
+    const HASHED = `h${KEY.length}`
+
+    it.each(["rateLimit", "rateLimits"])("%s の書き込みと where の key をハッシュにする", async (model) => {
+      const t = setup()
+      const where = [
+        { field: "key", value: KEY },
+        { field: "count", operator: "lt" as const, value: 3 },
+      ]
+      await t.adapter.create({ model, data: { key: KEY, count: 1, lastRequest: 5 } })
+      await t.adapter.findMany({ model, where: [{ field: "key", value: KEY, operator: "eq" }] })
+      await t.adapter.incrementOne({ model, where, increment: { count: 1 }, set: { lastRequest: 6 } })
+      await t.adapter.update({ model, where, update: { key: KEY } })
+      expect(t.calls.map((c) => c.args)).toEqual([
+        { model, data: { key: HASHED, count: 1, lastRequest: 5 } },
+        { model, where: [{ field: "key", value: HASHED, operator: "eq" }] },
+        {
+          model,
+          where: [{ field: "key", value: HASHED }, where[1]],
+          increment: { count: 1 },
+          set: { lastRequest: 6 },
+        },
+        { model, where: [{ field: "key", value: HASHED }, where[1]], update: { key: HASHED } },
+      ])
+      expect(t.lookup).not.toHaveBeenCalled()
+    })
+
+    it("key のない条件（古い行の掃除）はそのまま渡す", async () => {
+      const t = setup()
+      const where = [{ field: "lastRequest", operator: "lt" as const, value: 1 }]
+      await t.adapter.deleteMany({ model: "rateLimit", where })
+      expect(t.calls[0].args).toEqual({ model: "rateLimit", where })
+    })
+
+    it.each([
+      [{ field: "key", value: "203.0.113.5", operator: "starts_with" as const }],
+      [{ field: "key", value: ["203.0.113.5|/x"], operator: "in" as const }],
+      [{ field: "key", value: "203.0.113.5|/x", operator: "ne" as const }],
+      [{ field: "key", value: null }],
+    ])("key を等号以外で使うと例外になり、文言に値を出さない（%#）", async (cond) => {
+      const t = setup()
+      const error = await t.adapter.findMany({ model: "rateLimit", where: [cond] }).catch((e: Error) => e)
+      expect(error).toBeInstanceOf(Error)
+      expect(String(error)).not.toContain("203.0.113.5")
+      expect(t.calls).toEqual([])
+    })
+
+    it("key での並びは断る", async () => {
+      const t = setup()
+      await expect(
+        t.adapter.findMany({ model: "rateLimit", sortBy: { field: "key", direction: "asc" } })
+      ).rejects.toThrow()
+    })
+
+    it("ほかのモデルの key という列は触らない", async () => {
+      const t = setup()
+      await t.adapter.findOne({ model: "verification", where: [{ field: "key", value: KEY }] })
+      expect(t.calls[0].args.where).toEqual([{ field: "key", value: KEY }])
+    })
   })
 
   it("トランザクションの中の adapter も包む", async () => {

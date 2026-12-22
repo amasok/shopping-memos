@@ -81,6 +81,125 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     expect(JSON.stringify(row)).not.toContain(email.split("@")[0])
   })
 
+  describe("IP の暗号化と HMAC（#306）", () => {
+    type Kind = "sent" | "attempted" | "locked" | "unlocked" | "passkey_registered"
+
+    async function rawRows(emailHash: string) {
+      return ctx.client<{ ip: string; ip_hash: string | null; kind: string }[]>`
+        SELECT ip, ip_hash, kind FROM otp_events WHERE email_hash = ${emailHash} ORDER BY created_at, kind`
+    }
+
+    /** 切り替えの前のコードが書いた行（ip は平文、ip_hash は NULL）。ip に暗号文を渡せば、書き戻しの後の行になる */
+    async function legacy(emailHash: string, kind: Kind, ip: string, at: Date) {
+      await ctx.client`INSERT INTO otp_events (id, email_hash, ip, kind, created_at)
+        VALUES (${crypto.randomUUID()}, ${emailHash}, ${ip}, ${kind}, ${at.toISOString().replace("Z", "")})`
+    }
+
+    const ago = (ms: number) => new Date(Date.now() - ms)
+
+    it("コードの送信と照合の記録の IP は暗号文で保存され、ip_hash は HMAC になる", async () => {
+      const { repo, email } = setup()
+      await repo.guardSend(email, IP)
+      await repo.guardVerify(email, IP)
+      await repo.recordUnlocked(email, IP)
+      const raw = await rawRows(repo.hashEmail(email))
+      expect(raw.map((r) => r.kind).sort()).toEqual(["attempted", "sent", "unlocked"])
+      for (const r of raw) {
+        expect(r.ip).toMatch(/^s1\.1\./)
+        expect(r.ip_hash).toBe(repo.hashIp(IP))
+        expect(JSON.stringify(r)).not.toContain(IP)
+      }
+      expect((await rows(repo, email)).map((r) => r.ip)).toEqual([IP, IP, IP])
+      expect(repo.hashIp(IP)).not.toBe(repo.hashIp(OTHER_IP))
+    })
+
+    it("IP に結びつかない記録（passkey_notified）も、unknown の暗号文と HMAC を入れる", async () => {
+      const { repo, email } = setup()
+      await repo.recordPasskeyNotified(email)
+      const [raw] = await rawRows(repo.hashEmail(email))
+      expect(raw.ip).toMatch(/^s1\.1\./)
+      expect(raw.ip_hash).toBe(repo.hashIp("unknown"))
+    })
+
+    it("切り替えの前の平文の locked だけがあるときもロックされる", async () => {
+      const { repo, email } = setup()
+      await legacy(repo.hashEmail(email), "locked", IP, ago(60 * MIN))
+      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "locked" })
+      expect(await repo.guardSend(email, IP)).toEqual({ kind: "silent", reason: "locked" })
+      // ロックは IP ごと
+      expect(await repo.guardSend(email, OTHER_IP)).toEqual({ kind: "send" })
+    })
+
+    it("切り替えの前の平文の attempted が 9 件あるとき、次の照合でロックされる", async () => {
+      const { repo, email } = setup()
+      for (let i = 0; i < 9; i++) await legacy(repo.hashEmail(email), "attempted", IP, ago((60 - i) * MIN))
+      await repo.guardSend(email, IP)
+      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "verify", locksAfter: true })
+      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "locked" })
+    })
+
+    it("切り替えの前の平文の sent も「アドレス × IP」の上限に数える（最新の sent が平文の行のときも）", async () => {
+      const { repo, email } = setup()
+      for (let i = 0; i < 5; i++) await legacy(repo.hashEmail(email), "sent", IP, ago((50 - i * 10) * MIN))
+      expect(await repo.guardSend(email, IP)).toEqual({ kind: "silent", reason: "address-ip-limit" })
+      expect(await repo.guardSend(email, OTHER_IP)).toEqual({ kind: "send" })
+    })
+
+    it("切り替えの前の平文の行は、IP ごとの 1 日の送信の数にも、新しい行と合わせて数える", async () => {
+      const ip = "203.0.113.77"
+      const a = setup()
+      const b = setup()
+      await legacy(a.repo.hashEmail(a.email), "sent", ip, ago(60 * MIN))
+      await legacy(a.repo.hashEmail(a.email), "sent", ip, ago(25 * 60 * MIN))
+      await legacy(a.repo.hashEmail(a.email), "attempted", ip, ago(60 * MIN))
+      await b.repo.guardSend(b.email, ip)
+      expect(await a.repo.sentFromIpLast24h(ip)).toBe(2)
+      expect(await a.repo.sentFromIpLast24h("203.0.113.78")).toBe(0)
+    })
+
+    it("切り替えの前の平文のパスキーの登録も、IP ごとの上限に数える", async () => {
+      const ip = "203.0.113.79"
+      const other = setup()
+      const { repo, email } = setup()
+      for (let i = 0; i < 9; i++) await legacy(repo.hashEmail(other.email), "passkey_registered", ip, ago((60 - i) * MIN))
+      expect(await repo.guardPasskeyRegistration(email, ip)).toEqual({ kind: "allow" })
+      expect((await repo.guardPasskeyRegistration(email, ip)).kind).not.toBe("allow")
+      expect((await repo.checkPasskeyRegistration(email, ip)).kind).not.toBe("allow")
+    })
+
+    it("ip を復号できない行があっても、コードの送信と照合が動く", async () => {
+      const { repo, email } = setup()
+      const hash = repo.hashEmail(email)
+      const broken = `s1.9.${"A".repeat(60)}`
+      const log = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        // ip_hash のある行と、ない行（最新の sent・unlocked にも当たる）の両方
+        await ctx.client`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind, created_at)
+          VALUES (${crypto.randomUUID()}, ${hash}, ${broken}, ${repo.hashIp(IP)}, 'attempted', ${ago(30 * MIN).toISOString().replace("Z", "")})`
+        await legacy(hash, "unlocked", broken, ago(40 * MIN))
+        await legacy(hash, "sent", broken, ago(20 * MIN))
+        await legacy(hash, "attempted", broken, ago(19 * MIN))
+        expect(await repo.guardVerify(email, IP)).toEqual({ kind: "verify", locksAfter: false })
+        expect(await repo.guardSend(email, IP)).toEqual({ kind: "send" })
+        expect(log.mock.calls.flat().join(" ")).not.toContain(broken)
+      } finally {
+        log.mockRestore()
+      }
+    })
+
+    it("IP を復号できない行も、1 つのコードの 3 回には数える", async () => {
+      const { repo, email } = setup()
+      await repo.guardSend(email, IP, ago(5 * MIN))
+      const log = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        for (let i = 0; i < 3; i++) await legacy(repo.hashEmail(email), "attempted", `s1.9.${"A".repeat(60)}`, ago((4 - i) * MIN))
+        expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "code-attempts-exceeded" })
+      } finally {
+        log.mockRestore()
+      }
+    })
+  })
+
   it("同じアドレスは同じ HMAC になり、鍵が違えば別の値になる", () => {
     const a = new ctx.Repo(ctx.db, HMAC_KEY)
     const b = new ctx.Repo(ctx.db, `${HMAC_KEY}-other`)

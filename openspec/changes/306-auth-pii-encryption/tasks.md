@@ -6,15 +6,15 @@
 
 ## 1. 暗号化と HMAC（リリース A。expand）
 
-- [ ] 1.1 `src/infrastructure/auth/__tests__/adapter-calls.db.test.ts` に、セッション・検証・`rateLimit` の呼び出しの確かめを足す（design のリスク）。design の D1 と違えば、止めてリーダーに相談する
-- [ ] 1.2 `keyedHash.ts` をテストを先に書いて作る（「用途が違えば HMAC の値も違う」）
-- [ ] 1.3 `encryptedText` に `acceptPlaintext` を足す。平文をそのまま返すこと、暗号文の形で復号できない値は例外にすること、書き込みはいつも暗号化することをテストする
-- [ ] 1.4 `schema.ts`: `auth_sessions` の 2 列・`auth_verifications.value`・`otp_events.ip` を `encryptedText`（`acceptPlaintext`）にし、`otp_events.ip_hash`（NULL 可）と新しいインデックスを足して migration を作る。足すだけなことを確かめる
-- [ ] 1.5 セッションの確かめ（「ログインしたセッションの IP と User-Agent は暗号文で保存される」「IP と User-Agent が取れないログインもできる」、移行の間: 平文の IP のセッションでもログインが続く）。Better Auth の `getIP` は `NODE_ENV` が test・development だと `127.0.0.1` を返すので、IP が取れない場合は `getIP` を差し替えるか、`NODE_ENV` を変えて流す
-- [ ] 1.6 `OtpEventRepository` を `ip_hash` で数える形にし、`sentFromIpToday` を移す。`ip` は `ip_hash` が NULL の行だけで読む（「コードの送信と照合の記録の IP は暗号文で保存される」「同じ IP の記録は同じ ip_hash になり、24 時間の上限が効く」「ロックは IP を変えると別に数える」、移行の間: `ip_hash` のない平文の `locked` だけがあるときもロックされる・平文の `attempted` が 9 件あるときに次の照合でロックされる・平文の行が最新の `sent` でもあるときも上限に数える・`ip` を復号できない行があってもコードの送信と照合が動く）。`encryptedColumns.test.ts` の除外を足す。`adapter-calls`・`passkey`・`passkey.attack`・`passkey.limit.attack` の `*.db.test.ts` の後始末は `inArray(otpEvents.ip, …)` で消していて、暗号化すると 0 件になるので、`ip_hash` で消す形に直す
-- [ ] 1.7 `verification.storeIdentifier` と `hasLiveOtp`（「コードを送っても検証の表にメールアドレスは残らない」「まちがったコードの後の書き直しでもメールアドレスは残らない」「パスキーの登録を始めても検証の表にメールアドレスは残らない」、移行の間: 切り替えの前に送ったコードでログインできる）
-- [ ] 1.8 `encryptingAdapter` の `rateLimit`（「1 分の回数制限の表に IP は残らない」、`key` を等号以外で使うと例外になる）
-- [ ] 1.9 書き戻しの確かめ（「鍵の入れ替えは認証の記録の列にも効く」、`encrypt` で平文のセッションと `otp_events` が暗号文になる）
+- [x] 1.1 `src/infrastructure/auth/__tests__/adapter-calls.db.test.ts` に、セッション・検証・`rateLimit` の呼び出しの確かめを足す（design のリスク）。design の D1 と違えば、止めてリーダーに相談する
+- [x] 1.2 `keyedHash.ts` をテストを先に書いて作る（「用途が違えば HMAC の値も違う」）
+- [x] 1.3 `encryptedText` に `acceptPlaintext` を足す。平文をそのまま返すこと、暗号文の形で復号できない値は例外にすること、書き込みはいつも暗号化することをテストする
+- [x] 1.4 `schema.ts`: `auth_sessions` の 2 列・`auth_verifications.value`・`otp_events.ip` を `encryptedText`（`acceptPlaintext`）にし、`otp_events.ip_hash`（NULL 可）と新しいインデックスを足して migration を作る。足すだけなことを確かめる
+- [x] 1.5 セッションの確かめ（「ログインしたセッションの IP と User-Agent は暗号文で保存される」「IP と User-Agent が取れないログインもできる」、移行の間: 平文の IP のセッションでもログインが続く）。Better Auth の `getIP` は `NODE_ENV` が test・development だと `127.0.0.1` を返すので、IP が取れない場合は `getIP` を差し替えるか、`NODE_ENV` を変えて流す
+- [x] 1.6 `OtpEventRepository` を `ip_hash` で数える形にし、`sentFromIpToday` を移す。`ip` は `ip_hash` が NULL の行だけで読む（「コードの送信と照合の記録の IP は暗号文で保存される」「同じ IP の記録は同じ ip_hash になり、24 時間の上限が効く」「ロックは IP を変えると別に数える」、移行の間: `ip_hash` のない平文の `locked` だけがあるときもロックされる・平文の `attempted` が 9 件あるときに次の照合でロックされる・平文の行が最新の `sent` でもあるときも上限に数える・`ip` を復号できない行があってもコードの送信と照合が動く）。`encryptedColumns.test.ts` の除外を足す。`adapter-calls`・`passkey`・`passkey.attack`・`passkey.limit.attack` の `*.db.test.ts` の後始末は `inArray(otpEvents.ip, …)` で消していて、暗号化すると 0 件になるので、`ip_hash` で消す形に直す
+- [x] 1.7 `verification.storeIdentifier` と `hasLiveOtp`（「コードを送っても検証の表にメールアドレスは残らない」「まちがったコードの後の書き直しでもメールアドレスは残らない」「パスキーの登録を始めても検証の表にメールアドレスは残らない」、移行の間: 切り替えの前に送ったコードでログインできる）
+- [x] 1.8 `encryptingAdapter` の `rateLimit`（「1 分の回数制限の表に IP は残らない」、`key` を等号以外で使うと例外になる）
+- [x] 1.9 書き戻しの確かめ（「鍵の入れ替えは認証の記録の列にも効く」、`encrypt` で平文のセッションと `otp_events` が暗号文になる）
 - [ ] 1.10 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 2. ログイン履歴・掃除・プライバシーポリシー・プロフィール画像（リリース A）
