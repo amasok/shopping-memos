@@ -20,7 +20,9 @@ type Step = { name?: string; run?: string; uses?: string; if?: string; env?: Rec
 type Job = {
   "runs-on"?: string
   needs?: string | string[]
+  name?: string
   if?: string
+  strategy?: { "fail-fast"?: boolean; matrix?: { shard?: number[] } }
   "timeout-minutes"?: number
   environment?: string
   permissions?: Record<string, string>
@@ -43,7 +45,8 @@ const workflow = parse(
     "utf-8"
   )
 ) as Workflow
-const e2e = workflow.jobs.e2e
+// E2E の本体。4 つに分けて同時に流し、結果は e2e ジョブ（必須チェックの「E2E Tests」）がまとめる
+const e2e = workflow.jobs["e2e-shard"]
 
 function stepIndex(command: string): number {
   return e2e.steps.findIndex((s) => s.run?.includes(command))
@@ -157,10 +160,57 @@ describe("CI ワークフローの E2E ジョブ", () => {
     expect(needs).not.toContain("migrate")
   })
 
-  it("main への PR と main への push だけで実行する（develop への PR では動かさない。#142）", () => {
-    expect(e2e.if).toBe(
-      "(github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
-    )
+  it("PR（develop 向けも main 向けも）と main への push で実行する", () => {
+    expect(e2e.if).toBe("github.event_name == 'pull_request' || github.ref == 'refs/heads/main'")
+  })
+
+  describe("組に分けて同時に流す", () => {
+    const shards = e2e.strategy?.matrix?.shard ?? []
+
+    it("組の番号は 1 から順に並び、1 つが落ちてもほかの組を止めない", () => {
+      expect(shards.length).toBeGreaterThan(1)
+      expect(shards).toEqual(shards.map((_, i) => i + 1))
+      expect(e2e.strategy?.["fail-fast"]).toBe(false)
+    })
+
+    it("全部の組を合わせると全件になるよう、組の番号と数は matrix から渡す", () => {
+      const step = e2e.steps[stepIndex("test:e2e")]
+      expect(step.env).toEqual({ SHARD: "${{ matrix.shard }}", SHARDS: "${{ strategy.job-total }}" })
+      expect(step.run).toContain('--shard="$SHARD/$SHARDS"')
+      expect(step.if).toBeUndefined()
+    })
+
+    it("offline は、matrix にある組のちょうど 1 つで流す", () => {
+      const condition = e2e.steps[stepIndex("--project=offline")].if ?? ""
+      const shard = Number(/^matrix\.shard == (\d+)$/.exec(condition)?.[1])
+      expect(shards).toContain(shard)
+    })
+  })
+
+  describe("結果をまとめる「E2E Tests」（main の必須チェック）", () => {
+    const summary = workflow.jobs.e2e
+
+    it("組が落ちても飛ばされず、必ず結果を出す", () => {
+      expect(summary.name).toBe("E2E Tests")
+      expect([summary.needs ?? []].flat()).toEqual(["e2e-shard"])
+      // always() がないと、組が落ちたときに skipped になり、必須チェックを通ったことになる
+      expect(summary.if).toBe(`\${{ always() && (${e2e.if}) }}`)
+    })
+
+    it.each([
+      ["success", true],
+      ["failure", false],
+      ["cancelled", false],
+      ["skipped", false],
+      ["", false],
+    ])("組の結果が「%s」のとき、成功になるか: %s", (value, ok) => {
+      expect(summary.steps).toHaveLength(1)
+      const [step] = summary.steps
+      expect(step.if).toBeUndefined()
+      expect(step.env).toEqual({ RESULT: "${{ needs.e2e-shard.result }}" })
+      const result = spawnSync("bash", ["-e", "-c", step.run ?? ""], { env: { ...process.env, RESULT: value } })
+      expect(result.status === 0).toBe(ok)
+    })
   })
 
   describe("実行する Playwright のプロジェクト（#142）", () => {
@@ -188,7 +238,7 @@ describe("CI ワークフローの E2E ジョブ", () => {
     })
 
     it.each([["refs/pull/2/merge"], ["refs/heads/main"]])(
-      "E2E ジョブが動くとき（main への PR と push）は、Mobile Chrome も含めて全部流す（%s）",
+      "E2E ジョブが動くときは、Mobile Chrome も含めて全部流す（%s）",
       (ref) => {
         expect(projectsFor(ref)).toEqual(["chromium", "chromium-auth", "Mobile Chrome"])
       }

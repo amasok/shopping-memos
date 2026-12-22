@@ -70,7 +70,7 @@ flowchart LR
 
 - Vercel は main と develop だけデプロイする（`vercel.json`）
 - 列の暗号化の鍵（`FIELD_ENCRYPTION_KEYS`・`EMAIL_LOOKUP_KEY` など。#297）は Vercel の Sensitive の環境変数に置き、Production と Preview は同じ値にする（Preview がつながる Neon の develop ブランチは本番から作られ、`DATABASE_URL` の項目も共通のため）。ローカル・テストは固定のテスト用の鍵。既存の値の書き戻しと鍵の入れ替えは保守用の API（`/api/maintenance/encryption`。`MAINTENANCE_TOKEN` が無ければ 404）と `scripts/encryption-maintenance.sh` で行う。手順は `docs/operations/encryption-keys.md`
-- CI: PR と main への push で lint・typecheck・unit test・coverage・build。E2E は main への PR と push だけ（develop への PR はローカルの E2E の件数を本文に書く）
+- CI: PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（4 つに分けて同時に流す）
 - 運用の細かい規則は `.claude/rules/team-operation.md`
 
 ## 3. 境界づけられたコンテキストと層

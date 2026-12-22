@@ -276,9 +276,9 @@ jobs:
   # 以前は main 向けだけだった（#142）が、public リポジトリで標準のランナーが無料なので広げた（2026-12-22）
   # ログイン済みテスト（e2e/auth）は実DBが必要なため Postgres サービスを起動する
   # 1 本では約 15 分かかるので、4 つに分けて同時に流す。DB・サーバー・ログインの準備は組ごとに別なので、互いに影響しない。
-  # 自分でビルドするので、test・build は待たない（どれが落ちてもマージは止まる）
+  # 自分でビルドするので、test・build は待たない
   e2e-shard:
-    name: E2E (${{ matrix.shard }}/4)
+    name: E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     # ubuntu-latest(26.04) は Playwright 1.58 が未対応のため、対応OSに固定する
     runs-on: ubuntu-24.04
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
@@ -371,7 +371,11 @@ jobs:
       # Mobile Chrome も含めて全部流す。
       # auth-setup は chromium-auth の dependencies で自動的に入る。npm run test:e2e:local と同じプロジェクト
       - name: Run E2E tests
-        run: npm run test:e2e -- --project=chromium --project=chromium-auth --project="Mobile Chrome" --shard=${{ matrix.shard }}/4
+        run: npm run test:e2e -- --project=chromium --project=chromium-auth --project="Mobile Chrome" --shard="$SHARD/$SHARDS"
+        env:
+          SHARD: ${{ matrix.shard }}
+          # 組の数は matrix から取る（数を直に書くと、片方だけ変えたときにテストが黙って減る）
+          SHARDS: ${{ strategy.job-total }}
 
       # SW・オフライン（e2e/offline）。SW を有効にするため本番ビルド（next start, port 3100）で実行する。
       # 短い（約 20 秒）ので分けず、1 つ目の組だけで流す
