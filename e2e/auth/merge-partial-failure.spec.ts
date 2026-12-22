@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
-import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
+import { syncMerge, trpcQuery } from "./fixtures/trpc-helpers"
 
 /**
  * #90: sync.merge で 1 件が失敗（ID 重複）しても、PostgreSQL のトランザクションが
@@ -17,12 +17,11 @@ test.describe("sync.merge の一部失敗 (#90)", () => {
     }
   }
   const now = new Date().toISOString()
-  const emptyData = { items: [], tags: [], lists: [], listItems: [], history: [] }
 
   test("重複 ID のタグが 1 件あっても、ほかのタグとアイテムはマージされる", async ({ request }) => {
     const dupTagId = testUUID()
-    const first = await trpcMutation<MergeResult>(request, "sync.merge", {
-      data: { ...emptyData, tags: [{ id: dupTagId, name: "重複タグ", createdAt: now }] },
+    const first = await syncMerge<MergeResult>(request, {
+      tags: [{ id: dupTagId, name: "重複タグ", createdAt: now }],
     })
     expect(first.mergeResult.mergedCounts.tags).toBe(1)
 
@@ -32,17 +31,12 @@ test.describe("sync.merge の一部失敗 (#90)", () => {
 
     const newTagId = testUUID()
     const itemId = testUUID()
-    const second = await trpcMutation<MergeResult>(request, "sync.merge", {
-      data: {
-        ...emptyData,
-        tags: [
-          { id: dupTagId, name: "重複タグ", createdAt: now },
-          { id: newTagId, name: "新規タグ", createdAt: now },
-        ],
-        items: [
-          { id: itemId, name: "マージされるアイテム", quantity: 1, tagIds: [newTagId], createdAt: now },
-        ],
-      },
+    const second = await syncMerge<MergeResult>(request, {
+      tags: [
+        { id: dupTagId, name: "重複タグ", createdAt: now },
+        { id: newTagId, name: "新規タグ", createdAt: now },
+      ],
+      items: [{ id: itemId, name: "マージされるアイテム", quantity: 1, tagIds: [newTagId], createdAt: now }],
     })
 
     expect(second.mergeResult.mergedCounts.tags).toBe(1)

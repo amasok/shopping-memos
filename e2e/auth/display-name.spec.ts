@@ -1,7 +1,8 @@
-import { test, expect, type Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
+import { test, expect } from "./fixtures/test"
 import { E2E_ORIGIN } from "../ports"
 import { e2eHeaders } from "./fixtures/db-helpers"
-import { dismissKeySetup, loginWithOtp } from "./fixtures/auth-helpers"
+import { loginWithOtp } from "./fixtures/auth-helpers"
 import { trpcMutation } from "./fixtures/trpc-helpers"
 
 /**
@@ -48,7 +49,6 @@ async function sessionUser(page: Page): Promise<{ name: string; email: string } 
 
 test.beforeEach(async ({ page }) => {
   await useOwnIp(page)
-  await dismissKeySetup(page)
 })
 
 test("新しいアドレスでログインすると表示名の設定に進み、表示名を入れるとホームに移る", async ({ page }) => {

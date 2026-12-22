@@ -1,5 +1,7 @@
 import { type APIRequestContext } from "@playwright/test"
+import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2E_ORIGIN } from "../../ports"
+import { openRows, sealerFor } from "./e2ee-helpers"
 
 const ORIGIN = E2E_ORIGIN
 const TRPC_URL = `${ORIGIN}/api/trpc`
@@ -41,18 +43,25 @@ export type PulledData = { tags: PulledRow[]; items: PulledRow[]; lists: PulledR
 
 /**
  * そのユーザーが読めるサーバーのデータを、sync.pull でカーソルなしから全部読む（#62 O11。消した catalog.getItems などの代わり）。
- * deletedAt の入った行（tombstone）も含むので、使う側で除く
+ * deletedAt の入った行（tombstone）も含むので、使う側で除く。暗号化された個人の行の値は解いて返す（#299）
  */
 export async function pullAll(request: APIRequestContext): Promise<PulledData> {
   const all: PulledData = { tags: [], items: [], lists: [], listItems: [] }
   let cursor: string | undefined
   for (let page = 0; page < 100; page++) {
     const res = await trpcQuery<{ changes: PulledData; nextCursor: string; hasMore: boolean }>(request, "sync.pull", {
-      protocolVersion: 2,
+      protocolVersion: 3,
       ...(cursor ? { cursor } : {}),
     })
     for (const key of Object.keys(all) as (keyof PulledData)[]) all[key].push(...res.changes[key])
-    if (!res.hasMore) return all
+    if (!res.hasMore) {
+      return {
+        tags: await openRows(request, "tags", all.tags),
+        items: await openRows(request, "items", all.items),
+        lists: await openRows(request, "shopping_lists", all.lists),
+        listItems: await openRows(request, "list_items", all.listItems),
+      }
+    }
     cursor = res.nextCursor
   }
   throw new Error("sync.pull が終わらない")
@@ -66,15 +75,53 @@ export async function serverItems(request: APIRequestContext, groupId?: string |
 
 export type PushOp = { entity: "item" | "tag" | "list" | "listItem"; entityId: string; type: string; patch?: Record<string, unknown> }
 
-/** sync.push で操作を送り、結果の status を返す（#62 O11。消した catalog.createItem などの代わり） */
+const TABLES: Record<PushOp["entity"], E2eeTable> = {
+  item: "items",
+  tag: "tags",
+  list: "shopping_lists",
+  listItem: "list_items",
+}
+
+/** 個人のデータの操作を sync.push で送り、結果の status を返す。値は暗号化して送る（#299） */
 export async function syncPush(
   request: APIRequestContext,
   operations: PushOp[]
 ): Promise<string[]> {
   const clientTime = new Date().toISOString()
+  const seal = await sealerFor(request)
+  const sealed = await Promise.all(
+    operations.map(async (op) =>
+      op.patch ? { ...op, patch: await seal(TABLES[op.entity], op.entityId, op.patch) } : op
+    )
+  )
   const res = await trpcMutation<{ results: Array<{ status: string }> }>(request, "sync.push", {
-    protocolVersion: 2,
-    operations: operations.map((op) => ({ opId: crypto.randomUUID(), clientTime, ...op })),
+    protocolVersion: 3,
+    operations: sealed.map((op) => ({ opId: crypto.randomUUID(), clientTime, ...op })),
   })
   return res.results.map((r) => r.status)
+}
+
+/** そのユーザーの個人のタグ（catalog.getTags。名前は解いて返す） */
+export async function serverTags(request: APIRequestContext): Promise<Array<{ id: string; name: string }>> {
+  return openRows(request, "tags", await trpcQuery<Array<{ id: string; name: string }>>(request, "catalog.getTags", {}))
+}
+
+type MergeRow = { id: string; [key: string]: unknown }
+export type MergeData = { tags: MergeRow[]; items: MergeRow[]; lists: MergeRow[]; listItems: MergeRow[]; history: MergeRow[] }
+
+/** 個人のデータを sync.merge で送る。端末と同じく、値を暗号化して版 3 で送る（#299） */
+export async function syncMerge<T>(request: APIRequestContext, data: Partial<MergeData>): Promise<T> {
+  const sealRow = await sealerFor(request)
+  const seal = (table: E2eeTable, rows: MergeRow[] = []) =>
+    Promise.all(rows.map((row) => sealRow(table, row.id, row)))
+  return trpcMutation<T>(request, "sync.merge", {
+    protocolVersion: 3,
+    data: {
+      tags: await seal("tags", data.tags),
+      items: await seal("items", data.items),
+      lists: await seal("shopping_lists", data.lists),
+      listItems: await seal("list_items", data.listItems),
+      history: data.history ?? [],
+    },
+  })
 }

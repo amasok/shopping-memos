@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { randomUUID } from "crypto"
 import { E2E_ORIGIN } from "../../ports"
+import { sealForUser } from "./e2ee-helpers"
 
 const SEED_API_URL = `${E2E_ORIGIN}/api/e2e/seed`
 
@@ -87,16 +88,19 @@ export async function addGroupMember(data: {
   }
 }
 
-/** アイテムを作成 */
+/** アイテムを作成。個人のアイテムは、サーバーにあるのと同じ暗号化した値で入れる（#299） */
 export async function seedItems(data: {
   userId: string
   groupId?: string
   items: Array<{ id: string; name: string; quantity?: number; memo?: string }>
 }): Promise<void> {
+  const items = data.groupId
+    ? data.items
+    : await Promise.all(data.items.map((item) => sealForUser(data.userId, "items", item.id, item)))
   const res = await fetch(SEED_API_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...e2eHeaders() },
-    body: JSON.stringify({ action: "seed-items", data }),
+    body: JSON.stringify({ action: "seed-items", data: { ...data, items } }),
   })
   if (!res.ok) {
     const body = await res.text()
