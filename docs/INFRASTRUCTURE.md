@@ -239,7 +239,7 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 | 変数 | 値 | Production | Preview |
 |------|----|-----------|---------|
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32`（32 文字以上） | ○ | ○（本番と別の値） |
-| `BETTER_AUTH_URL` | `https://list.kounoco.net` / Preview は develop の固定 URL `https://shopping-memos-git-develop-amasoks-projects.vercel.app` | ○ | ○ |
+| `BETTER_AUTH_URL` | `https://list.kounoco.net` / Preview は develop に割り当てた固定のドメイン `https://list-dev.kounoco.net`（#347） | ○ | ○ |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Preview のほかのホスト（カンマ区切りのオリジン） | — | 必要なら |
 | `OTP_EVENT_HMAC_KEY` | `openssl rand -base64 32`（`BETTER_AUTH_SECRET` と別の値） | ○ | ○ |
 | `AUTH_INVESTIGATION_TOKEN` | 不正ログインの調査用の API のトークン（#306）。`openssl rand -base64 48`（32 文字以上。`MAINTENANCE_TOKEN` と別の値）。Sensitive。使った後は、置いている間に作ったデプロイも消す（`docs/operations/auth-investigation.md`） | **調査の間だけ** | **入れない** |
@@ -251,15 +251,15 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 | `EMAIL_FROM` | `買い物メモ <noreply@mail.kounoco.net>` | ○ | ○ |
 | `EMAIL_RECIPIENT_ALLOWLIST` | 家族と開発者のアドレス（カンマ区切り） | 設定しない | ○（必須） |
 | `OTP_ALERT_EMAIL` | 送信数のアラートの宛先（A3b） | ○（必須。起動時に確かめる） | 任意 |
-| `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | A5b が main に出るリリースから `true`（それまでは入れない） | **入れない**（`true` なら起動時に止まる） |
-| `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可） | パスキーを有効にするとき必須 | 入れない |
+| `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | A5b が main に出るリリースから `true`（それまでは入れない） | `true`（#347。`BETTER_AUTH_URL` が `vercel.app` の URL のままなら起動時に止まる） |
+| `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可）。Preview は `list-dev.kounoco.net` | パスキーを有効にするとき必須 | パスキーを有効にするとき必須 |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
 - `NEXTAUTH_URL`・`AUTH_URL` は今までどおり入れない（Better Auth は `BETTER_AUTH_URL` だけを読む）
-- パスキー（#61 A5）: `NEXT_PUBLIC_PASSKEY_ENABLED` は Preview に入れない（ホストがデプロイごとに変わり、登録したパスキーが使えなくなるため。入れると起動時に止まる）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
-- Preview の確認（A5）: パスキーの UI（設定画面のパスキーの欄）が出ないこと、`/api/auth/passkey/generate-authenticate-options` が 404 なこと
+- パスキー（#61 A5・#347）: Preview では、固定のドメイン `list-dev.kounoco.net` でだけ有効にできる（`vercel.app` の URL はデプロイごとに変わり、登録したパスキーが使えなくなるため、起動時に止める）。Preview の 3 つ（`BETTER_AUTH_URL`・`PASSKEY_RP_ID`・`NEXT_PUBLIC_PASSKEY_ENABLED`）は一緒に入れ、一緒に戻す。本番のドメインの下の名前（`*.list.kounoco.net`）は使わない（本番のパスキーを Preview の画面から求められるため）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
+- Preview の確認（#347）: `https://list-dev.kounoco.net` をログインしていないブラウザで開くと Vercel のログイン画面が出ること、パスキーの登録とログインができること
 
 ### ユーザーの作業
 
