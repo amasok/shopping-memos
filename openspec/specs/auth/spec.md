@@ -469,30 +469,6 @@
 - **WHEN** `NEXT_PUBLIC_PASSKEY_ENABLED` が未設定で、ログイン画面と、ログイン中の設定画面を開く
 - **THEN** 「パスキーでログイン」のボタンも、設定画面のパスキーの欄も出ず、メールアドレスの入力欄はパスキーの候補を求めない
 
-### Requirement: パスキーの RP ID とオリジンの固定
-
-システムは、パスキーが有効なとき、WebAuthn の RP ID を環境変数 `PASSKEY_RP_ID` の値に固定し、リクエストの Host ヘッダからは決めてはならない（MUST NOT）。受け付けるオリジンは `BETTER_AUTH_URL` だけとする（`BETTER_AUTH_TRUSTED_ORIGINS` の Preview のホストは含めない）。サーバーの起動時に、次のどれかに当たれば止める: 本番・Vercel・本番のビルド（`NODE_ENV=production`。E2E を含む）で有効なのに `PASSKEY_RP_ID` がない、ホスト名の形でない、`BETTER_AUTH_URL` のホストと一致しない、Vercel の Preview で有効にしている。
-
-#### Scenario: Preview でパスキーを有効にすると起動で止まる
-- **WHEN** `VERCEL_ENV=preview` で `NEXT_PUBLIC_PASSKEY_ENABLED=true` にして、認証の環境変数を確かめる
-- **THEN** 設定のエラーになり、エラーのメッセージには環境変数の名前だけが入る
-
-#### Scenario: RP ID がアプリのホストと合わないと起動で止まる
-- **WHEN** `VERCEL_ENV=production`・`BETTER_AUTH_URL=https://list.kounoco.net` で、`PASSKEY_RP_ID` を `shopping-memos.vercel.app`・`kounoco.net`・`https://list.kounoco.net`・未設定のそれぞれにして、パスキーを有効にして確かめる
-- **THEN** どれも設定のエラーになる
-
-#### Scenario: RP ID がアプリのホストと同じなら起動できる
-- **WHEN** `VERCEL_ENV=production`・`BETTER_AUTH_URL=https://list.kounoco.net`・`PASSKEY_RP_ID=list.kounoco.net` で、パスキーを有効にして確かめる
-- **THEN** エラーにならず、RP ID は `list.kounoco.net`、受け付けるオリジンは `https://list.kounoco.net` だけになる
-
-#### Scenario: Preview のホストのオリジンからの応答ではパスキーを使えない
-- **WHEN** `BETTER_AUTH_TRUSTED_ORIGINS` に別のホストを入れたサーバーで、clientData の origin がそのホストの登録の応答と認証の応答を、登録の確認とログインの確認の API に送る
-- **THEN** どちらも断られ、パスキーは保存されず、セッションも作られない
-
-#### Scenario: ローカルでは RP ID を省くとアプリのホストを使う
-- **WHEN** Vercel の外の開発（`NODE_ENV=development`）で、`BETTER_AUTH_URL=http://localhost:3000`、`PASSKEY_RP_ID` を未設定にして、パスキーを有効にして確かめる
-- **THEN** RP ID は `localhost` になる
-
 ### Requirement: パスキーの登録
 
 システムは、ログイン中のユーザーが、直近 10 分以内にログインしたセッション（セッションを作った時刻から 600 秒未満）でだけ、パスキーを登録できるようにしなければならない（MUST）。登録には、利用者の確認（生体認証・PIN・画面のロック）を必須にし（`userVerification: "required"`）、端末に保存されるパスキー（`residentKey: "required"`）にする。登録したパスキーは、そのセッションのユーザーのものにする。登録の API でセッションを新しく作らせない。登録のオプションの WebAuthn のユーザー名（`user.name`）は、そのユーザーのメールアドレスにする（パスキーの名前を入れない。共有の端末で、だれのパスキーか見分けられるように）。パスキーの名前は登録の確認のときだけ受け付け、名前がなければ「パスキー」にする。名前は前後の空白を除いて 1〜32 文字（コードポイントで数える）とし、改行・制御文字・Unicode の書式の文字を含む名前は受け付けない。
@@ -952,3 +928,35 @@
 #### Scenario: 同じユーザーで再ログインすると残っていた変更を送る
 - **WHEN** セッション切れで未送信の変更を残したあと、同じユーザーでログインする
 - **THEN** 残っていた変更が `sync.push` で送られ、キューが空になる
+
+### Requirement: パスキーを有効にできる環境と、RP ID・オリジンの固定
+
+システムは、パスキーが有効なとき、WebAuthn の RP ID を環境変数 `PASSKEY_RP_ID` の値に固定し、リクエストの Host ヘッダからは決めてはならない（MUST NOT）。受け付けるオリジンは `BETTER_AUTH_URL` だけとする（`BETTER_AUTH_TRUSTED_ORIGINS` の Preview のホストは含めない）。サーバーの起動時に、次のどれかに当たれば止める: 本番・Vercel・本番のビルド（`NODE_ENV=production`。E2E を含む）で有効なのに `PASSKEY_RP_ID` がない、ホスト名の形でない、`BETTER_AUTH_URL` のホストと一致しない、Vercel の Preview で有効なのに `BETTER_AUTH_URL` のホストが `vercel.app` かその下の名前である（デプロイごとに変わる URL で登録したパスキーは使えなくなるため）。固定のドメインを付けた Preview では、本番と同じ条件で有効にできる。
+
+#### Scenario: vercel.app の Preview でパスキーを有効にすると起動で止まる
+- **WHEN** `VERCEL_ENV=preview`・`NEXT_PUBLIC_PASSKEY_ENABLED=true` で、`BETTER_AUTH_URL` を `vercel.app` の下の URL にし、`PASSKEY_RP_ID` をそのホストにして、認証の環境変数を確かめる
+- **THEN** 設定のエラーになり、エラーのメッセージには環境変数の名前だけが入る
+
+#### Scenario: 固定のドメインの Preview ではパスキーを有効にできる
+- **WHEN** `VERCEL_ENV=preview`・`BETTER_AUTH_URL=https://list-dev.kounoco.net`・`PASSKEY_RP_ID=list-dev.kounoco.net` で、パスキーを有効にして確かめる
+- **THEN** エラーにならず、RP ID は `list-dev.kounoco.net` になる
+
+#### Scenario: 固定のドメインの Preview でも RP ID が合わないと起動で止まる
+- **WHEN** `VERCEL_ENV=preview`・`BETTER_AUTH_URL=https://list-dev.kounoco.net` で、`PASSKEY_RP_ID` を `list.kounoco.net`・`kounoco.net`・未設定のそれぞれにして、パスキーを有効にして確かめる
+- **THEN** どれも設定のエラーになる
+
+#### Scenario: RP ID がアプリのホストと合わないと起動で止まる
+- **WHEN** `VERCEL_ENV=production`・`BETTER_AUTH_URL=https://list.kounoco.net` で、`PASSKEY_RP_ID` を `shopping-memos.vercel.app`・`kounoco.net`・`https://list.kounoco.net`・未設定のそれぞれにして、パスキーを有効にして確かめる
+- **THEN** どれも設定のエラーになる
+
+#### Scenario: RP ID がアプリのホストと同じなら起動できる
+- **WHEN** `VERCEL_ENV=production`・`BETTER_AUTH_URL=https://list.kounoco.net`・`PASSKEY_RP_ID=list.kounoco.net` で、パスキーを有効にして確かめる
+- **THEN** エラーにならず、RP ID は `list.kounoco.net`、受け付けるオリジンは `https://list.kounoco.net` だけになる
+
+#### Scenario: Preview のホストのオリジンからの応答ではパスキーを使えない
+- **WHEN** `BETTER_AUTH_TRUSTED_ORIGINS` に別のホストを入れたサーバーで、clientData の origin がそのホストの登録の応答と認証の応答を、登録の確認とログインの確認の API に送る
+- **THEN** どちらも断られ、パスキーは保存されず、セッションも作られない
+
+#### Scenario: ローカルでは RP ID を省くとアプリのホストを使う
+- **WHEN** Vercel の外の開発（`NODE_ENV=development`）で、`BETTER_AUTH_URL=http://localhost:3000`、`PASSKEY_RP_ID` を未設定にして、パスキーを有効にして確かめる
+- **THEN** RP ID は `localhost` になる
