@@ -21,7 +21,7 @@ import { encryptingAdapter } from "./encryptingAdapter"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
-import { lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { createUserNotifier } from "./userNotifier"
 import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
@@ -165,6 +165,7 @@ export function createAuth(deps: AuthDeps) {
   }
 
   const { runDetached, checkSendVolume, notifyUser } = createUserNotifier({ ...deps, now })
+  const purgeWrapsDaily = createDailyWrapPurge(deps.db)
 
   /** 本人への制限の通知（A3b）。登録済みのアドレスに 24 時間に 1 通まで（notifyOnce が判定して記録する） */
   async function notifyRestricted(email: string): Promise<void> {
@@ -367,7 +368,11 @@ export function createAuth(deps: AuthDeps) {
       session: {
         create: {
           // ログイン（コードでもパスキーでも）のたびに、最後に使った日時を進める（#299 の段階 6 の起点）
-          after: (session) => recordUserSeen(deps.db, session.userId, now()),
+          after: async (session) => {
+            await recordUserSeen(deps.db, session.userId, now())
+            // 論理削除から 30 日たった鍵の包みの掃除（1 日に 1 回まで。応答とは切り離す）
+            await runDetached("鍵の包みの掃除", () => purgeWrapsDaily(now()))
+          },
         },
       },
     },

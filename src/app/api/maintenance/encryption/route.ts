@@ -7,6 +7,7 @@ import {
   BackfillRefusedError,
   runBackfill,
 } from "@/infrastructure/crypto/backfill"
+import { readE2eeStatus } from "@/modules/e2ee/infrastructure/e2eeStatus"
 import { errorKind } from "@/infrastructure/logging/safeErrorSummary"
 
 /**
@@ -19,6 +20,7 @@ import { errorKind } from "@/infrastructure/logging/safeErrorSummary"
  * - MAINTENANCE_TOKEN が未設定・32 文字未満なら、どの要求にも 404（API はないものとして振る舞う）
  * - トークンが違えば 404（あることを知らせない）。比べるのは両方の SHA-256 の値どうし（timingSafeEqual）
  * - トークンが合ったうえで、本文の形の誤り・知らない action・limit の範囲外は 400
+ * - status には、E2EE（#299）の件数と、状態ごとの人数（e2ee）も入れる
  * - 応答は件数だけ。失敗したら中身のない 500 で、ログにはエラーの種類とテーブル・列の名前だけを出す
  *   （Drizzle のエラーのメッセージと params には読んだ平文が入るため、メッセージ・params・cause は出さない）
  *
@@ -81,7 +83,7 @@ export async function POST(req: Request): Promise<Response> {
 
   try {
     const result = await runBackfill(db, action, { limit })
-    return json(200, result)
+    return json(200, action === "status" ? { ...result, e2ee: await readE2eeStatus(db) } : result)
   } catch (error) {
     if (error instanceof BackfillRefusedError) {
       // 書き込みの暗号化が無効なときの encrypt など。文言に値は入らない

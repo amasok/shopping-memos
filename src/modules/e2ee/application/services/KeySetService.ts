@@ -1,5 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto"
-import { E2EE_ERRORS, type E2eeErrorCode, type E2eeSetupInput } from "@/shared/schemas/e2ee"
+import { E2EE_ERRORS, type E2eeSetupInput } from "@/shared/schemas/e2ee"
 import {
   ACCOUNT_SLOT,
   RECOVERY_SLOT,
@@ -10,45 +9,16 @@ import {
   type NewKeyWrap,
   type StoredKeyWrap,
 } from "../../domain/repositories/KeySetRepository"
-
-/** 鍵の操作を断る理由。message は符号だけで、値・鍵は含めない */
-export class E2eeError extends Error {
-  constructor(readonly code: E2eeErrorCode) {
-    super(code)
-    this.name = "E2eeError"
-  }
-}
-
-type ActiveKeySet = KeySet & { authKeyHash: string }
+import { resetExpiresAt } from "../../domain/resetPolicy"
+import { E2eeError, isSameHash, requireAuthKey, requireKeys } from "./keySetGuards"
 
 /** 端末に返す鍵の組。authKey のハッシュは返さない */
 export interface KeySetView extends Omit<KeySet, "authKeyHash" | "resetCancelledAt"> {
   /** 鍵の準備が済んでいるか。false なら、この generation で準備する（作り直しの後） */
   ready: boolean
+  /** 作り直しの申し込みが無効になる時刻（申し込みがなければ null） */
+  resetExpiresAt: Date | null
   wraps: StoredKeyWrap[]
-}
-
-/** 32 バイトのハッシュ（base64url）を定数時間で比べる */
-function isSameHash(a: string, b: string): boolean {
-  const [x, y] = [Buffer.from(a, "base64url"), Buffer.from(b, "base64url")]
-  return x.length === y.length && timingSafeEqual(x, y)
-}
-
-function hashAuthKey(authKey: string): string {
-  return createHash("sha256").update(Buffer.from(authKey, "base64url")).digest("base64url")
-}
-
-function requireKeys(locked: LockedKeySet): ActiveKeySet {
-  const { keySet } = locked
-  if (!keySet || keySet.authKeyHash === null) throw new E2eeError(E2EE_ERRORS.noKeys)
-  return { ...keySet, authKeyHash: keySet.authKeyHash }
-}
-
-/** 包みを変えてよいか（鍵を持つことの証し）を、ロックの中で確かめる */
-function requireAuthKey(locked: LockedKeySet, authKey: string): ActiveKeySet {
-  const keySet = requireKeys(locked)
-  if (!isSameHash(hashAuthKey(authKey), keySet.authKeyHash)) throw new E2eeError(E2EE_ERRORS.authKeyInvalid)
-  return keySet
 }
 
 export interface KeySetServiceDeps {
@@ -82,22 +52,24 @@ export class KeySetService {
       migratedAt,
       resetRequestedAt,
       resetExecuteAfter,
+      resetExpiresAt: resetExecuteAfter && resetExpiresAt(resetExecuteAfter),
       wraps: found.wraps,
     }
   }
 
   /**
    * 鍵の準備。鍵の組とすべての包みを 1 つのトランザクションで入れる。先に鍵の組があれば E2EE_KEYS_EXIST で断る。
-   * 応答を受け取れなかった端末が同じ内容を送り直したときは成功を返す（使える復旧キーを、端末が捨てさせないように）
+   * 応答を受け取れなかった端末が同じ内容を送り直したときは成功を返す（使える復旧キーを、端末が捨てさせないように）。
+   * created は、この要求で新しい鍵の組ができたか（送り直しなら false。本人への通知に使う）
    */
-  async setup(userId: string, input: E2eeSetupInput): Promise<{ generation: number }> {
+  async setup(userId: string, input: E2eeSetupInput): Promise<{ generation: number; created: boolean }> {
     return this.deps.repository.withLock(userId, { create: true }, async (locked) => {
       const keySet = locked.keySet
       if (!keySet) throw new Error("鍵の組の行を作れませんでした")
       if (keySet.authKeyHash !== null) {
         const recovery = (await locked.activeWraps()).find((wrap) => wrap.kind === RECOVERY_SLOT.kind)
         if (isSameHash(keySet.authKeyHash, input.authKeyHash) && recovery?.wrapped === input.recoveryWrap) {
-          return { generation: keySet.generation }
+          return { generation: keySet.generation, created: false }
         }
         throw new E2eeError(E2EE_ERRORS.keysExist)
       }
@@ -109,7 +81,7 @@ export class KeySetService {
       for (const { credentialId, wrapped } of input.passkeyWraps) {
         await this.insertPasskeyWrap(locked, credentialId, keySet.generation, wrapped)
       }
-      return { generation: keySet.generation }
+      return { generation: keySet.generation, created: true }
     })
   }
 

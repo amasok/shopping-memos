@@ -49,7 +49,7 @@ describe("sync.push", () => {
   it("版 2 なら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4・#298）", async () => {
     pushService.mockResolvedValue({ serverTime: "t", results: [] })
     expect(await push(2)).toEqual({ serverTime: "t", results: [] })
-    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })])
+    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })], 2)
   })
 
   it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.push は何も適用しない。#298）", async () => {
@@ -59,8 +59,21 @@ describe("sync.push", () => {
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD（PRECONDITION_FAILED）で、何も適用しない", async () => {
     await expect(push(0)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
-    await expect(push(3)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(push(4)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pushService).not.toHaveBeenCalled()
+  })
+
+  it("暗号化を始めた利用者の古い版（ClientTooOldError）は CLIENT_TOO_OLD にする（#299）", async () => {
+    const { ClientTooOldError } = await import("@/modules/sync/application/e2eeRules")
+    const tooOld = { code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" }
+    pushService.mockRejectedValue(new ClientTooOldError())
+    pullService.mockRejectedValue(new ClientTooOldError())
+    merge.mockRejectedValue(new ClientTooOldError())
+    await expect(push(2)).rejects.toMatchObject(tooOld)
+    await expect(caller().pull({ protocolVersion: 2 })).rejects.toMatchObject(tooOld)
+    const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
+    await expect(caller().merge({ data })).rejects.toMatchObject(tooOld)
+    expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 2)
   })
 
   it("101 件以上の操作は入力の検証で拒否する", async () => {
@@ -77,7 +90,7 @@ describe("sync.pull（#62 O5）", () => {
     const out = { serverTime: "t", changes: { tags: [], items: [], lists: [], listItems: [] }, memberships: { groupIds: [] }, nextCursor: "c", hasMore: false }
     pullService.mockResolvedValue(out)
     expect(await caller().pull({ protocolVersion: 2, cursor: "abc" })).toEqual(out)
-    expect(pullService).toHaveBeenCalledWith("user-1", "abc")
+    expect(pullService).toHaveBeenCalledWith("user-1", "abc", 2)
   })
 
   it("最後に使った日時を、1 日に 1 回までの指定で記録する（#299）", async () => {
@@ -94,7 +107,7 @@ describe("sync.pull（#62 O5）", () => {
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
-    await expect(caller().pull({ protocolVersion: 3 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(caller().pull({ protocolVersion: 4 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pullService).not.toHaveBeenCalled()
   })
 
@@ -126,6 +139,11 @@ describe("sync.merge", () => {
     success: true, errors: [], failedCount: 0, failedRecords: [], idMappings: { tags: {} },
     mergedCounts: { items: 0 }, alreadyMergedCount: 0, fatal: false,
   }
+
+  it("版 1 の取り込みは CLIENT_TOO_OLD で断り、何も取り込まない（#299）", async () => {
+    await expect(caller().merge({ protocolVersion: 1, data: empty })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
+    expect(merge).not.toHaveBeenCalled()
+  })
 
   it("全体が失敗したら INTERNAL_SERVER_ERROR にして、完了扱いにしない", async () => {
     merge.mockResolvedValue({ ...okResult, success: false, fatal: true, errors: ["tx"] })

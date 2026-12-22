@@ -35,7 +35,7 @@ function batchPushRequest(count: number) {
 beforeEach(() => {
   vi.resetAllMocks()
   resetRateLimiters()
-  getSession.mockResolvedValue({ user: { id: "user-1" } })
+  getSession.mockResolvedValue({ user: { id: "user-1" }, session: { createdAt: new Date() } })
   pushService.mockResolvedValue({ serverTime: "t", results: [] })
 })
 

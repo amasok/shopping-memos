@@ -28,6 +28,14 @@ export const TEXT_BYTE_LIMITS = {
   memo: TEXT_LIMITS.memo * 3,
 } as const
 
+/** 暗号化する列ごとの平文の上限（SQL のテーブル名・列名） */
+export const ENCRYPTED_COLUMN_BYTE_LIMITS = {
+  items: { name: TEXT_BYTE_LIMITS.itemName, memo: TEXT_BYTE_LIMITS.memo },
+  tags: { name: TEXT_BYTE_LIMITS.tagName },
+  shopping_lists: { name: TEXT_BYTE_LIMITS.listName, location: TEXT_BYTE_LIMITS.location },
+  list_items: { name: TEXT_BYTE_LIMITS.listItemName, memo: TEXT_BYTE_LIMITS.memo },
+} as const
+
 /** 最後の文字の余りのビットが 0 になる文字（文字数を 4 で割った余りごと） */
 const BASE64URL_LAST_CHARS: Record<number, string | undefined> = { 2: "AQgw", 3: "AEIMQUYcgkosw048" }
 
@@ -138,6 +146,74 @@ export const e2eeReplaceRecoveryInputSchema = z.object({ authKey: authKeySchema,
 
 export const e2eeDeleteWrapInputSchema = z.object({ authKey: authKeySchema, wrapId: z.string().uuid() }).strict()
 
+// ------------------------------------------------------------
+// 既存のデータの移行と、作り直し（e2ee ルーターの入力）
+// ------------------------------------------------------------
+
+/** pendingRows で 1 回に返す行・reencrypt で 1 回に送れる行の数 */
+export const E2EE_MIGRATION_BATCH = 100
+/** `e1.` の値の長さの上限（一番長いメモの暗号文が収まる大きさ）。形と列ごとの大きさは、サーバーが行ごとに確かめる */
+const E1_MAX_LENGTH = 8192
+
+export const e2eePendingRowsInputSchema = z
+  .object({ limit: z.number().int().min(1).max(E2EE_MIGRATION_BATCH).default(E2EE_MIGRATION_BATCH) })
+  .strict()
+
+const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
+
+/** 1 つのテーブルの行。values は暗号化する列だけ（ほかの列は strict で断る）で、1 つ以上 */
+function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, columns: S) {
+  return z
+    .object({
+      table: z.literal(table),
+      id: z.string().min(1).max(100),
+      /** pendingRows が返した updatedAt（そのまま返す） */
+      baseUpdatedAt: z.string().max(40),
+      values: z
+        .object(columns)
+        .strict()
+        .refine((values) => Object.values(values).some((value) => value !== undefined)),
+    })
+    .strict()
+}
+
+export const e2eeReencryptInputSchema = z
+  .object({
+    rows: z
+      .array(
+        z.discriminatedUnion("table", [
+          reencryptRow("items", { name: encryptedValue, memo: encryptedValue }),
+          reencryptRow("tags", { name: encryptedValue }),
+          reencryptRow("shopping_lists", { name: encryptedValue, location: encryptedValue }),
+          reencryptRow("list_items", { name: encryptedValue, memo: encryptedValue }),
+        ])
+      )
+      .min(1)
+      .max(E2EE_MIGRATION_BATCH),
+  })
+  .strict()
+
+export type E2eeReencryptRow = z.infer<typeof e2eeReencryptInputSchema>["rows"][number]
+
+/** 作り直しの申し込みで打つ確認の文字 */
+export const E2EE_RESET_CONFIRMATION = "削除"
+export const e2eeRequestResetInputSchema = z.object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION) }).strict()
+export const e2eeCancelResetInputSchema = z.object({ authKey: authKeySchema }).strict()
+
+/** 暗号化する列の値を断る理由（sync.push の rejected の reason） */
+export const E2EE_WRITE_REJECTIONS = {
+  /** グループの行に `e1.` の値（#300 まで） */
+  notAllowedInGroup: "E2EE_NOT_ALLOWED_IN_GROUP",
+  /** 鍵のない利用者の `e1.` の値 */
+  noKeys: "E2EE_NO_KEYS",
+  /** 今の世代でない `e1.` の値 */
+  keyOutdated: "E2EE_KEY_OUTDATED",
+  /** 移行済みの利用者の個人の行に平文 */
+  plaintextRejected: "E2EE_PLAINTEXT_REJECTED",
+} as const
+
+export type E2eeWriteRejection = (typeof E2EE_WRITE_REJECTIONS)[keyof typeof E2EE_WRITE_REJECTIONS]
+
 /** e2ee ルーターが返すエラーの符号（TRPCError の message） */
 export const E2EE_ERRORS = {
   keysExist: "E2EE_KEYS_EXIST",
@@ -148,6 +224,18 @@ export const E2EE_ERRORS = {
   wrapNotFound: "E2EE_WRAP_NOT_FOUND",
   passkeyNotFound: "E2EE_PASSKEY_NOT_FOUND",
   startEncryptionOff: "E2EE_START_ENCRYPTION_OFF",
+  /** まだ暗号化を始めていない（startEncryption の前の移行の操作） */
+  notStarted: "E2EE_NOT_STARTED",
+  /** 平文の行が残っているので、移行済みにできない */
+  migrationIncomplete: "E2EE_MIGRATION_INCOMPLETE",
+  /** 作り直しの申し込みがない */
+  resetNotRequested: "E2EE_RESET_NOT_REQUESTED",
+  /** 申し込みから 7 日たっていない */
+  resetTooEarly: "E2EE_RESET_TOO_EARLY",
+  /** 実行できる期間を過ぎて、申し込みが無効になった */
+  resetExpired: "E2EE_RESET_EXPIRED",
+  /** 取り消しから 30 日たっていない */
+  resetCooldown: "E2EE_RESET_COOLDOWN",
 } as const
 
 export type E2eeErrorCode = (typeof E2EE_ERRORS)[keyof typeof E2EE_ERRORS]

@@ -198,6 +198,25 @@ describe("GET /api/ogp", () => {
   })
 })
 
+describe("GET /api/ogp: ログ (#299)", () => {
+  const METHODS = ["log", "info", "warn", "error", "debug"] as const
+
+  it.each<[string, () => void]>([
+    ["成功", () => mockFetch.mockResolvedValue(mockHtmlResponse("<title>牛乳</title>"))],
+    ["対象の 404", () => mockFetch.mockResolvedValue(mockResponse(404))],
+    ["接続の失敗", () => mockFetch.mockRejectedValue(new Error("connect failed: https://shop.example.com/secret-item"))],
+    ["名前解決の失敗", () => mockLookup.mockRejectedValue(new Error("ENOTFOUND shop.example.com"))],
+  ])("%sのとき、調べた URL をログに出さない", async (_name, arrange) => {
+    const spies = METHODS.map((method) => vi.spyOn(console, method).mockImplementation(() => {}))
+    mockLookup.mockResolvedValue(resolvedTo("93.184.216.34"))
+    arrange()
+    await GET(makeRequest("https://shop.example.com/secret-item?q=milk"))
+    const output = JSON.stringify(spies.flatMap((spy) => spy.mock.calls.map((args) => args.map(String))))
+    spies.forEach((spy) => spy.mockRestore())
+    expect(output).not.toMatch(/shop\.example\.com|secret-item/)
+  })
+})
+
 describe("GET /api/ogp: 読み込む大きさの上限", () => {
   /** 64KB ずつ流れてくる応答（実際のストリームに近づける） */
   function chunkedHtmlResponse(html: string) {

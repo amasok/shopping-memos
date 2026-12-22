@@ -7,6 +7,8 @@ import { DEFAULT_PASSKEY_NAME } from "@/shared/schemas/passkey"
 
 /** パスキーの追加・削除に求める「直近のログイン」の長さ（サーバーの session.freshAge と同じ） */
 export const SESSION_FRESH_AGE_SECONDS = 600
+/** 直近のログインでないセッションを断るときの符号 */
+export const SESSION_NOT_FRESH = "SESSION_NOT_FRESH"
 
 /**
  * セッションを作ってから 600 秒未満か。作った時刻がない・読めないときは古い扱いにする。

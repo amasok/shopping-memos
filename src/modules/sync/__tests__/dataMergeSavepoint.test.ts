@@ -9,6 +9,8 @@ import { getTableName } from "drizzle-orm"
 
 const state = vi.hoisted(() => ({ db: null as unknown }))
 
+// 鍵の組のない利用者として動かす（#299。鍵の状態ごとの受け付けは実 DB のテストで確かめる）
+vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", () => ({ lockKeySetForWrite: async () => null }))
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: new Proxy({}, { get: (_t, prop) => (state.db as never)[prop] }),
 }))
@@ -150,7 +152,7 @@ describe("DataMergeService.merge: 1 件の失敗が全体を壊さない (#90)",
     })
 
     expect(result.mergedCounts).toMatchObject({ tags: 1, items: 1 })
-    expect(result.errors).toEqual(['タグ "重複" のマージに失敗'])
+    expect(result.errors).toEqual(["タグ tag-dup のマージに失敗"])
     expect(result.success).toBe(false)
     const ids = fake.committed.filter((r) => r.table === "tags").map((r) => r.id)
     expect(ids).toEqual(["tag-new"])
@@ -171,7 +173,7 @@ describe("DataMergeService.merge: 1 件の失敗が全体を壊さない (#90)",
     })
 
     expect(result.mergedCounts).toMatchObject({ items: 1, lists: 1, listItems: 1 })
-    expect(result.errors).toEqual(['アイテム "重複" のマージに失敗'])
+    expect(result.errors).toEqual(["アイテム item-dup のマージに失敗"])
     expect(result.errors.some((e) => e.startsWith("マージ処理に失敗しました"))).toBe(false)
   })
 

@@ -38,7 +38,7 @@ describe("createContext", () => {
   })
 
   it("ログイン中ならユーザーと clientIp の両方を入れる", async () => {
-    getSession.mockResolvedValue({ user: { id: "user-1", name: "n", email: "e", image: null } })
+    getSession.mockResolvedValue({ user: { id: "user-1", name: "n", email: "e", image: null }, session: { createdAt: new Date() } })
     const req = new Request("http://localhost/api/trpc/x", { headers: { "x-vercel-forwarded-for": "203.0.113.5, 10.0.0.1" } })
 
     const ctx = await createContext({ req } as never)

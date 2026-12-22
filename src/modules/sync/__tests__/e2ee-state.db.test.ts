@@ -1,0 +1,253 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { createE2eeFixture, e1, type KeyState } from "@/test/e2eeDb"
+
+/**
+ * 利用者の鍵の状態ごとの同期の受け付け（#299 の 1.7）を実 DB で確かめる
+ *
+ * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
+ */
+const TEST_DB_URL = process.env.DB_TEST_URL
+
+if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hostname)) {
+  throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
+}
+
+const T1 = "2026-01-01T00:00:00.000Z"
+const PLAIN = "牛乳"
+
+describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
+  let db: typeof import("@/infrastructure/db/drizzle/client").db
+  let schema: typeof import("@/infrastructure/db/drizzle/schema")
+  let drizzle: typeof import("drizzle-orm")
+  let pushService: typeof import("../application/services/SyncPushService").syncPushService
+  let pullService: typeof import("../application/services/SyncPullService").syncPullService
+  let mergeService: typeof import("../application/services/DataMergeService").dataMergeService
+  let ClientTooOldError: typeof import("../application/e2eeRules").ClientTooOldError
+  let fixture: ReturnType<typeof createE2eeFixture>
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = TEST_DB_URL
+    db = (await import("@/infrastructure/db/drizzle/client")).db
+    schema = await import("@/infrastructure/db/drizzle/schema")
+    drizzle = await import("drizzle-orm")
+    pushService = (await import("../application/services/SyncPushService")).syncPushService
+    pullService = (await import("../application/services/SyncPullService")).syncPullService
+    mergeService = (await import("../application/services/DataMergeService")).dataMergeService
+    ClientTooOldError = (await import("../application/e2eeRules")).ClientTooOldError
+    fixture = createE2eeFixture(db)
+  })
+
+  afterAll(async () => {
+    await fixture?.cleanup()
+  })
+
+  const op = (over: Partial<SyncPushOperation> & Pick<SyncPushOperation, "entity" | "type">): SyncPushOperation => ({
+    opId: crypto.randomUUID(),
+    entityId: crypto.randomUUID(),
+    clientTime: T1,
+    ...over,
+  })
+  const push1 = async (userId: string, operation: SyncPushOperation, version = 3) =>
+    (await pushService.push(userId, [operation], version)).results[0]
+  const createItem = (name: string, groupId?: string) => op({ entity: "item", type: "create", patch: { name, groupId } })
+  const itemRow = async (id: string) =>
+    (await db.select().from(schema.items).where(drizzle.eq(schema.items.id, id)))[0]
+  const logOf = async (opId: string) =>
+    (await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.id, opId)))[0].payload
+
+  describe("個人の行とグループの行の受け付け", () => {
+    it.each<[KeyState, string, string | undefined]>([
+      ["noKeys", "平文", undefined],
+      ["noKeys", "e1", "E2EE_NO_KEYS"],
+      ["ready", "平文", undefined],
+      ["ready", "e1", undefined],
+      ["encrypting", "平文", undefined],
+      ["encrypting", "e1", undefined],
+      ["migrated", "平文", "E2EE_PLAINTEXT_REJECTED"],
+      ["migrated", "e1", undefined],
+    ])("%s の利用者の個人の行の%s → %s", async (state, kind, reason) => {
+      const user = await fixture.user(state)
+      const create = createItem(kind === "平文" ? PLAIN : e1())
+      expect(await push1(user, create)).toMatchObject(reason ? { status: "rejected", reason } : { status: "applied" })
+      expect(await itemRow(create.entityId)).toEqual(reason ? undefined : expect.objectContaining({ userId: user }))
+    })
+
+    it.each<KeyState>(["noKeys", "ready", "encrypting", "migrated"])(
+      "%s の利用者も、グループの行には平文だけを書ける（グループの行の e1 の値は断る）",
+      async (state) => {
+        const user = await fixture.user(state)
+        const group = await fixture.group(user)
+        expect(await push1(user, createItem(PLAIN, group))).toMatchObject({ status: "applied" })
+        expect(await push1(user, createItem(e1(), group))).toMatchObject({
+          status: "rejected",
+          reason: "E2EE_NOT_ALLOWED_IN_GROUP",
+        })
+      }
+    )
+
+    it("移行済みの利用者の更新・リストの商品・購入場所にも平文は書けず、断った平文は操作の記録に残らない", async () => {
+      const user = await fixture.user("migrated")
+      const own = await fixture.rows(user, null, e1())
+      const denied = { status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" }
+      const operations = [
+        op({ entity: "item", type: "update", entityId: own.item, patch: { memo: PLAIN } }),
+        op({ entity: "tag", type: "update", entityId: own.tag, patch: { name: PLAIN } }),
+        op({ entity: "list", type: "update", entityId: own.list, patch: { name: PLAIN } }),
+        op({ entity: "listItem", type: "create", patch: { listId: own.list, name: PLAIN } }),
+        op({
+          entity: "list",
+          type: "finishShopping",
+          entityId: own.list,
+          patch: { location: PLAIN, itemIds: [], checkedEntryIds: [own.listItem] },
+        }),
+      ]
+      for (const operation of operations) {
+        expect(await push1(user, operation)).toMatchObject(denied)
+        expect(await logOf(operation.opId)).not.toContain(PLAIN)
+      }
+      // 平文を付けた削除は当たるが、付いてきた平文は記録に残らない
+      const remove = op({ entity: "tag", type: "delete", entityId: own.tag, patch: { name: PLAIN } })
+      expect(await push1(user, remove)).toMatchObject({ status: "applied" })
+      expect(await logOf(remove.opId)).not.toContain(PLAIN)
+      expect((await itemRow(own.item)).memo).toBe(e1())
+    })
+
+    it("リストの商品は、親のリストがグループのものなら e1 を断る", async () => {
+      const user = await fixture.user("migrated")
+      const group = await fixture.group(user)
+      const { list } = await fixture.rows(user, group, PLAIN)
+      const add = (name: string) => push1(user, op({ entity: "listItem", type: "create", patch: { listId: list, name } }))
+      expect(await add(e1())).toMatchObject({ status: "rejected", reason: "E2EE_NOT_ALLOWED_IN_GROUP" })
+      expect(await add(PLAIN)).toMatchObject({ status: "applied" })
+    })
+
+    it("今の世代でない e1 の値は断り、ほかの操作は止めない（作り直した後の、鍵の準備の前も）", async () => {
+      const user = await fixture.user("encrypting", 2)
+      const send = async () => (await pushService.push(user, [createItem(e1(1)), createItem(e1(2))], 3)).results
+      expect(await send()).toMatchObject([{ status: "rejected", reason: "E2EE_KEY_OUTDATED" }, { status: "applied" }])
+      await db
+        .update(schema.e2eeKeySets)
+        .set({ authKeyHash: null, encryptionStartedAt: null })
+        .where(drizzle.eq(schema.e2eeKeySets.userId, user))
+      expect(await send()).toMatchObject([
+        { status: "rejected", reason: "E2EE_KEY_OUTDATED" },
+        { status: "rejected", reason: "E2EE_NO_KEYS" },
+      ])
+    })
+  })
+
+  describe("同期の版と世代", () => {
+    it("暗号化を始めた利用者の古いアプリは更新に進む（版 2 の push・pull・merge は何も変えずに断る）", async () => {
+      const user = await fixture.user("encrypting")
+      const create = createItem(PLAIN)
+      await expect(pushService.push(user, [create], 2)).rejects.toBeInstanceOf(ClientTooOldError)
+      await expect(pushService.push(user, [], 2)).rejects.toBeInstanceOf(ClientTooOldError)
+      await expect(pullService.pull(user, undefined, 2)).rejects.toBeInstanceOf(ClientTooOldError)
+      const tag = { id: crypto.randomUUID(), name: PLAIN, createdAt: new Date() }
+      await expect(mergeService.merge(user, { ...EMPTY, tags: [tag] })).rejects.toBeInstanceOf(ClientTooOldError)
+      expect(await itemRow(create.entityId)).toBeUndefined()
+      expect(await db.select().from(schema.tags).where(drizzle.eq(schema.tags.userId, user))).toEqual([])
+      expect(await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.userId, user))).toEqual([])
+    })
+
+    it.each<KeyState>(["noKeys", "ready"])("%s の利用者は版 2 でも同期できる", async (state) => {
+      const user = await fixture.user(state)
+      const create = createItem(PLAIN)
+      const generation = state === "noKeys" ? null : 1
+      expect(await pushService.push(user, [create], 2)).toMatchObject({
+        results: [{ status: "applied" }],
+        e2eeGeneration: generation,
+      })
+      const pulled = await pullService.pull(user, undefined, 2)
+      expect(pulled.e2eeGeneration).toBe(generation)
+      expect(pulled.changes.items).toMatchObject([{ id: create.entityId, name: PLAIN }])
+      expect((await mergeService.merge(user, EMPTY)).success).toBe(true)
+    })
+
+    it("端末で暗号化した値は s1 で包んで保存し e1 のまま返す", async () => {
+      const user = await fixture.user("migrated", 3)
+      const create = createItem(e1(3))
+      await push1(user, create)
+      const [raw] = (await db.execute(
+        drizzle.sql`SELECT name FROM items WHERE id = ${create.entityId}`
+      )) as unknown as { name: string }[]
+      expect(raw.name).toMatch(/^s1\./)
+      const pulled = await pullService.pull(user, undefined, 3)
+      expect(pulled.changes.items).toMatchObject([{ name: e1(3) }])
+      expect(pulled.e2eeGeneration).toBe(3)
+    })
+  })
+
+  describe("sync.merge", () => {
+    it("移行済みの利用者の平文は取り込まず、e1 は取り込む。エラーとログに名前を出さない", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {})
+      const user = await fixture.user("migrated")
+      const at = { createdAt: new Date() }
+      const [plainTag, okTag, list] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+      const item = { quantity: 1, tagIds: [], ...at }
+      const result = await mergeService.merge(
+        user,
+        {
+          tags: [{ id: plainTag, name: PLAIN, ...at }, { id: okTag, name: e1(), ...at }],
+          items: [{ ...item, id: crypto.randomUUID(), name: e1(), memo: PLAIN }],
+          lists: [{ id: list, name: e1(), status: "in_progress", ...at }],
+          listItems: [{ ...item, id: crypto.randomUUID(), listId: list, name: PLAIN, checked: false }],
+          history: [{ id: crypto.randomUUID(), listId: list, location: PLAIN, purchasedAt: new Date() }],
+        },
+        undefined,
+        3
+      )
+      expect(result.mergedCounts).toEqual({ tags: 1, items: 0, lists: 1, listItems: 0, history: 0 })
+      expect(result.failedRecords).toEqual([
+        { entity: "tags", index: 0 },
+        { entity: "items", index: 0 },
+        { entity: "listItems", index: 0 },
+        { entity: "history", index: 0 },
+      ])
+      expect(JSON.stringify([result.errors, log.mock.calls])).not.toContain(PLAIN)
+      log.mockRestore()
+    })
+
+    it("グループのリストへの e1 の取り込みは断り、平文は取り込む", async () => {
+      const user = await fixture.user("migrated")
+      const { list } = await fixture.rows(user, await fixture.group(user), PLAIN)
+      const base = { listId: list, quantity: 1, tagIds: [], checked: false, createdAt: new Date() }
+      const listItems = [e1(), PLAIN].map((name) => ({ ...base, id: crypto.randomUUID(), name }))
+      const history = [{ id: crypto.randomUUID(), listId: list, location: e1(), purchasedAt: new Date() }]
+      const result = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 3)
+      expect(result.failedRecords).toEqual([{ entity: "listItems", index: 0 }, { entity: "history", index: 0 }])
+      expect(result.mergedCounts.listItems).toBe(1)
+    })
+
+    it("前に平文で取り込んだものを移行の後に送り直しても、失敗に数えない", async () => {
+      const user = await fixture.user("ready")
+      const tags = [{ id: crypto.randomUUID(), name: PLAIN, createdAt: new Date() }]
+      await mergeService.merge(user, { ...EMPTY, tags })
+      await db
+        .update(schema.e2eeKeySets)
+        .set({ encryptionStartedAt: new Date(), migratedAt: new Date() })
+        .where(drizzle.eq(schema.e2eeKeySets.userId, user))
+      const again = await mergeService.merge(user, { ...EMPTY, tags }, undefined, 3)
+      expect(again).toMatchObject({ alreadyMergedCount: 1, failedCount: 0 })
+    })
+
+    it("暗号化したタグの ID がほかの利用者と重なったら、付け替えずに失敗にする（付け替えると解けない）", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const [user, other] = [await fixture.user("encrypting"), await fixture.user()]
+      const { tag } = await fixture.rows(other, null, PLAIN)
+      const result = await mergeService.merge(
+        user,
+        { ...EMPTY, tags: [{ id: tag, name: e1(), createdAt: new Date() }] },
+        undefined,
+        3
+      )
+      expect(result).toMatchObject({ idMappings: [], failedCount: 1 })
+      expect(await db.select().from(schema.tags).where(drizzle.eq(schema.tags.userId, user))).toEqual([])
+      vi.restoreAllMocks()
+    })
+  })
+})
+
+const EMPTY = { items: [], tags: [], lists: [], listItems: [], history: [] }
