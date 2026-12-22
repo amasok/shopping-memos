@@ -97,6 +97,8 @@ export interface SyncQueueItem {
    * 圧縮しない（まとめると、再送が duplicate になって後の変更が届かない）
    */
   attempted?: boolean
+  /** グループの行への操作（値を暗号化しない）。端末の行が消えた後でも見分けるため、積むときに付ける（#299） */
+  groupScoped?: boolean
   lastError?: string
 }
 

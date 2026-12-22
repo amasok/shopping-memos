@@ -59,6 +59,7 @@ function engine(overrides: Partial<SyncEngineOptions> = {}) {
   const instance = new SyncEngine({
     db: database,
     transport,
+    e2ee: null,
     lockName: "sync-test",
     locks: null,
     setTimer: (callback, ms) => timers.push({ callback, ms }),
@@ -96,7 +97,7 @@ describe("SyncEngine.push", () => {
     }))
     const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
     await instance.sync()
-    expect(push.mock.calls[0][0]).toMatchObject({ protocolVersion: 2, operations: [{ opId: uuid(1) }, { opId: uuid(2) }] })
+    expect(push.mock.calls[0][0]).toMatchObject({ protocolVersion: 3, operations: [{ opId: uuid(1) }, { opId: uuid(2) }] })
     expect(push.mock.calls[0][0].operations[0]).toEqual({
       opId: uuid(1), entity: "tag", entityId: uuid(1001), type: "update", clientTime: SERVER_TIME, patch: { name: "t1" },
     })
@@ -394,13 +395,13 @@ describe("SyncEngine.push", () => {
   })
 })
 
-describe("端末は版 2 で同期する（#298）", () => {
-  it("sync.push と sync.pull の protocolVersion は 2", async () => {
+describe("端末は版 3 で同期する（#299）", () => {
+  it("sync.push と sync.pull の protocolVersion は 3", async () => {
     await database.syncQueue.add(op(1))
     const { instance, transport } = engine()
     await instance.sync()
-    expect(transport.push.mock.calls[0][0].protocolVersion).toBe(2)
-    expect(transport.pull.mock.calls[0][0].protocolVersion).toBe(2)
+    expect(transport.push.mock.calls[0][0].protocolVersion).toBe(3)
+    expect(transport.pull.mock.calls[0][0].protocolVersion).toBe(3)
   })
 })
 
@@ -552,7 +553,7 @@ describe("SyncEngine.pull", () => {
     expect(await getMeta(database, "lastSyncAt")).toBeDefined()
 
     await instance.sync()
-    expect(pull.mock.calls[2][0]).toEqual({ cursor: "p2", protocolVersion: 2 })
+    expect(pull.mock.calls[2][0]).toEqual({ cursor: "p2", protocolVersion: 3 })
   })
 
   it("行をローカルの形にして入れ、tombstone は消す。削除済みのリストは下のアイテムもまとめて消す", async () => {

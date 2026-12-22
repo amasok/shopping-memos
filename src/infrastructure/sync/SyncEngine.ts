@@ -13,9 +13,12 @@ import {
   type SyncPushResult,
 } from "@/shared/schemas/sync"
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
-import { TABLE_OF, applyServerChanges, removeGroupData } from "./applyServerRows"
+import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
+import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
+import { hasPersonalPlaintext, needsSealing, openServerChanges, sealQueue } from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -25,6 +28,8 @@ import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type
  * - pull: hasMore が false になるまでカーソルで取る。所属グループが変わったら、抜けたグループのデータを消してカーソルなしで取り直す
  * - ネットワークエラー・5xx は指数バックオフ（2 秒〜5 分）、401 はセッション切れで止まる、CLIENT_TOO_OLD でも止まる
  * - 同期は 1 本だけ（タブの中は実行中の Promise、タブ間は Web Locks）
+ * - 個人の行の名前・メモ・購入場所は、送る前に暗号化し、受けた後に解く。鍵が閉じている間は同期しない。
+ *   push と pull の後に、サーバーに残った平文を暗号化し直す（#299 の段階 3）
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -59,9 +64,17 @@ interface LockManagerLike {
   request(name: string, callback: () => Promise<void>): Promise<void>
 }
 
+/** 個人のデータの暗号化（#299） */
+export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate">
+
+/** 1 回の同期で使う鍵。sealing が false なら、まだ暗号化を始められないので平文で送る */
+type SyncCipher = { key: ValueKey; sealing: boolean }
+
 export interface SyncEngineOptions {
   db: ShoppingMemosDB
   transport: SyncTransport
+  /** 暗号化しないのは、テストで null を渡したときだけ（渡し忘れて平文を送らないよう、省略できない） */
+  e2ee: SyncE2ee | null
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -108,6 +121,9 @@ class SyncStop extends Error {
     super(original instanceof Error ? original.message : String(original))
   }
 }
+
+/** 鍵が使えなくなったので、同期をここでやめる（失敗ではない。鍵を開き直すと、また始まる） */
+class KeyUnusable extends Error {}
 
 export class SyncEngine {
   private state: SyncEngineState = {
@@ -232,12 +248,17 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     if (this.stopped || this.state.sessionExpired || this.state.clientTooOld) return
     this.clearTimer("retryTimer")
+    const { e2ee } = this.options
     try {
-      await this.push()
-      await this.pull()
+      const cipher = e2ee ? await e2ee.begin() : null
+      if (e2ee && !cipher) return
+      await this.push(cipher)
+      await this.pull(cipher)
+      if (e2ee && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
       this.attempt = 0
       this.setState({ isOnline: true })
     } catch (error) {
+      if (error instanceof KeyUnusable) return
       if (error instanceof SyncStop) this.handleError(error.kind, error.original)
       else this.handleError(classifySyncError(error), error)
     }
@@ -259,24 +280,51 @@ export class SyncEngine {
     console.error("Sync failed:", error)
   }
 
+  // ---- 暗号化（#299） ----
+
+  /** 応答の鍵の世代が手元の鍵と違う（か、outdated）なら、鍵を確かめ直す。前の版のサーバーは世代を返さない */
+  private async isKeyUsable(
+    cipher: SyncCipher | null,
+    generation: number | null | undefined,
+    outdated = false
+  ): Promise<boolean> {
+    if (!cipher || (!outdated && (generation === undefined || generation === cipher.key.version))) return true
+    return this.options.e2ee!.recheck()
+  }
+
+  /** サーバーの行を、端末の DB に入れる形にする（反映のトランザクションの前に呼ぶ） */
+  private async openChanges<T extends Partial<ServerChanges>>(cipher: SyncCipher | null, changes: T): Promise<T> {
+    const { db, e2ee } = this.options
+    if (!cipher || !e2ee) return changes
+    // 移行済みのはずなのに平文が来た。グループが消えて、移行済みでなくなったのかもしれない
+    if (e2ee.isMigrated() && (await hasPersonalPlaintext(db, changes)) && !(await e2ee.recheck())) {
+      throw new KeyUnusable()
+    }
+    return openServerChanges(db, cipher.key, changes, e2ee.isMigrated())
+  }
+
   // ---- push ----
 
-  private async push(): Promise<void> {
+  private async push(cipher: SyncCipher | null): Promise<void> {
     const { db } = this.options
+    const sealing = cipher?.sealing ?? false
     // 前の実行が途中で止まって送信中のまま残った操作を戻す（ロックの中なので、ほかに送信中のものはない）
     await db.syncQueue.where("status").equals("inflight").modify({ status: "pending" })
     // 入力ごと拒否されたら、半分ずつに分けて送り直し、1 件で拒否されたものだけを failed にする
     let limit: number = REQUEST_LIMITS.pushOperations
     for (;;) {
       if (this.stopped) return
+      if (cipher && sealing) await sealQueue(db, cipher.key)
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
-      const batch = await db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items], async () => {
+      const batch = await db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], async () => {
         const pending = await db.syncQueue
           .orderBy("seq")
           .filter((op) => op.status === "pending")
           .limit(limit)
           .toArray()
+        // 書き換えた後に、ほかのタブが平文を積んだ。送らずに、書き換えからやり直す
+        if (sealing) for (const op of pending) if (await needsSealing(db, op)) return null
         // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
         // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
         const prepared: SyncQueueItem[] = []
@@ -287,6 +335,7 @@ export class SyncEngine {
         await db.syncQueue.bulkPut(prepared.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
         return prepared
       })
+      if (batch === null) continue
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)
 
@@ -320,7 +369,14 @@ export class SyncEngine {
         throw new SyncStop(kind, error)
       }
       this.updateOffset(output.serverTime, sentAt)
-      const processed = await this.applyPushResults(batch, output.results)
+      const outdated = output.results.some((r) => r.reason?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated))
+      if (!(await this.isKeyUsable(cipher, output.e2eeGeneration, outdated))) {
+        // 結果は残すが、解けない行で端末の値を上書きしない。鍵を開き直した後に、最初から取り直す
+        await this.applyPushResults(null, batch, output.results.map((r) => ({ ...r, serverRow: undefined })))
+        await deleteMeta(db, "cursor")
+        throw new KeyUnusable()
+      }
+      const processed = await this.applyPushResults(cipher, batch, output.results)
       await this.refreshCounts()
       if (processed === 0) {
         // 1 件も結果が返らなかった。同じ操作を送り続けないよう、バックオフして再試行する
@@ -330,8 +386,24 @@ export class SyncEngine {
   }
 
   /** 結果を反映し、処理できた（pending に戻さなかった）件数を返す */
-  private async applyPushResults(batch: SyncQueueItem[], results: SyncPushResult[]): Promise<number> {
+  private async applyPushResults(
+    cipher: SyncCipher | null,
+    batch: SyncQueueItem[],
+    received: SyncPushResult[]
+  ): Promise<number> {
     const { db } = this.options
+    const entityOf = new Map(batch.map((op) => [op.id, op.entity]))
+    const results: SyncPushResult[] = []
+    for (const result of received) {
+      const entity = entityOf.get(result.opId)
+      if (!entity || !result.serverRow) {
+        results.push(result)
+        continue
+      }
+      const table = TABLE_OF[entity]
+      const opened: Partial<ServerChanges> = await this.openChanges(cipher, { [table]: [result.serverRow] })
+      results.push({ ...result, serverRow: opened[table]![0] })
+    }
     const byOpId = new Map(results.map((r) => [r.opId, r]))
     const done: string[] = []
     const rows: SyncPushResult[] = []
@@ -373,7 +445,7 @@ export class SyncEngine {
 
   // ---- pull ----
 
-  private async pull(): Promise<void> {
+  private async pull(cipher: SyncCipher | null): Promise<void> {
     const { db } = this.options
     const previousGroups = await getMeta(db, "groupIds")
     // カーソルと印は同じトランザクションで読む（間に破棄が入ると、古いカーソルと新しい印の組になるため）
@@ -393,6 +465,7 @@ export class SyncEngine {
         throw error
       }
       this.updateOffset(page.serverTime, sentAt)
+      if (!(await this.isKeyUsable(cipher, page.e2eeGeneration))) throw new KeyUnusable()
 
       if (firstPage && previousGroups) {
         firstPage = false
@@ -411,7 +484,7 @@ export class SyncEngine {
       }
       firstPage = false
 
-      await applyServerChanges(db, page.changes)
+      await applyServerChanges(db, await this.openChanges(cipher, page.changes))
       // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
       const discarded = await db.transaction("rw", db.meta, async () => {
         if ((await getMeta(db, "cursorEpoch")) !== epoch) return true

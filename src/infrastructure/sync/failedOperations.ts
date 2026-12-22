@@ -2,10 +2,10 @@ import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, setMeta } from "@/lib/db/meta"
 import { readableText } from "@/modules/e2ee/application/client/readableText"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
-import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import type { SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
+import { E2EE_TABLE_OF } from "./personalValues"
 
 /**
  * 送信できなかった変更（キューの failed）の一覧・説明・破棄（#62 O9 の D8。sync「送信できなかった変更」）
@@ -47,14 +47,6 @@ const REASON_TEXT = new Map<string, string>(Object.entries({
   [E2EE_WRITE_REJECTIONS.noKeys]: "暗号化の鍵が準備されていません",
   [E2EE_WRITE_REJECTIONS.plaintextRejected]: "暗号化されていない変更は送れません",
 }))
-
-/** キューの entity の、暗号化した値の置き場所のテーブル（SQL の名前） */
-const E2EE_TABLE_OF: Record<SyncQueueItem["entity"], E2eeTable> = {
-  item: "items",
-  tag: "tags",
-  list: "shopping_lists",
-  listItem: "list_items",
-}
 
 export const UNKNOWN_REASON_TEXT = "サーバーが受け付けませんでした"
 

@@ -23,7 +23,7 @@ describe("FailedOperationsSheet と個人の鍵", () => {
   it("24 時間の期限が切れた鍵では解かない", async () => {
     const dataKey = await importAesKey(generateDataKey())
     const lastUsedAt = Date.now() - 24 * 60 * 60 * 1000 - 60 * 1000
-    keyVault.setOpen({ userId: "u1", generation: 2, method: "prf", dataKey, lastUsedAt }, keyVault.epoch())
+    keyVault.setOpen({ userId: "u1", generation: 2, method: "prf", dataKey, lastUsedAt }, keyVault.epoch("u1"))
     render(<FailedOperationsSheet isOpen onClose={vi.fn()} />)
     expect(await screen.findByText("（読めない値） を追加")).toBeInTheDocument()
     expect(engine.listFailed).toHaveBeenLastCalledWith(null)
@@ -35,7 +35,7 @@ describe("FailedOperationsSheet と個人の鍵", () => {
 
     const dataKey = await importAesKey(generateDataKey())
     const open = { userId: "u1", generation: 2, method: "prf" as const, dataKey, lastUsedAt: Date.now() }
-    act(() => keyVault.setOpen(open, keyVault.epoch()))
+    act(() => keyVault.setOpen(open, keyVault.epoch("u1")))
     expect(await screen.findByText("牛乳 を追加")).toBeInTheDocument()
     expect(engine.listFailed).toHaveBeenLastCalledWith({ version: 2, key: dataKey })
 

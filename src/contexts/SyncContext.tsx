@@ -6,7 +6,12 @@ import { useDataMerge } from "@/contexts/DataMergeContext"
 import { useToast } from "@/contexts/ToastContext"
 import { trpc } from "@/infrastructure/trpc/client"
 import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastructure/sync/SyncEngine"
+import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
+import type { LocalStore } from "@/infrastructure/local/repository"
 import { getUserDb } from "@/lib/db/userDb"
+import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 
 /**
  * 同期の状態とエンジンを提供する（offline-support.md「SyncProvider」。#62 O6）
@@ -24,6 +29,8 @@ export const CONFLICT_TOAST_TEXT = "他の端末の変更を反映しました"
 export interface SyncContextValue extends SyncEngineState {
   /** ログイン中の同期エンジン（ゲスト・merge の前は null） */
   engine: SyncEngine | null
+  /** キューに積む個人の値を暗号化する鍵（LocalStore の sealingKey。engine があれば必ずある） */
+  sealingKey: LocalStore["sealingKey"]
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -59,30 +66,45 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     showToastRef.current = showToast
   }, [showToast])
 
+  const e2eeApi = useE2eeApi(userId)
+
   // エンジンの作成は副作用がない（DB を開くのも通信も start / sync から）。動かすのは effect で行う
-  const engine = useMemo(() => {
+  const running = useMemo(() => {
     if (!userId || !isMergeCompleted) return null
+    const session = createE2eeSession({ userId, api: e2eeApi, keys: deviceKeys })
     const transport: SyncTransport = {
       push: (input) => utils.client.sync.push.mutate(input),
       pull: (input) => utils.client.sync.pull.query(input),
       // 所属グループのキャッシュ（pull の後。#62 O7）
       getGroups: () => utils.client.identity.getGroups.query(),
     }
-    return new SyncEngine({
+    const engine = new SyncEngine({
       db: getUserDb(userId),
       transport,
+      e2ee: session,
       lockName: `shopping-memos-sync-${userId}`,
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
-  }, [userId, isMergeCompleted, utils.client])
+    return { engine, session }
+  }, [userId, isMergeCompleted, utils.client, e2eeApi])
+  const engine = running?.engine ?? null
 
   useEffect(() => {
-    if (!engine) return
-    const instance = engine
-    instance
-      .start()
+    if (!running) return
+    const { engine: instance, session } = running
+    session
+      .load()
+      .then(() => instance.start())
       .then(() => instance.sync())
       .catch((error) => console.error("Sync start failed:", error))
+
+    // 鍵が閉じている間は同期しないので、開いたら（開き直したら）すぐに同期する
+    let openedKey = session.currentKey()?.key
+    const unsubscribeKey = keyVault.subscribe(() => {
+      const key = session.currentKey()?.key
+      if (key && key !== openedKey) void instance.sync()
+      openedKey = key
+    })
 
     const handleOnline = () => {
       instance.setOnline(true)
@@ -98,12 +120,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     window.addEventListener("offline", handleOffline)
     document.addEventListener("visibilitychange", handleVisibility)
     return () => {
+      unsubscribeKey()
       window.removeEventListener("online", handleOnline)
       window.removeEventListener("offline", handleOffline)
       document.removeEventListener("visibilitychange", handleVisibility)
       void instance.stop()
     }
-  }, [engine])
+  }, [running])
 
   const state = useSyncExternalStore(
     engine?.subscribe ?? noopSubscribe,
@@ -122,7 +145,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <SyncContext.Provider value={{ ...state, engine, sync, requestSync, discardFailed }}>{children}</SyncContext.Provider>
+    <SyncContext.Provider
+      value={{ ...state, engine, sealingKey: running?.session.sealingKey, sync, requestSync, discardFailed }}
+    >
+      {children}
+    </SyncContext.Provider>
   )
 }
 
