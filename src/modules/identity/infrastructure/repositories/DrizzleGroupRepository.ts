@@ -13,7 +13,7 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
-import { lockKeySetForWrite, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import type { GroupRepository } from "../../domain/repositories/GroupRepository"
 import type { Group, GroupWithMemberCount, CreateGroupInput, UpdateGroupInput } from "../../domain/entities/Group"
 
@@ -27,7 +27,7 @@ import {
 const ATTEMPT_RETENTION_MS = 24 * 60 * 60 * 1000
 /** グループ作成時に、招待コードが重複したら作り直す回数（#73-3） */
 const CREATE_GROUP_MAX_ATTEMPTS = 3
-/** グループの削除で、ロックする利用者を読んだ後に持ち主が増えたらやり直す回数（#299） */
+/** グループの削除で、ロックする利用者を読んだ後に持ち主かメンバーが増えたらやり直す回数（#299） */
 const DELETE_GROUP_MAX_ATTEMPTS = 5
 import type {
   GroupMember,
@@ -148,21 +148,21 @@ export class DrizzleGroupRepository implements GroupRepository {
     for (let attempt = 1; attempt <= DELETE_GROUP_MAX_ATTEMPTS; attempt++) {
       if (await db.transaction((tx) => this.deleteInTransaction(tx, id))) return
     }
-    throw new Error("グループの行の持ち主が続けて増えたため、グループを削除できませんでした")
+    throw new Error("グループの持ち主やメンバーが続けて増えたため、グループを削除できませんでした")
   }
 
-  /** 消せたら true。ロックしていない利用者の行が増えていたら、何も変えずに false */
+  /** 消せたら true。ロックしていない利用者の行やメンバーが増えていたら、何も変えずに false */
   private async deleteInTransaction(tx: DbTransaction, id: string): Promise<boolean> {
     // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
     await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     // sync.push と同じく「鍵の組 → グループ → 行」の順にロックする。書き込めるのはメンバーだけなので、メンバーも止める
-    const members = await tx.select({ userId: groupMembers.userId }).from(groupMembers).where(eq(groupMembers.groupId, id))
-    const locked = new Set([...members.map((m) => m.userId), ...(await this.findRowOwners(tx, id))])
-    for (const userId of [...locked].sort()) await lockKeySetForWrite(tx, userId)
-    // グループの行を取り、新しい行の追加（外部キーの共有ロック）を止めてから、持ち主を確かめ直す
+    const locked = new Set([...(await this.findMemberIds(tx, id)), ...(await this.findRowOwners(tx, id))])
+    for (const userId of [...locked].sort()) await lockOutWrites(tx, userId)
+    // グループの行を取り、新しい行の追加（外部キーの共有ロック）を止めてから、持ち主とメンバーを確かめ直す
     await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, id)).for("update")
     const owners = await this.findRowOwners(tx, id)
-    if (owners.some((userId) => !locked.has(userId))) return false
+    const members = await this.findMemberIds(tx, id)
+    if ([...owners, ...members].some((userId) => !locked.has(userId))) return false
 
     // 論理削除された行も含めて個人の行にし、updated_at を進めて次の pull に出す。field_modified_at は変えない
     const personal = { groupId: null, updatedAt: sql`now()` }
@@ -181,6 +181,14 @@ export class DrizzleGroupRepository implements GroupRepository {
     await reopenMigration(tx, owners)
     await tx.delete(groups).where(eq(groups.id, id))
     return true
+  }
+
+  private async findMemberIds(tx: DbTransaction, groupId: string): Promise<string[]> {
+    const rows = await tx
+      .select({ userId: groupMembers.userId })
+      .from(groupMembers)
+      .where(eq(groupMembers.groupId, groupId))
+    return rows.map((row) => row.userId)
   }
 
   /** グループの行の持ち主（リストの商品は、親のリストの持ち主のものになる） */

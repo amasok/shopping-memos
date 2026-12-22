@@ -51,7 +51,7 @@ function keylessWriteLockKey(userId: string) {
 }
 
 /**
- * 利用者のデータを書く処理（sync.push・sync.merge・グループの削除）が、最初に呼ぶロック。
+ * 利用者のデータを書く処理（sync.push・sync.merge）が、最初に呼ぶロック。
  * 鍵の組の行があれば lockKeySet と同じ。行がなければロックするものがないので、advisory lock を共有で取る。
  * これがないと、行がないときに始まった平文の書き込みが終わる前に、鍵の準備から移行済みの判定まで進めてしまう
  */
@@ -61,6 +61,17 @@ export async function lockKeySetForWrite(tx: Tx, userId: string): Promise<KeySet
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${keylessWriteLockKey(userId)})`)
   // 待っている間に鍵の組ができているかもしれないので、読み直す
   return lockKeySet(tx, userId)
+}
+
+/** 鍵の組の行がないときに始まった書き込みが終わるまで待ち、新しいものも待たせる。advisory lock は、いつも鍵の組の行より先に取る */
+async function waitForKeylessWriters(tx: Tx, userId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${keylessWriteLockKey(userId)})`)
+}
+
+/** 鍵の組の行があってもなくても、その利用者の書き込みを全部止めるロック（グループの削除） */
+export async function lockOutWrites(tx: Tx, userId: string): Promise<void> {
+  await waitForKeylessWriters(tx, userId)
+  await lockKeySet(tx, userId)
 }
 
 /** 移行済みの利用者を、移行の途中に戻す（平文の個人の行ができたとき。鍵の組の行をロックしてから呼ぶ） */
@@ -261,8 +272,7 @@ export class DrizzleKeySetRepository implements KeySetRepository {
     return this.db.transaction(async (tx) => {
       // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
-      // advisory lock は、いつも鍵の組の行より先に取る
-      if (waitForKeylessWrites) await tx.execute(sql`SELECT pg_advisory_xact_lock(${keylessWriteLockKey(userId)})`)
+      if (waitForKeylessWrites) await waitForKeylessWriters(tx, userId)
       // 同時に来た 2 つ目は、1 つ目のトランザクションが終わるまでここで待つ
       if (create) await tx.insert(e2eeKeySets).values({ userId }).onConflictDoNothing()
       return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId)))
