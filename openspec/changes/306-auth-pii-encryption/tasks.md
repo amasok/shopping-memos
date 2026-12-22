@@ -15,7 +15,7 @@
 - [x] 1.7 `verification.storeIdentifier` と `hasLiveOtp`（「コードを送っても検証の表にメールアドレスは残らない」「まちがったコードの後の書き直しでもメールアドレスは残らない」「パスキーの登録を始めても検証の表にメールアドレスは残らない」、移行の間: 切り替えの前に送ったコードでログインできる）
 - [x] 1.8 `encryptingAdapter` の `rateLimit`（「1 分の回数制限の表に IP は残らない」、`key` を等号以外で使うと例外になる）
 - [x] 1.9 書き戻しの確かめ（「鍵の入れ替えは認証の記録の列にも効く」、`encrypt` で平文のセッションと `otp_events` が暗号文になる）
-- [ ] 1.10 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 1.10 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`（`test:run` の全体は PR の CI で流す。手元では関係するテストだけ）
 
 ## 2. ログイン履歴・掃除・プライバシーポリシー・プロフィール画像（リリース A）
 
