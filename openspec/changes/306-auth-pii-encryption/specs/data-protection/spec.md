@@ -2,7 +2,7 @@
 
 ### Requirement: 認証の記録の IP と端末の情報を暗号化して保存する
 
-サーバーは、`auth_sessions.ip_address`・`auth_sessions.user_agent`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason` の値を、「個人情報が入りうる値をサーバーで暗号化して保存する」と同じ方式（`s1.<鍵の版>.<本体>`、AAD はテーブルと列の名前）で暗号化して DB に書かなければならない（MUST）。これらの列は、保守用の API の `encrypt`・`rekey`・`status` の対象に入る。
+サーバーは、`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason` の値を、「個人情報が入りうる値をサーバーで暗号化して保存する」と同じ方式（`s1.<鍵の版>.<本体>`、AAD はテーブルと列の名前）で暗号化して DB に書かなければならない（MUST）。これらの列は、保守用の API の `encrypt`・`rekey`・`status` の対象に入る。
 
 #### Scenario: ログインしたセッションの IP と User-Agent は暗号文で保存される
 - **WHEN** IP `203.0.113.5`・User-Agent「TestBrowser/1.0」からメールのコードでログインする
@@ -16,6 +16,11 @@
 #### Scenario: コードの送信と照合の記録の IP は暗号文で保存される
 - **WHEN** IP `203.0.113.5` からコードを送り、照合する
 - **THEN** 増えた `otp_events` の行の `ip` はどれも `s1.` で始まり、復号すると `203.0.113.5` になる
+
+#### Scenario: パスキーの登録を始めても検証の表にメールアドレスは残らない
+- **WHEN** `taro@example.com` の利用者が、パスキーの登録のオプションを取る
+- **THEN** `auth_verifications` のどの列にも `taro@example.com` は入っていない
+- **AND** 続けてパスキーを登録できる
 
 #### Scenario: 鍵の入れ替えは認証の記録の列にも効く
 - **WHEN** 版 1 の鍵で書いたセッションと `otp_events` の行がある状態で、有効な版を 2 にして rekey を残りが 0 になるまで呼ぶ
@@ -52,7 +57,7 @@
 
 ### Requirement: 不正ログインの調査で認証の記録を復号して見る
 
-サーバーは、`POST /api/maintenance/auth-records` で、メールアドレスを 1 つ指定した要求に、その利用者のログイン履歴・今のセッション・`otp_events` の記録・過去の閲覧の記録を、復号して返さなければならない（MUST）。使えるのは `AUTH_INVESTIGATION_TOKEN`（32 文字以上で、`MAINTENANCE_TOKEN` と別の値）を持つ人だけにする。返す前に、日時・対象の利用者・理由・要求元の IP を `auth_record_views` に記録し、記録できなければ何も返してはならない（MUST NOT）。応答にセッションのトークン・メールアドレス・ハッシュの値を入れてはならない（MUST NOT）。
+サーバーは、`POST /api/maintenance/auth-records` で、メールアドレスを 1 つ指定した要求に、その利用者のログイン履歴・今のセッション・`otp_events` の記録・過去の閲覧の記録を、復号して返さなければならない（MUST）。使えるのは `AUTH_INVESTIGATION_TOKEN`（32 文字以上で、`MAINTENANCE_TOKEN` と別の値）を持つ人だけにする。返す前に、日時・対象の利用者・理由・要求元の IP を `auth_record_views` に記録し、記録できなければ何も返してはならない（MUST NOT）。種類ごとに新しい順に 500 件まで返し、続きがあれば、続きを取るための値を返す。残す期間を過ぎた記録は返さない。応答にセッションのトークン・メールアドレス・ハッシュの値を入れてはならない（MUST NOT）。
 
 #### Scenario: 利用者の認証の記録を復号して返す
 - **WHEN** 正しいトークンで、2 回ログインした利用者のメールアドレスと理由を送る
@@ -61,7 +66,15 @@
 
 #### Scenario: 見たことが記録に残る
 - **WHEN** 正しいトークンで、ある利用者の記録を 2 回見る
-- **THEN** `auth_record_views` に 2 行が増え、2 回目の応答には 1 回目の閲覧の日時・理由・要求元の IP が入っている
+- **THEN** `auth_record_views` に 2 行が増え、2 回目の応答には 1 回目の閲覧の日時・理由・要求元の IP と、全利用者の直近 30 日の閲覧の件数が入っている
+
+#### Scenario: 500 件を超える記録も最初の 1 件まで見られる
+- **WHEN** ログイン履歴が 501 件ある利用者の記録を見て、返された続きの値を付けてもう一度送る
+- **THEN** 1 回目は新しい 500 件、2 回目は最も古い 1 件が返り、2 回目には続きの値がない
+
+#### Scenario: 期限を過ぎた記録は返さない
+- **WHEN** 掃除の前で、91 日前のログイン履歴が残っている利用者の記録を見る
+- **THEN** その履歴は応答に入らない
 
 #### Scenario: 閲覧を記録できなければ何も返さない
 - **WHEN** `auth_record_views` への書き込みが失敗する状態で、記録を見る要求を送る
@@ -70,6 +83,7 @@
 #### Scenario: いない利用者なら見つからないと返す
 - **WHEN** 正しいトークンで、登録されていないメールアドレスを送る
 - **THEN** `found` が false の応答が返り、ほかの人の記録は入らず、閲覧の記録も増えない
+- **AND** ログには、見つからない問い合わせがあったことだけが出て、メールアドレスは出ない
 
 #### Scenario: 復号できない値があってもほかの記録は返る
 - **WHEN** 1 件のログイン履歴の IP が復号できない利用者の記録を見る
