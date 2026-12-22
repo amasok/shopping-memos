@@ -76,6 +76,20 @@ describe("sync.push", () => {
     expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 2)
   })
 
+  it("画面の利用者とログイン中の利用者が違えば UNAUTHORIZED で、push・pull・merge のどれも動かさない（#299）", async () => {
+    const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
+    const refused = { code: "UNAUTHORIZED", message: "SESSION_USER_CHANGED" }
+    const expectedUserId = "user-2"
+    await expect(caller().push({ protocolVersion: 3, operations: [], expectedUserId })).rejects.toMatchObject(refused)
+    await expect(caller().pull({ protocolVersion: 3, expectedUserId })).rejects.toMatchObject(refused)
+    await expect(caller().merge({ protocolVersion: 3, data, expectedUserId })).rejects.toMatchObject(refused)
+    for (const service of [pushService, pullService, merge, recordUserSeen]) expect(service).not.toHaveBeenCalled()
+
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    await caller().push({ protocolVersion: 3, operations: [], expectedUserId: "user-1" })
+    expect(pushService).toHaveBeenCalledTimes(1)
+  })
+
   it("101 件以上の操作は入力の検証で拒否する", async () => {
     const operations = Array.from({ length: 101 }, () => ({
       opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z",

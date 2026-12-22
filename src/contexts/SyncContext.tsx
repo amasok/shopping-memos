@@ -73,8 +73,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     if (!userId || !isMergeCompleted) return null
     const session = createE2eeSession({ userId, api: e2eeApi, keys: deviceKeys })
     const transport: SyncTransport = {
-      push: (input) => utils.client.sync.push.mutate(input),
-      pull: (input) => utils.client.sync.pull.query(input),
+      // 別のタブで利用者が替わっていたら、サーバーが断る（この利用者の変更と鍵を、別の利用者に使わない）
+      push: (input) => utils.client.sync.push.mutate({ ...input, expectedUserId: userId }),
+      pull: (input) => utils.client.sync.pull.query({ ...input, expectedUserId: userId }),
       // 所属グループのキャッシュ（pull の後。#62 O7）
       getGroups: () => utils.client.identity.getGroups.query(),
     }

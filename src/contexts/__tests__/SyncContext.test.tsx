@@ -114,13 +114,13 @@ describe("SyncProvider", () => {
     expect(latest().options).not.toHaveProperty("mode")
   })
 
-  it("transport は sync.push / sync.pull を呼ぶ", async () => {
+  it("transport は、この画面の利用者の ID を付けて sync.push / sync.pull を呼ぶ", async () => {
     renderProvider()
     const transport = latest().options.transport as { push: (i: unknown) => unknown; pull: (i: unknown) => unknown }
     await transport.push({ protocolVersion: 1, operations: [] })
     await transport.pull({ protocolVersion: 1 })
-    expect(state.push).toHaveBeenCalledWith({ protocolVersion: 1, operations: [] })
-    expect(state.pull).toHaveBeenCalledWith({ protocolVersion: 1 })
+    expect(state.push).toHaveBeenCalledWith({ protocolVersion: 1, operations: [], expectedUserId: "user-1" })
+    expect(state.pull).toHaveBeenCalledWith({ protocolVersion: 1, expectedUserId: "user-1" })
   })
 
   it("online で同期し、offline で状態を変える", async () => {

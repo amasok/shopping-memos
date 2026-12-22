@@ -102,6 +102,7 @@ describe("ゲストのデータの取り込みの暗号化", () => {
     for (const plain of ["牛乳", "低脂肪", "食品", "週末", "先週", "駅前の店"]) expect(wire).not.toContain(plain)
     for (const [input] of state.mutateAsync.mock.calls) {
       expect(input.protocolVersion).toBe(3)
+      expect(input.expectedUserId).toBe(USER)
       expect(syncMergeStrictInputSchema.safeParse(input).success).toBe(true)
     }
     const open = (table: E2eeTable, id: string, row: Record<string, unknown>) => openRecord(key, table, id, row, true)

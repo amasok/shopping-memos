@@ -34,6 +34,7 @@ export function useE2eeApi(userId: string | null) {
   return useMemo(() => {
     const { e2ee } = client
     const queryKey = keySetKey(userId)
+    const expectedUserId = userId ?? undefined
     const thenRefresh = async <T>(work: Promise<T>): Promise<T> => {
       try {
         return await work
@@ -51,11 +52,11 @@ export function useE2eeApi(userId: string | null) {
       requestReset: (input: Inputs["requestReset"]) => thenRefresh(e2ee.requestReset.mutate(input)),
       cancelReset: (input: Inputs["cancelReset"]) => thenRefresh(e2ee.cancelReset.mutate(input)),
       executeReset: () => thenRefresh(e2ee.executeReset.mutate()),
-      // データの暗号化と移行（e2eeSession）
-      startEncryption: () => thenRefresh(e2ee.startEncryption.mutate()),
-      pendingRows: (input: { limit: number }) => e2ee.pendingRows.query(input),
-      reencrypt: (input: Inputs["reencrypt"]) => e2ee.reencrypt.mutate(input),
-      completeMigration: () => thenRefresh(e2ee.completeMigration.mutate()),
+      // データの暗号化と移行（e2eeSession）。別のタブで利用者が替わっていたら、サーバーが断る
+      startEncryption: () => thenRefresh(e2ee.startEncryption.mutate({ expectedUserId })),
+      pendingRows: (input: { limit: number }) => e2ee.pendingRows.query({ ...input, expectedUserId }),
+      reencrypt: (input: Inputs["reencrypt"]) => e2ee.reencrypt.mutate({ ...input, expectedUserId }),
+      completeMigration: () => thenRefresh(e2ee.completeMigration.mutate({ expectedUserId })),
     }
   }, [client, queryClient, userId])
 }

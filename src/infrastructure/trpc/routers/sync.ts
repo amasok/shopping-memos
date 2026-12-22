@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
+import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
@@ -55,6 +56,7 @@ export const syncRouter = router({
     .input(syncPushInputSchema)
     .mutation(async ({ input, ctx }) => {
       assertSupportedVersion(input.protocolVersion)
+      assertExpectedUser(ctx, input)
       return withClientVersion(syncPushService.push(ctx.userId, input.operations, input.protocolVersion))
     }),
 
@@ -67,6 +69,7 @@ export const syncRouter = router({
     .input(syncPullInputSchema)
     .query(async ({ input, ctx }) => {
       assertSupportedVersion(input.protocolVersion)
+      assertExpectedUser(ctx, input)
       // 最後に使った日時（1 日に 1 回まで。#299）。失敗しても pull は止めない
       await recordUserSeen(db, ctx.userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
       try {
@@ -91,6 +94,7 @@ export const syncRouter = router({
     .input(syncMergeInputSchema)
     .mutation(async ({ input, ctx }) => {
       assertSupportedVersion(input.protocolVersion)
+      assertExpectedUser(ctx, input)
       const { data } = input
 
       // 入力は Zod で検証・変換する（型キャストや ?? による補完はしない）

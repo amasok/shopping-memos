@@ -294,6 +294,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
       for (const [index, chunk] of chunks.entries()) {
         const result = await mergeMutation.mutateAsync({
           protocolVersion: SYNC_PROTOCOL_VERSION,
+          expectedUserId: user.id,
           data: applyTagIdMappings(chunk, tagIdMap),
         })
         for (const mapping of result.idMappings ?? []) {

@@ -6,7 +6,7 @@ import {
   boundedRecordSchema,
   isWithinRecordBytes,
 } from "./limits"
-import { TEXT_BYTE_LIMITS, encryptedTextSchema } from "./e2ee"
+import { TEXT_BYTE_LIMITS, encryptedTextSchema, expectedUserIdSchema } from "./e2ee"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
 export { MERGE_LIMITS }
@@ -141,6 +141,7 @@ export type SyncPushOperation = z.infer<typeof syncPushOperationSchema>
 export const syncPushInputSchema = z.object({
   protocolVersion: z.number().int(),
   operations: z.array(syncPushOperationSchema).max(REQUEST_LIMITS.pushOperations),
+  expectedUserId: expectedUserIdSchema,
 })
 
 export type SyncPushInput = z.infer<typeof syncPushInputSchema>
@@ -187,6 +188,7 @@ export type SyncPushOutput = z.infer<typeof syncPushOutputSchema>
 export const syncPullInputSchema = z.object({
   cursor: z.string().max(REQUEST_LIMITS.pullCursor).optional(),
   protocolVersion: z.number().int(),
+  expectedUserId: expectedUserIdSchema,
 })
 
 export type SyncPullInput = z.infer<typeof syncPullInputSchema>
@@ -311,6 +313,7 @@ export type MergeData = z.infer<typeof syncMergeDataSchema>
  */
 export const syncMergeInputSchema = z.object({
   protocolVersion: z.number().int().default(OLDEST_SYNC_PROTOCOL_VERSION),
+  expectedUserId: expectedUserIdSchema,
   data: z.object({
     items: z.array(z.unknown()).max(MERGE_LIMITS.items),
     tags: z.array(z.unknown()).max(MERGE_LIMITS.tags),
