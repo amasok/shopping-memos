@@ -1,18 +1,18 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { saveResetCopy } from "@/infrastructure/sync/resetCopy"
+import { readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 
 /** 作り直しの待ちの写しがある端末のログアウト（#299 の 3.7） */
 const A = "user-a"
-const state = vi.hoisted(() => ({ signOut: vi.fn(async () => undefined), errors: [] as string[] }))
+const state = vi.hoisted(() => ({ signOut: vi.fn(async () => undefined), sync: vi.fn(async () => {}), errors: [] as string[] }))
 const session = { data: { user: { id: A, name: "A", email: "a@example.com" } }, isPending: false, error: null }
 vi.mock("@/infrastructure/auth/client", () => ({
   authClient: { useSession: () => ({ ...session, refetch: async () => {} }), signOut: state.signOut, revokeSessions: state.signOut },
 }))
 vi.mock("@/lib/db/guestData", () => ({ ensureGuestDataMigrated: async () => true, clearLoginScopedState: () => {} }))
-vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: {}, sync: state.sync }) }))
 
 import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
 import { polyfillDialog } from "@/components/features/e2ee/__tests__/fakeE2ee"
@@ -82,6 +82,22 @@ describe("作り直しの待ちの写しがある端末", () => {
     await press("ログアウトする")
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"))
     expect(await userDbExists(A)).toBe(false)
+  })
+
+  it("確かめた後の同期で作り直しに気づき、未送信の変更が写しに移ったら、もう一度確かめる", async () => {
+    await getUserDb(A).syncQueue.add({
+      id: "q1", seq: 1, entity: "tag", entityId: "t1", type: "create", patch: { name: "食品" },
+      clientTime: new Date().toISOString(), retryCount: 0, status: "pending",
+    })
+    state.sync.mockImplementationOnce(async () => retirePersonalData(getUserDb(A), A, 2, true))
+    await press("start")
+    await screen.findByText(/ログアウトすると消え、戻せません/)
+    await press("消してログアウトに進む")
+    await screen.findByText("送っていない変更があります")
+    await press("同期してからログアウト")
+    await screen.findByText(/ログアウトすると消え、戻せません/)
+    expect(state.signOut).not.toHaveBeenCalled()
+    expect(await readResetCopyView(A)).toMatchObject({ phase: "restore", rowCount: 1 })
   })
 
   it("確かめずに呼んだログアウトは、サーバーに頼まずに止まる", async () => {

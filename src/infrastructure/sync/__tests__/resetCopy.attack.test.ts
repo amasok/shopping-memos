@@ -14,14 +14,17 @@ import type { SyncPullOutput } from "@/shared/schemas/sync"
 import {
   readResetCopy,
   readResetCopyView,
+  requestResetWithCopy,
   resolveResetCopy,
   restoreResetCopy,
   retirePersonalData,
   retireUserData,
   saveResetCopy,
   settleResetCopy,
+  UNREADABLE_LIST_NAME,
   type ResetCopyTransport,
 } from "../resetCopy"
+import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
 import { SyncEngine } from "../SyncEngine"
 
 /** 作り直しの端末の写し（#299 の 3.7）を、壊しにいく側から確かめる */
@@ -107,6 +110,7 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
   it("片づけの暗号化の間に取り消しで写しが消されても、行は写し直してから消す", async () => {
     await seed()
     await saveResetCopy(db, USER, 1)
+    await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: TIME }) })
     const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
     vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
       await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: null }) })
@@ -116,6 +120,49 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
     // 取り消された写しを「書き戻し」として生き返らせない。聞き直す
     expect((await readResetCopy(db))?.phase).toBe("ask")
+  })
+
+  it("申し込みを送っている間に、ほかのタブが申し込みのない答えで片づけても、写しは消えない", async () => {
+    await seed()
+    const none = { getKeySet: async () => ({ generation: 1, resetExecuteAfter: null }) }
+    let during: string | undefined
+    await requestResetWithCopy(
+      USER,
+      {
+        generation: 1,
+        withoutCopy: false,
+        isRefused: () => false,
+        request: async () => {
+          during = (await settleResetCopy(db, none))?.phase
+        },
+      },
+      { getKeySet: async () => ({ generation: 1, resetExecuteAfter: TIME }) }
+    )
+    expect(during).toBe("preparing")
+    expect((await readResetCopy(db))?.phase).toBe("waiting")
+  })
+
+  it("申し込みが届かないまま残った準備中の写しは、しばらくたてば片づける", async () => {
+    await seed()
+    await saveResetCopy(db, USER, 1)
+    const now = Date.now()
+    vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60 * 1000)
+    await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: null }) })
+    expect(await readResetCopy(db)).toBeNull()
+  })
+})
+
+describe("読めない値", () => {
+  it("名前の読めないリストは、「読めない値」の文字を送らず、仮の名前で中の商品と一緒に書き戻す", async () => {
+    await seed()
+    await db.lists.add({ id: uuid(3), name: UNREADABLE_TEXT, status: "in_progress", ...at } as never)
+    await db.listItems.add({ id: uuid(4), listId: uuid(3), name: "パン", quantity: 1, tagIds: [], checked: false, ...at } as never)
+    await retirePersonalData(db, USER, 2, true)
+    const copy = (await readResetCopy(db))!
+    const rows = JSON.parse(await openDeviceCopy(copy.key, USER, copy.sealed))
+    expect(rows.lists).toMatchObject([{ id: uuid(3), name: UNREADABLE_LIST_NAME }])
+    expect(rows.listItems).toMatchObject([{ id: uuid(4), name: "パン" }])
+    expect(JSON.stringify(rows)).not.toContain(UNREADABLE_TEXT)
   })
 })
 
@@ -148,7 +195,7 @@ describe("途中で落ちる", () => {
       keyVault.epoch(USER)
     )
     await expect(
-      resetUserDbAfter(USER, async () => Promise.reject(new TypeError("Failed to fetch")), null)
+      resetUserDbAfter(USER, async () => Promise.reject(new TypeError("Failed to fetch")), { locks: null })
     ).rejects.toThrow("Failed to fetch")
     expect(await db.items.count()).toBe(2)
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])

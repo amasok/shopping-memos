@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SyncQueueItem } from "@/lib/db"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
-import { readResetCopy, ResetCopySaveError } from "@/infrastructure/sync/resetCopy"
+import { readResetCopy, ResetCopySaveError, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
 import { resetUserDbAfter, syncLockName, userDbExists } from "../deviceCleanup"
@@ -63,7 +63,7 @@ describe("resetUserDbAfter", () => {
         tagsDuring = await db.tags.count()
         return 2
       },
-      locks as never
+      { locks: locks as never }
     )
     expect(locked).toEqual([syncLockName(USER)])
     expect(tagsDuring).toBe(1)
@@ -81,7 +81,7 @@ describe("resetUserDbAfter", () => {
         during = (await readResetCopy(db))?.rowCount
         return 2
       },
-      null
+      { locks: null }
     )
     expect(during).toBe(1)
     expect(await readResetCopy(db)).toMatchObject({ phase: "restore", generation: 1, rowCount: 1 })
@@ -93,14 +93,27 @@ describe("resetUserDbAfter", () => {
     await openKey()
     vi.spyOn(db.keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
     const work = vi.fn(async () => 2)
-    await expect(resetUserDbAfter(USER, work, null)).rejects.toBeInstanceOf(ResetCopySaveError)
+    await expect(resetUserDbAfter(USER, work, { locks: null })).rejects.toBeInstanceOf(ResetCopySaveError)
     expect(work).not.toHaveBeenCalled()
     expect(await db.tags.count()).toBe(1)
   })
 
+  it("写しを置けない端末でも、写しを残さないと選べば実行でき、前に写した分は書き戻しに残る", async () => {
+    const db = await seed()
+    await openKey()
+    await saveResetCopy(db, USER, 1)
+    await db.tags.add({ id: "t2", name: "後から足した", createdAt: new Date(), updatedAt: new Date() } as never)
+    // 大きくなった写しは置けない
+    vi.spyOn(crypto.subtle, "encrypt").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
+    await expect(resetUserDbAfter(USER, async () => 2, { locks: null })).rejects.toBeInstanceOf(ResetCopySaveError)
+    await resetUserDbAfter(USER, async () => 2, { locks: null, withoutCopy: true })
+    expect(await db.tags.count()).toBe(0)
+    expect(await readResetCopy(db)).toMatchObject({ phase: "restore", rowCount: 1 })
+  })
+
   it("サーバーの作業が失敗したら、端末のデータを消さない", async () => {
     const db = await seed()
-    await expect(resetUserDbAfter(USER, async () => Promise.reject(new Error("x")), null)).rejects.toThrow("x")
+    await expect(resetUserDbAfter(USER, async () => Promise.reject(new Error("x")), { locks: null })).rejects.toThrow("x")
     expect(await db.tags.count()).toBe(1)
   })
 
@@ -110,13 +123,13 @@ describe("resetUserDbAfter", () => {
       op("mine", { patch: { name: "牛乳" } }),
       op("ours", { patch: { name: "卵", groupId: GROUP }, groupScoped: true }),
     ])
-    await resetUserDbAfter(USER, async () => 2, null)
+    await resetUserDbAfter(USER, async () => 2, { locks: null })
     expect((await db.syncQueue.toArray()).map((o) => o.id)).toEqual(["ours"])
   })
 
   it("ユーザーの DB がなければ、作らずに済ませる", async () => {
     const work = vi.fn(async () => 2)
-    await resetUserDbAfter(USER, work, null)
+    await resetUserDbAfter(USER, work, { locks: null })
     expect(work).toHaveBeenCalledTimes(1)
     expect(await userDbExists(USER)).toBe(false)
   })

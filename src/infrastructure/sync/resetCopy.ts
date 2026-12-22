@@ -133,6 +133,9 @@ const isSame = (a: Snapshot, b: Snapshot) =>
   a.copy?.revision === b.copy?.revision &&
   JSON.stringify(a.rows) === JSON.stringify(b.rows)
 
+/** 名前を解けなかったリストを書き戻すときの名前 */
+export const UNREADABLE_LIST_NAME = "名前を読めなかったリスト"
+
 /** 読めない値を写さない。前の写しに同じ行があれば、そちらを使う */
 function readableRows(rows: PersonalRows, previous: PersonalRows | null): PersonalRows {
   const isUnreadable = (row: object) => Object.values(row).includes(UNREADABLE_TEXT)
@@ -147,10 +150,12 @@ function readableRows(rows: PersonalRows, previous: PersonalRows | null): Person
   return {
     tags: pick(rows.tags, previous?.tags, () => null),
     items: pick(rows.items, previous?.items, (row) => (row.name === UNREADABLE_TEXT ? null : blank(row))),
-    // 名前の読めないリストも、中の商品のために残す
-    lists: pick(rows.lists, previous?.lists, (row) =>
-      row.location === UNREADABLE_TEXT ? { ...row, location: undefined } : row
-    ),
+    // 名前の読めないリストも、中の商品のために残す（「読めない値」の文字は送らないので、仮の名前にする）
+    lists: pick(rows.lists, previous?.lists, (row) => ({
+      ...row,
+      name: row.name === UNREADABLE_TEXT ? UNREADABLE_LIST_NAME : row.name,
+      location: row.location === UNREADABLE_TEXT ? undefined : row.location,
+    })),
     listItems: pick(rows.listItems, previous?.listItems, (row) => (row.name === UNREADABLE_TEXT ? null : blank(row))),
   }
 }
@@ -177,9 +182,15 @@ const previousRowsOf = (userId: string, copy: ResetCopy | null): Promise<Persona
 
 /**
  * 端末の個人の行を写す（鍵が開いているときだけ呼ぶ）。待っている写しがあれば、今の内容に替える。
- * まだ書き戻していない写し（ask・restore・failed）には触れない。写すものがなければ null
+ * まだ書き戻していない写し（ask・restore・failed）には触れない。写すものがなければ null。
+ * requesting は、これから申し込むとき（申し込みが届くまで「準備中」にし、ほかのタブに片づけさせない）
  */
-export async function saveResetCopy(db: ShoppingMemosDB, userId: string, generation: number): Promise<ResetCopy | null> {
+export async function saveResetCopy(
+  db: ShoppingMemosDB,
+  userId: string,
+  generation: number,
+  requesting = false
+): Promise<ResetCopy | null> {
   for (;;) {
     const before = await snapshotOf(db)
     const { copy } = before
@@ -190,9 +201,9 @@ export async function saveResetCopy(db: ShoppingMemosDB, userId: string, generat
     const rows = readableRows(before.rows, await previousRowsOf(userId, copy))
     if (rowCountOf(rows) === 0) return copy
     const next: ResetCopy = {
-      phase: copy?.phase ?? "preparing",
+      phase: requesting ? "preparing" : (copy?.phase ?? "preparing"),
       generation,
-      createdAt: copy?.createdAt ?? new Date(),
+      createdAt: copy && !requesting ? copy.createdAt : new Date(),
       ...(await sealRows(userId, rows)),
     }
     const saved = await db.transaction("rw", [db.tags, db.items, db.lists, db.listItems, db.meta, db.keyStore], async () => {
@@ -212,17 +223,28 @@ export interface ResetStatusApi {
   getKeySet(): Promise<{ generation: number; resetExecuteAfter?: Date | string | null } | null>
 }
 
+/** 写しを置いてから申し込みが届くまでに、かかりうる長さ */
+const REQUEST_GRACE_MS = 10 * 60 * 1000
+
 /**
  * 待っている写しを、サーバーの申し込みに合わせる。取り消されていれば（鍵を持つ人がいるので）写しを消す。
- * 期限切れでは、申し込みの日付が残るので消さない。写しを読んだ後にサーバーを読むので、古い答えでは消えない
+ * 期限切れでは、申し込みの日付が残るので消さない。写しを読んだ後にサーバーを読むので、古い答えでは消えない。
+ * 置いたばかりの準備中の写しは、ほかのタブがいま申し込んでいるかもしれないので（Web Locks のない環境）、
+ * 申し込んだ本人（requested）だけが消す
  */
-export async function settleResetCopy(db: ShoppingMemosDB, api: ResetStatusApi): Promise<ResetCopy | null> {
+export async function settleResetCopy(
+  db: ShoppingMemosDB,
+  api: ResetStatusApi,
+  requested = false
+): Promise<ResetCopy | null> {
   const copy = await readResetCopy(db)
   if (!copy || !isWaiting(copy.phase)) return copy
   const keySet = await api.getKeySet()
   if (keySet?.generation !== copy.generation) return copy
-  if (keySet.resetExecuteAfter === null) await changeCopy(db, copy.revision, () => null)
-  else if (copy.phase === "preparing") await changeCopy(db, copy.revision, (c) => ({ ...c, phase: "waiting" }))
+  if (keySet.resetExecuteAfter === null) {
+    const mayBeRequesting = copy.phase === "preparing" && Date.now() - copy.createdAt.getTime() < REQUEST_GRACE_MS
+    if (requested || !mayBeRequesting) await changeCopy(db, copy.revision, () => null)
+  } else if (copy.phase === "preparing") await changeCopy(db, copy.revision, (c) => ({ ...c, phase: "waiting" }))
   return readResetCopy(db)
 }
 
@@ -249,7 +271,7 @@ export async function requestResetWithCopy(
       if (existing && !isWaiting(existing.phase)) throw new ResetCopyUnresolvedError()
       if (options.generation !== null && !options.withoutCopy) {
         try {
-          await saveResetCopy(db, userId, options.generation)
+          await saveResetCopy(db, userId, options.generation, true)
         } catch (cause) {
           throw new ResetCopySaveError({ cause })
         }
@@ -259,10 +281,10 @@ export async function requestResetWithCopy(
       await options.request()
     } catch (error) {
       // 断られたと分かったときだけ、確かめ直して片づける。届いたか分からなければ、写しを残す
-      if (db && options.isRefused(error)) await settleResetCopy(db, api).catch(() => {})
+      if (db && options.isRefused(error)) await settleResetCopy(db, api, true).catch(() => {})
       throw error
     }
-    if (db) await settleResetCopy(db, api).catch(() => {})
+    if (db) await settleResetCopy(db, api, true).catch(() => {})
   })
 }
 

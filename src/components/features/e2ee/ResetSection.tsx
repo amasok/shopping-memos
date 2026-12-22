@@ -171,6 +171,9 @@ export function ResetPendingNotice({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reauth, setReauth] = useState(false)
+  /** 写しを残せなかったので、残さずに実行するかを選んでもらう */
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [confirmingWithoutCopy, setConfirmingWithoutCopy] = useState(false)
   const state = resetState(keySet)
   if (state === "none" || !keySet.resetExecuteAfter || !keySet.resetExpiresAt) return null
 
@@ -188,18 +191,23 @@ export function ResetPendingNotice({
     }
   }
 
-  async function execute() {
+  async function execute(withoutCopy: boolean) {
     if (busy) return
     setBusy(true)
     setError(null)
     setReauth(false)
+    setCopyFailed(false)
     let executed = false
     try {
-      await resetUserDbAfter(userId, async () => {
-        const generation = await executeOnServer()
-        executed = true
-        return generation
-      })
+      await resetUserDbAfter(
+        userId,
+        async () => {
+          const generation = await executeOnServer()
+          executed = true
+          return generation
+        },
+        { withoutCopy }
+      )
       keyVault.clear()
       // 端末の個人のデータを片づけたので、読み込み直して最初から同期する（写しは、新しい鍵を準備した後に書き戻す）
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
@@ -208,7 +216,10 @@ export function ResetPendingNotice({
       if (executed) {
         onDeviceDataLeft()
       } else if (serverErrorCode(cause) === SESSION_NOT_FRESH) setReauth(true)
-      else setError(resetErrorMessage(cause))
+      else {
+        setCopyFailed(cause instanceof ResetCopySaveError)
+        setError(resetErrorMessage(cause))
+      }
     } finally {
       setBusy(false)
     }
@@ -244,10 +255,31 @@ export function ResetPendingNotice({
           個人のデータを消して作り直す
         </Button>
       )}
+      {state === "executable" && copyFailed && (
+        <Button
+          size="md"
+          variant="ghost"
+          className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+          disabled={disabled || busy}
+          onClick={() => setConfirmingWithoutCopy(true)}
+          data-testid="reset-execute-without-copy"
+        >
+          写しを残さずに作り直す
+        </Button>
+      )}
+      <ConfirmDialog
+        isOpen={confirmingWithoutCopy}
+        onClose={() => setConfirmingWithoutCopy(false)}
+        onConfirm={() => void execute(true)}
+        title="写しを残さずに作り直す"
+        message="この端末の個人のデータのうち、まだ写していないものは消え、運営にも戻せません。前に写したデータがあれば、それだけを書き戻します"
+        confirmLabel="写さずに消す"
+        confirmVariant="danger"
+      />
       <ConfirmDialog
         isOpen={confirming}
         onClose={() => setConfirming(false)}
-        onConfirm={() => void execute()}
+        onConfirm={() => void execute(false)}
         title="個人のデータを消して作り直す"
         message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。この端末に写したデータがあれば、新しい鍵を準備した後に書き戻します。グループのデータは残ります"
         confirmLabel="消して作り直す"

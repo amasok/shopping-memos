@@ -232,17 +232,18 @@ export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DEL
 /**
  * 個人のデータを消して作り直すとき（#299）: 同期を止めてサーバーの作業（新しい世代を返す）をし、成功したら端末の個人の行を片づける。
  * 鍵が開いていれば、先に端末のデータを写す（写せなければ、サーバーに頼まずに失敗する）。
- * 個人の未送信の変更は写しに入り、グループの行と未送信の変更は端末に残る
+ * 個人の未送信の変更は写しに入り、グループの行と未送信の変更は端末に残る。
+ * withoutCopy は、写しを置けない端末で利用者が選んだとき（前からある写しは残す）
  */
 export async function resetUserDbAfter(
   userId: string,
   serverWork: () => Promise<number>,
-  locks: LockManagerLike | null = defaultLocks()
+  { locks = defaultLocks(), withoutCopy = false }: { locks?: LockManagerLike | null; withoutCopy?: boolean } = {}
 ): Promise<void> {
   await withSyncLock(
     userId,
     async () => {
-      const generation = deviceKeys.currentKey(userId)?.version ?? null
+      const generation = withoutCopy ? null : (deviceKeys.currentKey(userId)?.version ?? null)
       if (generation !== null && (await userDbExists(userId))) {
         try {
           await saveResetCopy(getUserDb(userId), userId, generation)

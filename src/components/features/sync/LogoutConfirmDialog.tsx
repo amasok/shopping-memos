@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { useAuth, type LogoutOptions } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
+import { readResetCopyView } from "@/infrastructure/sync/resetCopy"
 import { countQueue, hasResetCopy, ResetCopyLeftError, UnsentChangesError } from "@/lib/auth/deviceCleanup"
 import { cn } from "@/lib/utils"
 
@@ -174,14 +175,36 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
   const [plainOpen, setPlainOpen] = useState(false)
   const [unsentCount, setUnsentCount] = useState<number | null>(null)
   const [copyOpen, setCopyOpen] = useState(false)
-  /** 作り直しの待ちのデータが消えてよいと、この流れの中で確かめた */
-  const copyConfirmed = useRef(false)
+  /** 作り直しの待ちのデータが消えてよいと、この流れの中で確かめたときの、写しの状態 */
+  const confirmedPhase = useRef<string | null>(null)
 
-  const logoutWith = (options: LogoutOptions) =>
-    onLogout(copyConfirmed.current ? { ...options, discardResetCopy: true } : options)
+  const logoutWith = async (options: LogoutOptions) => {
+    try {
+      if (user && confirmedPhase.current !== null) {
+        const copy = await readResetCopyView(user.id)
+        // 確かめた後の同期で作り直しに気づき、未送信の変更などが写しに移ったら、確かめ直す
+        if (copy && copy.phase !== confirmedPhase.current) throw new ResetCopyLeftError()
+        await onLogout({ ...options, discardResetCopy: true })
+      } else await onLogout(options)
+    } catch (error) {
+      if (!(error instanceof ResetCopyLeftError)) throw error
+      setUnsentCount(null)
+      setCopyOpen(true)
+    }
+  }
+
+  const confirmCopy = async () => {
+    try {
+      confirmedPhase.current = user ? ((await readResetCopyView(user.id))?.phase ?? null) : null
+    } catch {
+      onError()
+      return
+    }
+    await confirmChanges()
+  }
 
   const start = async () => {
-    copyConfirmed.current = false
+    confirmedPhase.current = null
     try {
       if (user && (await hasResetCopy(user.id))) {
         setCopyOpen(true)
@@ -209,9 +232,8 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
 
   const confirmPlain = () => {
     logoutWith({ discard: false }).catch((error: unknown) => {
-      // 確かめたあとに変更が増えた・作り直しを申し込んだ
+      // 確かめたあとに変更が増えた
       if (error instanceof UnsentChangesError) setUnsentCount(error.count)
-      else if (error instanceof ResetCopyLeftError) setCopyOpen(true)
       else onError()
     })
   }
@@ -221,10 +243,7 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
       <ConfirmDialog
         isOpen={copyOpen && !disabled}
         onClose={() => setCopyOpen(false)}
-        onConfirm={() => {
-          copyConfirmed.current = true
-          void confirmChanges()
-        }}
+        onConfirm={() => void confirmCopy()}
         title={RESET_COPY_TITLE}
         message={RESET_COPY_MESSAGE}
         confirmLabel="消してログアウトに進む"
