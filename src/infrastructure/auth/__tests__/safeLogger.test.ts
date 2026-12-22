@@ -66,6 +66,33 @@ describe("Better Auth のログ（#313）", () => {
     expect(out).not.toContain(EMAIL)
   })
 
+  it("DB のエラーを文字列に写して包んだエラーでも、SQL と値を出さない", () => {
+    const out = capture(() => writeAuthLog("error", "failed", new Error(`wrapped: ${dbError().message}`)))
+    expect(out).not.toContain(EMAIL)
+    expect(out).not.toContain(IP)
+    expect(out).not.toContain("select")
+  })
+
+  it.each([
+    ["文字列", (v: string) => v],
+    ["エラー", (v: string) => new Error(v)],
+    ["項目の名前", (v: string) => ({ [v]: 1 })],
+  ])("とても長い値（%s）でも短い時間で終わり、切り詰めて出す", (_label, wrap) => {
+    for (const long of ["a".repeat(1_000_000), "a@".repeat(500_000)]) {
+      const start = performance.now()
+      const out = capture(() => writeAuthLog("error", "Invalid callbackURL:", wrap(long)))
+      // 直す前は 5 万文字で約 4 秒。遅い CI でも余裕のある値にする
+      expect(performance.now() - start).toBeLessThan(500)
+      // 短いアドレスの並びは伏せ字で少し伸びる（3 文字 → 7 文字）ので、上限の 3 倍までとする
+      expect(out.length).toBeLessThan(3000)
+    }
+  })
+
+  it("改行と制御文字を空白にして、ログの行を偽れないようにする", () => {
+    const out = capture(() => writeAuthLog("error", "Invalid origin: x\r\n[auth] 偽の行\u001b[31m\u2028次"))
+    expect(out).toBe("[auth] Invalid origin: x [auth] 偽の行 [31m 次")
+  })
+
   it("ふつうの文言はそのまま、レベルに合う出力先に出す", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const error = vi.spyOn(console, "error").mockImplementation(() => {})

@@ -72,7 +72,7 @@ describe("DB のエラーのときの認証のログ", () => {
     const { route } = setup()
     const res = await route(post(path, body))
     expect(res.status).toBe(500)
-    expect(await res.text()).not.toContain(EMAIL)
+    expect(await res.text()).toBe("")
     expectSafeLogs()
   })
 
@@ -82,6 +82,22 @@ describe("DB のエラーのときの認証のログ", () => {
       auth.api.sendVerificationOTP({ body: { email: EMAIL, type: "sign-in" }, headers: new Headers({ "x-real-ip": IP, "x-turnstile-token": "ok" }) })
     ).rejects.toThrow()
     expect(lines.join("\n")).not.toContain(EMAIL)
+  })
+
+  it("信用できない長い callbackURL を送られても、すぐに断って短く記録する", async () => {
+    const { auth, route } = setup()
+    const ctx = await auth.$context
+    ctx.rateLimit.enabled = false
+    // テストの環境では既定で切れるので、本番と同じくオリジンの確認を入れる
+    ctx.skipOriginCheck = false
+    const start = performance.now()
+    const res = await route(post("/sign-out", { callbackURL: `https://evil.example/${"a".repeat(100_000)}` }))
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(res.status).toBe(403)
+    // 意図した 4xx の本文は変えない
+    expect(await res.json()).toMatchObject({ code: "INVALID_CALLBACK_URL" })
+    expect(lines.join("\n")).toContain("Invalid callbackURL")
+    expect(lines.every((l) => l.length < 1500)).toBe(true)
   })
 
   it("ハンドラーの中（rate limit の後）で起きた DB のエラーも、下の層の console.error に出さない", async () => {
