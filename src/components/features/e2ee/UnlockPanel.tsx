@@ -31,8 +31,9 @@ function subscribeNothing(): () => void {
 /** 復旧キーで開き、パスキーで確かめるのを待っている鍵 */
 interface Offer {
   opened: OpenedKeys
-  startedAt: number
-  allAdded: boolean
+  startedAt: string
+  /** 開けるようにしようとして、まだできていないパスキー */
+  missing: readonly string[]
 }
 
 export interface UnlockPanelProps {
@@ -111,36 +112,43 @@ export function UnlockPanel({
     }
   }
 
-  async function complete(opened: OpenedKeys, startedAt: number, method: UnlockMethod, addedPasskeys: boolean) {
+  /** 開けなかったのは、ほかの端末で鍵や復旧キーを作り直したためかもしれない。読み直すと、出している側が新しい鍵の組に替える */
+  function rereadKeySet() {
+    void api.getKeySet().catch(() => {})
+  }
+
+  async function complete(opened: OpenedKeys, startedAt: string, method: UnlockMethod, addedPasskeys: boolean) {
     held.current = null
     await deviceKeys.hold(userId, opened, method, startedAt)
     await onOpened(opened, addedPasskeys)
   }
 
   /** 開けた後、パスキーで開ける端末か（prf）、そうでないか（persistent）を決めて持つ */
-  async function finish(opened: OpenedKeys, startedAt: number, byPasskey: boolean) {
+  async function finish(opened: OpenedKeys, startedAt: string, byPasskey: boolean) {
     const prfs = keyVault.takePendingPrfs()
-    let added = 0
+    const missing: string[] = []
     for (const prf of prfs) {
-      if (await ensurePasskeyWrap(api, { userId, keySet, opened, prf })) added++
+      if (!(await ensurePasskeyWrap(api, { userId, keySet, opened, prf }))) missing.push(prf.credentialId)
       prf.output.fill(0)
     }
-    const allAdded = prfs.length > 0 && added === prfs.length
-    if (byPasskey || added > 0) await complete(opened, startedAt, "prf", allAdded)
+    const allAdded = prfs.length > 0 && missing.length === 0
+    if (byPasskey || missing.length < prfs.length) await complete(opened, startedAt, "prf", allAdded)
     // もう開いている端末（復旧キーの作り直しなど）は、今の決め方のまま
     else if (current) await complete(opened, startedAt, current.method, allAdded)
+    // 送っている間に画面を閉じていたら、選んでもらえないので、開かずに鍵を消す
+    else if (!mounted.current) opened.accountKey.fill(0)
     else if (webauthn && !prfUnsupported.current && offerable.length > 0) {
       // 包みを送れなかったときも、知らせずに期限なしで置かず、もう一度確かめるかを選んでもらう
       if (prfs.length > 0) setMessage(E2EE_MESSAGES.network)
       held.current = opened
-      setOffer({ opened, startedAt, allAdded })
+      setOffer({ opened, startedAt, missing })
     } else await complete(opened, startedAt, "persistent", allAdded)
   }
 
   /** 復旧キーで開いた後、この端末のパスキーで開けるかを確かめる */
-  const acceptOffer = ({ opened, startedAt, allAdded }: Offer) =>
+  const acceptOffer = ({ opened, startedAt, missing }: Offer) =>
     guarded(async () => {
-      const result = await evaluatePrf(offerable)
+      const result = await evaluatePrf([...new Set([...missing, ...offerable])])
       if (result.status !== "ok") {
         setMessage(
           result.status === "cancelled" ? E2EE_MESSAGES.passkeyCancelled : E2EE_MESSAGES.passkeyUnsupported
@@ -157,8 +165,10 @@ export function UnlockPanel({
         opened.accountKey.fill(0)
         return
       }
-      if (works) await complete(opened, startedAt, "prf", allAdded)
-      else {
+      if (works) {
+        const addedPasskeys = missing.every((id) => id === result.prf.credentialId)
+        await complete(opened, startedAt, "prf", addedPasskeys)
+      } else {
         held.current = opened
         setMessage(E2EE_MESSAGES.network)
       }
@@ -166,7 +176,7 @@ export function UnlockPanel({
 
   const openByStoredKey = () =>
     guarded(async () => {
-      const startedAt = keyVault.epoch()
+      const startedAt = keyVault.epoch(userId)
       const opened = await deviceKeys.openStored(userId)
       if (opened?.generation === keySet.generation) await finish(opened, startedAt, false)
       else {
@@ -179,7 +189,7 @@ export function UnlockPanel({
 
   const openByPasskey = () =>
     guarded(async () => {
-      const startedAt = keyVault.epoch()
+      const startedAt = keyVault.epoch(userId)
       const result = await evaluatePrf(passkeys)
       if (result.status === "cancelled") {
         setMessage(E2EE_MESSAGES.passkeyCancelled)
@@ -196,12 +206,13 @@ export function UnlockPanel({
       else prfUnsupported.current = true
       setRecovery(true)
       setMessage(E2EE_MESSAGES.passkeyCannotOpen)
+      rereadKeySet()
     })
 
   function openByRecoveryKey(event: FormEvent) {
     event.preventDefault()
     void guarded(async () => {
-      const startedAt = keyVault.epoch()
+      const startedAt = keyVault.epoch(userId)
       const secret = await parseRecoveryKey(value)
       if (!secret) {
         setMessage(E2EE_MESSAGES.recoveryInvalid)
@@ -211,6 +222,7 @@ export function UnlockPanel({
       secret.fill(0)
       if (!opened) {
         setMessage(E2EE_MESSAGES.recoveryMismatch)
+        rereadKeySet()
         return
       }
       setValue("")
@@ -243,7 +255,7 @@ export function UnlockPanel({
             className="w-full"
             disabled={busy}
             onClick={() =>
-              void guarded(() => complete(offer.opened, offer.startedAt, "persistent", offer.allAdded))
+              void guarded(() => complete(offer.opened, offer.startedAt, "persistent", false))
             }
             data-testid="unlock-offer-skip"
           >

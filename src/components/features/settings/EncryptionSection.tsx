@@ -94,7 +94,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
     setNotice(null)
     setBusy(true)
     try {
-      const startedAt = keyVault.epoch()
+      const startedAt = keyVault.epoch(userId)
       const openable = openablePasskeys(current)
       const result = await evaluatePrf(openable.length > 0 ? openable : passkeys.map((p) => p.credentialID))
       if (result.status !== "ok") {
@@ -124,7 +124,9 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
       <p className="mt-3 text-sm font-semibold text-gray-900" data-testid="encryption-status">
         {ready ? "暗号化の鍵を準備しました" : "暗号化の鍵は、まだ準備していません"}
       </p>
-      <p className="mt-1 text-sm leading-relaxed text-gray-600">{E2EE_MESSAGES.notYet}。</p>
+      <p className="mt-1 text-sm leading-relaxed text-gray-600">
+        {!ready ? E2EE_MESSAGES.startsAfterSetup : ready.migratedAt ? E2EE_MESSAGES.migrated : E2EE_MESSAGES.migrating}。
+      </p>
       {ready && (
         <p className="mt-1 text-sm text-gray-600" data-testid="encryption-open-state">
           この端末の鍵: {open ? "開いています" : "閉じています"}
@@ -132,7 +134,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
       )}
       {ready && open && (
         <div className="mt-3 rounded-lg bg-gray-50 p-3" data-testid="encryption-device-protection">
-          <h3 className="text-sm font-semibold text-gray-900">暗号化が始まった後に、この端末で守れる範囲</h3>
+          <h3 className="text-sm font-semibold text-gray-900">この端末で守れる範囲</h3>
           <p className="mt-1 text-sm leading-relaxed text-gray-700">{DEVICE_PROTECTION[open.method]}</p>
           {open.method === "persistent" && passkeys.length > 0 && (
             <Button
@@ -247,7 +249,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
           守られるものと、守られないもの
         </summary>
         <p className="text-sm font-bold leading-relaxed text-red-700">{E2EE_MESSAGES.loss}</p>
-        <h3 className="mt-3 text-sm font-bold text-gray-900">暗号化が始まると守られるもの</h3>
+        <h3 className="mt-3 text-sm font-bold text-gray-900">守られるもの</h3>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-gray-700">
           {PROTECTED.map((text) => (
             <li key={text}>{text}</li>

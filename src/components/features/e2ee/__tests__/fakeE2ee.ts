@@ -76,6 +76,10 @@ export const server = {
     requestReset: vi.fn<E2eeApi["requestReset"]>(),
     cancelReset: vi.fn<E2eeApi["cancelReset"]>(),
     executeReset: vi.fn<E2eeApi["executeReset"]>(),
+    startEncryption: vi.fn<E2eeApi["startEncryption"]>(),
+    pendingRows: vi.fn<E2eeApi["pendingRows"]>(),
+    reencrypt: vi.fn<E2eeApi["reencrypt"]>(),
+    completeMigration: vi.fn<E2eeApi["completeMigration"]>(),
   },
   get keySet() {
     return current
@@ -116,10 +120,10 @@ export const server = {
     api.executeReset.mockReset().mockImplementation(async () => undefined as never)
   },
   /** 準備の済んだ利用者にする。復旧キーを返す */
-  async prepare(passkeys: PasskeyPrf[] = []): Promise<string> {
+  async prepare(passkeys: PasskeyPrf[] = [], generation = 1): Promise<string> {
     const { secret, text } = await generateRecoveryKey()
-    const { input } = await createKeySet({ userId: USER, generation: 1, recoverySecret: secret, passkeys })
-    store(input)
+    const { input } = await createKeySet({ userId: USER, generation, recoverySecret: secret, passkeys })
+    act(() => store(input))
     return text
   },
 }

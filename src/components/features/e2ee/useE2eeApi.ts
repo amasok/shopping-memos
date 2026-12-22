@@ -51,6 +51,11 @@ export function useE2eeApi(userId: string | null) {
       requestReset: (input: Inputs["requestReset"]) => thenRefresh(e2ee.requestReset.mutate(input)),
       cancelReset: (input: Inputs["cancelReset"]) => thenRefresh(e2ee.cancelReset.mutate(input)),
       executeReset: () => thenRefresh(e2ee.executeReset.mutate()),
+      // データの暗号化と移行（e2eeSession）
+      startEncryption: () => thenRefresh(e2ee.startEncryption.mutate()),
+      pendingRows: (input: { limit: number }) => e2ee.pendingRows.query(input),
+      reencrypt: (input: Inputs["reencrypt"]) => e2ee.reencrypt.mutate(input),
+      completeMigration: () => thenRefresh(e2ee.completeMigration.mutate()),
     }
   }, [client, queryClient, userId])
 }

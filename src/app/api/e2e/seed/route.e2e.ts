@@ -51,9 +51,10 @@ const seedItemsSchema = z.object({
     .array(
       z.object({
         id,
-        name: z.string().min(1).max(100),
+        // 個人の行は暗号化した値（`e1.`。#299）で渡すので、平文の上限より長い
+        name: z.string().min(1).max(1000),
         quantity: z.number().int().optional(),
-        memo: z.string().max(1000).optional(),
+        memo: z.string().max(8000).optional(),
       })
     )
     .max(100),
