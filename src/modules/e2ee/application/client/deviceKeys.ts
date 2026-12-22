@@ -52,6 +52,8 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
           savedAt = at
         }
       } catch {
+        // ほかのタブのログアウトで DB が消えて書けなかったときは、メモリにも残さない
+        if (startedAt !== keyVault.epoch(userId) && openOf(userId)?.dataKey === dataKey) keyVault.close()
         // 前の鍵（ほかの決め方で置いた AK など）を残さない
         await store.remove(userId).catch(() => {})
       }

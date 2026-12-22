@@ -211,6 +211,23 @@ describe("ほかのタブとの行き違い", () => {
     expect(await deviceKeyStore.read(USER)).toBeNull()
   })
 
+  it("ほかのタブのログアウトで端末の DB が消えて書けなかったら、メモリの鍵も閉じる", async () => {
+    const failing = (logout: boolean) =>
+      createDeviceKeys({
+        write: async () => {
+          if (logout) keyVault.revoke(USER)
+          throw new Error("DatabaseClosedError")
+        },
+        remove: async () => {},
+      } as unknown as Parameters<typeof createDeviceKeys>[0])
+    const value = await opened()
+    await failing(true).hold(USER, value, "prf", keyVault.epoch(USER))
+    expect(keyVault.getSnapshot().open).toBeNull()
+    // ログアウトしていなければ、置けない端末としてメモリだけで持つ
+    await failing(false).hold(USER, value, "prf", keyVault.epoch(USER))
+    expect(keyVault.getSnapshot().open?.dataKey).toBe(value.dataKey)
+  })
+
   it("ほかのユーザーのログアウトでは、開いている途中の鍵を捨てない", async () => {
     const startedAt = keyVault.epoch(USER)
     keyVault.revoke("22222222-2222-4222-8222-222222222222")
