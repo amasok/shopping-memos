@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { createE2eeFixture, e1 } from "@/test/e2eeDb"
+import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
+import { E2eeError } from "../application/services/keySetGuards"
 import { hashAuthKey, toBase64Url } from "../domain/crypto"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
 
@@ -210,7 +211,10 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       expect((await keySetOf(late)).migratedAt).toBeNull()
     })
 
-    it("後から加わった人の行があれば、その人のロックも取ってから消す", async () => {
+    it.each([
+      ["行があれば", true],
+      ["行がまだなくても", false],
+    ])("後から加わった人の%s、その人のロックも取ってから消す", async (_name, withRows) => {
       const [owner, late] = [await fixture.user("migrated"), await fixture.user()]
       const group = await fixture.group(owner)
       await fixture.rows(owner, group, PLAIN)
@@ -240,7 +244,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       const deleting = groups.delete(group).finally(() => (settled = true))
       await new Promise((resolve) => setTimeout(resolve, 200))
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId: group, userId: late, role: "member" })
-      await fixture.rows(late, group, PLAIN)
+      if (withRows) await fixture.rows(late, group, PLAIN)
       await releaseOwner()
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(settled).toBe(false)
@@ -326,7 +330,10 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
           push(user, op("item", "create", crypto.randomUUID(), { name: e1(1) })),
           push(user, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name: e1(1) })),
           push(user, op("item", "update", rows.item, { name: e1(1) })),
-          migration.complete(user).catch(() => {}),
+          migration.complete(user).catch((error: unknown) => {
+            // 平文が残っている・作り直した後、は起きてよい。デッドロックなどの DB のエラーは見逃さない
+            if (!(error instanceof E2eeError)) throw error
+          }),
           groups.delete(group),
         ])
         expect(failures(results)).toEqual([])
@@ -412,16 +419,19 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
 
     it("包みは、ちょうど 30 日では消さず、1 ミリ秒過ぎたら消す", async () => {
       const user = await fixture.user("ready")
-      const deletedAt = new Date()
+      // 掃除は全員の包みが対象なので、ほかのテストの包みに触れない昔の時刻で、ほかから見えないトランザクションの中で確かめる
+      const deletedAt = new Date("2000-01-01T00:00:00Z")
       const id = crypto.randomUUID()
-      await db.insert(schema.e2eeKeyWraps).values({
-        id, userId: user, kind: "passkey", ref: "r", target: "account", targetVersion: 1, wrapped: "w1.x", deletedAt,
+      await rolledBack(db, async (tx) => {
+        await tx.insert(schema.e2eeKeyWraps).values({
+          id, userId: user, kind: "passkey", ref: "r", target: "account", targetVersion: 1, wrapped: "w1.x", deletedAt,
+        })
+        const left = async () => (await tx.select().from(schema.e2eeKeyWraps).where(q.eq(schema.e2eeKeyWraps.id, id))).length
+        await infra.purgeDeletedWraps(tx, new Date(deletedAt.getTime() + 30 * DAY))
+        expect(await left()).toBe(1)
+        await infra.purgeDeletedWraps(tx, new Date(deletedAt.getTime() + 30 * DAY + 1))
+        expect(await left()).toBe(0)
       })
-      const left = async () => (await db.select().from(schema.e2eeKeyWraps).where(q.eq(schema.e2eeKeyWraps.id, id))).length
-      await infra.purgeDeletedWraps(db, new Date(deletedAt.getTime() + 30 * DAY))
-      expect(await left()).toBe(1)
-      await infra.purgeDeletedWraps(db, new Date(deletedAt.getTime() + 30 * DAY + 1))
-      expect(await left()).toBe(0)
     })
   })
 

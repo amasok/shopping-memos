@@ -10,6 +10,25 @@ export function e1(version = 1, bytes = 40): string {
   return `e1.p${version}.${Buffer.alloc(bytes, 7).toString("base64url")}`
 }
 
+/**
+ * 1 つのスナップショットのトランザクションの中で work を流し、最後に捨てる。表の全体を数える・消す処理を、
+ * 同時に動くほかのテストファイルの行と混ざらずに確かめるため
+ */
+export async function rolledBack(db: DrizzleDB, work: (tx: DrizzleDB) => Promise<void>): Promise<void> {
+  const rollback = new Error("rollback")
+  await db
+    .transaction(
+      async (tx) => {
+        await work(tx as unknown as DrizzleDB)
+        throw rollback
+      },
+      { isolationLevel: "repeatable read" }
+    )
+    .catch((error: unknown) => {
+      if (error !== rollback) throw error
+    })
+}
+
 /** 鍵の組の状態（design-migration.md の「利用者ごとの状態」） */
 export const KEY_STATES = {
   noKeys: null,

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createE2eeFixture, e1 } from "@/test/e2eeDb"
+import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
 import { MigrationService } from "../application/services/MigrationService"
 import { DrizzleKeySetRepository, createDailyWrapPurge, lockKeySetForWrite } from "../infrastructure/DrizzleKeySetRepository"
 import { readE2eeStatus } from "../infrastructure/e2eeStatus"
@@ -97,40 +97,34 @@ describe.skipIf(!TEST_DB_URL)("移行済みの判定・包みの掃除・status�
   describe("期限を過ぎた包みの掃除", () => {
     it("論理削除から 30 日たった包みだけを消し、有効な包みは古くても消さない。1 日に 1 回だけ流す", async () => {
       const user = await fixture.user("ready")
-      const now = new Date()
+      // 掃除は全員の包みが対象なので、ほかのテストの包みに触れない昔の時刻で、ほかから見えないトランザクションの中で確かめる
+      const now = new Date("2010-01-01T00:00:00Z")
       const ago = (days: number) => new Date(now.getTime() - days * DAY)
-      const insert = async (ref: string, createdAt: Date, deletedAt: Date | null) =>
-        db.insert(schema.e2eeKeyWraps).values({
-          id: crypto.randomUUID(), userId: user, kind: "passkey", ref, target: "account", targetVersion: 1, wrapped: "w1.x", createdAt, deletedAt,
-        })
-      await insert("有効", ago(400), null)
-      await insert("29 日前に削除", ago(400), ago(29))
-      await insert("31 日前に削除", ago(400), ago(31))
-      const refs = async () =>
-        (await db.select().from(schema.e2eeKeyWraps).where(eq(schema.e2eeKeyWraps.userId, user))).map((w) => w.ref).sort()
+      await rolledBack(db, async (tx) => {
+        const insert = async (ref: string, createdAt: Date, deletedAt: Date | null) =>
+          tx.insert(schema.e2eeKeyWraps).values({
+            id: crypto.randomUUID(), userId: user, kind: "passkey", ref, target: "account", targetVersion: 1, wrapped: "w1.x", createdAt, deletedAt,
+          })
+        await insert("有効", ago(400), null)
+        await insert("29 日前に削除", ago(400), ago(29))
+        await insert("31 日前に削除", ago(400), ago(31))
+        const refs = async () =>
+          (await tx.select().from(schema.e2eeKeyWraps).where(eq(schema.e2eeKeyWraps.userId, user))).map((w) => w.ref).sort()
 
-      const purge = createDailyWrapPurge(db)
-      await purge(now)
-      expect(await refs()).toEqual(["29 日前に削除", "有効"])
-      await insert("後から", ago(400), ago(40))
-      await purge(new Date(now.getTime() + DAY - 1))
-      expect(await refs()).toContain("後から")
-      await purge(new Date(now.getTime() + DAY))
-      expect(await refs()).toEqual(["29 日前に削除", "有効"])
+        const purge = createDailyWrapPurge(tx)
+        await purge(now)
+        expect(await refs()).toEqual(["29 日前に削除", "有効"])
+        await insert("後から", ago(400), ago(40))
+        await purge(new Date(now.getTime() + DAY - 1))
+        expect(await refs()).toContain("後から")
+        await purge(new Date(now.getTime() + DAY))
+        expect(await refs()).toEqual(["29 日前に削除", "有効"])
+      })
     })
   })
 
   it("status は E2EE の件数と人数だけを返す", async () => {
-    // ほかのテストファイルが同時に作る行を数えないように、1 つのスナップショットの中で作って数え、最後に捨てる
-    const rollback = new Error("rollback")
-    const run = db.transaction(
-      async (tx) => {
-        await checkStatus(tx as unknown as typeof db)
-        throw rollback
-      },
-      { isolationLevel: "repeatable read" }
-    )
-    await expect(run).rejects.toBe(rollback)
+    await rolledBack(db, checkStatus)
   })
 
   async function checkStatus(tx: typeof db) {
