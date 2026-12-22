@@ -325,6 +325,37 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
   })
 
   describe("DB のエラー", () => {
+    it("平文の IP を条件に持つ読み出しが失敗しても、応答とログに IP は出ない", async () => {
+      const postgres = (await import("postgres")).default
+      const slow = postgres(TEST_DB_URL!, {
+        max: 2,
+        prepare: false,
+        onnotice: () => {},
+        connection: { statement_timeout: 300 },
+      })
+      const ok = setup()
+      await ok.send()
+      const otp = ok.lastOtp()
+      const slowDb = (await import("drizzle-orm/postgres-js")).drizzle(slow, { schema })
+      const t = setup({ authDb: slowDb })
+      const logs = captureConsole()
+      try {
+        let res!: Response
+        // 照合の記録の読み出し（移行の間の条件で、平文の IP が params に入る）を時間切れにする
+        await client.begin(async (tx) => {
+          await tx`LOCK TABLE otp_events IN ACCESS EXCLUSIVE MODE`
+          res = await t.call("POST", server.SIGN_IN_OTP_PATH, { body: { email: ok.email, otp } })
+        })
+        expect(res.status).toBe(500)
+        const out = `${await res.text()}\n${logs.text()}`
+        expect(out).toContain("[auth]")
+        for (const secret of [ok.email, t.ip, USER_AGENT, otp]) expect(out).not.toContain(secret)
+      } finally {
+        logs.restore()
+        await slow.end()
+      }
+    })
+
     it("書き込みが失敗しても、応答とログにメールアドレス・IP・User-Agent・コードは出ない", async () => {
       const postgres = (await import("postgres")).default
       const readOnly = postgres(TEST_DB_URL!, {
