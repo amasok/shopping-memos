@@ -71,7 +71,7 @@ docker compose down           # 停止
 npm run lint && npm run test:run && npm run build
 ```
 
-CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（4 つに分けて同時に流す）を実行する。develop への push では develop 用 DB の migrate だけを行う。本番 DB の migrate は main への push だけで、前に CI が成功した main の commit からマイグレーション（`src/infrastructure/db/drizzle/migrations/`・`drizzle.config.ts`）の変更があるときだけ動く（production 環境の承認もそのときだけ。変更がなければ `migrate` は skipped。判定は `migrate-check` ジョブと `scripts/migrate_check.sh` で、判断がつかなければ動かす）。docs だけの変更でも動く（ブランチ保護の必須チェックを付けるため）。
+CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）を実行する。develop への push では develop 用 DB の migrate だけを行う。本番 DB の migrate は main への push だけで、前に CI が成功した main の commit からマイグレーション（`src/infrastructure/db/drizzle/migrations/`・`drizzle.config.ts`）の変更があるときだけ動く（production 環境の承認もそのときだけ。変更がなければ `migrate` は skipped。判定は `migrate-check` ジョブと `scripts/migrate_check.sh` で、判断がつかなければ動かす）。docs だけの変更でも動く（ブランチ保護の必須チェックを付けるため）。
 
 ### CI が使う DB の接続先（GitHub Actions の secret）
 
