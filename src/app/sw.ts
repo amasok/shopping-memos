@@ -2,7 +2,7 @@
 /// <reference lib="webworker" />
 import { Serwist, type PrecacheEntry, type SerwistGlobalConfig } from "serwist"
 import { isStaleAppCache } from "@/lib/sw/config"
-import { SKIP_WAITING_MESSAGE } from "@/lib/sw/version"
+import { SKIP_WAITING_MESSAGE, USER_DB_VERSION, USER_DB_VERSION_MESSAGE } from "@/lib/sw/version"
 import { runtimeCaching } from "@/lib/sw/runtime-caching"
 
 declare global {
@@ -51,6 +51,7 @@ self.addEventListener("message", (event) => {
   if (event.data?.type === SKIP_WAITING_MESSAGE) {
     void self.skipWaiting()
   }
+  if (event.data?.type === USER_DB_VERSION_MESSAGE) event.ports[0]?.postMessage(USER_DB_VERSION)
 })
 
 serwist.addEventListeners()

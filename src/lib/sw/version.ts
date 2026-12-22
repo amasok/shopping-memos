@@ -1,6 +1,13 @@
 /** ページと SW の間で送る「待機中の SW を有効にする」メッセージ */
 export const SKIP_WAITING_MESSAGE = "SKIP_WAITING"
 
+/**
+ * ページが SW に、知っているユーザー DB の版を聞くメッセージ。SW は USER_DB_VERSION を返す（currentServiceWorker.ts）。
+ * 前の版のアプリが読むと値を壊す変更を DB にしたら、USER_DB_VERSION を Dexie の版に合わせて上げる
+ */
+export const USER_DB_VERSION_MESSAGE = "USER_DB_VERSION"
+export const USER_DB_VERSION = 12
+
 export interface VersionInfo {
   buildTime: number
   minClientRelease: number

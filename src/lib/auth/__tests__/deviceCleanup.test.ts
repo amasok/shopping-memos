@@ -75,7 +75,7 @@ describe("cleanupUserDevice", () => {
     await cleanupUserDevice(A, { locks: null })
 
     expect(await Dexie.exists(userDbName(A))).toBe(false)
-    expect(deletedCaches.sort()).toEqual(["sm-v1-images", "sm-v1-pages", "sm-v1-rsc"])
+    expect(deletedCaches.sort()).toEqual(["sm-v2-images", "sm-v2-pages", "sm-v2-rsc"])
     expect(readLastKnownUser()).toBeNull()
   })
 
