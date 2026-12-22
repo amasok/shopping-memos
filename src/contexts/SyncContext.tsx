@@ -92,10 +92,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!running) return
     const { engine: instance, session } = running
+    // 状態を読んでいる間に止めたエンジンを、後から動かさない
+    let disposed = false
     session
       .load()
-      .then(() => instance.start())
-      .then(() => instance.sync())
+      .then(async () => {
+        if (disposed) return
+        await instance.start()
+        if (!disposed) await instance.sync()
+      })
       .catch((error) => console.error("Sync start failed:", error))
 
     // 鍵が閉じている間は同期しないので、開いたら（開き直したら）すぐに同期する
@@ -120,6 +125,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     window.addEventListener("offline", handleOffline)
     document.addEventListener("visibilitychange", handleVisibility)
     return () => {
+      disposed = true
       unsubscribeKey()
       window.removeEventListener("online", handleOnline)
       window.removeEventListener("offline", handleOffline)

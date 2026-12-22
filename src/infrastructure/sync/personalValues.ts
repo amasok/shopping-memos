@@ -28,7 +28,7 @@ const E2EE_TABLE_OF_ROWS: Record<SyncPullEntity, E2eeTable> = {
 const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
 
 /** 操作のパッチに、暗号化する列の平文があるか（個人の行かは見ない） */
-const hasPlainValues = (op: SyncQueueItem) => op.patch !== undefined && hasPlaintext(E2EE_TABLE_OF[op.entity], op.patch)
+export const hasPlainValues = (op: SyncQueueItem) => op.patch !== undefined && hasPlaintext(E2EE_TABLE_OF[op.entity], op.patch)
 
 /**
  * 個人の行への操作か。端末の行 → 積んだときの印 → 作成のパッチ → キューに残った作成、の順に見る。

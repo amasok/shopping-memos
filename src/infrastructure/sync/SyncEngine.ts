@@ -18,7 +18,7 @@ import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
-import { hasPersonalPlaintext, needsSealing, openServerChanges, sealQueue } from "./personalValues"
+import { hasPersonalPlaintext, hasPlainValues, needsSealing, openServerChanges, sealQueue } from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -324,7 +324,10 @@ export class SyncEngine {
           .limit(limit)
           .toArray()
         // 書き換えた後に、ほかのタブが平文を積んだ。送らずに、書き換えからやり直す
-        if (sealing) for (const op of pending) if (await needsSealing(db, op)) return null
+        // （平文のない操作では待たない。Dexie の要求を挟まない await が続くとトランザクションが閉じる）
+        if (sealing) {
+          for (const op of pending) if (hasPlainValues(op) && (await needsSealing(db, op))) return null
+        }
         // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
         // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
         const prepared: SyncQueueItem[] = []
