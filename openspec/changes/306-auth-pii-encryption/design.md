@@ -38,7 +38,7 @@
 - `auth_sessions.ip_address`・`user_agent`、`auth_verifications.value`、`otp_events.ip` は、#297 と同じく同じ列の値を暗号文に置き換える。鍵・形・AAD も #297 のまま（`FIELD_ENCRYPTION_KEYS`）。schema から対象を集めている `encrypt`・`rekey`・`status` に自動で入る
 - 空文字も暗号化できる（本体は 28 バイトで、`isEnvelope` の下限と同じ）
 - **セッションの列が読めないと、そのセッションの要求は全部 500 になる**（セッションを引くたびに列を復号するため）。だから平文の行が残ったまま平文を断る形にしない。移行の間は `encryptedText(表, 列, { acceptPlaintext: true })` で、暗号文の形でない値をそのまま返す。暗号文の形で復号できない値は、移行の間も例外にする（#297 の D3 と同じ）
-- User-Agent は利用者が決められる文字列なので、切り替えの前の行に、たまたま（わざと）暗号文の形の平文が入っていることがありうる。困るのはその本人のセッションだけ。`status` の `undecryptable` に出るので、「本番の手順」の 3 でそのセッションの行を消す（ログインし直しになる）
+- User-Agent は利用者が決められる文字列なので、切り替えの前の行に、たまたま（わざと）暗号文の形の平文が入っていることがありうる。困るのはその本人のセッションだけ。A の後は正しい行も暗号文の形になって見分けられないので、「本番の手順」の 1 で、A を出す直前に、暗号文の形の値が入った行を探して消す（ログインし直しになる）
 
 ## D3: HMAC の鍵
 
@@ -60,6 +60,7 @@
 - **`otp_events`**: `ip_hash text` を足す。`OtpEventRepository` は受け取った IP を最初に `ip_hash` にし、絞り込み・advisory lock・`otpAbusePolicy` への引数と `OtpEventRecord.ip` をすべてその値にする（policy は等しいかだけを見るので、コードは変わらない）。`server.ts` の `sentFromIpToday` は repository に移す。IP に結びつかない記録（`notified` など）は、今と同じ `unknown` を暗号化・ハッシュして入れる。インデックス `(email_hash, ip, kind, created_at)` は、`ip` を `ip_hash` にしたものに作り直す
   - 移行の間、`ip_hash` が NULL の行（切り替えの前の平文の行）は、`ip_hash = H OR (ip_hash IS NULL AND ip = <平文>)` で拾い、上限とロックがゆるまないようにする。暗号化する列は比較に使えないので、この条件だけ生の SQL（値はプレースホルダ）で書き、`encryptedColumns.test.ts` の除外に、段階 4 までの期限付きで足す
   - 拾った行は、`OtpEventRecord` にする時に、`ip_hash` が NULL なら平文の `ip` をハッシュにして `ip` に入れる。`lockAndRead` の**すべての問い合わせ**（この IP の行・最新の `sent`・`unlocked`・その後の `attempted`）で行う。policy は読んだ後にもう一度 `e.ip === ip` で絞るので、SQL で拾うだけでは数えられず、ロックが外れてしまうため
+  - `ip` は、`ip_hash` が NULL の行だけで読む（復号する）。いつも読むと、復号できない行が 1 つあるだけで、そのアドレスのコードの送信と照合が 500 になるため。段階 4 の後は、回数の判定で `ip` を読まない
 - **`auth_verifications`**: `verification.storeIdentifier` に D3 の関数を渡す。パスキーのチャレンジの識別子（乱数）も同じく通す（場合分けをしない）。`server.ts` の `hasLiveOtp` は自前で `identifier` を引いているので、同じ関数の値で引く。移行の間は元の文字列でも引く
 - **`rate_limits`**: `encryptingAdapter` で、モデル `rateLimit` の `create` の `key` と、where の `key` の等号をハッシュにする。`key` を等号以外で使う呼び出しは例外にする（`email` と同じ考え）。切り替えの時に 1 分の数え直しが 1 回起きるが、24 時間の上限は `otp_events` にあるので受け入れる
 
@@ -78,8 +79,8 @@
 インデックスは `(user_id, created_at)` と `(created_at)`。
 
 - **書く所**: `databaseHooks.session.create.after`（今 `recordUserSeen` を呼んでいる所）。どの方法のログインもここを通る。方法は、hook の 2 つ目の引数の `path` から決める。IP と User-Agent は作ったセッションの値を使う（IP の決め方が 1 つになる）。空なら IP は `unknown`、User-Agent は空文字
-- **失敗したログインは入れない**（proposal の 1。おすすめの案）。ログインしていない他人が行を増やせてしまい、登録のないアドレスの記録も増えるため。コードの失敗は `otp_events` の `attempted`・`locked` で見る。パスキーの失敗は残らないが、署名は当てずっぽうでは通らない
-- **上限**: 直近 24 時間に 50 件あれば、新しい分を書かない。古い行を押し出す形にすると、侵入した人がログインを繰り返して最初の記録を消せるため。同時のログインで数件超えるのは受け入れる。上限で書かなかったときは、値を入れずにログに 1 行出す
+- **失敗したログインは入れない**（承認のときに決めた）。ログインしていない他人が行を増やせてしまい、登録のないアドレスの記録も増えるため。コードの失敗は `otp_events` の `attempted`・`locked` で見る。パスキーの失敗は残らないが、署名は当てずっぽうでは通らない
+- **上限**: 直近 24 時間に 50 件あれば、新しい分を書かない。古い行を押し出す形にすると、侵入した人がログインを繰り返して最初の記録を消せるため。同時のログインで数件超えるのは受け入れる。上限で書かなかったときは、値を入れずにログに 1 行出す。侵入した人が 50 件を埋めると、その後のログインは履歴に残らない（最初の記録と今のセッションは残る）。調査の文書に、50 件に達した日は「今のセッション」と `otp_events` も見ることを書く
 - **User-Agent の整形**: 制御文字（C0・DEL・C1・行区切り）を空白にし、512 文字で切る。調査の時に端末の画面に出すので、画面を操る文字を残さない
 - **失敗しても止めない**: 書き込みは応答の前に待つが、エラーはログに `safeErrorSummary` で出すだけにする（`recordUserSeen` と同じ）
 - **利用者を消したとき**: 一緒に消える。`otp_events` は利用者に結び付かないので、今と同じく 30 日で消える
@@ -101,9 +102,9 @@
 
 ## D7: 調査のときに復号して見る
 
-`POST /api/maintenance/auth-records`、本文 `{ "email": string, "reason": string, "section"?: string, "cursor"?: string }`（proposal の 3。おすすめの案）。
+`POST /api/maintenance/auth-records`、本文 `{ "email": string, "reason": string, "section"?: string, "cursor"?: string }`（承認のときに決めた）。
 
-- **だれが**: 運営者だけ。`AUTH_INVESTIGATION_TOKEN` を Vercel に置いてデプロイし直し、終わったら消してデプロイし直す。ふだんは未設定なので 404 になる
+- **だれが**: 運営者だけ。`AUTH_INVESTIGATION_TOKEN` を Vercel に置いてデプロイし直し、終わったら消してデプロイし直す。ふだんは未設定なので 404 になる。置くのは Production だけで、Sensitive にする（Preview の DB は本番の写しで、鍵も同じなので、Preview には置かない）。消してデプロイし直しても、トークンの入った古いデプロイは生成 URL で残るので、そのデプロイも消す
 - **トークンを分ける理由**: 今の `MAINTENANCE_TOKEN` の API は件数しか返さない。こちらは中身を返すので、書き戻しのトークンで見られないようにする。2 つが同じ値なら 404 にする。確かめ方（SHA-256 どうしの `timingSafeEqual`、32 文字以上、違えば 404）は、今の route から共通の関数に出して使う
 - **手順**: メールアドレスから `findUserIdByEmail` で利用者を引く → `auth_record_views` に書く → 読んで返す。書けなければ 500 で何も返さない
 - **`auth_record_views`**: `id`・`user_id`（ON DELETE CASCADE）・`reason`（`encryptedText`、1〜200 文字）・`ip`（`encryptedText`。要求元）・`created_at`。トークンが漏れて他人に見られたときに、身に覚えのない閲覧として気づけるよう、その利用者の過去の閲覧に加えて、全利用者の直近 30 日の閲覧の件数と最後の日時を応答に入れる。登録のないアドレスの問い合わせは、値を入れずにログに 1 行出す。運営者は DB を直接書き換えられるので、運営者自身への証拠にはならない
@@ -157,9 +158,9 @@ migration に入れないもの:
 
 ### 本番の手順
 
-1. リリース A を出す。新しく書く値は、この時点から暗号文とハッシュになる
+1. リリース A を出す直前に、`auth_sessions` の `ip_address`・`user_agent` に暗号文の形（`s1.` で始まる）の値が入った行を SQL で探し、あれば消す（ふつうは 0 件）。そのあと A を出す。新しく書く値は、この時点から暗号文とハッシュになる
 2. **24 時間以上待つ。** `encrypt` は `ip_hash` のない行の平文の IP も暗号化するので、すぐ流すと、その行が IP ごとの上限とロックから外れる
-3. `encryption-maintenance.sh <url> encrypt` を残り 0 まで流し、`status` で、この change の列の `plaintext` と `undecryptable` が 0 なのを確かめる。`undecryptable` が `auth_sessions` にあれば、その行を消す。`rate_limits` に `|` を含む `key` の行がないことも確かめる。Preview でも同じように流す
+3. `encryption-maintenance.sh <url> encrypt` を残り 0 まで流し、`status` で、この change の列の `plaintext` と `undecryptable` が 0 なのを確かめる。`undecryptable` が 0 でなければ B に進まず、原因を調べる。`rate_limits` に `|` を含む `key` の行がないことも確かめる。Preview でも同じように流す
 4. リリース B を出す
 5. `auth_sessions`・`otp_events`・`auth_verifications`・`rate_limits`・`users` に `VACUUM FULL` を流す（`docs/operations/encryption-keys.md` の 7 と同じ）。Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ
 
@@ -172,7 +173,7 @@ migration に入れないもの:
 | A → 前の版（B の前） | できる | 前の版は、セッションの IP と User-Agent を使わないので、暗号文でも動く。`otp_events` は IP の比較が合わず、IP ごとの上限とロックが最大 24 時間ゆるむ（アドレスごとの上限・1 つのコードの 3 回・チャレンジは効く）。送ったばかりのコードは送り直しになる |
 | もう一度 A に進む | できる | 戻していた間の平文の行も A は読める。24 時間待って `encrypt` を流し直す |
 | B → A | できる | 影響なし |
-| B → A より前 | **できない** | `ip_hash` を書かないので、コードの送信が NOT NULL で失敗する。`docs/operations/rollback.md` に書く |
+| **B の migration を当てた後** → A より前 | **できない** | B のコードが出る前でも同じ。`ip_hash` を書かないので、コードの送信が NOT NULL で失敗し、メールのコードでログインできなくなる。`docs/operations/rollback.md` に書く |
 
 B の 2〜4 で消した値は戻らない（画像と、書き戻しのもれの平文だけ）。
 
