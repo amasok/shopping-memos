@@ -1,4 +1,4 @@
-import { parseE1Envelope } from "@/shared/schemas/e2ee"
+import { E1_PREFIX, parseE1Envelope } from "@/shared/schemas/e2ee"
 import { encryptValue, type ValueKey } from "../../domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeCell, type E2eeTable } from "../../domain/encryptedColumns"
 import { readableText } from "./readableText"
@@ -29,6 +29,16 @@ export async function sealRecord<T extends Record<string, unknown>>(
     if (isPlaintext(value)) sealed[column] = await encryptValue(key, cellOf(table, column, rowId), value)
   }
   return sealed as T
+}
+
+/** 暗号化する列の `e1.` を、解かずに「（読めない値）」にする（`e1.` が来ないはずのグループの行） */
+export function hideEncrypted<T extends Record<string, unknown>>(table: E2eeTable, values: T): T {
+  const hidden: Record<string, unknown> = { ...values }
+  for (const column of E2EE_COLUMNS[table]) {
+    const value = values[column]
+    if (typeof value === "string" && value.startsWith(E1_PREFIX)) hidden[column] = UNREADABLE_TEXT
+  }
+  return hidden as T
 }
 
 /**

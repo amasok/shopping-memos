@@ -111,4 +111,27 @@ describe("サーバーの行", () => {
     expect(opened.lists[0].name).toBe("週末")
     expect(opened.listItems.map((row) => row.name)).toEqual([UNREADABLE_TEXT, "パン"])
   })
+
+  it.each([true, false])(
+    "グループの行として届いた自分の e1 の値は解かない（個人の行に groupId を付けられても、名前が平文で外に出ない。移行済み: %s）",
+    async (migrated) => {
+      const list = await sealRecord(key, "shopping_lists", uuid(10), { name: "秘密のリスト", location: "駅前の店" })
+      const item = await sealRecord(key, "items", uuid(1), { name: "秘密の品", memo: "秘密のメモ" })
+      const entry = await sealRecord(key, "list_items", uuid(20), { name: "秘密の品" })
+      const opened = await openServerChanges(
+        db,
+        key,
+        changes({
+          lists: [{ id: uuid(10), groupId: GROUP, ...list }],
+          items: [{ id: uuid(1), groupId: GROUP, ...item }, { id: uuid(2), groupId: GROUP, name: "パン", memo: null }],
+          listItems: [{ id: uuid(20), listId: uuid(10), ...entry }],
+        }) as { lists: ServerRow[]; items: ServerRow[]; listItems: ServerRow[] },
+        migrated
+      )
+      expect(opened.lists[0]).toMatchObject({ name: UNREADABLE_TEXT, location: UNREADABLE_TEXT })
+      expect(opened.items[0]).toMatchObject({ name: UNREADABLE_TEXT, memo: UNREADABLE_TEXT })
+      expect(opened.items[1]).toMatchObject({ name: "パン", memo: null })
+      expect(opened.listItems[0]).toMatchObject({ name: UNREADABLE_TEXT })
+    }
+  )
 })

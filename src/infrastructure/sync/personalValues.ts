@@ -1,5 +1,5 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
-import { hasPlaintext, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
+import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
@@ -108,7 +108,8 @@ export async function hasPersonalPlaintext(db: ShoppingMemosDB, changes: Partial
 
 /**
  * サーバーの行の `e1.` を解く（端末の DB に入れる前に、トランザクションの外で呼ぶ）。解けない値は「（読めない値）」。
- * migrated なら、個人の行の平文も「（読めない値）」にする
+ * migrated なら、個人の行の平文も「（読めない値）」にする。
+ * グループの行の `e1.` は解かない（個人の行に groupId を付けて返されると、解いた値を平文で送り返してしまうため）
  */
 export async function openServerChanges<T extends Partial<ServerChanges>>(
   db: ShoppingMemosDB,
@@ -122,11 +123,11 @@ export async function openServerChanges<T extends Partial<ServerChanges>>(
     const rows = changes[table]
     if (!rows) continue
     opened[table] = await Promise.all(
-      rows.map((row) =>
-        isTombstone(row)
-          ? row
-          : openRecord(key, E2EE_TABLE_OF_ROWS[table], String(row.id), row, migrated && personal.has(row))
-      )
+      rows.map((row) => {
+        if (isTombstone(row)) return row
+        const name = E2EE_TABLE_OF_ROWS[table]
+        return personal.has(row) ? openRecord(key, name, String(row.id), row, migrated) : hideEncrypted(name, row)
+      })
     )
   }
   return opened as T
