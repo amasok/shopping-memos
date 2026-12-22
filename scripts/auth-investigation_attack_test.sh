@@ -75,7 +75,10 @@ run
 
 # --- 壊れた続きの値は、次の要求に使わない
 for bad in '1' '{"a":1}' '"a b"' '"a\"\nurl = http://evil.example"' '"$(id)"' '"a\\b"'; do
-  reset "$(first "{\"items\":[],\"nextCursor\":$bad}" "$E" "$E" "$E")" "$(first "$E" "$E" "$E" "$E")"
+  # （bash 3.2 は "$( … "{a,b}" … )" の中の波かっこを展開するので、先に変数に入れる）
+  logins="{\"items\":[],\"nextCursor\":$bad}"
+  reset "$(first "$logins" "$E" "$E" "$E")" "$(first "$E" "$E" "$E" "$E")"
+  grep -qF "\"nextCursor\":$bad}," "$tmp/responses" || fail "テストの応答が組み立てられていない: $bad"
   run
   [ "$code" -eq 1 ] || fail "壊れた続きの値で止まらない: $bad"
   [ "$(calls)" = "1" ] || fail "壊れた続きの値で呼んだ: $bad"
