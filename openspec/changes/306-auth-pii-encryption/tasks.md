@@ -19,13 +19,13 @@
 
 ## 2. ログイン履歴・掃除・プライバシーポリシー・プロフィール画像（リリース A）
 
-- [ ] 2.1 `schema.ts` に `login_events` と `auth_record_views` を足し、migration を作る
-- [ ] 2.2 `loginHistoryPolicy.ts` をテストを先に書いて作る（方法の判定・User-Agent の整形・IP が空のとき・上限・期間）
-- [ ] 2.3 `LoginEventRepository.ts` を作り、`session.create.after` から呼ぶ（「メールのコードでログインすると履歴が 1 件残る」「パスキーでログインすると履歴が 1 件残る」「ログアウトしても履歴は残る」「まちがったコードでは履歴は増えない」「長い User-Agent と制御文字は整えて残す」「1 日に 50 件を超えるログインは履歴に残さない」「履歴の記録に失敗してもログインできる」「利用者を消すとログイン履歴も消える」）
-- [ ] 2.4 `authRecordPurge.ts` を作り、`session.create.after` と `sync.pull` から呼ぶ（「期限を過ぎた記録だけが消える」「期限の切れたセッションは消え、有効なセッションは残る」「途中でやめたパスキーの登録の行は消える」「ログインがなくても同期で掃除が動く」「掃除に失敗しても同期は続く」）
-- [ ] 2.5 プライバシーポリシーに design の D8 の文を足す（「プライバシーポリシーに記録する情報と期間が出る」）
-- [ ] 2.6 `users.image` を使うのをやめる（「以前の画像がある利用者にも共通のアイコンが出る」「セッションの応答に画像の URL は入らない」「グループのメンバーの一覧に画像の URL は入らない」）
-- [ ] 2.7 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 2.1 `schema.ts` に `login_events` と `auth_record_views` を足し、migration を作る
+- [x] 2.2 `loginHistoryPolicy.ts` をテストを先に書いて作る（方法の判定・User-Agent の整形・IP が空のとき・上限・期間）
+- [x] 2.3 `LoginEventRepository.ts` を作り、`session.create.after` から呼ぶ（「メールのコードでログインすると履歴が 1 件残る」「パスキーでログインすると履歴が 1 件残る」「ログアウトしても履歴は残る」「まちがったコードでは履歴は増えない」「長い User-Agent と制御文字は整えて残す」「1 日に 50 件を超えるログインは履歴に残さない」「履歴の記録に失敗してもログインできる」「利用者を消すとログイン履歴も消える」）
+- [x] 2.4 `authRecordPurge.ts` を作り、`session.create.after` と `sync.pull` から呼ぶ（「期限を過ぎた記録だけが消える」「期限の切れたセッションは消え、有効なセッションは残る」「途中でやめたパスキーの登録の行は消える」「ログインがなくても同期で掃除が動く」「掃除に失敗しても同期は続く」）
+- [x] 2.5 プライバシーポリシーに design の D8 の文を足す（「プライバシーポリシーに記録する情報と期間が出る」）
+- [x] 2.6 `users.image` を使うのをやめる（「以前の画像がある利用者にも共通のアイコンが出る」「セッションの応答に画像の URL は入らない」「グループのメンバーの一覧に画像の URL は入らない」）
+- [x] 2.7 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`（`test:run` と `test:e2e:local` の全体は PR の CI で流す。手元では関係するテストだけ）
 
 ## 3. 調査用の API（リリース A）
 

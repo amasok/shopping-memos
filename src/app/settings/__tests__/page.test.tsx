@@ -10,9 +10,10 @@ const onlineOnly = vi.hoisted(() => ({ disabled: false }))
 vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
+const account = vi.hoisted(() => ({ extra: {} as Record<string, string> }))
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
-    user: { id: "u1", name: "ママ", email: "mama@example.com" },
+    user: { id: "u1", name: "ママ", email: "mama@example.com", ...account.extra },
     isLoading: false,
     login: vi.fn(),
     logout: vi.fn(),
@@ -55,6 +56,18 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   onlineOnly.disabled = false
+})
+
+describe("設定画面のアカウント欄（#306）", () => {
+  it("以前の画像がある利用者にも共通のアイコンが出て、画像を読みにいかない", () => {
+    const url = "https://lh3.googleusercontent.com/a"
+    account.extra = { avatarUrl: url, image: url }
+    const { container } = render(<SettingsPage />)
+    account.extra = {}
+    expect(screen.getByTestId("account-icon").querySelector("svg")).not.toBeNull()
+    expect(container.querySelector("img")).toBeNull()
+    expect(container.innerHTML).not.toContain("googleusercontent")
+  })
 })
 
 describe("設定画面のログアウト（#62 O9 の D6）", () => {

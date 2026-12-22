@@ -18,15 +18,6 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_BUILD_TIME: String(Date.now()),
     NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_GIT_COMMIT_SHA ?? "dev",
   },
-  images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "lh3.googleusercontent.com",
-        pathname: "/**",
-      },
-    ],
-  },
   async headers() {
     return [
       // セキュリティヘッダ（#71）。全ルートに付ける

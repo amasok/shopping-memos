@@ -259,6 +259,54 @@ export const otpEvents = pgTable(
 )
 
 /**
+ * ログイン履歴（#306 の D5）。ログインに成功してセッションを作るたびに 1 件。不正ログインの調査で見るためだけに持つ
+ * - ip・user_agent: 暗号文。IP が取れなければ 'unknown'、User-Agent がなければ空文字を暗号化する
+ * 保持は 90 日（loginHistoryPolicy.ts）
+ */
+export const loginEvents = pgTable(
+  "login_events",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    method: text("method").notNull(),
+    ip: encryptedText("login_events", "ip").notNull(),
+    userAgent: encryptedText("login_events", "user_agent").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    index("login_events_user_created_idx").on(table.userId, table.createdAt),
+    // 期限の掃除に使う
+    index("login_events_created_idx").on(table.createdAt),
+    check("login_events_method_check", sql`${table.method} in ('email-otp', 'passkey', 'other')`),
+  ]
+)
+
+/**
+ * 運営者が認証の記録を復号して見た記録（#306 の D7）
+ * - reason: 見た理由。ip: 要求元。どちらも暗号文
+ * 保持は 365 日（loginHistoryPolicy.ts）
+ */
+export const authRecordViews = pgTable(
+  "auth_record_views",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reason: encryptedText("auth_record_views", "reason").notNull(),
+    ip: encryptedText("auth_record_views", "ip").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    index("auth_record_views_user_created_idx").on(table.userId, table.createdAt),
+    // 全利用者の直近の閲覧の件数と、期限の掃除に使う
+    index("auth_record_views_created_idx").on(table.createdAt),
+  ]
+)
+
+/**
  * グループ
  * 共有単位
  */

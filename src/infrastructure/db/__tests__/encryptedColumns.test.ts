@@ -145,9 +145,13 @@ function refPattern(ref: string): RegExp {
 describe("暗号化する列", () => {
   const encrypted = collectEncryptedColumns()
 
-  it("schema から暗号化する列を集められる（#297 の 12 列と、#306 の認証の記録の 4 列）", () => {
+  it("schema から暗号化する列を集められる（#297 の 12 列と、#306 の認証の記録の 8 列）", () => {
     expect(encrypted.map((e) => e.ref).sort()).toEqual(
       [
+        "authRecordViews.ip",
+        "authRecordViews.reason",
+        "loginEvents.ip",
+        "loginEvents.userAgent",
         "authSessions.ipAddress",
         "authSessions.userAgent",
         "authVerifications.value",
