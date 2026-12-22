@@ -91,9 +91,10 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
     await client.end()
   })
 
+  // 10.61.* は、ほかの db テストのファイルと重ならない範囲
   let ipSeq = 0
 
-  function setup({ authDb = makeDb() }: { authDb?: Db } = {}) {
+  function setup({ authDb = makeDb(), ip = `10.61.0.${++ipSeq}` }: { authDb?: Db; ip?: string } = {}) {
     const env = { ...resolveAuthEnv({}), baseURL: ORIGIN, trustedOrigins: [ORIGIN], passkey: { rpID: RP_ID } }
     const mails: string[] = []
     const repo = new Otp(db, env.otpEventHmacKey)
@@ -114,8 +115,6 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       trustedOrigins: () => env.trustedOrigins,
       passkeyEnabled: () => true,
     })
-    // ほかの db テストのファイルと重ならない範囲
-    const ip = `10.61.0.${++ipSeq}`
     const email = `${crypto.randomUUID()}@example.com`
     emails.push(email)
 
@@ -206,6 +205,15 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const [raw] = await client`SELECT ip, user_agent FROM login_events WHERE user_id = ${userId}`
       expect(raw.ip).toMatch(/^s1\.1\./)
       expect(raw.user_agent).toMatch(/^s1\.1\./)
+    })
+
+    it("IPv6 は /64 にまとめて残す", async () => {
+      const { clientIpKey } = await import("../ip")
+      const ip = "2001:db8:61:1:aaaa:bbbb:cccc:dddd"
+      const { userId } = await setup({ ip }).login()
+      const [row] = await historyOf(userId)
+      expect(row.ip).toBe(clientIpKey(new Headers({ "x-real-ip": ip })))
+      expect(row.ip).not.toContain("aaaa")
     })
 
     it("パスキーでログインすると、方法が passkey の履歴が 1 件増え、応答に画像の URL と email の HMAC は入らない", async () => {
@@ -428,14 +436,18 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const user = await newUser()
       const caller = syncRouter.createCaller({ userId: user })
       await addHistory(user, ago(91))
+      const remove = vi.spyOn(appDb, "delete")
       const page = await caller.pull({ protocolVersion: 2 })
       await vi.waitFor(async () => expect(await historyOf(user)).toHaveLength(0), { timeout: 10_000 })
+      // 5 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように）
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(5), { timeout: 10_000 })
 
       // 次の日。削除がすべて DB のエラーになる
       await addHistory(user, ago(91))
       vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY })
       const logs = captureLogs()
-      const remove = vi.spyOn(appDb, "delete").mockImplementation((() => ({
+      remove.mockClear()
+      remove.mockImplementation((() => ({
         where: () => {
           const failed = Promise.reject(new Error("Failed query: delete"))
           return Object.assign(failed, { returning: () => failed })
