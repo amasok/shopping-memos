@@ -115,7 +115,7 @@ Neon Project (1つ)
 | 環境 | ブランチ | URL | 用途 |
 |------|---------|-----|------|
 | Production | main | list.kounoco.net（shopping-memos.vercel.app は 308 でここへ移る） | 本番環境 |
-| Preview | develop | (自動生成) | 開発検証 |
+| Preview | develop | list-dev.kounoco.net（#347。前からの vercel.app の URL も開けるが、ログインはできない） | 開発検証 |
 | PR Preview | feature/* | (自動生成) | PR単位の検証 |
 
 ### 3.2 環境変数
@@ -259,7 +259,7 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
 - `NEXTAUTH_URL`・`AUTH_URL` は今までどおり入れない（Better Auth は `BETTER_AUTH_URL` だけを読む）
 - パスキー（#61 A5・#347）: Preview では、固定のドメイン `list-dev.kounoco.net` でだけ有効にできる（`vercel.app` の URL はデプロイごとに変わり、登録したパスキーが使えなくなるため、起動時に止める）。Preview の 3 つ（`BETTER_AUTH_URL`・`PASSKEY_RP_ID`・`NEXT_PUBLIC_PASSKEY_ENABLED`）は一緒に入れ、一緒に戻す。本番のドメインの下の名前（`*.list.kounoco.net`）は使わない（本番のパスキーを Preview の画面から求められるため）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
-- Preview の確認（#347）: `https://list-dev.kounoco.net` をログインしていないブラウザで開くと Vercel のログイン画面が出ること、パスキーの登録とログインができること
+- Preview の確認（#347）: ドメインを割り当てたら、環境変数を替える前に、`https://list-dev.kounoco.net` をログインしていないブラウザで開くと Vercel のログイン画面が出ることを確かめる（出なければ環境変数を替えない）。替えて再デプロイした後に、パスキーの登録とログインができること
 
 ### ユーザーの作業
 

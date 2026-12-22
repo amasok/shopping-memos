@@ -36,4 +36,8 @@ resource "vercel_project_domain" "list_dev" {
   project_id = vercel_project.this.id
   domain     = "list-dev.kounoco.net"
   git_branch = "develop"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }

@@ -496,7 +496,7 @@ develop に PR をマージ
 
 #### Preview での確認チェックリスト（ユーザーが実施）
 
-- Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-develop-<team>.vercel.app`）を使う。デプロイごとの URL だと、SW とホーム画面のアプリが毎回別物になるため
+- Preview の URL は、develop ブランチの固定 URL（#347 から `list-dev.kounoco.net`。前は `shopping-memos-git-develop-<team>.vercel.app`）を使う。デプロイごとの URL だと、SW とホーム画面のアプリが毎回別物になるため
 - 実機は iPhone（Safari → ホーム画面に追加）と Android（Chrome）。オフラインは機内モードで確認する
 - Preview を Deployment Protection で保護している場合、iOS のホーム画面アプリは Safari と Cookie を共有しないため、保護画面で止まることがある。そのときは、確認の間だけ Vercel の共有リンク（Shareable Link）を使う
 
