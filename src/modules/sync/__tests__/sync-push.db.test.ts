@@ -97,6 +97,45 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     return create.entityId
   }
 
+  describe("名前・メモの大きさと、端末で暗号化した値（#299）", () => {
+    const createNamed = async (entity: "item" | "tag", name: string) => {
+      const create = op({ entity, type: "create", patch: { name } })
+      return { id: create.entityId, result: await push1(owner, create) }
+    }
+
+    it("上限の文字数の日本語の名前は平文でも通り、301 バイトの平文は断る", async () => {
+      expect((await createNamed("item", "あ".repeat(100))).result).toMatchObject({ status: "applied" })
+      expect((await createNamed("item", "a".repeat(301))).result).toMatchObject({ status: "rejected" })
+    })
+
+    it("本体が大きすぎる e1 の値は断り、ほかの操作は止めない", async () => {
+      const tooLarge = `e1.p1.${Buffer.alloc(329, 1).toString("base64url")}`
+      const operations = [tooLarge, "卵"].map((name) => op({ entity: "item", type: "create", patch: { name } }))
+      const { results } = await ctx.service.push(owner, operations)
+      expect(results.map((r) => r.status)).toEqual(["rejected", "applied"])
+    })
+
+    it("個人の行の暗号化した名前はサーバーで比べない（まとめず、e1 の値のまま返す）", async () => {
+      const { db, schema, drizzle } = ctx
+      await db.insert(schema.e2eeKeySets).values({ userId: owner, authKeyHash: "h" })
+      const { encryptValue, importAesKey, generateDataKey } = await import("@/modules/e2ee/domain/crypto")
+      const { syncPullService } = await import("../application/services/SyncPullService")
+      const key = { version: 1, key: await importAesKey(generateDataKey()) }
+      const tags = new Map<string, string>()
+      for (let i = 0; i < 2; i++) {
+        const id = crypto.randomUUID()
+        const name = await encryptValue(key, { table: "tags", column: "name", rowId: id }, "食品")
+        tags.set(id, name)
+        expect(await push1(owner, op({ entity: "tag", type: "create", entityId: id, patch: { name } }))).toMatchObject({
+          status: "applied",
+        })
+      }
+      const { changes } = await syncPullService.pull(owner)
+      expect(new Map(changes.tags.filter((t) => tags.has(t.id as string)).map((t) => [t.id, t.name]))).toEqual(tags)
+      await db.delete(schema.e2eeKeySets).where(drizzle.eq(schema.e2eeKeySets.userId, owner))
+    })
+  })
+
   describe("作成", () => {
     it("アイテムを作り、書き込んだすべてのフィールドの時刻を操作の時刻にする", async () => {
       const tag = await createTag()

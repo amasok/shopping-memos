@@ -1,5 +1,6 @@
 import { z } from "@/shared/schemas/z"
-import { REQUEST_LIMITS, TEXT_LIMITS, quantitySchema, tagIdsSchema } from "@/shared/schemas/limits"
+import { REQUEST_LIMITS, quantitySchema, tagIdsSchema } from "@/shared/schemas/limits"
+import { TEXT_BYTE_LIMITS, encryptedTextSchema } from "@/shared/schemas/e2ee"
 import type { SyncPushEntity } from "@/shared/schemas/sync"
 
 /**
@@ -10,12 +11,13 @@ import type { SyncPushEntity } from "@/shared/schemas/sync"
  */
 
 const timeSchema = z.string().datetime({ offset: true })
-const memoSchema = z.string().max(TEXT_LIMITS.memo).nullish()
-const name = (max: number) => z.string().min(1).max(max)
+// 名前・メモ・購入場所は、文字数ではなく UTF-8 のバイト数と `e1.` の形で確かめる（#299）
+const memoSchema = encryptedTextSchema(TEXT_BYTE_LIMITS.memo).nullish()
+const name = (maxBytes: number) => encryptedTextSchema(maxBytes).min(1)
 
 const itemCreate = z
   .object({
-    name: name(TEXT_LIMITS.itemName),
+    name: name(TEXT_BYTE_LIMITS.itemName),
     quantity: quantitySchema.default(1),
     memo: memoSchema,
     tagIds: tagIdsSchema.default([]),
@@ -26,7 +28,7 @@ const itemCreate = z
 
 const itemUpdate = z
   .object({
-    name: name(TEXT_LIMITS.itemName).optional(),
+    name: name(TEXT_BYTE_LIMITS.itemName).optional(),
     quantity: quantitySchema.optional(),
     memo: memoSchema,
     tagIds: tagIdsSchema.optional(),
@@ -34,16 +36,16 @@ const itemUpdate = z
   })
   .strict()
 
-const tagCreate = z.object({ name: name(TEXT_LIMITS.tagName), groupId: z.string().uuid().nullish() }).strict()
-const tagUpdate = z.object({ name: name(TEXT_LIMITS.tagName).optional() }).strict()
+const tagCreate = z.object({ name: name(TEXT_BYTE_LIMITS.tagName), groupId: z.string().uuid().nullish() }).strict()
+const tagUpdate = z.object({ name: name(TEXT_BYTE_LIMITS.tagName).optional() }).strict()
 
-const listCreate = z.object({ name: name(TEXT_LIMITS.listName), groupId: z.string().uuid().nullish() }).strict()
-const listUpdate = z.object({ name: name(TEXT_LIMITS.listName).optional() }).strict()
+const listCreate = z.object({ name: name(TEXT_BYTE_LIMITS.listName), groupId: z.string().uuid().nullish() }).strict()
+const listUpdate = z.object({ name: name(TEXT_BYTE_LIMITS.listName).optional() }).strict()
 
 const listItemCreate = z
   .object({
     listId: z.string().uuid(),
-    name: name(TEXT_LIMITS.listItemName),
+    name: name(TEXT_BYTE_LIMITS.listItemName),
     quantity: quantitySchema.default(1),
     memo: memoSchema,
     tagIds: tagIdsSchema.default([]),
@@ -94,7 +96,7 @@ const compoundIdsSchema = z
   .max(REQUEST_LIMITS.compoundItemIds)
   .transform((ids) => [...new Set(ids)])
 
-const locationSchema = z.string().max(TEXT_LIMITS.location).nullish()
+const locationSchema = encryptedTextSchema(TEXT_BYTE_LIMITS.location).nullish()
 
 /**
  * 複合操作（リストに対する操作）のパッチ（#298）
