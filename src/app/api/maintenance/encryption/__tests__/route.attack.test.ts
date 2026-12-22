@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const runBackfill = vi.fn();
 
 vi.mock("@/infrastructure/db/drizzle/client", () => ({ db: {} }));
+vi.mock("@/modules/e2ee/infrastructure/e2eeStatus", () => ({ readE2eeStatus: async () => ({ columns: [], users: {} }) }));
 vi.mock("@/infrastructure/crypto/backfill", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/infrastructure/crypto/backfill")>();
