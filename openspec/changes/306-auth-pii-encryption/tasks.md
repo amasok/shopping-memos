@@ -29,17 +29,17 @@
 
 ## 3. 調査用の API（リリース A）
 
-- [ ] 3.1 今の保守用の API のトークンの確かめを共通の関数に出す（今のテストがそのまま通ること）
-- [ ] 3.2 `authRecordReader.ts` と route をテストを先に書いて作る（「利用者の認証の記録を復号して返す」「見たことが記録に残る」「500 件を超える記録も最初の 1 件まで見られる」「期限を過ぎた記録は返さない」「閲覧を記録できなければ何も返さない」「いない利用者なら見つからないと返す」「復号できない値があってもほかの記録は返る」「調査用のトークンがないか違えば 404 を返す」「理由のない要求は断る」）
-- [ ] 3.3 `scripts/auth-investigation.sh` とテストを作り、`npm run test:scripts` に足す（https だけ・トークンも本文も curl の引数に出さない・応答をファイルに書かない・続きを取る・制御文字のエスケープ）
-- [ ] 3.4 文書: `docs/operations/auth-investigation.md`（新規。トークンは Production だけ・Sensitive、使った後の古いデプロイの片付け、履歴が 1 日 50 件に達した日の見方を含む）、`docs/operations/encryption-keys.md`（対象の列・`OTP_EVENT_HMAC_KEY` を入れ替えたときの影響・24 時間待ってからの書き戻し・A の直前に暗号文の形の行を探して消す SQL・`VACUUM FULL` の表）、`docs/INFRASTRUCTURE.md`、`.env.example`、`docs/design-doc.md` の「6. データモデル」
-- [ ] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:scripts`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 3.1 今の保守用の API のトークンの確かめを共通の関数に出す（今のテストがそのまま通ること）
+- [x] 3.2 `authRecordReader.ts` と route をテストを先に書いて作る（「利用者の認証の記録を復号して返す」「見たことが記録に残る」「500 件を超える記録も最初の 1 件まで見られる」「期限を過ぎた記録は返さない」「閲覧を記録できなければ何も返さない」「いない利用者なら見つからないと返す」「復号できない値があってもほかの記録は返る」「調査用のトークンがないか違えば 404 を返す」「理由のない要求は断る」）
+- [x] 3.3 `scripts/auth-investigation.sh` とテストを作り、`npm run test:scripts` に足す（https だけ・トークンも本文も curl の引数に出さない・応答をファイルに書かない・続きを取る・制御文字のエスケープ）
+- [x] 3.4 文書: `docs/operations/auth-investigation.md`（新規。トークンは Production だけ・Sensitive、使った後の古いデプロイの片付け、履歴が 1 日 50 件に達した日の見方を含む）、`docs/operations/encryption-keys.md`（対象の列・`OTP_EVENT_HMAC_KEY` を入れ替えたときの影響・24 時間待ってからの書き戻し・A の直前に暗号文の形の行を探して消す SQL・`VACUUM FULL` の表）、`docs/INFRASTRUCTURE.md`、`.env.example`、`docs/design-doc.md` の「6. データモデル」
+- [x] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:scripts`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`（`test:run` と `test:e2e:local` の全体は PR の CI で流す。手元では関係するテストだけ）
 
 ## 4. 平文を受け付けない（リリース B。contract）
 
 始める条件: リリース A の後 24 時間以上たち、本番と Preview で `encrypt` が済み、`status` でこの change の列の `plaintext` と `undecryptable` が 0。
 
-- [ ] 4.1 `acceptPlaintext`・`ip_hash` のない行の条件・`hasLiveOtp` の元の文字列での検索・`encryptedColumns.test.ts` の除外を消し、移行の間のテストを、平文を断るテストに替える
+- [ ] 4.1 `acceptPlaintext`・`ip_hash` のない行の条件・`hasLiveOtp` の元の文字列（平文の `identifier`）での検索と照合・`server.ts` の平文の `identifier` のコードの行を消す処理・`encryptedColumns.test.ts` の除外を消し、移行の間のテストを、平文を断るテストに替える
 - [ ] 4.2 migration（design の「B の migration」の 1〜4）を作り、`*.db.test.ts` で、平文のセッションの値が NULL になってログインが続くこと、`ip_hash` のない行が `legacy` になること、平文の検証の行が引かれなくなること、`users.image` が NULL になることを確かめる。リリース A のコードのまま当てても、ログインとコードの送信が動くことと、`migrate-production.yml` の expand の確かめに当たる文がないことも確かめる
 - [ ] 4.3 プライバシーポリシーから「プロフィール画像」を外し、最終更新日を直す
 - [ ] 4.4 `docs/operations/rollback.md` に、リリース B の migration を当てた時点から、A より前に戻せないことを書く
