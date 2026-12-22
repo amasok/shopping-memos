@@ -45,7 +45,7 @@ function isDismissed(userId: string): boolean {
  */
 export function PasskeyPrompt({ onSettledChange }: { onSettledChange?: (settled: boolean) => void } = {}) {
   const { user, status, sessionCreatedAt } = useAuth()
-  const { isMergeCompleted, error: mergeError } = useDataMerge()
+  const { isMergeCompleted, isWaitingForKey, error: mergeError } = useDataMerge()
   const pathname = usePathname()
   /** 端末の判定（時刻・あとで・プラットフォームの認証器）を通ったユーザー */
   const [eligibleUserId, setEligibleUserId] = useState<string | null>(null)
@@ -63,7 +63,7 @@ export function PasskeyPrompt({ onSettledChange }: { onSettledChange?: (settled:
     status === "authenticated" &&
     userId !== null &&
     user?.name !== "" &&
-    (isMergeCompleted || mergeError !== null) &&
+    (isMergeCompleted || isWaitingForKey || mergeError !== null) &&
     !SKIP_PATHS.includes(pathname)
 
   useEffect(() => {

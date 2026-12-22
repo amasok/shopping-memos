@@ -5,7 +5,7 @@ import { deleteUserDb } from "@/lib/db/userDb"
 import { openWithPasskey } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
-import { click, confirmRecoveryKey, openByRecoveryKey, PASSKEY_A, polyfillDialog, prfOf, server, USER } from "./fakeE2ee"
+import { click, confirmRecoveryKey, openByRecoveryKey, PASSKEY_A, polyfillDialog, prfOf, server, serverError, USER } from "./fakeE2ee"
 
 /** 端末に残す鍵の決め方・24 時間の期限・設定画面の表示（#299 の 3.1） */
 const state = vi.hoisted(() => ({
@@ -131,12 +131,11 @@ describe("24 時間の期限（パスキーで開いた端末）", () => {
     expect(await screen.findByTestId("key-unlock")).toBeInTheDocument()
   })
 
-  it("暗号化が始まっていない間は、期限が切れても画面を覆わず、設定から開ける", async () => {
+  it("鍵の組があれば、暗号化が始まる前でも、期限が切れたら解除を求める", async () => {
     await openByLogin()
     await reopenAfter(24 * HOUR + MINUTE)
-    expect(await screen.findByTestId("encryption-unlock")).toBeInTheDocument()
-    expect(screen.getByTestId("encryption-open-state")).toHaveTextContent("閉じています")
-    expect(screen.queryByTestId("key-unlock")).toBeNull()
+    expect(await screen.findByTestId("key-unlock")).toBeInTheDocument()
+    expect(screen.queryByTestId("key-dialog-close")).toBeNull()
   })
 
   it("暗号化が始まった後も、設定画面は覆わない", async () => {
@@ -159,6 +158,73 @@ describe("24 時間の期限（パスキーで開いた端末）", () => {
     await click("unlock-passkey")
     await waitFor(() => expect(openVault()?.method).toBe("prf"))
     await waitFor(() => expect(screen.queryByTestId("key-unlock")).toBeNull())
+  })
+})
+
+/** 設定画面から開く解除の画面（こちらは「やめる」で閉じられる） */
+async function openFromSettings() {
+  state.pathname = "/settings"
+  await renderApp()
+  await click("encryption-unlock")
+  await screen.findByTestId("recovery-key-input")
+}
+
+describe("復旧キーで開いた直後にパスキーの包みを送れないとき", () => {
+  it("送っている間に画面を閉じていたら、失敗しても鍵をメモリに残さない", async () => {
+    const key = await server.prepare()
+    const derived = vi.spyOn(Uint8Array.prototype, "fill")
+    keyVault.addPendingPrf(prfOf(PASSKEY_A, 3))
+    await openFromSettings()
+    state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
+    let fail!: () => void
+    server.api.addWrap.mockImplementationOnce(
+      () => new Promise<never>((_resolve, reject) => (fail = () => reject(new TypeError("Failed to fetch"))))
+    )
+    await openByRecoveryKey(key)
+    await waitFor(() => expect(server.api.addWrap).toHaveBeenCalled())
+    await click("key-dialog-close")
+    derived.mockClear()
+    await act(async () => fail())
+    // PRF の値と、アカウントの鍵の両方を 0 で消す
+    await waitFor(() => expect(derived.mock.calls.filter(([value]) => value === 0)).toHaveLength(2))
+    derived.mockRestore()
+    expect(openVault()).toBeNull()
+    expect(await deviceKeyStore.read(USER)).toBeNull()
+  })
+
+  it("押し直して追加できたら、できたと伝える", async () => {
+    state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
+    const key = await server.prepare()
+    state.pathname = "/settings"
+    await renderApp()
+    keyVault.addPendingPrf(prfOf(PASSKEY_A, 3))
+    await click("encryption-add-passkey")
+    server.api.addWrap.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await openByRecoveryKey(key)
+    expect(await screen.findByTestId("e2ee-error")).toHaveTextContent("通信できませんでした")
+    state.evaluatePrf.mockResolvedValue({ status: "ok", prf: prfOf(PASSKEY_A, 3) })
+    await click("unlock-offer-passkey")
+    expect(await screen.findByTestId("encryption-notice")).toHaveTextContent("このパスキーでも鍵を開けるようになりました")
+  })
+
+  it("古い包みの削除だけ成功していても、押し直すと追加できて鍵が開く", async () => {
+    state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
+    const key = await server.prepare([prfOf(PASSKEY_A, 1)])
+    keyVault.addPendingPrf(prfOf(PASSKEY_A, 2))
+    // 削除は 1 度だけ成功し、2 度目からは「ない」と断られる（サーバーと同じ）
+    const remove = server.api.deleteWrap.getMockImplementation()!
+    server.api.deleteWrap.mockImplementation(async (input) => {
+      if (!server.keySet?.wraps.some((w) => w.id === input.wrapId)) throw serverError("E2EE_WRAP_NOT_FOUND", "NOT_FOUND")
+      return remove(input)
+    })
+    server.api.addWrap.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await renderApp()
+    await screen.findByTestId("recovery-key-input")
+    await openByRecoveryKey(key)
+    await screen.findByTestId("unlock-offer")
+    state.evaluatePrf.mockResolvedValue({ status: "ok", prf: prfOf(PASSKEY_A, 2) })
+    await click("unlock-offer-passkey")
+    await waitFor(() => expect(openVault()?.method).toBe("prf"))
   })
 })
 
@@ -198,8 +264,7 @@ describe("端末の決め方", () => {
   it("パスキーの確かめの間に画面を閉じたら、包みを作らず、鍵も開かない", async () => {
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
     const key = await server.prepare()
-    await renderApp()
-    await screen.findByTestId("recovery-key-input")
+    await openFromSettings()
     await openByRecoveryKey(key)
     let answer!: (value: unknown) => void
     state.evaluatePrf.mockReturnValue(new Promise((resolve) => (answer = resolve)))
@@ -213,8 +278,7 @@ describe("端末の決め方", () => {
   it("包みを送っている間に画面を閉じたら、鍵を開かない", async () => {
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
     const key = await server.prepare()
-    await renderApp()
-    await screen.findByTestId("recovery-key-input")
+    await openFromSettings()
     await openByRecoveryKey(key)
     state.evaluatePrf.mockResolvedValue({ status: "ok", prf: prfOf(PASSKEY_A, 3) })
     let sent!: () => void
@@ -259,7 +323,8 @@ describe("設定画面", () => {
     await waitFor(async () => expect((await deviceKeyStore.read(USER))?.accountKey).toBeDefined())
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
     await reopenAfter(MINUTE)
-    await screen.findByTestId("encryption-protect")
+    // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+    await waitFor(() => expect(screen.getByTestId("encryption-protect")).toBeEnabled())
   }
 
   it("「パスキーで守る」と、パスキーの包みを作り、端末に置いたアカウントの鍵を消す", async () => {

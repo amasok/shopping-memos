@@ -21,12 +21,12 @@ async function opened(generation = 1): Promise<OpenedKeys> {
   return { generation, accountKey: new Uint8Array(32).fill(7), dataKey: await importAesKey(generateDataKey()) }
 }
 const hold = async (method: "prf" | "persistent" = "prf", generation = 1) => {
-  await keys.hold(USER, await opened(generation), method, keyVault.epoch())
+  await keys.hold(USER, await opened(generation), method, keyVault.epoch(USER))
 }
 const openState = () => keyVault.getSnapshot().open
 async function reopen(userId = USER): Promise<void> {
   keyVault.clear()
-  await keys.restore(userId, keyVault.epoch())
+  await keys.restore(userId, keyVault.epoch(userId))
 }
 const copy = (generation: number): KeySetCopy => ({ generation, wraps: [], encryptionStarted: true })
 
@@ -75,7 +75,7 @@ describe("期限の境界と時計のずれ", () => {
 
 describe("途中の切り替えと失敗", () => {
   it("鍵を開き始めた後にログアウトしていたら、端末にも置かない", async () => {
-    const startedAt = keyVault.epoch()
+    const startedAt = keyVault.epoch(USER)
     keyVault.clear()
     await keys.hold(USER, await opened(), "persistent", startedAt)
     expect(openState()).toBeNull()
@@ -85,10 +85,10 @@ describe("途中の切り替えと失敗", () => {
   it("読み戻しの途中で新しい鍵を開いたら、前の鍵で上書きしない", async () => {
     await hold("prf", 1)
     keyVault.clear()
-    const restoring = keys.restore(USER, keyVault.epoch())
+    const restoring = keys.restore(USER, keyVault.epoch(USER))
     keyVault.setOpen(
       { userId: USER, generation: 2, method: "prf", dataKey: (await opened(2)).dataKey, lastUsedAt: clock },
-      keyVault.epoch()
+      keyVault.epoch(USER)
     )
     await restoring
     expect(openState()?.generation).toBe(2)

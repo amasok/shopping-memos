@@ -14,7 +14,7 @@ const B = "user-b"
 
 async function holdKey(userId: string) {
   const opened = { generation: 1, accountKey: new Uint8Array(32).fill(3), dataKey: await importAesKey(generateDataKey()) }
-  await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch())
+  await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch(userId))
 }
 
 async function countKeys(userId: string) {
@@ -51,11 +51,11 @@ describe("後始末と鍵の境界", () => {
     await getUserDb(A).meta.put({ key: "cursor", value: "c" })
     await holdKey(B)
     keyVault.addPendingPrf({ credentialId: "c1", output: new Uint8Array(32).fill(9) })
-    const startedAt = keyVault.epoch()
+    const startedAt = keyVault.epoch(B)
 
     await cleanupUserDevice(A, { locks: null })
 
-    expect(keyVault.epoch()).toBe(startedAt)
+    expect(keyVault.epoch(B)).toBe(startedAt)
     expect(keyVault.getSnapshot().pendingPrfs[0]?.output[0]).toBe(9)
     expect(await countKeys(B)).toBe(1)
   })

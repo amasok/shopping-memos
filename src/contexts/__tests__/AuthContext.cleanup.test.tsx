@@ -5,6 +5,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import { useSyncExternalStore } from "react"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import type { SyncQueueItem } from "@/lib/db"
+import { readResetCopyView, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 
 /**
  * ログアウトの後始末・違うユーザー・セッション切れ（#62 O9 の D2・D3。tasks 3.2・3.3）
@@ -264,6 +265,23 @@ describe("違うユーザーでのログイン", () => {
     expect(await exists(A)).toBe(false)
     expect(deletedCaches).toHaveLength(3)
     expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
+  })
+
+  it("作り直しの待ちの写しがあるユーザーの DB は、違うユーザーでログインしても消さず、戻れば続けられる", async () => {
+    await getUserDb(A).tags.add({ id: "t1", name: "食品", createdAt: new Date(), updatedAt: new Date() } as never)
+    await saveResetCopy(getUserDb(A), A, 1)
+    storeKnown(A)
+    state.session = { data: sessionOf(B), isPending: false, error: null }
+    const { unmount } = renderProbe()
+    await waitFor(() => expect(knownId()).toBe(B))
+    expect(await readResetCopyView(A)).toMatchObject({ rowCount: 1 })
+    unmount()
+
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    renderProbe()
+    await waitFor(() => expect(knownId()).toBe(A))
+    expect(await readResetCopyView(A)).toMatchObject({ rowCount: 1 })
+    expect(await getUserDb(A).tags.count()).toBe(1)
   })
 
   it("切り替えの後始末の途中は、前のユーザーを offline で出さない", async () => {

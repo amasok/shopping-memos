@@ -11,6 +11,12 @@ export const E2EE_COLUMNS = {
 
 export type E2eeTable = keyof typeof E2EE_COLUMNS
 
+/**
+ * 解けない `e1.` の値の代わりに出す文字。暗号文の文字列は画面に出さない。
+ * この文字の値は、ほかの行に写さず、保存も送信もしない
+ */
+export const UNREADABLE_TEXT = "（読めない値）"
+
 /** 値の置き場所（テーブル・列・行の ID） */
 export type E2eeCell = {
   [T in E2eeTable]: { table: T; column: (typeof E2EE_COLUMNS)[T][number]; rowId: string }

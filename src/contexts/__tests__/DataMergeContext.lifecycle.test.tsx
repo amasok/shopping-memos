@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
 }))
 
+vi.mock("@/components/features/e2ee/useE2eeApi", () => {
+  const api = { getKeySet: async () => null }
+  return { useE2eeApi: () => api }
+})
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: state.user, isLoading: state.isLoading, sessionKnown: state.sessionKnown }),
 }))

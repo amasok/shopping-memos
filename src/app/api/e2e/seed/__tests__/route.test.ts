@@ -5,7 +5,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
  * drizzle のクエリビルダーの代わり。select() の結果を呼び出し順に返す。
  * insert / delete は呼ばれたことだけを記録する
  */
-const { selectResults, executeResults, inserts, deletes } = vi.hoisted(() => ({
+const { selectResults, executeResults, inserts, deletes, updates } = vi.hoisted(() => ({
+  updates: [] as unknown[],
   selectResults: [] as unknown[][],
   /** db.execute（findUserIdByEmail の生の SQL）の結果 */
   executeResults: [] as unknown[][],
@@ -36,6 +37,12 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
           return chain(async () => [v])
         },
       }),
+      update: (table: unknown) => ({
+        set: () => {
+          updates.push(table)
+          return chain(async () => [])
+        },
+      }),
       delete: (table: unknown) => {
         deletes.push(table)
         return chain(async () => [])
@@ -45,7 +52,7 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
 })
 
 import { POST } from "../route.e2e"
-import { groupMembers, groups } from "@/infrastructure/db/drizzle/schema"
+import { e2eeKeySets, groupMembers, groups } from "@/infrastructure/db/drizzle/schema"
 
 const TOKEN = "t".repeat(64)
 const E2E_USER = [{ email: "user-a@e2e-test.local" }]
@@ -79,6 +86,7 @@ beforeEach(() => {
   executeResults.length = 0
   inserts.length = 0
   deletes.length = 0
+  updates.length = 0
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
@@ -270,6 +278,16 @@ describe("POST /api/e2e/seed のアクション", () => {
     const res = await post({ action: "cleanup-groups" })
     expect(res.status).toBe(200)
     expect(deletes).toContain(groups)
+  })
+
+  it("age-key-reset は E2E 用ユーザーの申し込みだけを古くする", async () => {
+    selectResults.push(REAL_USER)
+    expect((await post({ action: "age-key-reset", data: { userId: "real", days: 7 } })).status).toBe(403)
+    expect((await post({ action: "age-key-reset", data: { userId: "u1", days: 0 } })).status).toBe(400)
+    expect(updates).toEqual([])
+    selectResults.push(E2E_USER)
+    expect((await post({ action: "age-key-reset", data: { userId: "u1", days: 7 } })).status).toBe(200)
+    expect(updates).toEqual([e2eeKeySets])
   })
 
   it("DB のエラー内容をレスポンスに含めない", async () => {

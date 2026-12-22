@@ -1,6 +1,5 @@
 import type { ListItem, ShoppingItem, ShoppingList } from "@/lib/db"
-import { enqueue } from "./syncQueue"
-import { createRecord, deleteRecord, updateRecord, type LocalStore } from "./repository"
+import { createRecord, deleteRecord, recordOperation, updateRecord, type LocalStore } from "./repository"
 import { createItem } from "./catalogRepository"
 import { planFinishShopping } from "@/modules/shopping/domain/services/finishShopping"
 import { planRevertHistory } from "@/modules/shopping/domain/services/revertHistory"
@@ -13,6 +12,7 @@ import {
 import { snapshotListItem } from "@/modules/shopping/domain/services/snapshot"
 import { uniqueNames, type ListStateValues } from "@/modules/shopping/domain/services/listState"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
+import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
 import { assertField, fieldError } from "@/modules/e2ee/domain/fieldRules"
 
 /**
@@ -61,8 +61,13 @@ async function getOpenList(store: LocalStore, listId: string): Promise<ShoppingL
   return list
 }
 
+/** 名前もメモも読めるか。解けない値（#299）は、ほかの行に写さない */
+const isReadable = (item: Pick<ShoppingItem, "name" | "memo">) =>
+  item.name !== UNREADABLE_TEXT && item.memo !== UNREADABLE_TEXT
+
 /** スナップショットからリストの商品を作る（キューのパッチは sync.push の listItem の create） */
 async function addSnapshot(store: LocalStore, list: ShoppingList, item: Pick<ShoppingItem, "name" | "quantity" | "memo" | "tagIds">) {
+  if (!isReadable(item)) throw new Error("読めない値のある商品はリストに入れられません")
   const snap = snapshotListItem(
     { name: item.name, quantity: item.quantity, memo: item.memo, tagIds: item.tagIds },
     { id: list.id, groupId: list.groupId },
@@ -113,11 +118,11 @@ export async function createList(store: LocalStore, input: CreateListInput): Pro
       await addSnapshot(store, list, item)
     }
 
-    // タグで選ぶ商品（同じグループ・未購入・どれかのタグ）
+    // タグで選ぶ商品（同じグループ・未購入・どれかのタグ）。読めないものは飛ばす
     if (input.tagIds && input.tagIds.length > 0) {
       const tagIds = input.tagIds
       const tagged = await store.db.items
-        .filter((i) => !i.purchasedAt && i.groupId === groupId && i.tagIds.some((t) => tagIds.includes(t)))
+        .filter((i) => !i.purchasedAt && i.groupId === groupId && isReadable(i) && i.tagIds.some((t) => tagIds.includes(t)))
         .toArray()
       for (const item of tagged) await addSnapshot(store, list, item)
     }
@@ -203,9 +208,9 @@ export async function checkItem(store: LocalStore, listItemId: string, checked: 
   })
 }
 
-/** 端末の DB の、リストと同じ groupId のカタログの商品（照合の候補） */
+/** 端末の DB の、リストと同じ groupId のカタログの商品（照合の候補）。名前の読めない商品は、別の商品と取り違えるので入れない */
 async function candidatesFor(store: LocalStore, list: ShoppingList): Promise<CatalogCandidate[]> {
-  const rows = await store.db.items.filter((i) => i.groupId === list.groupId).toArray()
+  const rows = await store.db.items.filter((i) => i.groupId === list.groupId && i.name !== UNREADABLE_TEXT).toArray()
   return rows.map((i) => ({ id: i.id, name: i.name, userId: LOCAL_OWNER, groupId: i.groupId, purchasedAt: i.purchasedAt }))
 }
 
@@ -260,10 +265,8 @@ export async function finishShopping(
 
     await store.db.listItems.bulkDelete(plan.removeEntryIds)
     await writeListState(store, listId, plan.listState)
-    if (store.queue) {
-      const patch = { ...(location ? { location } : {}), itemIds: ids, checkedEntryIds }
-      await enqueue(store.db, { entity: "list", entityId: listId, type: "finishShopping", patch, clientTime: at.toISOString() })
-    }
+    const patch = { ...(location ? { location } : {}), itemIds: ids, checkedEntryIds }
+    await recordOperation(store, "lists", list, { type: "finishShopping", patch, clientTime: at.toISOString() })
   })
   return { historyId: listId }
 }
@@ -285,10 +288,7 @@ export async function revertHistory(store: LocalStore, listId: string): Promise<
     if (store.queue && ids.length > REQUEST_LIMITS.compoundItemIds) throw new Error("一度に戻せる商品の数を超えています")
     for (const id of ids) await store.db.items.update(id, { purchasedAt: undefined, updatedAt: at })
     await writeListState(store, listId, plan.listState)
-    if (store.queue) {
-      const patch = { itemIds: ids }
-      await enqueue(store.db, { entity: "list", entityId: listId, type: "revertHistory", patch, clientTime: at.toISOString() })
-    }
+    await recordOperation(store, "lists", list, { type: "revertHistory", patch: { itemIds: ids }, clientTime: at.toISOString() })
     return { revertedItemIds: ids }
   })
 }
@@ -302,7 +302,7 @@ export async function deleteHistory(store: LocalStore, listId: string): Promise<
     const list = await store.db.lists.get(listId)
     if (!list || !list.purchasedAt) throw new Error("履歴が見つかりません")
     const entries = await store.db.listItems.where("listId").equals(listId).toArray()
-    const names = new Set(entries.map((e) => e.name))
+    const names = new Set(entries.map((e) => e.name).filter((name) => name !== UNREADABLE_TEXT))
     const matched = await store.db.items.filter((i) => i.groupId === list.groupId && names.has(i.name)).toArray()
     for (const item of matched) await deleteRecord(store, "items", item.id)
     await deleteList(store, listId)

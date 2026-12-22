@@ -6,7 +6,15 @@ import { useDataMerge } from "@/contexts/DataMergeContext"
 import { useToast } from "@/contexts/ToastContext"
 import { trpc } from "@/infrastructure/trpc/client"
 import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastructure/sync/SyncEngine"
+import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
+import type { LocalStore } from "@/infrastructure/local/repository"
+import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
+import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
+import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
+import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 
 /**
  * 同期の状態とエンジンを提供する（offline-support.md「SyncProvider」。#62 O6）
@@ -24,6 +32,8 @@ export const CONFLICT_TOAST_TEXT = "他の端末の変更を反映しました"
 export interface SyncContextValue extends SyncEngineState {
   /** ログイン中の同期エンジン（ゲスト・merge の前は null） */
   engine: SyncEngine | null
+  /** キューに積む個人の値を暗号化する鍵（LocalStore の sealingKey。engine があれば必ずある） */
+  sealingKey: LocalStore["sealingKey"]
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -59,30 +69,72 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     showToastRef.current = showToast
   }, [showToast])
 
+  const e2eeApi = useE2eeApi(userId)
+
   // エンジンの作成は副作用がない（DB を開くのも通信も start / sync から）。動かすのは effect で行う
-  const engine = useMemo(() => {
+  const running = useMemo(() => {
     if (!userId || !isMergeCompleted) return null
+    const session = createE2eeSession({
+      userId,
+      api: e2eeApi,
+      keys: deviceKeys,
+      // エンジンの同期の中（ロックを取った後）で呼ばれるので、ロックを取らないほうを使う
+      retire: (generation, readable) => retirePersonalData(getUserDb(userId), userId, generation, readable),
+    })
     const transport: SyncTransport = {
-      push: (input) => utils.client.sync.push.mutate(input),
-      pull: (input) => utils.client.sync.pull.query(input),
+      // 別のタブで利用者が替わっていたら、サーバーが断る（この利用者の変更と鍵を、別の利用者に使わない）
+      push: (input) => utils.client.sync.push.mutate({ ...input, expectedUserId: userId }),
+      pull: (input) => utils.client.sync.pull.query({ ...input, expectedUserId: userId }),
       // 所属グループのキャッシュ（pull の後。#62 O7）
       getGroups: () => utils.client.identity.getGroups.query(),
     }
-    return new SyncEngine({
+    const engine = new SyncEngine({
       db: getUserDb(userId),
       transport,
-      lockName: `shopping-memos-sync-${userId}`,
+      e2ee: session,
+      resetCopy: {
+        restore: (key) =>
+          restoreResetCopy(getUserDb(userId), userId, key, session.isMigrated(), {
+            getKeySet: e2eeApi.getKeySet,
+            getTags: () => utils.client.catalog.getTags.query({}),
+            merge: (data) =>
+              utils.client.sync.merge.mutate({
+                protocolVersion: SYNC_PROTOCOL_VERSION,
+                expectedUserId: userId,
+                data,
+              }),
+          }),
+        refresh: (key) => refreshResetCopy(getUserDb(userId), userId, key, e2eeApi),
+      },
+      lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
-  }, [userId, isMergeCompleted, utils.client])
+    return { engine, session }
+  }, [userId, isMergeCompleted, utils.client, e2eeApi])
+  const engine = running?.engine ?? null
 
   useEffect(() => {
-    if (!engine) return
-    const instance = engine
-    instance
-      .start()
-      .then(() => instance.sync())
+    if (!running) return
+    const { engine: instance, session } = running
+    // 状態を読んでいる間に止めたエンジンを、後から動かさない
+    let disposed = false
+    session
+      .load()
+      .then(async () => {
+        if (disposed) return
+        await instance.start()
+        if (!disposed) await instance.sync()
+      })
       .catch((error) => console.error("Sync start failed:", error))
+
+    // 鍵が閉じている間は同期しないので、開いたら（開き直したら）すぐに同期する
+    let openedKey = session.currentKey()?.key
+    const unsubscribeKey = keyVault.subscribe(() => {
+      const key = session.currentKey()?.key
+      if (key && key !== openedKey) void instance.sync()
+      openedKey = key
+    })
+    const unsubscribeRestore = onRestoreRequested(() => void instance.sync())
 
     const handleOnline = () => {
       instance.setOnline(true)
@@ -98,12 +150,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     window.addEventListener("offline", handleOffline)
     document.addEventListener("visibilitychange", handleVisibility)
     return () => {
+      disposed = true
+      unsubscribeKey()
+      unsubscribeRestore()
       window.removeEventListener("online", handleOnline)
       window.removeEventListener("offline", handleOffline)
       document.removeEventListener("visibilitychange", handleVisibility)
       void instance.stop()
     }
-  }, [engine])
+  }, [running])
 
   const state = useSyncExternalStore(
     engine?.subscribe ?? noopSubscribe,
@@ -122,7 +177,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <SyncContext.Provider value={{ ...state, engine, sync, requestSync, discardFailed }}>{children}</SyncContext.Provider>
+    <SyncContext.Provider
+      value={{ ...state, engine, sealingKey: running?.session.sealingKey, sync, requestSync, discardFailed }}
+    >
+      {children}
+    </SyncContext.Provider>
   )
 }
 

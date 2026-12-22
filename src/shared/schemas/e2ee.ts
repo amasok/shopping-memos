@@ -155,8 +155,18 @@ export const E2EE_MIGRATION_BATCH = 100
 /** `e1.` の値の長さの上限（一番長いメモの暗号文が収まる大きさ）。形と列ごとの大きさは、サーバーが行ごとに確かめる */
 const E1_MAX_LENGTH = 8192
 
+/** 画面が思っている利用者の ID。セッションの利用者と違えば、サーバーは SESSION_USER_CHANGED で断る */
+export const expectedUserIdSchema = z.string().max(100).optional()
+export const SESSION_USER_CHANGED = "SESSION_USER_CHANGED"
+
+/** getKeySet・startEncryption・completeMigration・executeReset の入力 */
+export const e2eeExpectedUserInputSchema = z.object({ expectedUserId: expectedUserIdSchema }).strict().optional()
+
 export const e2eePendingRowsInputSchema = z
-  .object({ limit: z.number().int().min(1).max(E2EE_MIGRATION_BATCH).default(E2EE_MIGRATION_BATCH) })
+  .object({
+    limit: z.number().int().min(1).max(E2EE_MIGRATION_BATCH).default(E2EE_MIGRATION_BATCH),
+    expectedUserId: expectedUserIdSchema,
+  })
   .strict()
 
 const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
@@ -190,6 +200,7 @@ export const e2eeReencryptInputSchema = z
       )
       .min(1)
       .max(E2EE_MIGRATION_BATCH),
+    expectedUserId: expectedUserIdSchema,
   })
   .strict()
 
@@ -197,7 +208,9 @@ export type E2eeReencryptRow = z.infer<typeof e2eeReencryptInputSchema>["rows"][
 
 /** 作り直しの申し込みで打つ確認の文字 */
 export const E2EE_RESET_CONFIRMATION = "削除"
-export const e2eeRequestResetInputSchema = z.object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION) }).strict()
+export const e2eeRequestResetInputSchema = z
+  .object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION), expectedUserId: expectedUserIdSchema })
+  .strict()
 export const e2eeCancelResetInputSchema = z.object({ authKey: authKeySchema }).strict()
 
 /** 暗号化する列の値を断る理由（sync.push の rejected の reason） */

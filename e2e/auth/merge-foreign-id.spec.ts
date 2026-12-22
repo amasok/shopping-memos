@@ -1,15 +1,15 @@
 import { test, expect, type APIRequestContext } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
 import { USER_B_STORAGE } from "./fixtures/auth-helpers"
-import { serverItems, trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems, serverTags, syncMerge, trpcQuery, type MergeData } from "./fixtures/trpc-helpers"
 
 /**
  * #116: 他のユーザーが持つ ID と衝突したレコードは、「取り込み済み」として数えない（実 DB）
  *
  * 分割送信の再試行では、同じユーザーが前回取り込んだ同じ ID の INSERT 失敗を失敗に数えない（alreadyMergedCount）。
  * その判定が他人のデータには働かないこと、他人のデータは変わらないことを確かめる。
- * アイテム・リストは失敗として数える。タグは、同じブラウザで別のアカウントが先に取り込んだ初期タグで起きるため、
- * 失敗にせず、新しい ID に付け替える
+ * アイテム・リスト・タグのどれも失敗として数える。暗号化した名前は行の ID に結び付いていて、サーバーがタグの ID を
+ * 付け替えると解けなくなるので、平文のころのような付け替えはしない（#299。端末に残り、知らせが出る）
  */
 test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
   type MergeResponse = {
@@ -22,14 +22,11 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
     }
   }
   const now = new Date().toISOString()
-  type MergeData = Record<"tags" | "items" | "lists" | "listItems" | "history", unknown[]>
-  const empty: MergeData = { tags: [], items: [], lists: [], listItems: [], history: [] }
-  const merge = (request: APIRequestContext, data: Partial<MergeData>) =>
-    trpcMutation<MergeResponse>(request, "sync.merge", { data: { ...empty, ...data } })
+  const merge = (request: APIRequestContext, data: Partial<MergeData>) => syncMerge<MergeResponse>(request, data)
   const pendingCount = async (request: APIRequestContext) =>
     (await trpcQuery<{ pendingCount: number }>(request, "sync.getStatus", undefined)).pendingCount
 
-  test("B が持つ ID のタグ・アイテム・リストを A が merge すると、アイテム・リストは失敗、タグは新しい ID で取り込み、B のデータは変わらない", async ({
+  test("B が持つ ID のタグ・アイテム・リストを A が merge すると、同じ ID の分は失敗になり、ほかは取り込まれ、B のデータは変わらない", async ({
     request,
     browser,
   }) => {
@@ -67,30 +64,25 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
         lists: [{ id: listId, name: `Aが送った同じID-${suffix}`, status: "in_progress", createdAt: now }],
       })
 
-      // 同じ ID のアイテムとリストは、取り込み済みではなく失敗として数える
-      expect(aResult.mergeResult.notImportedCount).toBe(2)
+      // 同じ ID のタグ・アイテム・リストは、取り込み済みではなく失敗として数える
+      expect(aResult.mergeResult.notImportedCount).toBe(3)
       expect(aResult.mergeResult.alreadyMergedCount).toBe(0)
-      expect(aResult.mergeResult.errors).toHaveLength(2)
-      // 同じ ID のタグは失敗にせず、A の新しい ID で作る（同じブラウザで別のアカウントが先に取り込んだ場合）
-      expect(aResult.mergeResult.mergedCounts).toMatchObject({ tags: 2, items: 1, lists: 0 })
-      expect(aResult.idMappings).toHaveLength(1)
-      expect(aResult.idMappings[0]).toMatchObject({ entity: "tag", localId: tagId })
-      const remappedTagId = aResult.idMappings[0].serverId
-      expect(remappedTagId).not.toBe(tagId)
-      // 同期ログは、A が取り込めた分（付け替えたタグ 1 件 + 新規タグ 1 件 + 新規アイテム 1 件）だけ増える
-      expect((await pendingCount(request)) - aPendingBefore).toBe(3)
+      expect(aResult.mergeResult.errors).toHaveLength(3)
+      expect(aResult.mergeResult.mergedCounts).toMatchObject({ tags: 1, items: 1, lists: 0 })
+      expect(aResult.idMappings).toEqual([])
+      // 同期ログは、A が取り込めた分（新規タグ 1 件 + 新規アイテム 1 件）だけ増える
+      expect((await pendingCount(request)) - aPendingBefore).toBe(2)
 
       // B のデータは変わっていない
-      const bTags = await trpcQuery<Array<{ id: string; name: string }>>(bRequest, "catalog.getTags", {})
+      const bTags = await serverTags(bRequest)
       expect(bTags.find((t) => t.id === tagId)?.name).toBe(bTagName)
       const bItems = await serverItems(bRequest, null)
       expect(bItems.find((i) => i.id === itemId)?.name).toBe(bItemName)
 
       // A の側には、B の ID のレコードは現れない（A のデータとして取り込まれていない）
-      const aTags = await trpcQuery<Array<{ id: string }>>(request, "catalog.getTags", {})
+      const aTags = await serverTags(request)
       expect(aTags.map((t) => t.id)).not.toContain(tagId)
       expect(aTags.map((t) => t.id)).toContain(newTagId)
-      expect(aTags.map((t) => t.id)).toContain(remappedTagId)
     } finally {
       await bContext.close()
     }

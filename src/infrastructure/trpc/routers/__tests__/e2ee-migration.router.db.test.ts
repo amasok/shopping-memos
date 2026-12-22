@@ -133,6 +133,22 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーターの移行と作り直し（実 D
       expect((await caller(user).pendingRows({})).rows).toMatchObject([{ id: item, values: { name: "豆乳" } }])
     })
 
+    it("画面の利用者とログイン中の利用者が違えば、前の利用者の鍵で行を書き換えさせない", async () => {
+      const [previous, current] = [await fixture.user("encrypting"), await fixture.user("encrypting")]
+      const { item } = await fixture.rows(current, null, PLAIN)
+      const { rows } = await caller(current).pendingRows({ expectedUserId: current })
+      const expected = { expectedUserId: previous }
+      const refused = { code: "UNAUTHORIZED", message: "SESSION_USER_CHANGED" }
+      await expect(caller(current).startEncryption(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).pendingRows(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).reencrypt({ rows: encrypted(rows), ...expected })).rejects.toMatchObject(refused)
+      await expect(caller(current).completeMigration(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).getKeySet(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).requestReset({ confirmation: "削除", ...expected })).rejects.toMatchObject(refused)
+      await expect(caller(current).executeReset(expected)).rejects.toMatchObject(refused)
+      expect(await itemOf(item)).toMatchObject({ name: PLAIN })
+    })
+
     it("暗号化し直しでは LWW の時刻を変えず、updated_at を進める", async () => {
       const user = await fixture.user("encrypting")
       const { item } = await fixture.rows(user, null, PLAIN)

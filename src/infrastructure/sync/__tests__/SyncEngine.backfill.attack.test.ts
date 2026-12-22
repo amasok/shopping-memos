@@ -44,7 +44,7 @@ const applyAll = async (input: SyncPushInput): Promise<SyncPushOutput> => ({
 function engine(push = vi.fn(applyAll)) {
   const transport = { push, pull: vi.fn<(input: SyncPullInput) => Promise<SyncPullOutput>>(async () => pullPage()) }
   const options: SyncEngineOptions = {
-    db: database, transport, lockName: "sync-attack", locks: null, setTimer: () => {}, clearTimer: () => {},
+    db: database, transport, e2ee: null, lockName: "sync-attack", locks: null, setTimer: () => {}, clearTimer: () => {},
   }
   const instance = new SyncEngine(options)
   engines.push(instance)

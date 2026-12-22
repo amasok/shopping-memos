@@ -44,7 +44,7 @@ beforeEach(() => {
   db = new ShoppingMemosDB(`refresh-attack-${crypto.randomUUID()}`)
   push = vi.fn(async (input) => ({ serverTime: SERVER_TIME, results: input.operations.map((o) => ({ opId: o.opId, status: "applied" as const })) }))
   pull = vi.fn(async () => page())
-  instance = new SyncEngine({ db, transport: { push, pull }, lockName: "refresh-attack", locks: null, setTimer: () => 0, clearTimer: () => {} })
+  instance = new SyncEngine({ db, transport: { push, pull }, e2ee: null, lockName: "refresh-attack", locks: null, setTimer: () => 0, clearTimer: () => {} })
   state.engine = instance
   state.sync = () => instance.sync()
 })

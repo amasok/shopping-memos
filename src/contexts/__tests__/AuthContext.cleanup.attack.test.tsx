@@ -287,6 +287,19 @@ describe("違うユーザーへの切り替えの攻撃", () => {
 })
 
 describe("セッション切れの攻撃", () => {
+  it("未送信の変更があるままセッションが切れたら、変更は残し、端末の鍵だけを消す（#299）", async () => {
+    await getUserDb(A).syncQueue.add(op("q1"))
+    await getUserDb(A).keyStore.put({
+      id: "key", generation: 1, method: "prf", dataKey: {} as CryptoKey, lastUsedAt: Date.now(),
+    })
+    storeKnown(A)
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+    expect(await getUserDb(A).keyStore.get("key")).toBeUndefined()
+    expect(state.cleanupCalls).toEqual([])
+  })
+
   it("消すを 2 回押しても例外にならず、知らせは閉じる", async () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)
@@ -318,7 +331,7 @@ describe("セッション切れの攻撃", () => {
   it("DB の確かめが IndexedDB のエラーで失敗しても、後始末の列は止まらず、あとの判定が動く", async () => {
     storeKnown(A)
     localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify([B]))
-    const spy = vi.spyOn(Dexie, "exists").mockRejectedValueOnce(new Error("idb broken"))
+    const spy = vi.spyOn(Dexie, "getDatabaseNames").mockRejectedValue(new Error("idb broken"))
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     renderProbe()
     await tick()

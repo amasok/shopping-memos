@@ -47,11 +47,13 @@ async function addVirtualAuthenticator(page: Page, { isUserVerified = true } = {
 
 type Notice = { kind: string; passkeyName?: string }
 
+/** パスキーの通知（ログインのときの、暗号化の鍵の準備の通知は除く。#299） */
 async function noticesOf(page: Page, email: string): Promise<Notice[]> {
   const res = await page.request.get(`${E2E_ORIGIN}/api/test/otp?email=${encodeURIComponent(email)}`, {
     headers: e2eHeaders(),
   })
-  return (await res.json()).notices
+  const { notices } = (await res.json()) as { notices: Notice[] }
+  return notices.filter((notice) => notice.kind !== "e2ee-keys-created")
 }
 
 async function sessionEmail(page: Page): Promise<string | null> {

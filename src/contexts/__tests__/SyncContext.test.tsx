@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react"
+import { act, render, renderHook, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 interface FakeEngine {
@@ -18,8 +18,17 @@ const state = vi.hoisted(() => ({
   engines: [] as FakeEngine[],
   push: vi.fn(),
   pull: vi.fn(),
+  key: null as { version: number; key: CryptoKey } | null,
+  copy: null as { generation: number; encryptionStarted: boolean; wraps: never[] } | null,
 }))
 
+vi.mock("@/components/features/e2ee/useE2eeApi", () => {
+  const api = { getKeySet: async () => null }
+  return { useE2eeApi: () => api }
+})
+vi.mock("@/modules/e2ee/infrastructure/deviceKeys", () => ({
+  deviceKeys: { currentKey: () => state.key, readKeySet: async () => state.copy },
+}))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user }) }))
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: (id: string) => ({ name: `db-${id}` }) }))
@@ -48,6 +57,7 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   },
 }))
 
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { ToastProvider } from "../ToastContext"
 import { CONFLICT_TOAST_TEXT, RESUME_SYNC_INTERVAL_MS, SyncProvider, useSync } from "../SyncContext"
 
@@ -70,6 +80,8 @@ beforeEach(() => {
   state.user = { id: "user-1" }
   state.isMergeCompleted = true
   state.engines = []
+  state.key = null
+  state.copy = null
 })
 
 afterEach(() => {
@@ -102,13 +114,13 @@ describe("SyncProvider", () => {
     expect(latest().options).not.toHaveProperty("mode")
   })
 
-  it("transport は sync.push / sync.pull を呼ぶ", async () => {
+  it("transport は、この画面の利用者の ID を付けて sync.push / sync.pull を呼ぶ", async () => {
     renderProvider()
     const transport = latest().options.transport as { push: (i: unknown) => unknown; pull: (i: unknown) => unknown }
     await transport.push({ protocolVersion: 1, operations: [] })
     await transport.pull({ protocolVersion: 1 })
-    expect(state.push).toHaveBeenCalledWith({ protocolVersion: 1, operations: [] })
-    expect(state.pull).toHaveBeenCalledWith({ protocolVersion: 1 })
+    expect(state.push).toHaveBeenCalledWith({ protocolVersion: 1, operations: [], expectedUserId: "user-1" })
+    expect(state.pull).toHaveBeenCalledWith({ protocolVersion: 1, expectedUserId: "user-1" })
   })
 
   it("online で同期し、offline で状態を変える", async () => {
@@ -161,6 +173,29 @@ describe("SyncProvider", () => {
     const onConflictBatch = latest().options.onConflictBatch as (count: number) => void
     act(() => onConflictBatch(3))
     expect(screen.getAllByText(CONFLICT_TOAST_TEXT)).toHaveLength(1)
+  })
+
+  it("鍵が開いたら同期する。同じ鍵のままの知らせでは同期しない（#299）", async () => {
+    renderProvider()
+    await vi.waitFor(() => expect(latest().sync).toHaveBeenCalledTimes(1))
+    const notify = () => act(() => {
+      keyVault.addPendingPrf({ credentialId: "c", output: new Uint8Array(32) })
+      keyVault.takePendingPrfs()
+    })
+    notify()
+    expect(latest().sync).toHaveBeenCalledTimes(1)
+    state.key = { version: 1, key: {} as CryptoKey }
+    notify()
+    expect(latest().sync).toHaveBeenCalledTimes(2)
+  })
+
+  it("暗号化が始まった利用者は、オフラインで開いても、鍵が閉じている間は平文を積ませない（#299）", async () => {
+    state.copy = { generation: 1, encryptionStarted: true, wraps: [] }
+    const { result } = renderHook(() => useSync(), { wrapper: SyncProvider })
+    await vi.waitFor(() => expect(latest().start).toHaveBeenCalled())
+    expect(() => result.current.sealingKey!()).toThrow("暗号化の鍵を開いてから")
+    state.key = { version: 1, key: {} as CryptoKey }
+    expect(result.current.sealingKey!()).toBe(state.key)
   })
 
   it("破棄をエンジンに渡す", async () => {

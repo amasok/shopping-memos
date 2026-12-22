@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
+import { test, expect } from "./fixtures/test"
 import { getUser, seedGroup, skipDataMerge, testUUID } from "./fixtures/db-helpers"
 import { USER_A_EMAIL } from "./fixtures/auth-helpers"
 import { syncPush } from "./fixtures/trpc-helpers"

@@ -47,7 +47,7 @@ export function toLocalRow(table: SyncPullEntity, row: ServerRow): ServerRow {
   return local
 }
 
-const isTombstone = (row: ServerRow) => row.deletedAt !== null && row.deletedAt !== undefined
+export const isTombstone = (row: ServerRow): boolean => row.deletedAt !== null && row.deletedAt !== undefined
 
 /** 未送信の操作があるエンティティ（"<entity>:<id>"） */
 async function unsentKeys(database: ShoppingMemosDB): Promise<Set<string>> {

@@ -1,7 +1,11 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
+import { seedTable } from "../fixtures/test-helpers"
+import { createItem } from "../fixtures/test-data"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
+import { ageKeyReset, seedItems } from "./fixtures/db-helpers"
+import { waitForEncryption } from "./fixtures/e2ee-helpers"
+import { syncPush, trpcQuery } from "./fixtures/trpc-helpers"
 
 /**
  * 暗号化の鍵の準備と解除（#299 の段階 2。tasks 2.6）
@@ -170,7 +174,7 @@ test("PRF のあるパスキーなら包みができ、次のパスキーのロ�
   await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
 
   // データの暗号化が始まった利用者は、期限が切れたら、開くまで閉じられない画面で解除を求める
-  await trpcMutation(page.request, "e2ee.startEncryption", undefined)
+  await waitForEncryption(page.request)
   await changeStoredKey(page, 24 * 60 + 1)
   await page.goto("/")
   await expect(page.getByTestId("key-unlock")).toBeVisible()
@@ -238,19 +242,243 @@ test("Esc を続けて押しても、閉じられない手順の画面は開い�
   for (let i = 0; i < 4; i++) await page.keyboard.press("Escape")
   await expect(page.getByTestId("key-setup-continue")).toBeVisible()
   await expect(page.getByTestId("key-setup")).toHaveAttribute("open", "")
+  // やめても準備は要るので、はじめの説明に戻る
   await page.getByTestId("key-setup-leave").click()
-  await expect(page.getByTestId("key-setup")).toHaveCount(0)
-  expect(await page.evaluate(() => document.body.style.overflow)).toBe("")
+  await expect(page.getByTestId("key-setup-intro")).toBeVisible()
 })
 
-test("鍵の準備は「あとで」にでき、今までどおり使える", async ({ page }) => {
-  await loginWithOtp(page, uniqueEmail("later"), { showKeySetup: true })
+test("鍵の準備は先送りできず、設定画面へは行ける", async ({ page }) => {
+  await loginWithOtp(page, uniqueEmail("required"), { showKeySetup: true })
   await page.goto("/")
   await expect(page.getByTestId("key-setup-intro")).toBeVisible()
-  await page.getByTestId("key-dialog-close").click()
+  await expect(page.getByTestId("key-dialog-close")).toHaveCount(0)
+  await shot(page, "15-setup-required")
+  await page.getByTestId("setup-to-settings").click()
+  await page.waitForURL(`${E2E_ORIGIN}/settings`)
   await expect(page.getByTestId("key-setup")).toHaveCount(0)
-  await page.reload()
-  await page.waitForLoadState("networkidle")
-  await expect(page.getByTestId("key-setup")).toHaveCount(0)
-  expect(await wrapKinds(page)).toEqual([])
+  await page.goto("/")
+  await expect(page.getByTestId("key-setup-intro")).toBeVisible()
+})
+
+/** サーバーにある個人の商品の名前（解かないまま） */
+async function rawItemNames(page: Page): Promise<string[]> {
+  const { changes } = await trpcQuery<{ changes: { items: { name: string; deletedAt: string | null }[] } }>(
+    page.request,
+    "sync.pull",
+    { protocolVersion: 3 }
+  )
+  return changes.items.filter((item) => !item.deletedAt).map((item) => item.name)
+}
+
+/** 復旧キーを控え、パスキーなしで準備を終える */
+async function finishSetup(page: Page): Promise<string> {
+  const recoveryKey = await noteRecoveryKey(page)
+  await expect(page.getByTestId("key-setup-done")).toBeVisible()
+  await shot(page, "16-done")
+  await page.getByTestId("key-setup-done-close").click()
+  return recoveryKey
+}
+
+test("前からある平文の商品もゲストの商品も暗号化され、ほかの端末は復旧キーで開いて読める", async ({ page, browser }) => {
+  const suffix = Date.now().toString(36)
+  const [old, guest, added] = [`前からの牛乳${suffix}`, `ゲストの卵${suffix}`, `後からのパン${suffix}`]
+  const email = uniqueEmail("migrate")
+
+  await page.goto("/")
+  await page.waitForFunction(() => localStorage.getItem("guest-data-version") === "2")
+  await seedTable(page, "items", [createItem({ name: guest })])
+  const userId = await loginWithOtp(page, email, { showKeySetup: true })
+  await seedItems({ userId, items: [{ id: crypto.randomUUID(), name: old }] })
+  expect(await rawItemNames(page)).toEqual([old])
+
+  await page.goto("/")
+  const recoveryKey = await finishSetup(page)
+  await waitForEncryption(page.request)
+  for (const name of [old, guest]) await expect(page.getByText(name)).toBeVisible()
+
+  await page.getByTestId("fab-add-item").click()
+  await page.getByTestId("item-name-input").fill(added)
+  await page.getByTestId("item-add-close").click()
+  await expect.poll(async () => (await rawItemNames(page)).length).toBe(3)
+  for (const name of await rawItemNames(page)) expect(name).toMatch(/^e1\.p1\./)
+
+  await page.goto("/settings")
+  await page.getByTestId("encryption-section").scrollIntoViewIfNeeded()
+  await shot(page, "17-settings-migrated")
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  try {
+    await other.addCookies(await page.context().cookies())
+    const second = await other.newPage()
+    await second.goto("/")
+    await second.getByTestId("recovery-key-input").fill(recoveryKey)
+    await second.getByTestId("unlock-recovery-submit").click()
+    for (const name of [old, guest, added]) await expect(second.getByText(name)).toBeVisible()
+    await shot(second, "18-second-device")
+  } finally {
+    await other.close()
+  }
+})
+
+/** サーバーにある個人の行の、暗号化する列の値（解かないまま。論理削除された行も含む） */
+async function rawValues(page: Page): Promise<string[]> {
+  type Row = { name?: string | null; memo?: string | null; location?: string | null }
+  const { changes, hasMore } = await trpcQuery<{ changes: Record<string, Row[]>; hasMore: boolean }>(
+    page.request,
+    "sync.pull",
+    { protocolVersion: 3 }
+  )
+  expect(hasMore).toBe(false)
+  return Object.values(changes)
+    .flat()
+    .flatMap((row) => [row.name, row.memo, row.location])
+    .filter((value): value is string => typeof value === "string" && value !== "")
+}
+
+/** 鍵を準備する前の利用者の、平文のデータ（商品とメモ・タグ・リスト・リストの商品・購入場所・論理削除された商品） */
+async function pushPlainData(page: Page) {
+  const suffix = Date.now().toString(36)
+  const names = {
+    tag: `食品${suffix}`,
+    item: `牛乳${suffix}`,
+    memo: `低脂肪${suffix}`,
+    deleted: `消した卵${suffix}`,
+    list: `週末${suffix}`,
+    entry: `パン${suffix}`,
+    history: `先週${suffix}`,
+    bought: `米${suffix}`,
+    location: `駅前の店${suffix}`,
+  }
+  const [tag, item, deleted, list, entry, history, bought] = Array.from({ length: 7 }, () => crypto.randomUUID())
+  const statuses = await syncPush(page.request, [
+    { entity: "tag", entityId: tag, type: "create", patch: { name: names.tag } },
+    { entity: "item", entityId: item, type: "create", patch: { name: names.item, memo: names.memo, quantity: 1, tagIds: [tag] } },
+    { entity: "item", entityId: deleted, type: "create", patch: { name: names.deleted, quantity: 1, tagIds: [] } },
+    { entity: "item", entityId: deleted, type: "delete" },
+    { entity: "list", entityId: list, type: "create", patch: { name: names.list } },
+    { entity: "listItem", entityId: entry, type: "create", patch: { listId: list, name: names.entry } },
+    { entity: "list", entityId: history, type: "create", patch: { name: names.history } },
+    { entity: "listItem", entityId: bought, type: "create", patch: { listId: history, name: names.bought, checked: true } },
+    {
+      entity: "list",
+      entityId: history,
+      type: "finishShopping",
+      patch: { itemIds: [], checkedEntryIds: [bought], location: names.location },
+    },
+  ])
+  expect(statuses).toEqual(Array(9).fill("applied"))
+  expect((await rawValues(page)).sort()).toEqual(Object.values(names).sort())
+  return { names, list }
+}
+
+/** 平文のデータが、画面にそのままの名前で出ている */
+async function expectNamesOnScreen(page: Page, { names, list }: Awaited<ReturnType<typeof pushPlainData>>) {
+  await page.goto("/")
+  await expect(page.getByText(names.item)).toBeVisible()
+  await expect(page.getByText(names.memo)).toBeVisible()
+  await expect(page.getByText(names.deleted)).toHaveCount(0)
+  await page.goto("/tags")
+  await expect(page.getByText(names.tag)).toBeVisible()
+  await page.goto("/lists")
+  await page.getByTestId(`list-item-${list}`).click()
+  await expect(page.getByTestId("list-name")).toContainText(names.list)
+  await expect(page.getByText(names.entry)).toBeVisible()
+  await page.goto("/history")
+  await expect(page.getByText(names.location)).toBeVisible()
+  await expect(page.getByText(names.bought)).toBeVisible()
+}
+
+test("平文のデータは鍵の準備の後にすべて e1 になり、画面の名前は変わらない", async ({ page }) => {
+  await loginWithOtp(page, uniqueEmail("all-tables"), { showKeySetup: true })
+  const data = await pushPlainData(page)
+
+  await page.goto("/")
+  await finishSetup(page)
+  await waitForEncryption(page.request)
+
+  const values = await rawValues(page)
+  expect(values).toHaveLength(Object.keys(data.names).length)
+  for (const value of values) expect(value).toMatch(/^e1\.p1\./)
+  await expectNamesOnScreen(page, data)
+})
+
+test("鍵の開いた端末で作り直すと、手元のデータが新しい鍵で書き戻され、ほかの端末は気づく", async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  const userId = await loginWithOtp(page, uniqueEmail("reset"), { showKeySetup: true })
+  const data = await pushPlainData(page)
+  await page.goto("/")
+  const oldRecoveryKey = await finishSetup(page)
+  await waitForEncryption(page.request)
+  await expect(page.getByText(data.names.item)).toBeVisible()
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  try {
+    await other.addCookies(await page.context().cookies())
+    const second = await other.newPage()
+    await second.goto("/")
+    await second.getByTestId("recovery-key-input").fill(oldRecoveryKey)
+    await second.getByTestId("unlock-recovery-submit").click()
+    await expect(second.getByText(data.names.item)).toBeVisible()
+
+    // 申し込む。手元のデータの写しが端末に残る
+    await page.goto("/settings")
+    await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+    await page.getByTestId("reset-details").click()
+    await page.getByTestId("reset-open").click()
+    await expect(page.getByTestId("reset-copy-plan")).toContainText("新しい鍵で書き戻します")
+    await page.getByTestId("reset-confirmation").fill("削除")
+    await shot(page, "19-reset-request-open-key")
+    await page.getByTestId("reset-submit").click()
+    await expect(page.getByTestId("reset-copy")).toContainText("作り直しの待ち")
+    await page.getByTestId("reset-copy").scrollIntoViewIfNeeded()
+    await shot(page, "20-reset-waiting")
+
+    // 写しがある間は、ログアウトの前に確かめる
+    await page.getByTestId("logout-button").click()
+    await expect(page.getByText("ログアウトすると消え、戻せません")).toBeVisible()
+    await shot(page, "21-logout-with-copy")
+    await page.locator("dialog[open]").getByRole("button", { name: "キャンセル" }).click()
+
+    // 鍵を開いたほかの端末に、申し込みが全画面で出る
+    await second.reload()
+    await expect(second.getByTestId("reset-alert")).toContainText("に消えます。心当たりがなければ取り消してください")
+    await shot(second, "22-reset-alert")
+    await second.getByTestId("reset-alert-close").click()
+
+    // 7 日後に実行し、新しい鍵を準備すると、名前が元のまま書き戻る
+    await ageKeyReset({ userId, days: 7 })
+    await page.reload()
+    await page.getByTestId("reset-execute").click()
+    await page.locator("dialog[open]").getByRole("button", { name: "消して作り直す" }).click()
+    await expect(page.getByTestId("key-setup-intro")).toBeVisible()
+    expect(await rawValues(page)).toEqual([])
+    const newRecoveryKey = await finishSetup(page)
+    await waitForEncryption(page.request)
+    // 論理削除された商品は、端末の画面にないので書き戻さない
+    const restored = Object.keys(data.names).length - 1
+    await expect.poll(async () => (await rawValues(page)).length, { timeout: 30_000 }).toBe(restored)
+    for (const value of await rawValues(page)) expect(value).toMatch(/^e1\.p2\./)
+    await expectNamesOnScreen(page, data)
+    await page.goto("/settings")
+    await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+    await expect(page.getByTestId("reset-copy")).toHaveCount(0)
+
+    // ほかの端末は、世代の違いで気づき、新しい復旧キーを求める。古い鍵のデータは黙って捨てない
+    await second.reload()
+    await expect(second.getByTestId("key-unlock")).toBeVisible()
+    await second.getByTestId("recovery-key-input").fill(newRecoveryKey)
+    await second.getByTestId("unlock-recovery-submit").click()
+    await expect(second.getByTestId("reset-copy-dialog")).toContainText("新しい鍵で書き戻しますか")
+    await shot(second, "23-other-device-ask")
+    // もう書き戻されている行を重ねて書き戻しても、増えない
+    await second.getByTestId("reset-copy-restore").click()
+    await expect(second.getByTestId("reset-copy-dialog")).toHaveCount(0)
+    await expect(second.getByText(data.names.item)).toHaveCount(1)
+    await second.goto("/settings")
+    await expect(second.getByTestId("encryption-open-state")).toContainText("開いています")
+    await expect(second.getByTestId("reset-copy")).toHaveCount(0)
+    expect(await rawValues(page)).toHaveLength(restored)
+  } finally {
+    await other.close()
+  }
 })

@@ -5,6 +5,7 @@ import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { GUEST_DB_NAME, ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { readLastKnownUser, saveLastKnownUser } from "../lastKnownUser"
 import {
@@ -12,6 +13,7 @@ import {
   cleanupUserDevice,
   countQueue,
   forgetPendingUserDbDeletion,
+  lockUserDevice,
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
   syncLockName,
@@ -142,7 +144,7 @@ describe("cleanupUserDevice", () => {
     async function holdKey(userId: string) {
       const dataKey = await importAesKey(generateDataKey())
       const opened = { generation: 1, accountKey: new Uint8Array(32).fill(3), dataKey }
-      await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch())
+      await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch(userId))
     }
     /** 画面の接続とは別に、鍵の残りを数える */
     async function countKeys(userId: string) {
@@ -189,6 +191,22 @@ describe("cleanupUserDevice", () => {
       expect(await Dexie.exists(userDbName(A))).toBe(true)
       expect(await countKeys(A)).toBe(0)
       expect(keyVault.getSnapshot().open).toBeNull()
+    })
+
+    it("未送信の変更を残してセッションが切れたら、鍵だけを消し、変更と包みの写しは残す", async () => {
+      await holdKey(A)
+      const startedAt = keyVault.epoch(A)
+      await getUserDb(A).syncQueue.add(op("q1"))
+      await deviceKeyStore.writeKeySet(A, 1, { generation: 1, wraps: [], encryptionStarted: true })
+
+      await lockUserDevice(A)
+
+      expect(keyVault.getSnapshot().open).toBeNull()
+      expect(await deviceKeyStore.read(A)).toBeNull()
+      expect(await getUserDb(A).syncQueue.count()).toBe(1)
+      expect(await deviceKeyStore.readKeySet(A)).toMatchObject({ encryptionStarted: true })
+      // 開いている途中だった解除も、鍵を置けない
+      expect(keyVault.epoch(A)).not.toBe(startedAt)
     })
 
     it("前のユーザーの後始末では、今のユーザーの鍵を捨てない", async () => {

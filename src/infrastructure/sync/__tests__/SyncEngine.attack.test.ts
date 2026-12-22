@@ -58,6 +58,7 @@ function engine(overrides: Partial<SyncEngineOptions> = {}) {
   const instance = new SyncEngine({
     db: database,
     transport,
+    e2ee: null,
     lockName: "sync-attack",
     locks: null,
     setTimer: () => 0,

@@ -1,6 +1,6 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type APIRequestContext } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
-import { pullAll, trpcMutation, trpcMutationStatus, trpcQuery } from "./fixtures/trpc-helpers"
+import { pullAll, syncMerge, trpcMutationStatus, trpcQuery, type MergeData } from "./fixtures/trpc-helpers"
 import { USER_BULK_STORAGE } from "./fixtures/auth-helpers"
 
 // 上限ちょうどの 1000 件を取り込むので、共有のユーザー A ではなく専用のユーザーで流す。
@@ -25,11 +25,9 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     }
   }
   const now = new Date().toISOString()
-  type MergeData = Record<"tags" | "items" | "lists" | "listItems" | "history", unknown[]>
   const empty: MergeData = { tags: [], items: [], lists: [], listItems: [], history: [] }
-  const merge = (request: Parameters<typeof trpcMutation>[0], data: Partial<MergeData>) =>
-    trpcMutation<MergeResponse>(request, "sync.merge", { data: { ...empty, ...data } })
-  const pendingCount = async (request: Parameters<typeof trpcMutation>[0]) =>
+  const merge = (request: APIRequestContext, data: Partial<MergeData>) => syncMerge<MergeResponse>(request, data)
+  const pendingCount = async (request: APIRequestContext) =>
     (await trpcQuery<{ pendingCount: number }>(request, "sync.getStatus", undefined)).pendingCount
 
   /** 3 つのリクエストに分けたデータ。2 つ目・3 つ目は、前のリクエストで取り込んだタグ・リストを参照する */

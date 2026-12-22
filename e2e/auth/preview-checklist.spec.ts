@@ -1,4 +1,5 @@
-import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test"
+import type { Browser, BrowserContext, Page } from "@playwright/test"
+import { test, expect } from "./fixtures/test"
 import { seedGroup, seedItems, getUser, skipDataMerge, testUUID, waitForSyncQueueEmpty } from "./fixtures/db-helpers"
 import { USER_A_EMAIL, loginAndSaveState } from "./fixtures/auth-helpers"
 

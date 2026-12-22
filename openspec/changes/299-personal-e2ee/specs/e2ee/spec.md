@@ -154,7 +154,7 @@
 
 ### Requirement: 利用者ごとの移行の状態と同期の版
 
-サーバーは、利用者の `e2ee_key_sets` の `encryption_started_at` が入った後は、その利用者の版 2 以下の sync.push・sync.pull・sync.merge を `CLIENT_TOO_OLD` で断らなければならない（MUST）。`migrated_at` が入った後は、その利用者の個人の行の暗号化する列に平文を書けない（`E2EE_PLAINTEXT_REJECTED`）。端末は、鍵を開いてキューを送り切ってから `e2ee.startEncryption` を呼び、その後は版 3 で同期する。
+サーバーは、利用者の `e2ee_key_sets` の `encryption_started_at` が入った後は、その利用者の版 2 以下の sync.push・sync.pull・sync.merge を `CLIENT_TOO_OLD` で断らなければならない（MUST）。`migrated_at` が入った後は、その利用者の個人の行の暗号化する列に平文を書けない（`E2EE_PLAINTEXT_REJECTED`）。端末は、鍵を開いたら先に `e2ee.startEncryption` を呼び、キューの個人の行の平文を暗号化してから、版 3 で送る。
 
 #### Scenario: 暗号化を始めた利用者の古いアプリは更新に進む
 - **WHEN** `encryption_started_at` のある利用者が、版 2 で sync.pull を呼ぶ
@@ -194,7 +194,7 @@
 
 ### Requirement: 既存のデータを暗号化し直す
 
-端末は、暗号化を始めた後、`e2ee.pendingRows` で自分の個人の行の平文の値（論理削除された行を含む）を受け取り、暗号化して `e2ee.reencrypt` で送り、対象が 0 件になったら `e2ee.completeMigration` を呼ばなければならない（MUST）。鍵が開いたら、push の前に、キューと `pendingMerge` の個人の行の平文を `e1.` に書き換える。`list_items` が個人の行かは、親のリストで決める。
+端末は、暗号化を始めた後、`e2ee.pendingRows` で自分の個人の行の平文の値（論理削除された行を含む）を受け取り、暗号化して `e2ee.reencrypt` で送り、対象が 0 件になったら `e2ee.completeMigration` を呼ばなければならない（MUST）。鍵が開いたら、push の前に、キューの個人の行の平文を `e1.` に書き換える。`pendingMerge` の行は端末では平文のまま置き、送る直前に今の鍵で暗号化する。`list_items` が個人の行かは、親のリストで決める。
 
 #### Scenario: 平文の商品が暗号化し直される
 - **WHEN** 平文の個人の商品が 3 件ある利用者が鍵を開き、移行が終わる

@@ -20,6 +20,7 @@ export interface NewOperation {
   patch?: Record<string, unknown>
   fieldTimes?: Record<string, string>
   clientTime: string
+  groupScoped?: boolean
 }
 
 export type QueuePlan =

@@ -101,10 +101,10 @@ export default function PrivacyPolicyPage() {
             <section className="mb-8" data-testid="privacy-encryption">
               <h2 className="text-lg font-bold text-gray-900 mb-3">8. 個人のデータの暗号化</h2>
               <p className="text-gray-700 leading-relaxed mb-3">
-                個人のデータを、お使いの端末だけが開ける鍵で暗号化する準備を進めています。
-                いまは鍵の準備だけができます。データの暗号化は、今後のアップデートで始まります。
+                ログインして鍵を準備すると、個人のデータを、お使いの端末だけが開ける鍵で暗号化します。
+                前からあるデータは、鍵が開いている間に順に暗号化します。
               </p>
-              <h3 className="font-bold text-gray-900 mb-2">暗号化が始まると守られるもの</h3>
+              <h3 className="font-bold text-gray-900 mb-2">守られるもの</h3>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
                 {PROTECTED.map((text) => (
                   <li key={text}>{text}</li>

@@ -49,6 +49,6 @@ export interface DeviceKeyStore {
   readKeySet(userId: string): Promise<KeySetCopy | null>
   /** null なら写しを消す。世代が変わっていれば、前の世代の鍵も消す */
   writeKeySet(userId: string, generation: number, keySet: KeySetCopy | null): Promise<void>
-  /** 鍵も写しも消す（ログアウト） */
+  /** 鍵も包みの写しも消す（ログアウト）。作り直しの写し（resetCopy.ts）は消さない */
   clear(userId: string): Promise<void>
 }

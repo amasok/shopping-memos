@@ -1,5 +1,6 @@
 import { E1_PREFIX } from "@/shared/schemas/e2ee"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
+import { UNREADABLE_TEXT } from "./encryptedColumns"
 
 /**
  * 名前・メモ・購入場所を端末で書く前の検証（#299。specs/e2ee「名前の検証は端末でする」）
@@ -39,6 +40,8 @@ export function fieldError(kind: FieldKind, value: string): string | null {
   if (CONTROL.test(kind === "memo" ? value.replace(MEMO_CONTROLS, "") : value)) return `${label}に使えない文字が含まれています`
   // 平文なのに暗号化した値の印で始まるものは、サーバーが断り、端末も解けない値として扱うので書かない
   if (value.trim().startsWith(E1_PREFIX)) return `この形の${label}は使えません`
+  // 解けなかった値の代わりの文字を、本当の値として書き戻さない
+  if (value.trim() === UNREADABLE_TEXT) return `読めない値は${label}に使えません`
   return null
 }
 

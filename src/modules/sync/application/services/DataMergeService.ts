@@ -455,6 +455,11 @@ export class DataMergeService {
           const label = `リストアイテム ${listItem.id}`
           const scope = await writableListScope(tx, listItem.listId)
           if (!scope) {
+            // 前に取り込んだ後でリストごと消したもの。送り直しても失敗に数えない
+            if (await isAlreadyMerged(tx, "listItem", listItem.id)) {
+              alreadyMergedCount++
+              continue
+            }
             recordFailure(
               { entity: "listItems", index },
               `${label} のマージに失敗（リストにアクセスできません）`

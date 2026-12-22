@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test"
+import { test, expect } from "./fixtures/test"
 import { collectCspViolations, getCspViolations } from "../fixtures/csp"
 import { getUser, skipDataMerge } from "./fixtures/db-helpers"
 import { USER_A_EMAIL } from "./fixtures/auth-helpers"

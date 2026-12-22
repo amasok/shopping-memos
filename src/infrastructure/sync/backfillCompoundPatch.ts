@@ -1,4 +1,5 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
+import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 
 /**
@@ -33,7 +34,8 @@ export async function backfillCompoundPatch(db: ShoppingMemosDB, op: SyncQueueIt
   }
 
   const entries = await db.listItems.where("listId").equals(list.id).toArray()
-  const names = new Set(entries.map((e) => e.name))
+  // 読めない名前（#299）で照合すると、別の商品と取り違える
+  const names = new Set(entries.map((e) => e.name).filter((name) => name !== UNREADABLE_TEXT))
   const groupId = list.groupId ?? null
   const sameName = await db.items.filter((i) => (i.groupId ?? null) === groupId && names.has(i.name)).toArray()
   const limit = REQUEST_LIMITS.compoundItemIds
