@@ -7,7 +7,17 @@ import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { applyServerChanges } from "../applyServerRows"
 import { discardFailedOperation } from "../failedOperations"
-import { BACKOFF_MAX_MS, PUSH_DEBOUNCE_MS, SyncEngine, classifySyncError, pushOutcome, type SyncEngineOptions } from "../SyncEngine"
+import { FakeLocks } from "@/test/fakeLocks"
+import {
+  BACKOFF_MAX_MS,
+  PUSH_DEBOUNCE_MS,
+  STUCK_RETRY_MS,
+  SYNC_START_TIMEOUT_MS,
+  SyncEngine,
+  classifySyncError,
+  pushOutcome,
+  type SyncEngineOptions,
+} from "../SyncEngine"
 
 const SERVER_TIME = "2026-11-17T10:00:00.000Z"
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -645,10 +655,11 @@ describe("同時実行の防止", () => {
   })
 
   it("タブ間は Web Locks で 1 本にする", async () => {
-    const request = vi.fn(async (_name: string, callback: () => Promise<void>) => callback())
-    const { instance } = engine({ locks: { request } })
+    const locks = new FakeLocks()
+    const { instance, transport } = engine({ locks })
     await instance.sync()
-    expect(request).toHaveBeenCalledWith("sync-test", expect.any(Function))
+    expect(locks.requests.map((r) => r.name)).toEqual(["sync-test"])
+    expect(transport.pull).toHaveBeenCalledTimes(1)
   })
 
   it("止めた後は同期せず、start でまた動く（StrictMode の再マウント）", async () => {
@@ -659,6 +670,149 @@ describe("同時実行の防止", () => {
     await instance.start()
     await instance.sync()
     expect(transport.pull).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("同期を始めるまでの待ちの期限（#354）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** 偽の時計を進めずに待つ */
+  async function until(check: () => boolean) {
+    for (let i = 0; i < 1000 && !check(); i++) await new Promise((resolve) => setImmediate(resolve))
+    expect(check()).toBe(true)
+  }
+
+  /** ほかのページがロックを持っている状態で同期を始め、ロックを待つところまで進める */
+  async function waitForHeldLock(overrides: Partial<SyncEngineOptions> = {}) {
+    const locks = new FakeLocks()
+    const release = locks.hold("sync-test")
+    const made = engine({ locks, ...overrides })
+    const syncing = made.instance.sync()
+    await until(() => locks.requests.length === 1)
+    return { ...made, locks, release, syncing }
+  }
+
+  it("ロックを取れなければ同期中の表示を止めて push しない", async () => {
+    await database.syncQueue.add(op(1))
+    const { instance, transport, syncing } = await waitForHeldLock()
+
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS - 1)
+    expect(instance.getState()).toMatchObject({ isSyncing: true, stuck: false })
+    await vi.advanceTimersByTimeAsync(1)
+    await syncing
+
+    // オフラインとは数えない
+    expect(instance.getState()).toMatchObject({ isSyncing: false, stuck: true, isOnline: true })
+    expect(transport.push).not.toHaveBeenCalled()
+    expect(transport.pull).not.toHaveBeenCalled()
+    expect((await queue()).map((q) => q.status)).toEqual(["pending"])
+    expect(timers.map((t) => t.ms)).toEqual([STUCK_RETRY_MS])
+  })
+
+  it("期限の後にロックが空けばやり直しで同期する", async () => {
+    await database.syncQueue.add(op(1))
+    const { instance, transport, release, syncing } = await waitForHeldLock()
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    await syncing
+
+    release()
+    timers[0].callback()
+    await until(() => transport.pull.mock.calls.length === 1 && !instance.getState().isSyncing)
+    expect(await queue()).toEqual([])
+    expect(instance.getState()).toMatchObject({ stuck: false, pendingCount: 0 })
+    expect(timers).toHaveLength(1)
+  })
+
+  it("ロックを取った後の長い同期は打ち切らない", async () => {
+    let finish!: () => void
+    const pull = vi.fn(async () => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      return pullPage()
+    })
+    const locks = new FakeLocks()
+    const { instance } = engine({ locks, transport: { push: vi.fn(applyAll), pull } })
+    const syncing = instance.sync()
+    await until(() => pull.mock.calls.length === 1)
+
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS * 6)
+    expect(instance.getState()).toMatchObject({ isSyncing: true, stuck: false })
+    void instance.sync()
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    expect(locks.requests).toHaveLength(1)
+    expect(pull).toHaveBeenCalledTimes(1)
+
+    finish()
+    await until(() => pull.mock.calls.length === 2)
+    finish()
+    await syncing
+    expect(instance.getState().lastSyncAt).not.toBeNull()
+  })
+
+  it("端末の DB の読みが終わらなければロックを取らない", async () => {
+    vi.spyOn(database.meta, "get").mockReturnValue(new Promise(() => {}) as never)
+    const locks = new FakeLocks()
+    const { instance, transport } = engine({ locks })
+    const syncing = instance.sync()
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    await syncing
+    expect(locks.requests).toEqual([])
+    expect(transport.pull).not.toHaveBeenCalled()
+    expect(instance.getState()).toMatchObject({ isSyncing: false, stuck: true, isOnline: true })
+    expect(timers.map((t) => t.ms)).toEqual([STUCK_RETRY_MS])
+  })
+
+  it("端末の DB の読みが失敗したときは、今までどおり同期に進む", async () => {
+    vi.spyOn(database.meta, "get").mockRejectedValueOnce(new Error("idb"))
+    const locks = new FakeLocks()
+    const { instance, transport } = engine({ locks })
+    await instance.sync()
+    expect(transport.pull).toHaveBeenCalledTimes(1)
+    expect(instance.getState().stuck).toBe(false)
+  })
+
+  it("前のバックオフの予約を消してからやり直しを予約し、バックオフの回数は増やさない", async () => {
+    const locks = new FakeLocks()
+    const clearTimer = vi.fn()
+    const pull = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")))
+    const { instance } = engine({ locks, clearTimer, transport: { push: vi.fn(applyAll), pull } })
+    await instance.sync()
+    expect(timers.map((t) => t.ms)).toEqual([2000])
+
+    const release = locks.hold("sync-test")
+    const syncing = instance.sync()
+    await until(() => locks.requests.length === 2)
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    await syncing
+    // 1 は、バックオフの予約（setTimer の戻り値）
+    expect(clearTimer.mock.calls).toEqual([[1]])
+
+    release()
+    await instance.sync()
+    expect(timers.map((t) => t.ms)).toEqual([2000, STUCK_RETRY_MS, 4000])
+  })
+
+  it("止めた後に期限を過ぎても、やり直しを予約しない", async () => {
+    const { instance, syncing } = await waitForHeldLock()
+    const stopping = instance.stop()
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    await Promise.all([stopping, syncing])
+    expect(timers).toEqual([])
+    expect(instance.getState()).toMatchObject({ isSyncing: false, stuck: false })
+  })
+
+  it("待つ間に呼ばれた sync() は、続けて待たずに 30 秒後の予約に任せる", async () => {
+    const { instance, locks, syncing } = await waitForHeldLock()
+    void instance.sync()
+    await vi.advanceTimersByTimeAsync(SYNC_START_TIMEOUT_MS)
+    await syncing
+    expect(instance.getState().isSyncing).toBe(false)
+    expect(locks.requests).toHaveLength(1)
+    expect(timers).toHaveLength(1)
   })
 })
 

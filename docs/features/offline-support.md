@@ -376,6 +376,7 @@ output: {
   - パッチを統合するとき、`fieldTimes` は**フィールドごとに新しい方**を残す（操作全体の `clientTime` は最新のものにする）
   - **`inflight`（送信中）の操作は圧縮の対象から外す**。例えば create を送信中に delete が来た場合、両方消すとサーバーには作成だけが残る。そのため、delete は新しい操作として積む。一度送ってレスポンスが届かずに `pending` に戻した操作（`attempted`）も、サーバーで処理済みかもしれないので同じく圧縮しない（まとめると再送が `duplicate` になり、後の変更が届かない）。まとめた結果が push の上限を超えるときも、まとめずに積む
 - **Dexie のバージョン更新（v9 → v10）**: 古いタブが開いていると `blocked` になる。古いタブ側は `versionchange` を受けたら DB を閉じてリロードする。新しいタブ側は `blocked` のときに「他のタブを閉じてください」と表示する
+  - ほかのページが止まっていると、`blocked` は来ないことがある（読み込み直した後や、削除の要求が残っているとき）。そのため、開き始めてから 5 秒でも案内を出す（#354。`src/lib/db/versionEvents.ts`）。文は「データを読み込めません。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください。」。知らせるだけで、開くのは待ち続け、開けたら消す。5 秒には Service Worker の入れ替え待ちも含める。待っている接続を 1 つずつ数えるので、ゲスト DB が開けても、ユーザー DB の案内は消えない
 - ユーザー DB の `meta` テーブル: `cursor`, `serverTimeOffset`, `lastSyncAt`, `groupIds`
 
 **リポジトリ層（新規 `src/infrastructure/local/`）**
@@ -393,6 +394,7 @@ output: {
 - `push()`: `pending` のキューを 100 件ずつ送る → `applied` / `duplicate` は削除、`conflict` は `serverRow` をローカルに反映（トースト）、`rejected` は `failed` にする。ネットワークエラーと 5xx は指数バックオフ（2 秒〜5 分）で再試行し、401 は「セッション切れ」状態にして停止
 - `pull()`: `hasMore` が false になるまでカーソルで取得 → `bulkPut` / tombstone の削除 → メンバーシップの差分を処理。**ローカルに未送信の操作があるエンティティは上書きしない**（push が先、pull が後の順番を守る）
 - 同時実行の防止: 同期処理は 1 本だけにする（タブ間は Web Locks API の `navigator.locks.request("sync")`）
+  - 始めるまでの待ちには期限がある（#354）。端末の DB の読みと、ロックを、それぞれ 10 秒まで待つ。DB を読めなければロックは取らない。過ぎたらその回をやめて（`stuck`）、30 秒後にやり直す。オフラインとは数えない。ロックを取った後は打ち切らない。ロックを奪うこと（`steal`）と、ロックなしの同期はしない（止まって見えるページが動き出すと、二重に送るため）。初回の同期が済んでいない端末では、DB を開けないときと同じ案内を出す
 - `SyncProvider` を providers に組み込む（`Auth > DataMerge > Sync > Group > DB`）。`useSync()` で `isOnline`, `isSyncing`, `pendingCount`, `failedCount`, `lastSyncAt`, `sessionExpired` を公開する
 - **O6 での細部（2026-11-17）**（`src/infrastructure/sync/SyncEngine.ts`、`applyServerRows.ts`、`src/contexts/SyncContext.tsx`）:
   - push の取り出しと `inflight` への変更は 1 つのトランザクションで行う（取り出した後に積まれた変更が、送る前の操作にまとめられて消えないように）。前の実行で `inflight` のまま残った操作は、ロックの中で `pending` に戻してから送る
@@ -418,9 +420,9 @@ output: {
 - **O9 での細部（2026-12-20）**（`src/contexts/AuthContext.tsx`、`src/lib/auth/lastKnownUser.ts`・`deviceCleanup.ts`、`src/lib/sw/clearRuntimeCaches.ts`、`src/components/features/sync/`。仕様は `openspec/specs/auth`・`openspec/specs/sync`、設計は `openspec/changes/archive/2026-12-20-62-o9-offline-ux/design.md`）:
   - `lastKnownUser` は `{ id, name, email, verifiedAt }` だけ（形を確かめ、壊れていたら消す）。フラグが true で、セッションの取得が 401 以外のエラー（通信のエラー・5xx）、30 日以内に確かめた `lastKnownUser` があれば `status: "offline"`（ログイン中として扱う。merge は始めない）。`online`・前面に戻ったとき・同期の成功（`SessionRecovery`）でセッションを取り直す
   - オフラインの知らせ（`ConnectionBanner`）・同期の状態（`SyncStatusBadge`）・更新（`SyncRefreshButton`）・送信できない変更（`FailedOperationsSheet`）・オンライン限定の無効化（`useOnlineOnly`）は、`useCatalogSource().mode === "local"` のときだけ働く。オフラインは `navigator.onLine`・同期の通信のエラー・`"offline"` のどれか
-  - ログアウト・すべての端末からのログアウト: ボタンを押したらユーザー DB のキュー（`pending`・`inflight`・`failed`）を直接数え、1 件以上なら「同期してからログアウト」「破棄してログアウト」「キャンセル」を選ばせる。`logout({ discard })` は破棄の指定なしでキューが残っていれば止まる。サーバーのログアウトが成功したときだけ、端末の後始末（同期と同じ Web Lock を取ってユーザー DB を消す → ランタイムキャッシュ `sm-v2-pages`・`rsc`・`images` を消す → `lastKnownUser` を消す）をする。プリキャッシュ・フォント・ゲスト DB は残す。ほかのタブが開いていて 3 秒で消せなければ `pendingUserDbDeletion` に残し、次の起動で消し直す（`lastKnownUser` のユーザーの DB は消し直さない）。個人のデータの作り直しの写し（#299）がある端末では、先に「作り直しの待ちのデータがこの端末にあります。ログアウトすると消え、戻せません」と確かめる
+  - ログアウト・すべての端末からのログアウト: ボタンを押したらユーザー DB のキュー（`pending`・`inflight`・`failed`）を直接数え、1 件以上なら「同期してからログアウト」「破棄してログアウト」「キャンセル」を選ばせる。`logout({ discard })` は破棄の指定なしでキューが残っていれば止まる。サーバーのログアウトが成功したときだけ、端末の後始末（同期と同じ Web Lock を取ってユーザー DB を消す → ランタイムキャッシュ `sm-v2-pages`・`rsc`・`images` を消す → `lastKnownUser` を消す）をする。プリキャッシュ・フォント・ゲスト DB は残す。ほかのタブが開いていて 3 秒で消せなければ `pendingUserDbDeletion` に残し、次の起動で消し直す（`lastKnownUser` のユーザーの DB は消し直さない）。ロックを 3 秒で取れないときも、DB を消さずに同じ記録に残し、鍵・ランタイムキャッシュ・`lastKnownUser` を消して先へ進む（#354）。消し直しは、ロックをすぐに取れたときだけする。「破棄」を選んでいないログアウトの分は `pendingUserDbDeletionRecheck` にも入れ、消し直しの前に件数を数えて、0 件のときだけ消す。ロックを取れたときも、「破棄」を選んでいなければ（セッション切れも）、消す直前に数え直し、待つ間に積まれた変更があれば残す。待つ間に同じユーザーが入り直したら（ほかのタブでも。`lastKnownUser` の `verifiedAt` で見分ける）、何も消さない。ログアウトの前の確かめ（写しの有無・件数）は、それぞれ 5 秒で読めなければログアウトせずに、ボタンの下に理由を出す。個人のデータの作り直しの写し（#299）がある端末では、先に「作り直しの待ちのデータがこの端末にあります。ログアウトすると消え、戻せません」と確かめる
   - 違うユーザーのログイン: 前のユーザーの ID を `pendingUserDbDeletion` に入れ、前のユーザーの後始末を終えてから `lastKnownUser` を新しいユーザーにする（途中で閉じても次の起動で消し直す。消す記録に入ったユーザーは `"offline"` で出さない。途中で前のユーザーが入り直したら消さない）。作り直しの写し（#299）があるユーザーの DB は、鍵だけを消して残し、そのユーザーが入り直したら続ける
-  - セッション切れ: 同期が 401 なら、ログイン中のまま「ログインの有効期限が切れました」と再ログインを出す（キューは残す）。オンラインでセッションがないと確かめたら、`lastKnownUser` のユーザー DB のキューが空なら後始末をし、残っていればゲストの表示に同じ知らせと「消す」（確認のあと前の人のデータを消す）を出す。残すときは `lastKnownUser` の `verifiedAt` を 0 にして、そのユーザーを `"offline"` に使わない（機内モードで開き直しても前の人のデータを見せない。同じユーザーのログインで戻る）。どちらもフラグに関わらない。ログアウトの途中はこの判定をしない
+  - セッション切れ: 同期が 401 なら、ログイン中のまま「ログインの有効期限が切れました」と再ログインを出す（キューは残す）。オンラインでセッションがないと確かめたら、`lastKnownUser` のユーザー DB のキューが空なら後始末をし、残っていればゲストの表示に同じ知らせと「消す」（確認のあと前の人のデータを消す）を出す。残すときは `lastKnownUser` の `verifiedAt` を 0 にして、そのユーザーを `"offline"` に使わない（機内モードで開き直しても前の人のデータを見せない。同じユーザーのログインで戻る）。件数を 5 秒で数えられないとき、後始末でロックを取れないときも、DB と `lastKnownUser` を同じ形で残し、次の起動で件数から確かめ直す（#354）。どちらもフラグに関わらない。ログアウトの途中はこの判定をしない
   - E2E は `NEXT_PUBLIC_LOCAL_FIRST=true` のビルドで回す（`playwright.config.ts`・CI の E2E・`scripts/e2e-local.sh`）。false の経路（切り戻し）はユニットテストで守る。ログイン中のオフラインは `e2e/offline/local-first.spec.ts`
 
 **オフライン時のセッション（#61 に依存）**

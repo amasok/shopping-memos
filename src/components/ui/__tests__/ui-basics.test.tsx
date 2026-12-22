@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { act, render, screen, fireEvent } from "@testing-library/react"
+import { setDbWaiting } from "@/lib/db/versionEvents"
 import { Badge } from "../Badge"
 import { Button } from "../Button"
 import { Checkbox } from "../Checkbox"
@@ -150,5 +151,14 @@ describe("LoadingPage（#295 読み込み中の表示）", () => {
     const pulsing = container.querySelectorAll(".animate-pulse")
     expect(pulsing.length).toBeGreaterThanOrEqual(1)
     pulsing.forEach((el) => expect(el).toHaveClass("motion-reduce:animate-none"))
+  })
+
+  it("端末の DB を開けない案内が出ている間は帯を出さない", () => {
+    const { container } = render(<LoadingPage />)
+    const key = {}
+    act(() => setDbWaiting(key, true))
+    expect(container.querySelector(".animate-pulse")).toBeNull()
+    act(() => setDbWaiting(key, false))
+    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThanOrEqual(1)
   })
 })

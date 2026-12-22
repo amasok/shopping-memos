@@ -1,11 +1,11 @@
 // @vitest-environment node
 import "fake-indexeddb/auto"
 import Dexie from "dexie"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GUEST_DB_NAME, ShoppingMemosDB } from "../index"
 import { deleteMeta, getMeta, setMeta } from "../meta"
 import { deleteUserDb, getUserDb, userDbName } from "../userDb"
-import { attachVersionHandlers, isDbBlocked, subscribeDbBlocked } from "../versionEvents"
+import { attachVersionHandlers, DB_OPEN_TIMEOUT_MS, isDbBlocked, subscribeDbBlocked } from "../versionEvents"
 
 const USER = "user-1"
 
@@ -174,11 +174,10 @@ describe("バージョン更新のイベント", () => {
 
     const listener = vi.fn()
     const unsubscribe = subscribeDbBlocked(listener)
-    const newTab = new Dexie(name)
-    newTab.version(2).stores({ a: "id", b: "id" })
-    attachVersionHandlers(newTab, vi.fn())
+    const newTab = new ShoppingMemosDB(name)
     const opening = newTab.open()
 
+    // 5 秒を待たずに出る（waitFor の既定は 1 秒まで）
     await vi.waitFor(() => expect(isDbBlocked()).toBe(true))
     oldTab.close()
     await opening
@@ -186,5 +185,149 @@ describe("バージョン更新のイベント", () => {
     expect(listener).toHaveBeenCalledTimes(2)
     unsubscribe()
     await newTab.delete()
+  })
+})
+
+/** #354 の D1 */
+describe("端末の DB を開けないときの案内", () => {
+  /** ほかのページが開いたままの DB に、削除の要求を残す（後から開く側に blocked は来ない） */
+  async function leavePendingDeletion(name: string): Promise<IDBDatabase> {
+    const stuck = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name, 1)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    indexedDB.deleteDatabase(name)
+    return stuck
+  }
+
+  const never = () => new Promise<void>(() => {})
+  const listener = vi.fn()
+  let unsubscribe = () => {}
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    listener.mockReset()
+    unsubscribe = subscribeDbBlocked(listener)
+  })
+
+  afterEach(() => {
+    unsubscribe()
+    vi.useRealTimers()
+    expect(isDbBlocked()).toBe(false)
+  })
+
+  it("blocked が来なくても 5 秒で開けなければ案内を出し開けたら消す", async () => {
+    const stuck = await leavePendingDeletion(userDbName(USER))
+    const database = getUserDb(USER)
+    const onBlocked = vi.fn()
+    database.on("blocked", onBlocked)
+    const opening = database.open()
+
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS - 1)
+    expect(isDbBlocked()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(isDbBlocked()).toBe(true)
+    expect(onBlocked).not.toHaveBeenCalled()
+
+    stuck.close()
+    await opening
+    expect(isDbBlocked()).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it("ゲストの DB が開けてもユーザー DB の案内は消えない", async () => {
+    const stuck = await leavePendingDeletion(userDbName(USER))
+    const opening = getUserDb(USER).open()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS)
+    expect(isDbBlocked()).toBe(true)
+
+    const guest = new ShoppingMemosDB(`guest-${crypto.randomUUID()}`)
+    await guest.open()
+    expect(isDbBlocked()).toBe(true)
+
+    stuck.close()
+    await opening
+    await guest.delete()
+  })
+
+  it("すぐに開ければ案内を出さない", async () => {
+    await getUserDb(USER).open()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS * 2)
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it("開くのに失敗したら案内を残さない", async () => {
+    let fail: (error: Error) => void = () => {}
+    const waiting = new Promise<void>((_, reject) => (fail = reject))
+    const database = new ShoppingMemosDB(`fail-${crypto.randomUUID()}`, () => waiting)
+    const opening = database.open().catch((error: Error) => error.message)
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS)
+    expect(isDbBlocked()).toBe(true)
+
+    fail(new Error("sw"))
+    expect(await opening).toBe("sw")
+    expect(isDbBlocked()).toBe(false)
+  })
+
+  it("測っている途中にまた open が呼ばれても、5 秒を始め直さない", async () => {
+    let finish = () => {}
+    const waiting = new Promise<void>((resolve) => (finish = resolve))
+    const database = new ShoppingMemosDB(`again-${crypto.randomUUID()}`, () => waiting)
+    const first = database.open()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS - 1_000)
+    const second = database.open()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(isDbBlocked()).toBe(true)
+
+    finish()
+    await Promise.all([first, second])
+    expect(isDbBlocked()).toBe(false)
+    await database.delete()
+  })
+
+  it("閉じた接続の案内は残さず、閉じた後に 5 秒たっても出さない", async () => {
+    const shown = new ShoppingMemosDB(`shown-${crypto.randomUUID()}`, never)
+    void shown.open()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS)
+    expect(isDbBlocked()).toBe(true)
+    shown.close()
+    expect(isDbBlocked()).toBe(false)
+
+    const closedEarly = new ShoppingMemosDB(`early-${crypto.randomUUID()}`, never)
+    void closedEarly.open()
+    closedEarly.close()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS)
+    expect(isDbBlocked()).toBe(false)
+  })
+
+  it("閉じた後に届いた blocked では案内を出さない", () => {
+    const database = new ShoppingMemosDB(`late-${crypto.randomUUID()}`, never)
+    void database.open()
+    database.close()
+    ;(database.on("blocked") as unknown as { fire: (event: unknown) => void }).fire({})
+    expect(isDbBlocked()).toBe(false)
+  })
+
+  it("前の open の失敗では、開き直した open の案内を消さない", async () => {
+    const waits: (() => void)[] = []
+    const database = new ShoppingMemosDB(
+      `reopen-${crypto.randomUUID()}`,
+      () => new Promise<void>((resolve) => waits.push(resolve))
+    )
+    const first = database.open().catch((error: Error) => error.name)
+    database.close({ disableAutoOpen: false })
+    const second = database.open()
+    await vi.advanceTimersByTimeAsync(DB_OPEN_TIMEOUT_MS)
+    expect(isDbBlocked()).toBe(true)
+
+    waits[0]()
+    expect(await first).toBe("DatabaseClosedError")
+    expect(isDbBlocked()).toBe(true)
+
+    waits[1]()
+    await second
+    expect(isDbBlocked()).toBe(false)
+    await database.delete()
   })
 })

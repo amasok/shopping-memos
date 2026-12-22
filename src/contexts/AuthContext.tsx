@@ -15,9 +15,11 @@ import {
   retryPendingUserDbDeletion,
   UnsentChangesError,
   userDbExists,
+  withinUserDbTimeout,
 } from "@/lib/auth/deviceCleanup"
 import {
   clearLastKnownUser,
+  isVerifiedAfter,
   markSessionEnded,
   readLastKnownUser,
   readOfflineUser,
@@ -64,7 +66,8 @@ interface AuthContextType {
   /**
    * ログアウトする。成功したら端末の後始末（ユーザー DB・ランタイムキャッシュ・lastKnownUser）をしてホームを読み込み直す。
    * 作り直しの待ちのデータがあり discardResetCopy が true でなければ ResetCopyLeftError、
-   * 送っていない変更があり discard が true でなければ UnsentChangesError、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
+   * 送っていない変更があり discard が true でなければ UnsentChangesError、
+   * それらを 5 秒で確かめられなければ UserDbTimeoutError（#354）、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
    */
   logout: (options?: LogoutOptions) => Promise<void>
   /** この端末を含む、すべての端末のセッションを無効にする（#61 A4）。確かめと後始末は logout と同じ */
@@ -177,12 +180,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 先に消す記録（pendingUserDbDeletion）に入れる。後始末の途中で閉じても次の起動で消し直し、
     // その間に前のユーザーが "offline" で出ることもない
     const prevId = known.id
+    // 入ってきたユーザーが前に消せずに残っていたら、起動の消し直しに消されないよう、先に記録から外す（#354）
+    forgetPendingUserDbDeletion(next.id)
     addPendingUserDbDeletion(prevId)
     void enqueue(async () => {
-      // 前のユーザーが入り直した（ログアウトの途中も）なら、消さない
-      const abortIf = () => loggingOut.current || sessionIdRef.current === prevId
+      // 前のユーザーが入り直した（ほかのタブでも。ログアウトの途中も）なら、消さない
+      const abortIf = () =>
+        loggingOut.current || sessionIdRef.current === prevId || isVerifiedAfter(prevId, known.verifiedAt)
       if (abortIf()) return
       await cleanupUserDevice(prevId, { abortIf })
+      if (abortIf()) return
       // 後始末のあいだに別のユーザーに替わっていたら、そのユーザーの effect に任せる
       // （オフラインでセッションがわからなくなっただけなら、新しいユーザーを保存する）
       const current = sessionIdRef.current
@@ -204,22 +211,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setExpiredId(null)
         return
       }
+      // ほかのタブで入り直していたら（lastKnownUser が新しくなる）、その人のデータと鍵には触れない（#354）
+      const isStale = (since: number) => cancelled || loggingOut.current || isVerifiedAfter(prev.id, since)
       const exists = await userDbExists(prev.id)
-      if (loggingOut.current || cancelled) return
+      if (isStale(prev.verifiedAt)) return
       if (!exists) {
         clearLastKnownUser(prev.id)
         setExpiredId(null)
         return
       }
-      const count = await countQueue(prev.id)
-      if (loggingOut.current || cancelled) return
+      // 数えられなければ（期限切れなど）、変更があるときと同じく残す。次の起動で確かめ直す（#354）
+      const count = await countQueue(prev.id).catch((cause: unknown) => {
+        console.error("Failed to count unsent changes:", cause)
+        return null
+      })
+      if (isStale(prev.verifiedAt)) return
+      // もう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）。
+      // 後始末を途中でやめても残るよう、先に付ける（入り直せば、確かめた時刻が入って戻る）
+      markSessionEnded(prev.id)
       if (count === 0) {
-        await cleanupUserDevice(prev.id)
-        setExpiredId(null)
+        // ロックを取れなければ、待つ間にほかのタブが積んだ変更を数えずに消さないよう、次の起動で件数から確かめ直す。
+        // 待つ間に入り直した人の鍵と DB も消さない（#354）
+        const abortIf = () => isStale(0)
+        await cleanupUserDevice(prev.id, { abortIf, ifLeft: "sessionEnded" })
+        if (!abortIf()) setExpiredId(null)
       } else {
-        // 変更は残すが、そのユーザーをもう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）
-        markSessionEnded(prev.id)
-        // 鍵も残さない（ログインし直して鍵を開くと、残した変更の続きから送れる。#299）
+        // 変更は残すが、鍵は残さない（ログインし直して鍵を開くと、残した変更の続きから送れる。#299）
         await lockUserDevice(prev.id)
         setExpiredId(prev.id)
       }
@@ -272,7 +289,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       failure: string,
       { discard = false, discardResetCopy = false }: LogoutOptions = {}
     ) => {
-      if (userId && !discardResetCopy && (await hasResetCopy(userId))) throw new ResetCopyLeftError()
+      // 期限までに確かめられなければ UserDbTimeoutError で止まる（まだ何も変えていない。#354）
+      if (userId && !discardResetCopy && (await withinUserDbTimeout(hasResetCopy(userId)))) throw new ResetCopyLeftError()
       if (userId && !discard) {
         const count = await countQueue(userId)
         if (count > 0) throw new UnsentChangesError(count)
@@ -291,12 +309,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // 後始末を待ってから移る（途中で閉じても、lastKnownUser が残るので次の起動でセッション切れとして片付く）
       try {
-        if (userId) await cleanupUserDevice(userId, { discardResetCopy })
-        else clearLastKnownUser()
+        if (userId) {
+          // 待つ間にほかのタブで入り直したら消さない。lastKnownUser が残るので、入り直しでなければ次の起動でセッション切れとして片付く
+          const since = readLastKnownUser()?.verifiedAt ?? 0
+          const abortIf = () => isVerifiedAfter(userId, since)
+          await cleanupUserDevice(userId, { discardResetCopy, abortIf, ifLeft: discard ? "delete" : "recount" })
+        } else clearLastKnownUser()
       } catch (cause) {
         // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない
         if (userId) {
-          addPendingUserDbDeletion(userId)
+          addPendingUserDbDeletion(userId, { recheck: !discard })
           // lastKnownUser の ID は次の起動の消し直しから外れるので、ここで消しておく
           clearLastKnownUser(userId)
         }
@@ -325,7 +347,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const discardExpiredUser = useCallback(async () => {
     const id = expiredId
     if (!id) return
-    await enqueue(() => cleanupUserDevice(id))
+    // その人が入り直していたら（ほかのタブでも）、消さない。知らせを出している間の verifiedAt は 0（#354）
+    const abortIf = () => loggingOut.current || sessionIdRef.current === id || isVerifiedAfter(id, 0)
+    await enqueue(() => cleanupUserDevice(id, { abortIf }))
     setExpiredId(null)
   }, [expiredId, enqueue])
 

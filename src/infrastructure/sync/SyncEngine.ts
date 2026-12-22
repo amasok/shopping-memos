@@ -1,5 +1,6 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, getMeta, setMeta } from "@/lib/db/meta"
+import { defaultLocks, requestLockWithin, SyncLockTimeoutError, type LockManagerLike } from "@/lib/db/syncLock"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
@@ -69,10 +70,8 @@ export interface SyncEngineState {
   lastSyncAt: Date | null
   sessionExpired: boolean
   clientTooOld: boolean
-}
-
-interface LockManagerLike {
-  request(name: string, callback: () => Promise<void>): Promise<void>
+  /** 期限までに同期を始められなかった（端末の DB を読めない・ロックを取れない。#354）。始められたら false に戻る */
+  stuck: boolean
 }
 
 /** 個人のデータの暗号化（#299） */
@@ -109,6 +108,10 @@ export const BACKOFF_MIN_MS = 2_000
 export const BACKOFF_MAX_MS = 5 * 60_000
 /** ローカルへの書き込み後、push するまでのデバウンス */
 export const PUSH_DEBOUNCE_MS = 2_000
+/** 同期を始める前の、端末の DB の読みとロックをそれぞれ待つ長さ（ほかのタブが普通に同期しているだけのこともあるので長め。#354） */
+export const SYNC_START_TIMEOUT_MS = 10_000
+/** 期限までに始められなかった同期を、やり直すまでの長さ */
+export const STUCK_RETRY_MS = 30_000
 
 /**
  * - invalid: 入力の中身で拒否された（400 BAD_REQUEST・413）。push は分けて送り直し、1 件で拒否された操作だけを failed にする
@@ -150,6 +153,7 @@ export class SyncEngine {
     lastSyncAt: null,
     sessionExpired: false,
     clientTooOld: false,
+    stuck: false,
   }
   private readonly listeners = new Set<() => void>()
   private readonly clock: Clock
@@ -236,7 +240,8 @@ export class SyncEngine {
     try {
       do {
         this.rerun = false
-        await this.withLock(() => this.runOnce())
+        // 始められなければ、待つ間に呼ばれた sync() の分も、30 秒後の予約に任せる
+        if (!(await this.startWithin(() => this.runOnce()))) break
         // 件数の数え直しも繰り返しの判定の前にする。数え直しの間に呼ばれた sync() の rerun を取りこぼさないため（#232）。
         // 失敗しても同期は失敗にしない（止めた後に DB が閉じられたときなど）
         await this.refreshCounts().catch((error) => this.reportBackgroundError(error))
@@ -251,14 +256,55 @@ export class SyncEngine {
     }
   }
 
-  private withLock(fn: () => Promise<void>): Promise<void> {
-    const locks: LockManagerLike | null =
-      this.options.locks !== undefined
-        ? this.options.locks
-        : typeof navigator !== "undefined" && navigator.locks
-          ? (navigator.locks as unknown as LockManagerLike)
-          : null
-    return locks ? locks.request(this.options.lockName, fn) : fn()
+  /**
+   * 端末の DB を読めて、ロックを取れたら動かす。それぞれ期限まで待ち、過ぎたら動かさずに false（#354）。
+   * ロックを取った後は打ち切らない
+   */
+  private async startWithin(fn: () => Promise<void>): Promise<boolean> {
+    const locks = this.options.locks !== undefined ? this.options.locks : defaultLocks()
+    // DB を開けないままロックを取ると、ロックを持って待ち続け、ほかのページの同期まで止める
+    if (!(await this.isDbReadable())) return this.giveUpStart()
+    try {
+      await this.withLock(fn, locks)
+      return true
+    } catch (error) {
+      if (error instanceof SyncLockTimeoutError) return this.giveUpStart()
+      throw error
+    }
+  }
+
+  private withLock(fn: () => Promise<void>, locks: LockManagerLike | null): Promise<void> {
+    const work = () => {
+      if (this.state.stuck) this.setState({ stuck: false })
+      return fn()
+    }
+    return requestLockWithin(this.options.lockName, SYNC_START_TIMEOUT_MS, work, locks)
+  }
+
+  /**
+   * 端末の DB を期限までに読めるか。読みの失敗（期限以外）は、ここでは見ずに同期に任せる。
+   * db.open() は使わない（ログアウトで閉じた接続を開き直し、消した DB を作り直すため）
+   */
+  private async isDbReadable(): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), SYNC_START_TIMEOUT_MS)
+    })
+    const settled = () => true
+    try {
+      return await Promise.race([getMeta(this.options.db, "lastSyncAt").then(settled, settled), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** この回の同期をやめ、30 秒後のやり直しを 1 つだけ予約する。オフラインとは数えず、バックオフの回数も増やさない */
+  private giveUpStart(): false {
+    if (this.stopped) return false
+    this.setState({ stuck: true })
+    this.clearTimer("retryTimer")
+    this.retryTimer = this.timer(() => this.background(this.sync()), STUCK_RETRY_MS)
+    return false
   }
 
   private async runOnce(): Promise<void> {

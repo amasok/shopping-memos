@@ -1,12 +1,13 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
+import { DB_OPEN_TIMEOUT_MS } from "@/lib/db/versionEvents"
 import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
-import { defaultLocks, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
+import { defaultLocks, requestLockWithin, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { deviceKeyStore, hasResetCopy, removeResetCopy } from "@/modules/e2ee/infrastructure/deviceKeyStore"
-import { clearLastKnownUser, isValidUserId, readLastKnownUser } from "./lastKnownUser"
+import { clearLastKnownUser, isValidUserId, markSessionEnded, readLastKnownUser } from "./lastKnownUser"
 
 export { hasResetCopy, syncLockName }
 
@@ -30,6 +31,12 @@ export class UnsentChangesError extends Error {
 /** 消せなかったユーザー DB の ID（次の起動で消し直す） */
 export const PENDING_USER_DB_DELETION_KEY = "pendingUserDbDeletion"
 
+/**
+ * 上の記録のうち、消す前に送っていない変更を数え直す ID（#354）。破棄を選んでいないログアウトで消せなかったとき、
+ * 生きているほかのタブが、次の起動までに変更を積むことがあるため
+ */
+export const PENDING_USER_DB_DELETION_RECHECK_KEY = "pendingUserDbDeletionRecheck"
+
 /** ほかのタブが DB を閉じるのを待つ長さ（blocked のまま過ぎたら、待つのをやめて次の起動に回す） */
 export const USER_DB_DELETE_TIMEOUT_MS = 3_000
 
@@ -47,6 +54,30 @@ export class ResetCopyLeftError extends Error {
   }
 }
 
+/**
+ * 端末の DB を期限までに読めなかった（#354）。ほかのページが止まっていると、開くのを待ち続けることがある。
+ * ログアウトの前の確かめでこれになったら、サーバーのログアウトも端末の後始末もせずに止まる
+ */
+export class UserDbTimeoutError extends Error {
+  constructor() {
+    super("端末のデータを時間内に読めませんでした")
+    this.name = "UserDbTimeoutError"
+  }
+}
+
+/** 端末の DB の読みを期限まで待つ。過ぎたら UserDbTimeoutError（読みそのものは取り消せず、裏で続く） */
+export async function withinUserDbTimeout<T>(work: Promise<T>, timeoutMs: number = DB_OPEN_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new UserDbTimeoutError()), timeoutMs)
+  })
+  try {
+    return await Promise.race([work, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function storage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage
@@ -55,12 +86,12 @@ function storage(): Storage | null {
   }
 }
 
-/** 消せなかったユーザー DB の ID の一覧（形の合わない値は捨てる） */
-export function readPendingUserDbDeletion(): string[] {
+/** ID の一覧を読む（形の合わない値は捨てる） */
+function readIds(key: string): string[] {
   const store = storage()
   if (!store) return []
   try {
-    const raw = store.getItem(PENDING_USER_DB_DELETION_KEY)
+    const raw = store.getItem(key)
     if (raw === null) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -70,28 +101,45 @@ export function readPendingUserDbDeletion(): string[] {
   }
 }
 
-function writePendingUserDbDeletion(ids: string[]): void {
+/** 書けたら true（ストレージが使えないときは記録しない） */
+function writeIds(key: string, ids: string[]): boolean {
   const store = storage()
-  if (!store) return
+  if (!store) return false
   try {
-    if (ids.length === 0) store.removeItem(PENDING_USER_DB_DELETION_KEY)
-    else store.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(ids.slice(-MAX_PENDING_IDS)))
+    if (ids.length === 0) store.removeItem(key)
+    else store.setItem(key, JSON.stringify(ids.slice(-MAX_PENDING_IDS)))
+    return true
   } catch {
-    // ストレージが使えないときは記録しない
+    return false
   }
 }
 
-/** 消すべきユーザー DB の ID を記録する（消し終わるまで。途中で閉じても次の起動で消し直す） */
-export function addPendingUserDbDeletion(userId: string): void {
-  const ids = readPendingUserDbDeletion()
-  // 上限を超えたら古いものから落とす（新しく消せなかった ID を残す）
-  if (!ids.includes(userId)) writePendingUserDbDeletion([...ids, userId].slice(-MAX_PENDING_IDS))
+/** 消せなかったユーザー DB の ID の一覧 */
+export function readPendingUserDbDeletion(): string[] {
+  return readIds(PENDING_USER_DB_DELETION_KEY)
 }
 
-/** 記録からこの ID を外す（そのユーザーがログインを確かめたとき・消せたとき。D2・D3） */
-export function forgetPendingUserDbDeletion(userId: string): void {
+/**
+ * 消すべきユーザー DB の ID を記録する（消し終わるまで。途中で閉じても次の起動で消し直す）。
+ * recheck なら、次の起動で送っていない変更を数え直す印も付ける。印を書けなければ、数えずに消さないよう記録もしない
+ */
+export function addPendingUserDbDeletion(userId: string, { recheck = false }: { recheck?: boolean } = {}): void {
   const ids = readPendingUserDbDeletion()
-  if (ids.includes(userId)) writePendingUserDbDeletion(ids.filter((id) => id !== userId))
+  // 印は記録にある ID の分だけにする（古い印で、上限を埋めない）
+  const others = readIds(PENDING_USER_DB_DELETION_RECHECK_KEY).filter((id) => id !== userId && ids.includes(id))
+  const isMarked = writeIds(PENDING_USER_DB_DELETION_RECHECK_KEY, recheck ? [...others, userId] : others)
+  if (recheck && !isMarked) return
+  // 上限を超えたら古いものから落とす（新しく消せなかった ID を残す）
+  if (!ids.includes(userId)) writeIds(PENDING_USER_DB_DELETION_KEY, [...ids, userId])
+}
+
+/** 記録と数え直す印からこの ID を外す（そのユーザーがログインを確かめたとき・消せたとき。D2・D3） */
+export function forgetPendingUserDbDeletion(userId: string): void {
+  // 先に記録を外す（途中で閉じても、印のない記録を残さない）
+  for (const key of [PENDING_USER_DB_DELETION_KEY, PENDING_USER_DB_DELETION_RECHECK_KEY]) {
+    const ids = readIds(key)
+    if (ids.includes(userId)) writeIds(key, ids.filter((id) => id !== userId))
+  }
 }
 
 /** 終わったら true、失敗したか timeoutMs を過ぎたら、待つのをやめて false */
@@ -153,6 +201,12 @@ async function mayHaveResetCopy(userId: string, timeoutMs: number): Promise<bool
   return !checked || found
 }
 
+/** 送っていない変更があるか。数えられなければ、あるものとして DB を残す */
+async function mayHaveUnsentChanges(userId: string, timeoutMs: number): Promise<boolean> {
+  const count = await countQueue(userId, timeoutMs).catch(() => null)
+  return count !== 0
+}
+
 export interface CleanupOptions {
   /** 作り直しの写しも消す（利用者が、消えると確かめたときだけ） */
   discardResetCopy?: boolean
@@ -160,73 +214,154 @@ export interface CleanupOptions {
   locks?: LockManagerLike | null
   timeoutMs?: number
   /**
-   * ロックを取ったあと、消す直前に確かめる。true なら何も消さずに戻る
-   * （違うユーザーへの切り替えの後始末の途中で、前のユーザーが入り直したとき。D2）
+   * 鍵を捨てる前・DB を消す直前・記録に入れる直前に確かめる。true ならそこでやめて戻る
+   * （後始末の途中で、消そうとしている人が入り直したとき。D2）
    */
   abortIf?: () => boolean
+  /**
+   * DB を消せずに残ったとき、次の起動でどうするか（#354）。"delete" 以外は、ロックの中でも消す直前に数え直す
+   * - "delete"（既定）: そのまま消す（破棄を選んだログアウト・違うユーザーへの切り替え・知らせの「消す」）
+   * - "recount": 送っていない変更を数え直し、0 件のときだけ消す（破棄を選んでいないログアウト）
+   * - "sessionEnded": ロックを取れないか、送っていない変更があれば、記録に入れず、lastKnownUser を残して、セッション切れの判定からやり直す
+   */
+  ifLeft?: "delete" | "recount" | "sessionEnded"
 }
 
 /**
  * ユーザーの端末の後始末（D3）。
- * 1. 同期エンジンと同じ Web Lock を取り、同期の途中（ほかのタブを含む）が終わるのを待つ
+ * 1. 同期エンジンと同じ Web Lock を 3 秒まで待ち、同期の途中（ほかのタブを含む）が終わるのを待つ
  * 2. ロックの中で暗号化の鍵を空にしてから、ユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
- *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）。
+ *    ロックを取れなかったとき（ほかのページが止まっているなど。#354）は、鍵だけを捨て、DB は消さずに残す（leaveUserDb）。
  *    作り直しの写しがある DB は、消してよいと利用者が確かめた（discardResetCopy）とき以外は消さない（#299）
  * 3. ランタイムキャッシュ（pages・rsc・images）を消す
- * 4. lastKnownUser がこの ID なら消す
+ * 4. lastKnownUser がこの ID なら消す（セッション切れでロックを取れなかったときは残す）
  */
 export async function cleanupUserDevice(userId: string, options: CleanupOptions = {}): Promise<void> {
-  let aborted = false
+  const isAborted = () => options.abortIf?.() ?? false
+  let outcome: CleanupOutcome = "done"
   if (isValidUserId(userId)) {
     const timeoutMs = options.timeoutMs ?? USER_DB_DELETE_TIMEOUT_MS
-    const deleteDb = async () => {
-      aborted = options.abortIf?.() ?? false
-      if (aborted) return
-      await dropKeys(userId, timeoutMs)
-      // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
-      aborted = options.abortIf?.() ?? false
-      if (aborted) return
-      // DB を消せずに残るときも、確かめたとおり写しは消す
-      if (options.discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
-      const keep = !options.discardResetCopy && (await mayHaveResetCopy(userId, timeoutMs))
-      const deleted = !keep && (await deleteUserDbWithin(userId, timeoutMs))
-      if (deleted) forgetPendingUserDbDeletion(userId)
-      else addPendingUserDbDeletion(userId)
-    }
     const locks = options.locks !== undefined ? options.locks : defaultLocks()
-    if (locks) {
-      try {
-        await locks.request(syncLockName(userId), deleteDb)
-      } catch (cause) {
-        console.error("Failed to lock the user DB for cleanup:", cause)
-        if (!options.abortIf?.()) await dropKeys(userId, timeoutMs)
-        addPendingUserDbDeletion(userId)
-      }
-    } else {
-      await deleteDb()
+    try {
+      await requestLockWithin(
+        syncLockName(userId),
+        timeoutMs,
+        async () => {
+          outcome = await deleteLockedUserDb(userId, timeoutMs, isAborted, options)
+        },
+        locks
+      )
+    } catch (cause) {
+      if (!locks) throw cause
+      console.error("Failed to lock the user DB for cleanup:", cause)
+      outcome = await leaveUserDb(userId, timeoutMs, isAborted, options)
     }
-  } else if (options.abortIf?.()) {
-    aborted = true
+  } else if (isAborted()) {
+    outcome = "aborted"
   }
-  if (aborted) return
+  if (outcome === "aborted") return
   await clearRuntimeCaches()
-  clearLastKnownUser(userId)
+  if (outcome === "done") clearLastKnownUser(userId)
+}
+
+/** aborted: 入り直していたのでやめた。sessionEnded: lastKnownUser を残して、次の起動で確かめ直す */
+type CleanupOutcome = "done" | "aborted" | "sessionEnded"
+
+/** 後始末のうち、同期のロックを取ってからすること */
+async function deleteLockedUserDb(
+  userId: string,
+  timeoutMs: number,
+  isAborted: () => boolean,
+  { discardResetCopy = false, ifLeft = "delete" }: CleanupOptions
+): Promise<CleanupOutcome> {
+  if (isAborted()) return "aborted"
+  // セッション切れで残すことになったら、包みの写しは要る（lockUserDevice）。DB を消せば一緒に消える
+  if (ifLeft === "sessionEnded") await lockUserDevice(userId, timeoutMs)
+  else await dropKeys(userId, timeoutMs)
+  // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
+  if (isAborted()) return "aborted"
+  // DB を消せずに残るときも、確かめたとおり写しは消す
+  if (discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
+  const keep = !discardResetCopy && (await mayHaveResetCopy(userId, timeoutMs))
+  // 破棄を選んでいなければ、ロックを待つ間にほかのタブが積んだ変更を、数えずに消さない
+  const hasUnsent = ifLeft !== "delete" && (await mayHaveUnsentChanges(userId, timeoutMs))
+  if (isAborted()) return "aborted"
+  if (hasUnsent && ifLeft === "sessionEnded") {
+    markSessionEnded(userId)
+    return "sessionEnded"
+  }
+  if (!keep && !hasUnsent && (await deleteUserDbWithin(userId, timeoutMs))) {
+    forgetPendingUserDbDeletion(userId)
+    return "done"
+  }
+  if (isAborted()) return "aborted"
+  // 破棄を選んでいなければ、次の起動までにほかのタブが積んだ変更を、数えずに消さない
+  addPendingUserDbDeletion(userId, { recheck: ifLeft !== "delete" })
+  return "done"
+}
+
+/** 同期のロックを取れなかったとき: ほかのページが使っている DB は消さず、鍵（と、確かめた写し）だけを消す（#354 の D4） */
+async function leaveUserDb(
+  userId: string,
+  timeoutMs: number,
+  isAborted: () => boolean,
+  { discardResetCopy = false, ifLeft = "delete" }: CleanupOptions
+): Promise<CleanupOutcome> {
+  if (isAborted()) return "aborted"
+  if (ifLeft === "sessionEnded") {
+    markSessionEnded(userId)
+    await lockUserDevice(userId, timeoutMs)
+    return isAborted() ? "aborted" : "sessionEnded"
+  }
+  await dropKeys(userId, timeoutMs)
+  if (isAborted()) return "aborted"
+  // 写しを残すと、消し直しで飛ばされて、いつまでも残る
+  if (discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
+  if (isAborted()) return "aborted"
+  addPendingUserDbDeletion(userId, { recheck: ifLeft === "recount" })
+  return "done"
 }
 
 /**
  * 消せなかったユーザー DB を消し直す（AuthProvider の最初の effect。D3）。
- * lastKnownUser のユーザーの DB は消さない（そのユーザーが再ログインして残した未送信の変更を消さないため）
+ * lastKnownUser のユーザーの DB は消さない（そのユーザーが再ログインして残した未送信の変更を消さないため）。
+ * 同期のロックをすぐに取れたときだけ消し、取れなければ次の起動に回す（待たないので、起動は遅れない。#354）
  */
-export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DELETE_TIMEOUT_MS): Promise<void> {
-  const ids = readPendingUserDbDeletion()
-  if (ids.length === 0) return
-  const keep = readLastKnownUser()?.id
-  for (const id of ids) {
-    if (id === keep) continue
-    await dropKeys(id, timeoutMs)
-    if (await mayHaveResetCopy(id, timeoutMs)) continue
-    if (await deleteUserDbWithin(id, timeoutMs)) forgetPendingUserDbDeletion(id)
+export async function retryPendingUserDbDeletion(
+  timeoutMs: number = USER_DB_DELETE_TIMEOUT_MS,
+  locks: LockManagerLike | null = defaultLocks()
+): Promise<void> {
+  for (const id of readPendingUserDbDeletion()) {
+    // 前の ID に時間がかかる間に入り直していることがあるので、番が来てから確かめる
+    if (!isDeletionPending(id)) continue
+    if (!locks) {
+      await retryUserDbDeletion(id, timeoutMs)
+      continue
+    }
+    try {
+      await locks.request(syncLockName(id), { ifAvailable: true }, async (lock) => {
+        if (lock) await retryUserDbDeletion(id, timeoutMs)
+      })
+    } catch (cause) {
+      console.error("Failed to lock the user DB for deletion:", cause)
+    }
   }
+}
+
+/** まだ消す記録にあり、入り直していないか（ほかのタブで入り直したときもわかるよう、毎回読む） */
+function isDeletionPending(userId: string): boolean {
+  return readPendingUserDbDeletion().includes(userId) && readLastKnownUser()?.id !== userId
+}
+
+async function retryUserDbDeletion(userId: string, timeoutMs: number): Promise<void> {
+  if (!isDeletionPending(userId)) return
+  await dropKeys(userId, timeoutMs)
+  if (await mayHaveResetCopy(userId, timeoutMs)) return
+  if (readIds(PENDING_USER_DB_DELETION_RECHECK_KEY).includes(userId)) {
+    if (await mayHaveUnsentChanges(userId, timeoutMs)) return
+  }
+  if (!isDeletionPending(userId)) return
+  if (await deleteUserDbWithin(userId, timeoutMs)) forgetPendingUserDbDeletion(userId)
 }
 
 /**
@@ -275,9 +410,10 @@ export async function userDbExists(userId: string): Promise<boolean> {
 
 /**
  * ユーザー DB のキューの全件（pending・inflight・failed。D4）。
- * 同期エンジンの状態ではなく DB を直接数える。DB が無ければ作らずに 0
+ * 同期エンジンの状態ではなく DB を直接数える。DB が無ければ作らずに 0。
+ * 期限までに数えられなければ UserDbTimeoutError（変更があるかわからないので、0 とは扱わない）
  */
-export async function countQueue(userId: string): Promise<number> {
-  if (!(await userDbExists(userId))) return 0
-  return getUserDb(userId).syncQueue.count()
+export function countQueue(userId: string, timeoutMs?: number): Promise<number> {
+  const count = async () => ((await userDbExists(userId)) ? getUserDb(userId).syncQueue.count() : 0)
+  return withinUserDbTimeout(count(), timeoutMs)
 }
