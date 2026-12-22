@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { notifyUserById } from "@/infrastructure/auth/notifyUserById"
+import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { E2eeError, KeySetService } from "@/modules/e2ee/application/services/KeySetService"
 import { DrizzleKeySetRepository } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
@@ -12,7 +13,7 @@ import {
   e2eeSetupInputSchema,
   type E2eeErrorCode,
 } from "@/shared/schemas/e2ee"
-import { rateLimit } from "../middleware/rateLimit"
+import { RATE_LIMITED_MESSAGE, rateLimit } from "../middleware/rateLimit"
 import { protectedProcedure, router } from "../server"
 
 const keySetService = new KeySetService({
@@ -42,8 +43,20 @@ async function withClientErrors<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-/** 鍵の準備と包みの変更。ユーザーごとの回数の上限を合わせて数える */
-const keyChangeProcedure = protectedProcedure.use(rateLimit(policies.e2eeKeyChange, "user"))
+/** 包みの追加と差し替えの 1 日の上限。サービスが authKey を確かめた後に呼ぶ */
+function countWrapChange(ctx: { userId: string; clientIp?: string }) {
+  return async () => {
+    const counted = [
+      [policies.e2eeWrapChangePerUser, ctx.userId],
+      [policies.e2eeWrapChangePerIp, toRateLimitKey(ctx.clientIp ?? "unknown")],
+    ] as const
+    for (const [limiter, id] of counted) {
+      if (!(await limiter.check(id)).ok) {
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: RATE_LIMITED_MESSAGE })
+      }
+    }
+  }
+}
 
 const NOTICE_LABEL = "暗号化の鍵の通知"
 
@@ -56,24 +69,25 @@ export const e2eeRouter = router({
   getKeySet: protectedProcedure.query(({ ctx }) => keySetService.getKeySet(ctx.userId)),
 
   /** 鍵の準備。先に鍵の組があれば E2EE_KEYS_EXIST */
-  setup: keyChangeProcedure
+  setup: protectedProcedure
+    .use(rateLimit(policies.e2eeSetup, "user"))
     .input(e2eeSetupInputSchema)
     .mutation(({ input, ctx }) => withClientErrors(keySetService.setup(ctx.userId, input))),
 
   /** パスキーの包みを足す（上書きはしない） */
-  addWrap: keyChangeProcedure.input(e2eeAddWrapInputSchema).mutation(async ({ input, ctx }) => {
-    await withClientErrors(keySetService.addPasskeyWrap(ctx.userId, input))
+  addWrap: protectedProcedure.input(e2eeAddWrapInputSchema).mutation(async ({ input, ctx }) => {
+    await withClientErrors(keySetService.addPasskeyWrap(ctx.userId, input, countWrapChange(ctx)))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-added" })
   }),
 
   /** 復旧キーの包みを差し替える（前の包みは論理削除） */
-  replaceRecovery: keyChangeProcedure.input(e2eeReplaceRecoveryInputSchema).mutation(async ({ input, ctx }) => {
-    await withClientErrors(keySetService.replaceRecovery(ctx.userId, input))
+  replaceRecovery: protectedProcedure.input(e2eeReplaceRecoveryInputSchema).mutation(async ({ input, ctx }) => {
+    await withClientErrors(keySetService.replaceRecovery(ctx.userId, input, countWrapChange(ctx)))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-recovery-replaced" })
   }),
 
   /** パスキーの包みを論理削除する */
-  deleteWrap: keyChangeProcedure.input(e2eeDeleteWrapInputSchema).mutation(async ({ input, ctx }) => {
+  deleteWrap: protectedProcedure.input(e2eeDeleteWrapInputSchema).mutation(async ({ input, ctx }) => {
     await withClientErrors(keySetService.deletePasskeyWrap(ctx.userId, input))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-removed" })
   }),

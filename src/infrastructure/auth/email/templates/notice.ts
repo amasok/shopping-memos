@@ -40,6 +40,7 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       return buildContent("暗号化の鍵を開けるパスキーが追加されました", [
         "あなたのアカウントで、個人のデータの暗号化の鍵を、新しくパスキーで開けるようになりました。",
         E2EE_ADVICE,
+        "身に覚えのないパスキーがあれば、設定画面で削除してください。削除したパスキーでは鍵を開けなくなります。",
       ])
     case "e2ee-passkey-removed":
       return buildContent("暗号化の鍵を開けるパスキーが減りました", [

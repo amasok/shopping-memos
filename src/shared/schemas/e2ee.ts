@@ -28,9 +28,15 @@ export const TEXT_BYTE_LIMITS = {
   memo: TEXT_LIMITS.memo * 3,
 } as const
 
-/** base64url（詰め物なし）の文字数から、元のバイト数。あり得ない長さなら null */
-function base64UrlByteLength(length: number): number | null {
-  return length % 4 === 1 ? null : Math.floor((length * 3) / 4)
+/** 最後の文字の余りのビットが 0 になる文字（文字数を 4 で割った余りごと） */
+const BASE64URL_LAST_CHARS: Record<number, string | undefined> = { 2: "AQgw", 3: "AEIMQUYcgkosw048" }
+
+/** base64url（詰め物なし）の値の元のバイト数。あり得ない長さか、余りのビットが 0 でなければ null（端末が復号できない） */
+function base64UrlByteLength(value: string): number | null {
+  const rest = value.length % 4
+  if (rest === 1) return null
+  if (BASE64URL_LAST_CHARS[rest]?.includes(value.slice(-1)) === false) return null
+  return Math.floor((value.length * 3) / 4)
 }
 
 export interface E1Envelope {
@@ -45,7 +51,7 @@ export function parseE1Envelope(value: string): E1Envelope | null {
   const match = E1_PATTERN.exec(value)
   if (!match) return null
   const version = Number(match[1])
-  const bodyBytes = base64UrlByteLength(match[2].length)
+  const bodyBytes = base64UrlByteLength(match[2])
   if (version > MAX_KEY_VERSION || bodyBytes === null || bodyBytes < ENVELOPE_OVERHEAD_BYTES) return null
   return { version, bodyBytes }
 }
@@ -89,7 +95,7 @@ export const keyWrapSchema = z
   .string()
   .max(KEY_WRAP_MAX_LENGTH)
   .regex(/^w1\.[A-Za-z0-9_-]+$/)
-  .refine((value) => (base64UrlByteLength(value.length - 3) ?? 0) > ENVELOPE_OVERHEAD_BYTES)
+  .refine((value) => (base64UrlByteLength(value.slice(3)) ?? 0) > ENVELOPE_OVERHEAD_BYTES)
 
 /** 32 バイトの値の base64url（詰め物なし）。最後の文字の余りのビットは 0 */
 const bytes32Schema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)

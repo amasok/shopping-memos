@@ -71,6 +71,10 @@ describe("通知のメール", () => {
     expect(mail.html).not.toMatch(URL_PATTERN)
   })
 
+  it("暗号化の鍵のパスキーの追加の通知は、身に覚えのないパスキーの削除も案内する（#299）", () => {
+    expect(renderNoticeEmail({ kind: "e2ee-passkey-added" }).text).toContain("身に覚えのないパスキー")
+  })
+
   it("パスキーの追加の通知は、心当たりがなければすべての端末からログアウトするよう案内する", () => {
     const mail = renderNoticeEmail({ kind: "passkey-added", passkeyName: "iPhone" })
     expect(mail.subject).toBe("【買い物メモ】新しいパスキーが登録されました")

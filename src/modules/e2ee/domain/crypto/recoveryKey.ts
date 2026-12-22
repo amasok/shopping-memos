@@ -69,14 +69,15 @@ export async function generateRecoveryKey(): Promise<{ secret: Bytes; text: stri
 }
 
 /**
- * 入力された復旧キーを読む。全角・小文字・区切り（空白と `-`）の違いと、見まちがえやすい文字（O→0、I・L→1）は直す。
+ * 入力された復旧キーを読む。全角・小文字・区切り（空白と `-`。日本語入力で入る横棒 `−`・`ー` なども）の違いと、
+ * 見まちがえやすい文字（O→0、I・L→1）は直す。
  * 打ち間違い（長さ・文字・確かめの 2 バイトが合わない）なら null
  */
 export async function parseRecoveryKey(input: string): Promise<Bytes | null> {
   const text = input
     .normalize("NFKC")
     .toUpperCase()
-    .replace(/[\s-]/g, "")
+    .replace(/[\s\p{Pd}\u2212\u30FC]/gu, "")
     .replaceAll("O", "0")
     .replace(/[IL]/g, "1")
   if (text.length !== TOTAL_CHARS) return null

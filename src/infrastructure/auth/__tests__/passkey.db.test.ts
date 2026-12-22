@@ -558,7 +558,7 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
         passkeyWraps: [{ credentialId, wrapped: WRAP }],
       }
       const remove = () => t.call("POST", "/passkey/delete-passkey", { cookie: user.cookie, body: { id: passkeyId } })
-      const add = () => service.addPasskeyWrap(user.userId, { authKey, credentialId, wrapped: WRAP })
+      const add = () => service.addPasskeyWrap(user.userId, { authKey, credentialId, wrapped: WRAP }, async () => {})
       const activePasskeyWraps = async () =>
         (await db.select().from(schema.e2eeKeyWraps).where(drizzle.eq(schema.e2eeKeyWraps.userId, user.userId))).filter(
           (w) => w.kind === "passkey" && w.deletedAt === null

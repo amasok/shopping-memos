@@ -113,24 +113,34 @@ export class KeySetService {
     })
   }
 
-  /** パスキーの包みを足す。包みのあるパスキーは断る（上書きしない） */
+  /**
+   * パスキーの包みを足す。包みのあるパスキーは断る（上書きしない）。
+   * onAuthorized は authKey が合った後・書く前に呼ぶ（回数の上限。投げれば何も変えない）
+   */
   async addPasskeyWrap(
     userId: string,
-    { authKey, credentialId, wrapped }: { authKey: string; credentialId: string; wrapped: string }
+    { authKey, credentialId, wrapped }: { authKey: string; credentialId: string; wrapped: string },
+    onAuthorized: () => Promise<void>
   ): Promise<void> {
     await this.deps.repository.withLock(userId, { create: false }, async (locked) => {
       const keySet = requireAuthKey(locked, authKey)
+      await onAuthorized()
       await this.insertPasskeyWrap(locked, credentialId, keySet.generation, wrapped)
     })
   }
 
   /**
    * 復旧キーの包みを差し替える。消していない包みは同じ組に 1 つだけ（一意の索引）なので、古い包みの論理削除を先に流す。
-   * 1 つのトランザクションなので、新しい包みを入れられなければ古い包みも残る
+   * 1 つのトランザクションなので、新しい包みを入れられなければ古い包みも残る。onAuthorized は addPasskeyWrap と同じ
    */
-  async replaceRecovery(userId: string, { authKey, wrapped }: { authKey: string; wrapped: string }): Promise<void> {
+  async replaceRecovery(
+    userId: string,
+    { authKey, wrapped }: { authKey: string; wrapped: string },
+    onAuthorized: () => Promise<void>
+  ): Promise<void> {
     await this.deps.repository.withLock(userId, { create: false }, async (locked) => {
       const keySet = requireAuthKey(locked, authKey)
+      await onAuthorized()
       await locked.softDeleteWraps(RECOVERY_SLOT, this.now())
       await this.insertNew(locked, { ...RECOVERY_SLOT, targetVersion: keySet.generation, wrapped })
     })

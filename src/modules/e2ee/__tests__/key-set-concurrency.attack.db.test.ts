@@ -101,7 +101,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の組の同時の操作（実 DB、複数の�
   it("復旧キーの作り直しを同時に送ると全部成功し、使える包みは 1 つだけ", async () => {
     const { userId, authKey, input } = await newUser()
     await service.setup(userId, input)
-    await Promise.all([3, 4, 5, 6, 7].map((n) => service.replaceRecovery(userId, { authKey, wrapped: wrapOf(n) })))
+    await Promise.all([3, 4, 5, 6, 7].map((n) => service.replaceRecovery(userId, { authKey, wrapped: wrapOf(n) }, async () => {})))
     expect(await activeOf(userId, "recovery")).toHaveLength(1)
     expect((await wrapsOf(userId)).filter((w) => w.kind === "recovery")).toHaveLength(6)
   })
@@ -111,7 +111,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の組の同時の操作（実 DB、複数の�
     await service.setup(userId, input)
     const credentialId = await addPasskey(userId)
     const results = await Promise.allSettled(
-      [3, 4, 5, 6].map((n) => service.addPasskeyWrap(userId, { authKey, credentialId, wrapped: wrapOf(n) }))
+      [3, 4, 5, 6].map((n) => service.addPasskeyWrap(userId, { authKey, credentialId, wrapped: wrapOf(n) }, async () => {}))
     )
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
     for (const r of results) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: E2EE_ERRORS.wrapExists })

@@ -115,3 +115,15 @@ describe("鍵の包みと authKey の入力（#299）", () => {
     expect(e2eeSetupInputSchema.safeParse({ ...setup, passkeyWraps: [passkey, passkey] }).success).toBe(false)
   })
 })
+
+describe("base64url の余りのビット", () => {
+  // 30 バイトは余りなし、29 バイトは 2 文字余り… の 3 通り
+  it.each([29, 30, 31])("%i バイトの本体は通り、余りのビットが 0 でない値は断る", (length) => {
+    const body = Buffer.alloc(length, 0).toString("base64url")
+    expect(parseE1Envelope(`e1.p1.${body}`)).toEqual({ version: 1, bodyBytes: length })
+    expect(keyWrapSchema.safeParse(`w1.${body}`).success).toBe(true)
+    const broken = `${body.slice(0, -1)}B`
+    expect(parseE1Envelope(`e1.p1.${broken}`) === null).toBe(length !== 30)
+    expect(keyWrapSchema.safeParse(`w1.${broken}`).success).toBe(length === 30)
+  })
+})

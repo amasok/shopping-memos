@@ -13,6 +13,7 @@ import {
   unwrapKeyBytes,
   wrapKeyBytes,
 } from "@/modules/e2ee/domain/crypto"
+import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -76,6 +77,7 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
 
   beforeEach(() => {
     notify.mockClear()
+    resetRateLimiters()
     vi.unstubAllEnvs()
   })
 
@@ -367,16 +369,42 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
       })
     })
 
-    it("鍵の準備と包みの変更は、合わせて 1 時間に 20 回まで", async () => {
-      const { caller, keys } = await newUserWithKeys()
-      const call = () => caller.replaceRecovery({ authKey: WRONG_AUTH_KEY, wrapped: WRAP })
-      for (let i = 0; i < 19; i++) await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" })
-      await expect(caller.replaceRecovery({ authKey: keys.authKey, wrapped: WRAP })).rejects.toMatchObject({
+    it("包みの追加と差し替えは合わせて 1 日 10 回まで。違う authKey の要求は数えず、削除は止めない", async () => {
+      const { userId, caller, keys } = await newUserWithKeys()
+      const credentialId = await addPasskey(userId)
+      for (let i = 0; i < 25; i++) {
+        await expect(caller.replaceRecovery({ authKey: WRONG_AUTH_KEY, wrapped: WRAP })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        })
+      }
+      await caller.addWrap({ authKey: keys.authKey, credentialId, wrapped: WRAP })
+      for (let i = 0; i < 9; i++) await caller.replaceRecovery({ authKey: keys.authKey, wrapped: WRAP })
+      notify.mockClear()
+      const before = await wrapsOf(userId)
+      await expect(caller.replaceRecovery({ authKey: keys.authKey, wrapped: OTHER_WRAP })).rejects.toMatchObject({
         code: "TOO_MANY_REQUESTS",
       })
-      // 読むことと暗号化の開始は止めない
-      expect(await caller.getKeySet()).not.toBeNull()
-      await caller.startEncryption()
+      expect(await wrapsOf(userId)).toEqual(before)
+      expect(notify).not.toHaveBeenCalled()
+
+      const wrapId = (await caller.getKeySet())!.wraps.find((w) => w.kind === "passkey")!.id
+      await caller.deleteWrap({ authKey: keys.authKey, wrapId })
+      expect((await caller.getKeySet())!.wraps).toHaveLength(2)
+    })
+
+    it("同じ IP からは、利用者を替えても 1 日 10 回まで", async () => {
+      const users = [await newUserWithKeys(), await newUserWithKeys(), await newUserWithKeys()]
+      const replace = ({ userId, keys }: (typeof users)[number], clientIp: string) =>
+        e2eeRouter.createCaller({ userId, clientIp }).replaceRecovery({ authKey: keys.authKey, wrapped: WRAP })
+      for (let i = 0; i < 5; i++) for (const user of users.slice(0, 2)) await replace(user, "192.0.2.1")
+      await expect(replace(users[2], "192.0.2.1")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" })
+      await replace(users[2], "192.0.2.2")
+    })
+
+    it("鍵の準備は 1 時間に 20 回まで", async () => {
+      const { caller, keys } = await newUserWithKeys()
+      for (let i = 0; i < 19; i++) await caller.setup(keys.input)
+      await expect(caller.setup(keys.input)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" })
     })
   })
 
