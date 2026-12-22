@@ -1,0 +1,247 @@
+"use client"
+
+import { useState, useSyncExternalStore } from "react"
+import { Lock } from "lucide-react"
+import { Button } from "@/components/ui"
+import { KeyDialog } from "@/components/features/e2ee/KeyDialog"
+import { KeySetupFlow } from "@/components/features/e2ee/KeySetupFlow"
+import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
+import { RecreateRecoveryFlow } from "@/components/features/e2ee/RecreateRecoveryFlow"
+import { ResetPendingNotice, ResetRequest, resetState } from "@/components/features/e2ee/ResetSection"
+import { UnlockPanel } from "@/components/features/e2ee/UnlockPanel"
+import { useE2eeApi, useKeySet, type KeySet } from "@/components/features/e2ee/useE2eeApi"
+import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useAuth } from "@/contexts/AuthContext"
+import { useOnlineOnly } from "@/hooks/useOnlineOnly"
+import { authClient } from "@/infrastructure/auth/client"
+import { passkeyWrapOf } from "@/modules/e2ee/application/client/keyOperations"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { evaluatePrf } from "@/modules/e2ee/infrastructure/webauthnPrf"
+
+const HINT_ID = "encryption-online-only-hint"
+
+type Flow =
+  | { kind: "setup" }
+  | { kind: "unlock"; keySet: KeySet }
+  | { kind: "add-passkey"; keySet: KeySet }
+  | { kind: "recreate"; keySet: KeySet }
+
+/** 設定画面の「暗号化」の欄（#299 の段階 2。ログイン中だけ） */
+export function EncryptionSection() {
+  const { user, status } = useAuth()
+  const { data: keySet, isSuccess, isError } = useKeySet(status === "authenticated")
+  if (!user || status !== "authenticated") return null
+  return (
+    <div className="rounded-xl bg-card p-4 shadow-sm" data-testid="encryption-section">
+      <div className="flex items-center gap-2">
+        <Lock className="h-5 w-5" style={{ color: "var(--theme-primary)" }} />
+        <h2 className="font-semibold text-gray-900">暗号化</h2>
+      </div>
+      {isSuccess && <EncryptionContent userId={user.id} keySet={keySet} />}
+      {!isSuccess && isError && (
+        <p className="mt-3 text-sm text-gray-500">暗号化の状態を読み込めませんでした</p>
+      )}
+    </div>
+  )
+}
+
+function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet | null }) {
+  const api = useE2eeApi()
+  const { data: passkeyData } = authClient.useListPasskeys()
+  const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
+  const onlineOnly = useOnlineOnly()
+  const [flow, setFlow] = useState<Flow | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const passkeys = Array.isArray(passkeyData) ? passkeyData : []
+  const ready = keySet?.ready ? keySet : null
+  const isOpen = vault.open?.userId === userId
+  const disabled = onlineOnly.disabled || busy
+  const hintId = onlineOnly.disabled ? HINT_ID : undefined
+
+  function close(message: string | null = null) {
+    keyVault.clearPendingPrfs()
+    setFlow(null)
+    setNotice(message)
+  }
+
+  /** そのパスキーで鍵を開けるようにする。値が返るかを確かめてから、鍵を開いてもらう */
+  async function addPasskey(credentialId: string, current: KeySet) {
+    if (busy) return
+    setNotice(null)
+    if (!vault.pendingPrfs.some((prf) => prf.credentialId === credentialId)) {
+      setBusy(true)
+      const result = await evaluatePrf([credentialId])
+      setBusy(false)
+      if (result.status !== "ok") {
+        setNotice(
+          result.status === "cancelled" ? E2EE_MESSAGES.passkeyCancelled : E2EE_MESSAGES.passkeyUnsupported
+        )
+        return
+      }
+      keyVault.addPendingPrf(result.prf)
+    }
+    setFlow({ kind: "add-passkey", keySet: current })
+  }
+
+  return (
+    <>
+      <OnlineOnlyHint id={HINT_ID} hint={onlineOnly.hint} className="mt-2" />
+
+      <p className="mt-3 text-sm font-semibold text-gray-900" data-testid="encryption-status">
+        {ready ? "暗号化の鍵を準備しました" : "暗号化の鍵は、まだ準備していません"}
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-gray-600">{E2EE_MESSAGES.notYet}。</p>
+      {ready && (
+        <p className="mt-1 text-sm text-gray-600" data-testid="encryption-open-state">
+          この端末の鍵: {isOpen ? "開いています" : "閉じています"}
+        </p>
+      )}
+
+      {ready && resetState(ready) !== "none" && (
+        <ResetPendingNotice userId={userId} keySet={ready} api={api} disabled={disabled} />
+      )}
+
+      {ready && passkeys.length > 0 && (
+        <>
+          <h3 className="mt-4 text-sm font-semibold text-gray-900">鍵を開けるパスキー</h3>
+          <ul className="mt-1 divide-y divide-gray-100">
+            {passkeys.map((passkey) => {
+              const openable = passkeyWrapOf(ready, passkey.credentialID) !== undefined
+              return (
+                <li key={passkey.id} className="flex min-h-12 items-center gap-3 py-2" data-testid="encryption-passkey">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-gray-900">{passkey.name ?? "パスキー"}</p>
+                    <p className="text-xs text-gray-600">{openable ? "鍵を開ける" : "鍵を開けない"}</p>
+                  </div>
+                  {!openable && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={disabled}
+                      aria-describedby={hintId}
+                      onClick={() => void addPasskey(passkey.credentialID, ready)}
+                      data-testid="encryption-add-passkey"
+                    >
+                      開けるようにする
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+
+      {notice && (
+        <p role="status" className="mt-3 text-sm text-gray-700" data-testid="encryption-notice">
+          {notice}
+        </p>
+      )}
+
+      {!ready && (
+        <Button
+          className="mt-3 w-full"
+          disabled={disabled}
+          aria-describedby={hintId}
+          onClick={() => {
+            setNotice(null)
+            setFlow({ kind: "setup" })
+          }}
+          data-testid="encryption-setup"
+        >
+          暗号化の鍵を準備する
+        </Button>
+      )}
+      {ready && !isOpen && (
+        <Button
+          variant="secondary"
+          className="mt-3 w-full"
+          disabled={disabled}
+          aria-describedby={hintId}
+          onClick={() => {
+            setNotice(null)
+            setFlow({ kind: "unlock", keySet: ready })
+          }}
+          data-testid="encryption-unlock"
+        >
+          鍵を開く
+        </Button>
+      )}
+      {ready && (
+        <Button
+          variant="ghost"
+          className="mt-2 w-full"
+          disabled={disabled}
+          aria-describedby={hintId}
+          onClick={() => {
+            setNotice(null)
+            setFlow({ kind: "recreate", keySet: ready })
+          }}
+          data-testid="encryption-recreate-recovery"
+        >
+          復旧キーを作り直す
+        </Button>
+      )}
+
+      <details className="mt-3 border-t border-gray-100 pt-3">
+        <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-gray-700">
+          守られるものと、守られないもの
+        </summary>
+        <p className="text-sm font-bold leading-relaxed text-red-700">{E2EE_MESSAGES.loss}</p>
+        <h3 className="mt-3 text-sm font-bold text-gray-900">暗号化が始まると守られるもの</h3>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-gray-700">
+          {PROTECTED.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+        <h3 className="mt-3 text-sm font-bold text-gray-900">守られないもの</h3>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-gray-700">
+          {NOT_PROTECTED.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      </details>
+
+      {ready && resetState(ready) === "none" && <ResetRequest api={api} disabled={disabled} />}
+
+      {flow?.kind === "setup" && (
+        <KeySetupFlow
+          userId={userId}
+          api={api}
+          onClose={() => close()}
+          onExisting={(existing) => setFlow({ kind: "unlock", keySet: existing })}
+        />
+      )}
+      {(flow?.kind === "unlock" || flow?.kind === "add-passkey") && (
+        <KeyDialog title="暗号化の鍵" testId="key-unlock" onClose={() => close()} closeLabel="やめる">
+          <UnlockPanel
+            userId={userId}
+            keySet={flow.keySet}
+            api={api}
+            description={
+              flow.kind === "add-passkey"
+                ? "今までのパスキーか復旧キーで開くと、選んだパスキーでも開けるようになります。"
+                : undefined
+            }
+            onOpened={({ accountKey }, addedPasskeys) => {
+              accountKey.fill(0)
+              if (flow.kind === "unlock") close()
+              else {
+                close(
+                  addedPasskeys
+                    ? "このパスキーでも鍵を開けるようになりました"
+                    : "このパスキーを追加できませんでした。時間をおいて、もう一度お試しください"
+                )
+              }
+            }}
+          />
+        </KeyDialog>
+      )}
+      {flow?.kind === "recreate" && (
+        <RecreateRecoveryFlow userId={userId} keySet={flow.keySet} api={api} onClose={() => close()} />
+      )}
+    </>
+  )
+}
