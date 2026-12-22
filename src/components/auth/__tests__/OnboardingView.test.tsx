@@ -22,13 +22,14 @@ vi.mock("@/infrastructure/trpc/client", () => ({
 }))
 
 // ログアウトの前の未送信の数え（#62 O9 の D4）
-const queue = vi.hoisted(() => ({ count: 0 }))
+const queue = vi.hoisted(() => ({ count: 0, wait: null as Promise<number> | null }))
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
-  countQueue: async () => queue.count,
+  countQueue: async () => queue.wait ?? queue.count,
 }))
 vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 
+import { UserDbTimeoutError } from "@/lib/auth/deviceCleanup"
 import { OnboardingView } from "../OnboardingView"
 
 const dialogProto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal?: () => void }
@@ -144,6 +145,23 @@ describe("表示名の設定の画面", () => {
     expect(screen.getByText("送っていない変更が 2 件あります。ログアウトすると失われます。")).toBeInTheDocument()
     expect(state.auth.logout).not.toHaveBeenCalled()
     queue.count = 0
+  })
+
+  it("件数を数えている間はログアウトを押せず、数えられなければ閉じて開き直す案内を出す（#354）", async () => {
+    let fail: (error: Error) => void = () => {}
+    queue.wait = new Promise<number>((_, reject) => (fail = reject))
+    render(<OnboardingView callbackUrl={null} />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("onboarding-logout"))
+    })
+    expect(screen.getByTestId("onboarding-logout")).toBeDisabled()
+    await act(async () => fail(new UserDbTimeoutError()))
+    queue.wait = null
+    expect(screen.getByTestId("onboarding-logout")).toBeEnabled()
+    expect(screen.getByTestId("onboarding-logout-error").textContent).toBe(
+      "ログアウトできませんでした。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください"
+    )
+    expect(state.auth.logout).not.toHaveBeenCalled()
   })
 
   it("ログアウトに失敗したら知らせる", async () => {

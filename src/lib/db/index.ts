@@ -2,7 +2,7 @@ import Dexie, { type EntityTable, type PromiseExtended, type Table } from "dexie
 import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
 import type { ResetCopy } from "@/modules/e2ee/domain/resetCopy"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
-import { attachVersionHandlers } from "./versionEvents"
+import { attachVersionHandlers, watchDbOpen, type DbOpenWatch } from "./versionEvents"
 
 // エンティティ型定義
 export interface Tag {
@@ -306,10 +306,24 @@ export class ShoppingMemosDB extends Dexie {
     })
 
     attachVersionHandlers(this)
+    // 閉じた後に届いた blocked は、印がないので無視する
+    this.on("blocked", () => this.openWatch?.blocked())
   }
 
-  /** 表を読み書きすると、Dexie が自動で呼ぶ */
+  /** 開いている途中の印（開くのが遅ければ案内を出す。#354） */
+  private openWatch: DbOpenWatch | null = null
+
+  /** 表を読み書きすると、Dexie が自動で呼ぶ（開くまでの間に何度も呼ばれるので、測っている途中なら始め直さない） */
   override open(): PromiseExtended<Dexie> {
+    const watch = (this.openWatch ??= watchDbOpen())
+    return this.openAfterWaiting().finally(() => {
+      watch.end()
+      // 閉じてから開き直していたら、新しい印は残す
+      if (this.openWatch === watch) this.openWatch = null
+    })
+  }
+
+  private openAfterWaiting(): PromiseExtended<Dexie> {
     const waiting = this.beforeOpen?.()
     if (!waiting) return super.open()
     const { closedCount } = this
@@ -324,6 +338,8 @@ export class ShoppingMemosDB extends Dexie {
 
   override close(options?: { disableAutoOpen: boolean }): void {
     this.closedCount += 1
+    this.openWatch?.end()
+    this.openWatch = null
     super.close(options)
   }
 }

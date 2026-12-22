@@ -25,6 +25,10 @@ const state = vi.hoisted(() => {
     signOut: vi.fn(async (): Promise<unknown> => undefined),
     revokeSessions: vi.fn(async (): Promise<unknown> => undefined),
     cleanupCalls: [] as string[],
+    locked: [] as string[],
+    /** 端末の DB を読めない状態の代わり（null なら本物を使う） */
+    countQueue: null as null | ((userId: string) => Promise<number>),
+    hasResetCopy: null as null | ((userId: string) => Promise<boolean>),
   }
 })
 
@@ -58,11 +62,18 @@ vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => {
       state.cleanupCalls.push(userId)
       return actual.cleanupUserDevice(userId, { locks: null, timeoutMs: 200 })
     },
+    countQueue: (userId: string) => (state.countQueue ?? actual.countQueue)(userId),
+    hasResetCopy: (userId: string) => (state.hasResetCopy ?? actual.hasResetCopy)(userId),
+    lockUserDevice: async (userId: string) => {
+      state.locked.push(userId)
+      return actual.lockUserDevice(userId)
+    },
   }
 })
 
 import { AuthProvider, UnsentChangesError, useAuth } from "../AuthContext"
-import { PENDING_USER_DB_DELETION_KEY } from "@/lib/auth/deviceCleanup"
+import { PENDING_USER_DB_DELETION_KEY, UserDbTimeoutError } from "@/lib/auth/deviceCleanup"
+import { readOfflineUser } from "@/lib/auth/lastKnownUser"
 
 const A = "user-a"
 const B = "user-b"
@@ -91,7 +102,10 @@ function Probe() {
   const run = (label: string, fn: () => Promise<void>) => () => {
     fn().then(
       () => outcomes.push(`${label}:ok`),
-      (error) => outcomes.push(`${label}:${error instanceof UnsentChangesError ? `unsent-${error.count}` : "error"}`)
+      (error) =>
+        outcomes.push(
+          `${label}:${error instanceof UnsentChangesError ? `unsent-${error.count}` : error instanceof UserDbTimeoutError ? "timeout" : "error"}`
+        )
     )
   }
   return (
@@ -121,6 +135,9 @@ beforeEach(() => {
   outcomes.length = 0
   deletedCaches.length = 0
   state.cleanupCalls = []
+  state.locked = []
+  state.countQueue = null
+  state.hasResetCopy = null
   state.session = { data: null, isPending: false, error: null }
   state.signOut.mockReset().mockImplementation(async () => {
     // signOut の後、セッションの取得はユーザーなしを返す（ログアウトの途中の判定を確かめる）
@@ -149,6 +166,15 @@ afterEach(async () => {
   await deleteUserDb(A)
   await deleteUserDb(B)
 })
+
+/** サーバーのログアウトも端末の後始末もしていない */
+function expectNothingDone() {
+  expect(state.signOut).not.toHaveBeenCalled()
+  expect(state.revokeSessions).not.toHaveBeenCalled()
+  expect(state.cleanupCalls).toEqual([])
+  expect(knownId()).toBe(A)
+  expect(assign).not.toHaveBeenCalled()
+}
 
 describe("ログアウトのときの端末の後始末", () => {
   it("ログアウトするとユーザー DB とランタイムキャッシュと lastKnownUser を消す", async () => {
@@ -237,6 +263,39 @@ describe("ログアウトのときの端末の後始末", () => {
     expect(state.revokeSessions).not.toHaveBeenCalled()
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(knownId()).toBe(A)
+  })
+
+  it.each([
+    ["logout", "logout"],
+    ["logout-all", "all"],
+  ])("%s は件数を期限までに数えられなければ、サーバーのログアウトも後始末もしない", async (button, label) => {
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    state.countQueue = async () => {
+      throw new UserDbTimeoutError()
+    }
+    renderProbe()
+
+    await act(async () => screen.getByText(button).click())
+    await waitFor(() => expect(outcomes).toEqual([`${label}:timeout`]))
+    expectNothingDone()
+  })
+
+  it("作り直しの写しがあるかを 5 秒で確かめられなければ、サーバーのログアウトも後始末もしない", async () => {
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    state.hasResetCopy = () => new Promise(() => {})
+    renderProbe()
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await act(async () => screen.getByText("logout-discard").click())
+      await act(() => vi.advanceTimersByTimeAsync(4_999))
+      expect(outcomes).toEqual([])
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(outcomes).toEqual(["logout:timeout"])
+    } finally {
+      vi.useRealTimers()
+    }
+    expectNothingDone()
   })
 
   it("破棄の指定があれば、変更があってもログアウトしてユーザー DB を消す", async () => {
@@ -372,6 +431,27 @@ describe("セッション切れ（セッションがないと確かめたとき�
     act(() => state.setSession({ data: sessionOf(A), isPending: false, error: null }))
     expect(JSON.parse(localStorage.getItem("lastKnownUser")!).verifiedAt).toBeGreaterThan(0)
     vi.unstubAllEnvs()
+  })
+
+  it("セッション切れで件数を数えられなければ何も消さない", async () => {
+    await getUserDb(A).tags.add({ id: "t", name: "野菜", createdAt: new Date(), updatedAt: new Date() })
+    storeKnown(A)
+    state.countQueue = async () => {
+      throw new UserDbTimeoutError()
+    }
+    renderProbe()
+
+    await waitFor(() => expect(readOfflineUser()).toBeNull())
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
+    expect(state.cleanupCalls).toEqual([])
+    expect(knownId()).toBe(A)
+    expect(await getUserDb(A).tags.count()).toBe(1)
+    // 鍵は残さない
+    expect(state.locked).toEqual([A])
+
+    // その後にオフラインになっても、ログイン中として出ない
+    act(() => state.setSession({ data: null, isPending: false, error: new TypeError("Failed to fetch") }))
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
   })
 
   it("401 でも同じに扱う", async () => {

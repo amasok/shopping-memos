@@ -20,10 +20,10 @@ vi.mock("@/contexts/AuthContext", () => ({
   }),
 }))
 // ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
-const queue = vi.hoisted(() => ({ count: 0 }))
+const queue = vi.hoisted(() => ({ count: 0, wait: null as Promise<number> | null }))
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
-  countQueue: async () => queue.count,
+  countQueue: async () => queue.wait ?? queue.count,
 }))
 vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 vi.mock("@/contexts/ThemeContext", async (importOriginal) => ({
@@ -40,6 +40,7 @@ vi.mock("@/components/features/settings/PasskeySection", () => ({ PasskeySection
 vi.mock("@/components/features/settings/EncryptionSection", () => ({ EncryptionSection: () => null }))
 vi.mock("@/components/pwa/InstallPrompt", () => ({ InstallPrompt: () => null }))
 
+import { UserDbTimeoutError } from "@/lib/auth/deviceCleanup"
 import SettingsPage from "../page"
 
 // jsdom の <dialog> は showModal / close を持たないことがあるので、開閉だけを再現する（ConfirmDialog 用）
@@ -88,6 +89,22 @@ describe("設定画面のログアウト（#62 O9 の D6）", () => {
     onlineOnly.disabled = true
     rerender(<SettingsPage />)
     expect(screen.queryByText("ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。")).toBeNull()
+  })
+
+  it("件数を数えている間はログアウトを押せず、数えられなければボタンの下に閉じて開き直す案内を出す（#354）", async () => {
+    let fail: (error: Error) => void = () => {}
+    queue.wait = new Promise<number>((_, reject) => (fail = reject))
+    render(<SettingsPage />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-button"))
+    })
+    expect(screen.getByTestId("logout-button")).toBeDisabled()
+    await act(async () => fail(new UserDbTimeoutError()))
+    queue.wait = null
+    expect(screen.getByTestId("logout-button")).toBeEnabled()
+    expect(screen.getByTestId("logout-error").textContent).toBe(
+      "ログアウトできませんでした。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください"
+    )
   })
 
   it("オンラインならログアウトが押せる", () => {

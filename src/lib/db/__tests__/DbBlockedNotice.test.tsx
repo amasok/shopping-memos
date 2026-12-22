@@ -24,12 +24,14 @@ describe("DbBlockedNotice", () => {
     state.blocked = false
   })
 
-  it("古いタブが DB の更新を止めている間だけ、ほかのタブを閉じる案内を出す", () => {
+  it("端末の DB を開けない間だけ、ほかのタブとアプリを閉じて開き直す案内を出す", () => {
     render(<DbBlockedNotice />)
     expect(screen.queryByTestId("db-blocked-notice")).toBeNull()
 
     setBlocked(true)
-    expect(screen.getByRole("alert")).toHaveTextContent("ほかのタブを閉じてください")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "データを読み込めません。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください。"
+    )
 
     setBlocked(false)
     expect(screen.queryByTestId("db-blocked-notice")).toBeNull()

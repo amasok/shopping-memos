@@ -17,6 +17,8 @@ import {
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
   syncLockName,
+  UserDbTimeoutError,
+  withinUserDbTimeout,
 } from "../deviceCleanup"
 
 /**
@@ -304,5 +306,36 @@ describe("countQueue", () => {
   it("DB が無ければ作らずに 0", async () => {
     expect(await countQueue(B)).toBe(0)
     expect(await Dexie.exists(userDbName(B))).toBe(false)
+  })
+
+  it("DB を開けないまま期限を過ぎたら、0 とせずに UserDbTimeoutError にする", async () => {
+    // ほかのページが開いたままの DB に、削除の要求が残っている
+    const stuck = await openBlockingConnection(userDbName(A))
+    indexedDB.deleteDatabase(userDbName(A))
+
+    await expect(countQueue(A, 50)).rejects.toBeInstanceOf(UserDbTimeoutError)
+    stuck.close()
+  })
+})
+
+describe("withinUserDbTimeout", () => {
+  it("期限の中なら結果も失敗もそのまま返す", async () => {
+    await expect(withinUserDbTimeout(Promise.resolve(3), 50)).resolves.toBe(3)
+    await expect(withinUserDbTimeout(Promise.reject(new Error("idb")), 50)).rejects.toThrow("idb")
+  })
+
+  it("既定では 5 秒で UserDbTimeoutError にする", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const settled = vi.fn()
+      const waiting = withinUserDbTimeout(new Promise(() => {})).catch(settled)
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await waiting
+      expect(settled).toHaveBeenCalledWith(expect.any(UserDbTimeoutError))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

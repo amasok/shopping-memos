@@ -4,10 +4,10 @@
 
 ## 段階 1: 案内とログアウト
 
-- [ ] 1.1 `src/lib/db/versionEvents.ts` の `blocked` を「待っているもの」の集まりに替え、`src/lib/db/index.ts` の `ShoppingMemosDB.open()`・`close()` で 5 秒を測る（design の D1）。テストは `src/lib/db/__tests__/userDb.test.ts`（「blocked が来なくても 5 秒で開けなければ案内を出し開けたら消す」「ゲストの DB が開けてもユーザー DB の案内は消えない」「すぐに開ければ案内を出さない」、閉じた接続と、閉じた後の `blocked` の案内が残らないこと）と `userDb.serviceWorker.attack.test.ts`（「Service Worker の入れ替え待ちが長いと案内を出すが DB は開かない」）
-- [ ] 1.2 `src/lib/db/provider.tsx` の `DbBlockedNotice` の文言を替え、`src/components/ui/LoadingSpinner.tsx` の `LoadingPage` が案内の間は帯を出さないようにする。テストは `DbBlockedNotice.test.tsx`・`ui-basics.test.tsx`（「端末の DB を開けない案内が出ている間は帯を出さない」）
-- [ ] 1.3 `src/lib/auth/deviceCleanup.ts` に `UserDbTimeoutError` と期限の関数を作り、`countQueue` に付ける。`src/contexts/AuthContext.tsx` の `signOutWith` の `hasResetCopy` にも付ける。テストは `deviceCleanup.test.ts`・`AuthContext.cleanup.test.tsx`。セッション切れの effect は、期限切れなら `markSessionEnded`・`lockUserDevice` をする（「セッション切れで件数を数えられなければ何も消さない」、期限切れでサーバーのログアウトを呼ばないこと）
-- [ ] 1.4 `src/components/features/sync/LogoutConfirmDialog.tsx` の `useLogoutFlow`（`start`・`confirmCopy`・`confirmChanges`・`logoutWith`）と `handleSyncThenLogout` に期限を付け、`onError` に理由を渡し、待っている間かを返す。`src/app/settings/page.tsx`・`AccountActions.tsx`・`OnboardingView.tsx` で文を出し分け、待っている間はボタンを押せなくする。テストは `LogoutConfirmDialog.test.tsx`（「件数を数えられなければログアウトせずに案内を出す」「作り直しの写しを確かめられなければログアウトせずに案内を出す」「確認の後に写しの状態を読めなければログアウトしない」「確かめている間はログアウトのボタンを押せない」「同期してからログアウトで数え直せなければ案内を出す」）
+- [x] 1.1 `src/lib/db/versionEvents.ts` の `blocked` を「待っているもの」の集まりに替え、`src/lib/db/index.ts` の `ShoppingMemosDB.open()`・`close()` で 5 秒を測る（design の D1）。テストは `src/lib/db/__tests__/userDb.test.ts`（「blocked が来なくても 5 秒で開けなければ案内を出し開けたら消す」「ゲストの DB が開けてもユーザー DB の案内は消えない」「すぐに開ければ案内を出さない」、閉じた接続と、閉じた後の `blocked` の案内が残らないこと）と `userDb.serviceWorker.attack.test.ts`（「Service Worker の入れ替え待ちが長いと案内を出すが DB は開かない」）
+- [x] 1.2 `src/lib/db/provider.tsx` の `DbBlockedNotice` の文言を替え、`src/components/ui/LoadingSpinner.tsx` の `LoadingPage` が案内の間は帯を出さないようにする。テストは `DbBlockedNotice.test.tsx`・`ui-basics.test.tsx`（「端末の DB を開けない案内が出ている間は帯を出さない」）
+- [x] 1.3 `src/lib/auth/deviceCleanup.ts` に `UserDbTimeoutError` と期限の関数を作り、`countQueue` に付ける。`src/contexts/AuthContext.tsx` の `signOutWith` の `hasResetCopy` にも付ける。テストは `deviceCleanup.test.ts`・`AuthContext.cleanup.test.tsx`。セッション切れの effect は、期限切れなら `markSessionEnded`・`lockUserDevice` をする（「セッション切れで件数を数えられなければ何も消さない」、期限切れでサーバーのログアウトを呼ばないこと）
+- [x] 1.4 `src/components/features/sync/LogoutConfirmDialog.tsx` の `useLogoutFlow`（`start`・`confirmCopy`・`confirmChanges`・`logoutWith`）と `handleSyncThenLogout` に期限を付け、`onError` に理由を渡し、待っている間かを返す。`src/app/settings/page.tsx`・`AccountActions.tsx`・`OnboardingView.tsx` で文を出し分け、待っている間はボタンを押せなくする。テストは `LogoutConfirmDialog.test.tsx`（「件数を数えられなければログアウトせずに案内を出す」「作り直しの写しを確かめられなければログアウトせずに案内を出す」「確認の後に写しの状態を読めなければログアウトしない」「確かめている間はログアウトのボタンを押せない」「同期してからログアウトで数え直せなければ案内を出す」）
 
 ## 段階 2: 同期のロックと後始末
 

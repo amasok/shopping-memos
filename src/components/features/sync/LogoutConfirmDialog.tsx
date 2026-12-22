@@ -5,7 +5,14 @@ import { Button, ConfirmDialog } from "@/components/ui"
 import { useAuth, type LogoutOptions } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { readResetCopyView } from "@/infrastructure/sync/resetCopy"
-import { countQueue, hasResetCopy, ResetCopyLeftError, UnsentChangesError } from "@/lib/auth/deviceCleanup"
+import {
+  countQueue,
+  hasResetCopy,
+  ResetCopyLeftError,
+  UnsentChangesError,
+  UserDbTimeoutError,
+  withinUserDbTimeout,
+} from "@/lib/auth/deviceCleanup"
 import { cn } from "@/lib/utils"
 
 export const RESET_COPY_TITLE = "作り直しの待ちのデータがあります"
@@ -14,6 +21,17 @@ export const UNSENT_TITLE = "送っていない変更があります"
 export const unsentMessage = (count: number) => `送っていない変更が ${count} 件あります。ログアウトすると失われます。`
 export const remainingMessage = (count: number) => `送れなかった変更が ${count} 件あります`
 
+/** ログアウトできなかった理由。userDbTimeout は、端末の DB を期限までに読めなかった（#354） */
+export type LogoutFailure = "userDbTimeout" | "other"
+
+const failureOf = (error: unknown): LogoutFailure => (error instanceof UserDbTimeoutError ? "userDbTimeout" : "other")
+
+/** ログアウトのボタンの下に出す文 */
+export const logoutFailedMessage = (failure: LogoutFailure) =>
+  failure === "userDbTimeout"
+    ? "ログアウトできませんでした。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください"
+    : "ログアウトできませんでした。通信を確かめてもう一度お試しください"
+
 interface LogoutConfirmDialogProps {
   isOpen: boolean
   /** ユーザー DB のキューの件数（1 以上） */
@@ -21,8 +39,8 @@ interface LogoutConfirmDialogProps {
   onClose: () => void
   /** logout か logoutAllDevices */
   onLogout: (options: LogoutOptions) => Promise<void>
-  /** ログアウトに失敗したとき（サーバーのエラー・通信のエラー） */
-  onError: () => void
+  /** ログアウトに失敗したとき（サーバーのエラー・通信のエラー・端末の DB を読めない） */
+  onError: (failure: LogoutFailure) => void
 }
 
 /**
@@ -62,7 +80,7 @@ export function LogoutConfirmDialog({ isOpen, count, onClose, onLogout, onError 
       }
       setRemaining(null)
       onClose()
-      onError()
+      onError(failureOf(error))
     }
   }
 
@@ -79,10 +97,10 @@ export function LogoutConfirmDialog({ isOpen, count, onClose, onLogout, onError 
       let left: number
       try {
         left = await countQueue(user.id)
-      } catch {
+      } catch (error) {
         setRemaining(null)
         onClose()
-        onError()
+        onError(failureOf(error))
         return
       }
       if (left > 0) {
@@ -164,11 +182,13 @@ interface LogoutFlowProps {
   /** オフラインになったら閉じる（D6） */
   disabled: boolean
   onLogout: (options: LogoutOptions) => Promise<void>
-  onError: () => void
+  onError: (failure: LogoutFailure) => void
 }
 
 /**
- * ログアウトのボタンを押したあとの流れ（D4）。作り直しの待ちのデータがあれば、先に消えてよいかを確かめる（#299）。ユーザー DB のキューを直接数え、0 なら今の確認、1 以上なら LogoutConfirmDialog
+ * ログアウトのボタンを押したあとの流れ（D4）。作り直しの待ちのデータがあれば、先に消えてよいかを確かめる（#299）。ユーザー DB のキューを直接数え、0 なら今の確認、1 以上なら LogoutConfirmDialog。
+ * 端末の DB を期限までに読めなければ、ログアウトせずに onError で知らせる（#354）。
+ * pending の間（確かめている間と、確認の後にログアウトが終わるまで）は、呼ぶ側がボタンを押せなくする
  */
 export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout, onError }: LogoutFlowProps) {
   const { user } = useAuth()
@@ -177,11 +197,21 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
   const [copyOpen, setCopyOpen] = useState(false)
   /** 作り直しの待ちのデータが消えてよいと、この流れの中で確かめたときの、写しの状態 */
   const confirmedPhase = useRef<string | null>(null)
+  const [pending, setPending] = useState(false)
+
+  const whilePending = async (work: () => Promise<void>) => {
+    setPending(true)
+    try {
+      await work()
+    } finally {
+      setPending(false)
+    }
+  }
 
   const logoutWith = async (options: LogoutOptions) => {
     try {
       if (user && confirmedPhase.current !== null) {
-        const copy = await readResetCopyView(user.id)
+        const copy = await withinUserDbTimeout(readResetCopyView(user.id))
         // 確かめた後の同期で作り直しに気づき、未送信の変更などが写しに移ったら、確かめ直す
         if (copy && copy.phase !== confirmedPhase.current) throw new ResetCopyLeftError()
         await onLogout({ ...options, discardResetCopy: true })
@@ -195,23 +225,23 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
 
   const confirmCopy = async () => {
     try {
-      confirmedPhase.current = user ? ((await readResetCopyView(user.id))?.phase ?? null) : null
-    } catch {
-      onError()
+      confirmedPhase.current = user ? ((await withinUserDbTimeout(readResetCopyView(user.id)))?.phase ?? null) : null
+    } catch (error) {
+      onError(failureOf(error))
       return
     }
     await confirmChanges()
   }
 
-  const start = async () => {
+  const checkCopy = async () => {
     confirmedPhase.current = null
     try {
-      if (user && (await hasResetCopy(user.id))) {
+      if (user && (await withinUserDbTimeout(hasResetCopy(user.id)))) {
         setCopyOpen(true)
         return
       }
-    } catch {
-      onError()
+    } catch (error) {
+      onError(failureOf(error))
       return
     }
     await confirmChanges()
@@ -221,9 +251,9 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
     let count = 0
     try {
       count = user ? await countQueue(user.id) : 0
-    } catch {
+    } catch (error) {
       // 数えられなければログアウトしない（変更があるかわからないまま捨てない）
-      onError()
+      onError(failureOf(error))
       return
     }
     if (count > 0) setUnsentCount(count)
@@ -231,10 +261,10 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
   }
 
   const confirmPlain = () => {
-    logoutWith({ discard: false }).catch((error: unknown) => {
+    whilePending(() => logoutWith({ discard: false })).catch((error: unknown) => {
       // 確かめたあとに変更が増えた
       if (error instanceof UnsentChangesError) setUnsentCount(error.count)
-      else onError()
+      else onError(failureOf(error))
     })
   }
 
@@ -243,7 +273,7 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
       <ConfirmDialog
         isOpen={copyOpen && !disabled}
         onClose={() => setCopyOpen(false)}
-        onConfirm={() => void confirmCopy()}
+        onConfirm={() => void whilePending(confirmCopy)}
         title={RESET_COPY_TITLE}
         message={RESET_COPY_MESSAGE}
         confirmLabel="消してログアウトに進む"
@@ -264,11 +294,11 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
         isOpen={unsentCount !== null && !disabled}
         count={unsentCount ?? 0}
         onClose={() => setUnsentCount(null)}
-        onLogout={logoutWith}
+        onLogout={(options) => whilePending(() => logoutWith(options))}
         onError={onError}
       />
     </>
   )
 
-  return { start, dialogs }
+  return { start: () => whilePending(checkCopy), pending, dialogs }
 }

@@ -1,5 +1,6 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
+import { DB_OPEN_TIMEOUT_MS } from "@/lib/db/versionEvents"
 import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { defaultLocks, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
@@ -44,6 +45,30 @@ export class ResetCopyLeftError extends Error {
   constructor() {
     super("作り直しの待ちのデータがこの端末にあります")
     this.name = "ResetCopyLeftError"
+  }
+}
+
+/**
+ * 端末の DB を期限までに読めなかった（#354）。ほかのページが止まっていると、開くのを待ち続けることがある。
+ * ログアウトの前の確かめでこれになったら、サーバーのログアウトも端末の後始末もせずに止まる
+ */
+export class UserDbTimeoutError extends Error {
+  constructor() {
+    super("端末のデータを時間内に読めませんでした")
+    this.name = "UserDbTimeoutError"
+  }
+}
+
+/** 端末の DB の読みを期限まで待つ。過ぎたら UserDbTimeoutError（読みそのものは取り消せず、裏で続く） */
+export async function withinUserDbTimeout<T>(work: Promise<T>, timeoutMs: number = DB_OPEN_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new UserDbTimeoutError()), timeoutMs)
+  })
+  try {
+    return await Promise.race([work, timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -275,9 +300,10 @@ export async function userDbExists(userId: string): Promise<boolean> {
 
 /**
  * ユーザー DB のキューの全件（pending・inflight・failed。D4）。
- * 同期エンジンの状態ではなく DB を直接数える。DB が無ければ作らずに 0
+ * 同期エンジンの状態ではなく DB を直接数える。DB が無ければ作らずに 0。
+ * 期限までに数えられなければ UserDbTimeoutError（変更があるかわからないので、0 とは扱わない）
  */
-export async function countQueue(userId: string): Promise<number> {
-  if (!(await userDbExists(userId))) return 0
-  return getUserDb(userId).syncQueue.count()
+export function countQueue(userId: string, timeoutMs?: number): Promise<number> {
+  const count = async () => ((await userDbExists(userId)) ? getUserDb(userId).syncQueue.count() : 0)
+  return withinUserDbTimeout(count(), timeoutMs)
 }

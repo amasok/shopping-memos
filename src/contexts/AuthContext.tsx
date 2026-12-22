@@ -15,6 +15,7 @@ import {
   retryPendingUserDbDeletion,
   UnsentChangesError,
   userDbExists,
+  withinUserDbTimeout,
 } from "@/lib/auth/deviceCleanup"
 import {
   clearLastKnownUser,
@@ -64,7 +65,8 @@ interface AuthContextType {
   /**
    * ログアウトする。成功したら端末の後始末（ユーザー DB・ランタイムキャッシュ・lastKnownUser）をしてホームを読み込み直す。
    * 作り直しの待ちのデータがあり discardResetCopy が true でなければ ResetCopyLeftError、
-   * 送っていない変更があり discard が true でなければ UnsentChangesError、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
+   * 送っていない変更があり discard が true でなければ UnsentChangesError、
+   * それらを 5 秒で確かめられなければ UserDbTimeoutError（#354）、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
    */
   logout: (options?: LogoutOptions) => Promise<void>
   /** この端末を含む、すべての端末のセッションを無効にする（#61 A4）。確かめと後始末は logout と同じ */
@@ -211,7 +213,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setExpiredId(null)
         return
       }
-      const count = await countQueue(prev.id)
+      // 数えられなければ（期限切れなど）、変更があるときと同じく残す。次の起動で確かめ直す（#354）
+      const count = await countQueue(prev.id).catch((cause: unknown) => {
+        console.error("Failed to count unsent changes:", cause)
+        return null
+      })
       if (loggingOut.current || cancelled) return
       if (count === 0) {
         await cleanupUserDevice(prev.id)
@@ -272,7 +278,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       failure: string,
       { discard = false, discardResetCopy = false }: LogoutOptions = {}
     ) => {
-      if (userId && !discardResetCopy && (await hasResetCopy(userId))) throw new ResetCopyLeftError()
+      // 期限までに確かめられなければ UserDbTimeoutError で止まる（まだ何も変えていない。#354）
+      if (userId && !discardResetCopy && (await withinUserDbTimeout(hasResetCopy(userId)))) throw new ResetCopyLeftError()
       if (userId && !discard) {
         const count = await countQueue(userId)
         if (count > 0) throw new UnsentChangesError(count)
