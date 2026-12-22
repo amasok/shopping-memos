@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
 
 /**
  * 暗号化の鍵の準備と解除（#299 の段階 2。tasks 2.6）
@@ -168,6 +168,20 @@ test("PRF のあるパスキーなら包みができ、次のパスキーのロ�
   await shot(page, "07-unlock-passkey")
   await page.getByTestId("unlock-passkey").click()
   await expect(page.getByTestId("encryption-open-state")).toContainText("開いています")
+
+  // データの暗号化が始まった利用者は、期限が切れたら、開くまで閉じられない画面で解除を求める
+  await trpcMutation(page.request, "e2ee.startEncryption", undefined)
+  await changeStoredKey(page, 24 * 60 + 1)
+  await page.goto("/")
+  await expect(page.getByTestId("key-unlock")).toBeVisible()
+  await expect(page.getByTestId("key-dialog-close")).toHaveCount(0)
+  await shot(page, "14-unlock-required")
+  await page.getByTestId("unlock-to-settings").click()
+  await page.waitForURL(`${E2E_ORIGIN}/settings`)
+  await expect(page.getByTestId("key-unlock")).toHaveCount(0)
+  await page.goto("/")
+  await page.getByTestId("unlock-passkey").click()
+  await expect(page.getByTestId("key-unlock")).toHaveCount(0)
 })
 
 test("PRF のないパスキーなら復旧キーの包みだけで、ログインの後に復旧キーを求める", async ({ page }) => {
