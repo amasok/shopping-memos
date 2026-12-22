@@ -110,6 +110,8 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
     })
     await retirePersonalData(db, USER, 2, true)
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
+    // 取り消された写しを「書き戻し」として生き返らせない。聞き直す
+    expect((await readResetCopy(db))?.phase).toBe("ask")
   })
 })
 
