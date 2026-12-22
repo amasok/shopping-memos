@@ -10,7 +10,8 @@ import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
  * `encryptedText(<SQL のテーブル名>, <SQL の列名>)` で列を作る。DB の型は text のまま。
  * - 書き込み: いつも暗号化する（段階 4。暗号文の形をした入力も、そのまま書かずに暗号化する）
  * - 読み出し: 暗号文は復号して返す。暗号文の形でない値（平文・知らない方式）と、暗号文の形なのに復号できない値は
- *   EncryptedValueError（値は返さない。段階 4 で、移行の間の平文の受け付けをやめた）
+ *   EncryptedValueError（値は返さない。段階 4 で、移行の間の平文の受け付けをやめた）。
+ *   #306 の認証の記録の列だけは、移行の間 `acceptPlaintext` を付けて、平文をそのまま返す
  * - 鍵の設定が正しくなければ、読み書きの前に例外にする（平文で書いて続けない）
  *
  * この列を WHERE・ORDER BY・JOIN の条件や生の sql の中で使わない（暗号文は毎回違うので一致しない。
@@ -51,10 +52,23 @@ export function encodeEncryptedValue(value: string, info: EncryptedColumnInfo): 
   return encryptField(value, fieldAad(info.table, info.column), currentFieldKeyring())
 }
 
-/** 読んだ値（暗号文なら復号。平文・知らない方式・復号できない値は EncryptedValueError） */
-export function decodeEncryptedValue(value: string, info: EncryptedColumnInfo): string {
+export interface EncryptedReadOptions {
+  /** 移行の間だけ、暗号文の形でない値（平文）をそのまま返す（#306 の design D2。段階 4 で消す） */
+  acceptPlaintext?: boolean
+}
+
+/**
+ * 読んだ値（暗号文なら復号。平文・知らない方式・復号できない値は EncryptedValueError）。
+ * acceptPlaintext なら、暗号文の形でない値だけをそのまま返す。暗号文の形で復号できない値は、このときも例外にする
+ */
+export function decodeEncryptedValue(
+  value: string,
+  info: EncryptedColumnInfo,
+  { acceptPlaintext = false }: EncryptedReadOptions = {}
+): string {
   const keyring = currentFieldKeyring()
   const label = `${info.table}.${info.column}`
+  if (acceptPlaintext && !isEnvelope(value)) return value
   try {
     if (!isEnvelope(value)) throw new EncryptedValueError(label)
     return decryptField(value, fieldAad(info.table, info.column), keyring)
@@ -64,14 +78,17 @@ export function decodeEncryptedValue(value: string, info: EncryptedColumnInfo): 
   }
 }
 
-/** 暗号化する列を作る。table と column は、その列の SQL のテーブル名と列名 */
-export function encryptedText(table: string, column: string) {
+/**
+ * 暗号化する列を作る。table と column は、その列の SQL のテーブル名と列名。
+ * options は、平文の行が残っている移行の間だけ使う（書き込みは、いつも暗号化する）
+ */
+export function encryptedText(table: string, column: string, options: EncryptedReadOptions = {}) {
   const info: EncryptedColumnInfo = { table, column }
   const fieldConfig: EncryptedFieldConfig = { ...info, [ENCRYPTED_MARK]: true }
   return customType<{ data: string; driverData: string; config: EncryptedFieldConfig }>({
     dataType: () => "text",
     toDriver: (value) => encodeEncryptedValue(value, info),
-    fromDriver: (value) => decodeEncryptedValue(value, info),
+    fromDriver: (value) => decodeEncryptedValue(value, info, options),
   })(column, fieldConfig)
 }
 
