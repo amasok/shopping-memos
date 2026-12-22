@@ -21,7 +21,7 @@
    npx vercel env add AUTH_INVESTIGATION_TOKEN production --sensitive
    ```
 
-3. Vercel の画面の Deployments で、Production の最新のデプロイを Redeploy する。**この後、トークンを消すまでに作られた Production のデプロイを控えておく**（4 の片付けで消す）
+3. Vercel の画面の Deployments で、Production の最新のデプロイを Redeploy する。**2 でトークンを足した時から、消すまでに作られた Production のデプロイを控えておく**（4 の片付けで消す）
 
 ## 2. 見る
 
@@ -65,7 +65,7 @@ bash scripts/auth-investigation.sh https://list.kounoco.net
    ```
 
 2. Production の最新のデプロイを Redeploy する（環境変数を消しただけでは、動いているデプロイのトークンは消えない）
-3. **トークンを置いている間に作られたデプロイを、Vercel の画面の Deployments から消す**（1 の 3 の Redeploy から、この 2 の Redeploy の前までの全部）。古いデプロイは生成 URL で残り、そこではトークンがまだ使えるため。消すまでは、Instant Rollback でそこに戻さない
+3. **トークンを置いている間に作られたデプロイを、Vercel の画面の Deployments から消す**（1 の 2 で足した時から、この 2 の Redeploy の前までの全部。その間の main のデプロイも含む）。古いデプロイは生成 URL で残り、そこではトークンがまだ使えるため。消すまでは、Instant Rollback でそこに戻さない
 4. 404 になったのを確かめる。スクリプトをもう一度流して「404 です」と出ればよい
 5. パスワードマネージャーのトークンを消す（次の調査では新しく作る）
 

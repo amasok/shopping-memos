@@ -33,7 +33,7 @@
 - [x] 3.2 `authRecordReader.ts` と route をテストを先に書いて作る（「利用者の認証の記録を復号して返す」「見たことが記録に残る」「500 件を超える記録も最初の 1 件まで見られる」「期限を過ぎた記録は返さない」「閲覧を記録できなければ何も返さない」「いない利用者なら見つからないと返す」「復号できない値があってもほかの記録は返る」「調査用のトークンがないか違えば 404 を返す」「理由のない要求は断る」）
 - [x] 3.3 `scripts/auth-investigation.sh` とテストを作り、`npm run test:scripts` に足す（https だけ・トークンも本文も curl の引数に出さない・応答をファイルに書かない・続きを取る・制御文字のエスケープ）
 - [x] 3.4 文書: `docs/operations/auth-investigation.md`（新規。トークンは Production だけ・Sensitive、使った後の古いデプロイの片付け、履歴が 1 日 50 件に達した日の見方を含む）、`docs/operations/encryption-keys.md`（対象の列・`OTP_EVENT_HMAC_KEY` を入れ替えたときの影響・24 時間待ってからの書き戻し・A の直前に暗号文の形の行を探して消す SQL・`VACUUM FULL` の表）、`docs/INFRASTRUCTURE.md`、`.env.example`、`docs/design-doc.md` の「6. データモデル」
-- [ ] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:scripts`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 3.5 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:scripts`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`（`test:run` と `test:e2e:local` の全体は PR の CI で流す。手元では関係するテストだけ）
 
 ## 4. 平文を受け付けない（リリース B。contract）
 

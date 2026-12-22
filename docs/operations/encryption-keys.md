@@ -206,8 +206,14 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
 
 > **A が出た後は、絶対に流さない。** A の後は正しい行もすべてこの形になるので、`DELETE` が正しい暗号文の行まで消し、**全員がログアウトになる**。A を出した後で前の版に戻していても、同じ理由で流さない。A のコードは develop に入った時点で Preview で動いているので、Preview（Neon の develop ブランチ）でも流さない。
 
-1. Vercel の画面で、Production の今のデプロイがリリース A より前で、A を一度も出していないのを確かめる
-2. Neon の SQL Editor で本番のブランチを選び、**先に件数を見る**
+1. A を一度も出していないのを確かめる。Vercel の画面で Production の今のデプロイがリリース A より前なのを見て、Neon の SQL Editor（本番のブランチ）で次の 2 つがどちらも 0 なのを見る（A のコードだけが書く行。**1 件でもあれば A がもう動いているので、ここで止める**）
+
+   ```sql
+   SELECT (SELECT count(*) FROM login_events) AS login_events,
+          (SELECT count(*) FROM otp_events WHERE ip_hash IS NOT NULL) AS hashed_otp_events;
+   ```
+
+2. 同じ画面で、**先に件数を見る**
 
    ```sql
    SELECT count(*) FROM auth_sessions
@@ -215,12 +221,14 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
       OR user_agent ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$';
    ```
 
-3. ふつうは 0 件で、何もしない。1〜数件なら、同じ条件で消す。**それより多ければ、A がもう出ている見込みなので、消さずに止める**
+3. ふつうは 0 件で、何もしない。1〜数件なら、同じ条件で消す。**それより多ければ、A がもう出ている見込みなので、消さずに止める**（`NOT EXISTS` は、A が動いた跡があれば 1 件も消さないための止め。外さない）
 
    ```sql
    DELETE FROM auth_sessions
-   WHERE ip_address ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$'
-      OR user_agent ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$';
+   WHERE (ip_address ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$'
+       OR user_agent ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$')
+     AND NOT EXISTS (SELECT 1 FROM login_events)
+     AND NOT EXISTS (SELECT 1 FROM otp_events WHERE ip_hash IS NOT NULL);
    ```
 
 4. 続けてリリース A を出す（migration は、この手順の前に `migrate-production.yml` で当てておく）
