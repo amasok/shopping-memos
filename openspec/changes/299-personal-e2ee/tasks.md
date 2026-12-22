@@ -19,7 +19,7 @@
 - [x] 1.11 保守用の API の `status` に、E2EE の件数と人数を足す（「status は E2EE の件数と人数だけを返す」）。`/api/ogp` が URL をログに出さないことのテストを足す（「/api/ogp は URL をログに出さない」）
 - [x] 1.12 `users.last_seen_at` を足し（同じ migration。既存の行は当てた時刻）、ログインと sync.pull（1 日に 1 回まで）で進める（「ログインすると最後に使った日時が進む」「sync.pull は 1 日に 1 回だけ書く」）
 - [x] 1.14 段階 1 の前半のレビューの残り: `setup` で新しい鍵の組ができたときのメール（「新しい鍵の組ができると本人に知らせる」）、論理削除から 30 日たった包みの掃除（ログインのときに 1 日 1 回まで。「論理削除から 30 日たった包みだけを消す」）、回数の上限の表（rate-limit「作り直しの申し込みは 1 時間に 20 回を超えると断り、取り消しは断らない」「違う authKey の包みの変更は回数に数えない」）
-- [ ] 1.13 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 1.13 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 2: 鍵の準備・PRF・メモリだけの解除（リリース B。A が本番に出てから）
 
