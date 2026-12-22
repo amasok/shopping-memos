@@ -239,11 +239,12 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
 >
 > 例外: 下の 1 の行に `kind = 'locked'` がなく、全部で数件だけなら、待たずに流してよい（解けるロックがなく、上限の数え直しも数件で済む）。
 
-1. 24 時間以内の、`ip_hash` のない行が 0 件なのを確かめる（0 でなければ待つ。A から前の版に戻した時間があれば、もう一度 A を出してから 24 時間待つ）
+1. 24 時間以内の、`ip_hash` のない行が 0 件（結果が 0 行）なのを確かめる（0 でなければ待つ。A から前の版に戻した時間があれば、もう一度 A を出してから 24 時間待つ）
 
    ```sql
-   SELECT count(*) FROM otp_events
-   WHERE ip_hash IS NULL AND created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours';
+   SELECT kind, count(*) FROM otp_events
+   WHERE ip_hash IS NULL AND created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours'
+   GROUP BY kind;
    ```
 
 2. 残りが 0 になるまで流し、`status` で、上の表の列の `plaintext` と `undecryptable` が 0 なのを確かめる（`MAINTENANCE_TOKEN` の置き方は 2、片付けは 7）
