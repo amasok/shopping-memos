@@ -125,7 +125,7 @@ export const server = {
 }
 
 /** useKeySet の代わり */
-export function useFakeKeySet(enabled: boolean) {
+export function useFakeKeySet(userId: string | null) {
   const data = useSyncExternalStore(
     (listener) => {
       listeners.add(listener)
@@ -133,7 +133,7 @@ export function useFakeKeySet(enabled: boolean) {
     },
     () => current
   )
-  return enabled ? { data, isSuccess: true, isError: false } : { data: undefined, isSuccess: false, isError: false }
+  return userId !== null ? { data, isSuccess: true, isError: false } : { data: undefined, isSuccess: false, isError: false }
 }
 
 export async function click(testId: string) {

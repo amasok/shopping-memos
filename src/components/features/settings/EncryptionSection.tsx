@@ -29,7 +29,7 @@ type Flow =
 /** 設定画面の「暗号化」の欄（#299 の段階 2。ログイン中だけ） */
 export function EncryptionSection() {
   const { user, status } = useAuth()
-  const { data: keySet, isSuccess, isError } = useKeySet(status === "authenticated")
+  const { data: keySet, isError } = useKeySet(status === "authenticated" ? (user?.id ?? null) : null)
   if (!user || status !== "authenticated") return null
   return (
     <div className="rounded-xl bg-card p-4 shadow-sm" data-testid="encryption-section">
@@ -37,8 +37,9 @@ export function EncryptionSection() {
         <Lock className="h-5 w-5" style={{ color: "var(--theme-primary)" }} />
         <h2 className="font-semibold text-gray-900">暗号化</h2>
       </div>
-      {isSuccess && <EncryptionContent userId={user.id} keySet={keySet} />}
-      {!isSuccess && isError && (
+      {/* 読み直しに失敗しても、前に読めた値で出し続ける（送り直しの途中の画面と、送る内容を捨てないため） */}
+      {keySet !== undefined && <EncryptionContent key={user.id} userId={user.id} keySet={keySet} />}
+      {keySet === undefined && isError && (
         <p className="mt-3 text-sm text-gray-500">暗号化の状態を読み込めませんでした</p>
       )}
     </div>
@@ -46,7 +47,7 @@ export function EncryptionSection() {
 }
 
 function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet | null }) {
-  const api = useE2eeApi()
+  const api = useE2eeApi(userId)
   const { data: passkeyData } = authClient.useListPasskeys()
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
   const onlineOnly = useOnlineOnly()
@@ -100,7 +101,13 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
       )}
 
       {ready && resetState(ready) !== "none" && (
-        <ResetPendingNotice userId={userId} keySet={ready} api={api} disabled={disabled} />
+        <ResetPendingNotice
+          userId={userId}
+          keySet={ready}
+          api={api}
+          disabled={disabled}
+          onDeviceDataLeft={() => setNotice(E2EE_MESSAGES.deviceDataLeft)}
+        />
       )}
 
       {ready && passkeys.length > 0 && (

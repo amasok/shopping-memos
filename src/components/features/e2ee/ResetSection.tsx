@@ -24,7 +24,7 @@ export function resetState(keySet: KeySet, now: number = Date.now()): "none" | "
 
 function resetErrorMessage(error: unknown): string {
   if (error instanceof UnsentChangesError) {
-    return `まだ送っていない変更が ${error.count} 件あります。同期が終わってから、もう一度お試しください`
+    return `まだ送っていない変更が ${error.count} 件あります。同期が終わるのを待つか、送信できなかった変更を破棄してから、もう一度お試しください`
   }
   switch (serverErrorCode(error)) {
     case null:
@@ -72,7 +72,16 @@ interface ResetProps {
 }
 
 /** 申し込みがあるときの知らせ（日付・取り消し・実行） */
-export function ResetPendingNotice({ userId, keySet, api, disabled }: ResetProps) {
+export function ResetPendingNotice({
+  userId,
+  keySet,
+  api,
+  disabled,
+  onDeviceDataLeft,
+}: ResetProps & {
+  /** サーバーでは消えたが、端末のデータを消せなかった（実行の後はこの知らせごと消えるので、外で出す） */
+  onDeviceDataLeft: () => void
+}) {
   const [cancelling, setCancelling] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -86,7 +95,9 @@ export function ResetPendingNotice({ userId, keySet, api, disabled }: ResetProps
     try {
       await api.executeReset()
     } catch (cause) {
-      if (serverErrorCode(cause) !== null) throw cause
+      // 前に押したときの応答が届いていなければ、もう一度押したときは「申し込みがない」と返る
+      const code = serverErrorCode(cause)
+      if (code !== null && code !== E2EE_ERRORS.resetNotRequested) throw cause
       const current = await api.getKeySet()
       if (!current || current.generation === keySet.generation) throw cause
     }
@@ -109,7 +120,7 @@ export function ResetPendingNotice({ userId, keySet, api, disabled }: ResetProps
       window.location.assign("/")
     } catch (cause) {
       if (executed) {
-        setError("個人のデータを消しましたが、この端末に残ったデータを消せませんでした。いちどログアウトしてください")
+        onDeviceDataLeft()
       } else if (serverErrorCode(cause) === SESSION_NOT_FRESH) setReauth(true)
       else setError(resetErrorMessage(cause))
     } finally {
@@ -152,7 +163,7 @@ export function ResetPendingNotice({ userId, keySet, api, disabled }: ResetProps
         onClose={() => setConfirming(false)}
         onConfirm={() => void execute()}
         title="個人のデータを消して作り直す"
-        message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。グループのデータは残ります"
+        message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。グループのデータは残ります。ほかの端末でも使っているときは、その端末でいちどログアウトしてください"
         confirmLabel="消して作り直す"
         confirmVariant="danger"
       />

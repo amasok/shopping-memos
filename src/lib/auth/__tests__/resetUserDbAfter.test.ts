@@ -13,20 +13,21 @@ async function seed(queue = 0) {
   const db = getUserDb(USER)
   const at = new Date()
   await db.tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
-  for (let i = 0; i < queue; i++) {
-    const op: SyncQueueItem = {
-      id: `op${i}`,
-      seq: i + 1,
-      entity: "item",
-      entityId: `e${i}`,
-      type: "create",
-      clientTime: at.toISOString(),
-      retryCount: 0,
-      status: "pending",
-    }
-    await db.syncQueue.add(op)
-  }
+  for (let i = 0; i < queue; i++) await db.syncQueue.add(op(i))
   return db
+}
+
+function op(i: number): SyncQueueItem {
+  return {
+    id: `op${i}`,
+    seq: i + 1,
+    entity: "item",
+    entityId: `e${i}`,
+    type: "create",
+    clientTime: new Date().toISOString(),
+    retryCount: 0,
+    status: "pending",
+  }
 }
 
 describe("resetUserDbAfter", () => {
@@ -58,6 +59,13 @@ describe("resetUserDbAfter", () => {
     await expect(resetUserDbAfter(USER, work, null)).rejects.toBeInstanceOf(UnsentChangesError)
     expect(work).not.toHaveBeenCalled()
     expect(await db.tags.count()).toBe(1)
+  })
+
+  it("サーバーの作業の間に積まれた変更（グループの商品など）は、次の同期で送れるように残す", async () => {
+    const db = await seed()
+    await resetUserDbAfter(USER, () => db.syncQueue.add(op(0)), null)
+    expect(await getUserDb(USER).syncQueue.count()).toBe(1)
+    expect(await getUserDb(USER).tags.count()).toBe(0)
   })
 
   it("ユーザーの DB がなければ、作らずに済ませる", async () => {

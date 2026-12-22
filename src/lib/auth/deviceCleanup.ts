@@ -191,8 +191,10 @@ export async function resetUserDbAfter(
     if (count > 0) throw new UnsentChangesError(count)
     await serverWork()
     if (!(await userDbExists(userId))) return
-    const { tables } = getUserDb(userId)
-    await getUserDb(userId).transaction("rw", tables, () => Promise.all(tables.map((table) => table.clear())))
+    const db = getUserDb(userId)
+    // サーバーの作業の間に積まれた変更（グループの商品など）は、次の同期で送れるように残す
+    const tables = db.tables.filter((table) => table.name !== db.syncQueue.name)
+    await db.transaction("rw", tables, () => Promise.all(tables.map((table) => table.clear())))
   }
   if (locks) await locks.request(syncLockName(userId), work)
   else await work()
