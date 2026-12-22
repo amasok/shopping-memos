@@ -8,10 +8,15 @@ const pushService = vi.hoisted(() => vi.fn())
 const pullService = vi.hoisted(() => vi.fn())
 const groupRepo = vi.hoisted(() => ({ findByUserId: vi.fn() }))
 const merge = vi.hoisted(() => vi.fn())
+const recordUserSeen = vi.hoisted(() => vi.fn())
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/modules/sync/infrastructure/repositories/DrizzleSyncRepository", () => ({ syncRepository: syncRepo }))
 vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository", () => ({ groupRepository: groupRepo }))
+vi.mock("@/modules/identity/infrastructure/repositories/userActivity", async (orig) => ({
+  ...(await orig<typeof import("@/modules/identity/infrastructure/repositories/userActivity")>()),
+  recordUserSeen,
+}))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({ dataMergeService: { merge } }))
 vi.mock("@/modules/sync/application/services/SyncPushService", () => ({ syncPushService: { push: pushService } }))
 vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => ({
@@ -73,6 +78,14 @@ describe("sync.pull（#62 O5）", () => {
     pullService.mockResolvedValue(out)
     expect(await caller().pull({ protocolVersion: 2, cursor: "abc" })).toEqual(out)
     expect(pullService).toHaveBeenCalledWith("user-1", "abc")
+  })
+
+  it("最後に使った日時を、1 日に 1 回までの指定で記録する（#299）", async () => {
+    pullService.mockResolvedValue({})
+    await caller().pull({ protocolVersion: 2 })
+    expect(recordUserSeen).toHaveBeenCalledWith(expect.anything(), "user-1", expect.any(Date), {
+      minIntervalMs: 24 * 60 * 60 * 1000,
+    })
   })
 
   it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.pull は何も読まない。#298）", async () => {

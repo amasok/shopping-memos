@@ -130,7 +130,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
           status: "applied",
         })
       }
-      const { changes } = await syncPullService.pull(owner)
+      const { changes } = await syncPullService.pull(owner, undefined)
       expect(new Map(changes.tags.filter((t) => tags.has(t.id as string)).map((t) => [t.id, t.name]))).toEqual(tags)
       await db.delete(schema.e2eeKeySets).where(drizzle.eq(schema.e2eeKeySets.userId, owner))
     })

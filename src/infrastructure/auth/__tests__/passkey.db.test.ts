@@ -471,6 +471,68 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
     })
   })
 
+  describe("暗号化の鍵の包みと最後に使った日時（#299）", () => {
+    const wrapsOf = (userId: string) =>
+      db.select().from(schema.e2eeKeyWraps).where(drizzle.eq(schema.e2eeKeyWraps.userId, userId))
+    const insertWrap = (userId: string, kind: string, ref: string) =>
+      db
+        .insert(schema.e2eeKeyWraps)
+        .values({ id: crypto.randomUUID(), userId, kind, ref, target: "account", targetVersion: 1, wrapped: "w1.x" })
+    const credentialOf = async (passkeyId: string) =>
+      (await db.select().from(schema.passkeys).where(drizzle.eq(schema.passkeys.id, passkeyId)))[0].credentialID
+
+    it("パスキーを削除すると暗号化の鍵の包みも論理削除される（ほかのパスキー・復旧キー・ほかの人の包みは残る）", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      const other = await t.login()
+      const [id, keptId] = [await insertPasskey(userId, "iPhone"), await insertPasskey(userId, "Mac")]
+      const [ref, keptRef] = [await credentialOf(id), await credentialOf(keptId)]
+      await insertWrap(userId, "passkey", ref)
+      await insertWrap(userId, "passkey", keptRef)
+      await insertWrap(userId, "recovery", "recovery")
+      await insertWrap(other.userId, "passkey", ref)
+
+      expect((await t.call("POST", "/passkey/delete-passkey", { cookie, body: { id } })).status).toBe(200)
+
+      const wraps = await wrapsOf(userId)
+      expect(wraps).toHaveLength(3)
+      expect(wraps.filter((w) => w.deletedAt).map((w) => w.ref)).toEqual([ref])
+      expect((await wrapsOf(other.userId))[0].deletedAt).toBeNull()
+    })
+
+    it("パスキーの削除が断られたら、包みは残る", async () => {
+      const t = setup()
+      const a = await t.login()
+      const b = await t.login()
+      const id = await insertPasskey(b.userId, "B")
+      await insertWrap(b.userId, "passkey", await credentialOf(id))
+      await insertWrap(a.userId, "passkey", await credentialOf(id))
+      expect((await t.call("POST", "/passkey/delete-passkey", { cookie: a.cookie, body: { id } })).status).toBe(404)
+      expect((await wrapsOf(b.userId))[0].deletedAt).toBeNull()
+      expect((await wrapsOf(a.userId))[0].deletedAt).toBeNull()
+    })
+
+    it("ログインすると最後に使った日時が進む（コードでもパスキーでも。updated_at は変えない）", async () => {
+      const t = setup()
+      const { cookie, userId, email } = await t.login()
+      const userOf = async () => (await db.select().from(schema.users).where(drizzle.eq(schema.users.id, userId)))[0]
+      const { authenticator } = await t.register(cookie, undefined, { name: "iPhone" })
+      const old = new Date(Date.now() - 10 * 24 * 60 * MIN)
+      const makeOld = () =>
+        db.update(schema.users).set({ lastSeenAt: old, updatedAt: old }).where(drizzle.eq(schema.users.id, userId))
+
+      await makeOld()
+      t.advance(2 * MIN) // コードの送り直しの間隔をあける
+      await t.login(email)
+      expect(Math.abs(Date.now() - (await userOf()).lastSeenAt.getTime())).toBeLessThan(3 * MIN)
+      expect((await userOf()).updatedAt).toEqual(old)
+
+      await makeOld()
+      expect((await t.authenticate("", authenticator)).res.status).toBe(200)
+      expect(Math.abs(Date.now() - (await userOf()).lastSeenAt.getTime())).toBeLessThan(3 * MIN)
+    })
+  })
+
   describe("通知（3.4）", () => {
     it("パスキーを登録すると本人に通知が届く", async () => {
       const t = setup()

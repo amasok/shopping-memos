@@ -2,6 +2,7 @@ import { router } from "../server"
 import { identityRouter } from "./identity"
 import { catalogRouter } from "./catalog"
 import { syncRouter } from "./sync"
+import { e2eeRouter } from "./e2ee"
 
 /**
  * アプリケーションルーター
@@ -11,6 +12,7 @@ export const appRouter = router({
   identity: identityRouter,
   catalog: catalogRouter,
   sync: syncRouter,
+  e2ee: e2eeRouter,
 })
 
 /**

@@ -56,6 +56,9 @@ describe("通知のメール", () => {
   const notices: EmailNotice[] = [
     { kind: "passkey-added" },
     { kind: "passkey-removed" },
+    { kind: "e2ee-passkey-added" },
+    { kind: "e2ee-passkey-removed" },
+    { kind: "e2ee-recovery-replaced" },
     { kind: "otp-locked" },
     { kind: "otp-alert", sentCount: 71, threshold: 70 },
   ]

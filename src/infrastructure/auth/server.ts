@@ -9,7 +9,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { and, count, eq, gt, sql } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
-import { OTP_POLICY, requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
+import { requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
 import { exceedsPasskeyLimit } from "@/modules/identity/domain/services/passkeyPolicy"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
@@ -19,6 +19,10 @@ import { clientIpForTurnstile, clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } fro
 import { readOtpEmail } from "./otpEmail"
 import { encryptingAdapter } from "./encryptingAdapter"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
+import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
+import { lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { createUserNotifier } from "./userNotifier"
 import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
@@ -160,35 +164,13 @@ export function createAuth(deps: AuthDeps) {
     return row?.n ?? 0
   }
 
-  /** 応答と切り離して動かす（runInBackground がなければ終わるまで待つ）。失敗はログに出すだけ */
-  async function runDetached(label: string, work: () => Promise<void>): Promise<void> {
-    const task = work().catch((error: unknown) => {
-      console.error(`[auth] ${label}に失敗しました`, error)
-    })
-    if (deps.runInBackground) deps.runInBackground(task)
-    else await task
-  }
+  const { runDetached, checkSendVolume, notifyUser } = createUserNotifier({ ...deps, now })
 
   /** 本人への制限の通知（A3b）。登録済みのアドレスに 24 時間に 1 通まで（notifyOnce が判定して記録する） */
   async function notifyRestricted(email: string): Promise<void> {
     if (!(await deps.otpEvents.notifyOnce(email, now()))) return
     await runDetached("制限の通知の送信", () =>
       deps.emailSender.sendNotice({ to: email, notice: { kind: "otp-locked" } })
-    )
-  }
-
-  /** 送信数の監視（A3b）。実際に送った後に呼ぶ */
-  async function checkSendVolume(): Promise<void> {
-    const { alert, sentLast24h } = await deps.otpEvents.checkAlert(now())
-    if (!alert) return
-    console.warn(`[auth] 直近 24 時間のログインコードと通知のメールの送信が ${sentLast24h} 通になりました（しきい値 ${OTP_POLICY.alertSendsAbove} 通）`)
-    const to = deps.alertEmail
-    if (!to) return
-    await runDetached("送信数の知らせの送信", () =>
-      deps.emailSender.sendNotice({
-        to,
-        notice: { kind: "otp-alert", sentCount: sentLast24h, threshold: OTP_POLICY.alertSendsAbove },
-      })
     )
   }
 
@@ -218,12 +200,19 @@ export function createAuth(deps: AuthDeps) {
       })
     },
     async deleteOwnPasskey(id, userId) {
-      // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
-      const [row] = await deps.db
-        .delete(schema.passkeys)
-        .where(and(eq(schema.passkeys.id, id), eq(schema.passkeys.userId, userId)))
-        .returning({ name: schema.passkeys.name })
-      return row ?? null
+      return deps.db.transaction(async (tx) => {
+        // 鍵の組の行を先に取り、包みの追加（e2ee ルーター）と順に並べる。どちらもロックの順は 鍵の組 → パスキー
+        await lockKeySet(tx, userId)
+        // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
+        const [row] = await tx
+          .delete(schema.passkeys)
+          .where(and(eq(schema.passkeys.id, id), eq(schema.passkeys.userId, userId)))
+          .returning({ name: schema.passkeys.name, credentialId: schema.passkeys.credentialID })
+        if (!row) return null
+        // そのパスキーで暗号化の鍵を開く包みも、同じトランザクションで論理削除する（#299）
+        await softDeleteWraps(tx, userId, passkeySlot(row.credentialId), now())
+        return { name: row.name }
+      })
     },
     async passkeyOwner(credentialId) {
       const [row] = await deps.db
@@ -245,17 +234,7 @@ export function createAuth(deps: AuthDeps) {
     guardRegistration: (email, ip, at) => deps.otpEvents.guardPasskeyRegistration(email, ip, at),
     recordUnlocked: (email, ip, at) => deps.otpEvents.recordUnlocked(email, ip, at),
     // 追加・削除の通知（応答と切り離す。送信数の監視に数える）
-    notify: (email, notice) =>
-      runDetached("パスキーの通知の送信", async () => {
-        // 本人への通知を、送信数の記録・監視より優先する（記録か確認が DB のエラーで失敗しても送る。#250）
-        try {
-          await deps.otpEvents.recordPasskeyNotified(email, now())
-          await checkSendVolume()
-        } catch (error) {
-          console.error("[auth] パスキーの通知の記録か送信数の確認に失敗しました", error)
-        }
-        await deps.emailSender.sendNotice({ to: email, notice })
-      }),
+    notify: (email, notice) => notifyUser("パスキーの通知", async () => email, notice),
   })
 
   const before = createAuthMiddleware(async (ctx) => {
@@ -383,6 +362,14 @@ export function createAuth(deps: AuthDeps) {
       fields: { emailVerified: "emailVerifiedFlag" },
       // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
       additionalFields: { emailHash: { type: "string", required: false, input: false, returned: false } },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // ログイン（コードでもパスキーでも）のたびに、最後に使った日時を進める（#299 の段階 6 の起点）
+          after: (session) => recordUserSeen(deps.db, session.userId, now()),
+        },
+      },
     },
     account: { modelName: "authAccounts" },
     verification: { modelName: "authVerifications" },

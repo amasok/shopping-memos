@@ -18,7 +18,10 @@ function passkeyLine(name: string | undefined): string[] {
 const LOGOUT_ADVICE =
   "心当たりがない場合は、メールのコードでログインし、設定画面の［すべての端末からログアウト］を押してから、身に覚えのないパスキーを削除してください。"
 
-/** パスキーの追加・削除、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
+const E2EE_ADVICE =
+  "心当たりがない場合は、設定画面の［すべての端末からログアウト］を押してから、復旧キーを作り直してください。"
+
+/** パスキーの追加・削除、暗号化の鍵の包みの変更、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
 export function renderNoticeEmail(notice: EmailNotice): EmailContent {
   switch (notice.kind) {
     case "passkey-added":
@@ -32,6 +35,21 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
         "あなたのアカウントから、パスキーが削除されました。",
         ...passkeyLine(notice.passkeyName),
         LOGOUT_ADVICE,
+      ])
+    case "e2ee-passkey-added":
+      return buildContent("暗号化の鍵を開けるパスキーが追加されました", [
+        "あなたのアカウントで、個人のデータの暗号化の鍵を、新しくパスキーで開けるようになりました。",
+        E2EE_ADVICE,
+      ])
+    case "e2ee-passkey-removed":
+      return buildContent("暗号化の鍵を開けるパスキーが減りました", [
+        "あなたのアカウントで、個人のデータの暗号化の鍵を、パスキーの 1 つでは開けなくなりました。",
+        E2EE_ADVICE,
+      ])
+    case "e2ee-recovery-replaced":
+      return buildContent("復旧キーが作り直されました", [
+        "あなたのアカウントの復旧キーが作り直されました。前の復旧キーは使えません。新しい復旧キーを保管してください。",
+        E2EE_ADVICE,
       ])
     case "otp-locked":
       return buildContent("ログインを一時的に制限しました", [

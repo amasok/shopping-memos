@@ -49,7 +49,7 @@ export interface PasskeyHookDeps {
    * （同時の登録で before の件数の確認をすり抜けた分を取り消す。#250）
    */
   removeIfOverLimit(userId: string, passkeyId: string): Promise<boolean>
-  /** 本人の行だけを消し、消せた行の名前を返す（なければ null） */
+  /** 本人の行だけを、そのパスキーの暗号化の鍵の包み（#299）と一緒に消し、消せた行の名前を返す（なければ null） */
   deleteOwnPasskey(id: string, userId: string): Promise<{ name: string | null } | null>
   /** credential ID の持ち主のユーザー（なければ null） */
   passkeyOwner(credentialId: string): Promise<string | null>

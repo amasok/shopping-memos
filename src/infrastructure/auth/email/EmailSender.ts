@@ -14,6 +14,10 @@ export type EmailNotice =
   | { kind: "passkey-added"; passkeyName?: string }
   /** パスキーが削除された */
   | { kind: "passkey-removed"; passkeyName?: string }
+  /** 暗号化の鍵の包みが変わった（#299）。パスキーで鍵を開けるようにした・開けないようにした・復旧キーを作り直した */
+  | { kind: "e2ee-passkey-added" }
+  | { kind: "e2ee-passkey-removed" }
+  | { kind: "e2ee-recovery-replaced" }
   /** OTP のログインを一時的に制限した（ロック・チャレンジ必須の段階に入った） */
   | { kind: "otp-locked" }
   /** 管理者向け: 1 日の送信数がしきい値を超えた */
