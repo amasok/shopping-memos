@@ -29,7 +29,7 @@
 - [x] 2.4 設定画面に「暗号化」の欄（状態・パスキーごとの「鍵を開ける／開けない」・復旧キーの作り直し・作り直し）と「URL のプレビューを表示する」を足す。`OGPPreview` は切っていれば呼ばない（「復旧キーを作り直すと古い復旧キーでは開けない」「プレビューを切ると /api/ogp を呼ばない」）
 - [x] 2.5 プライバシーの説明（`src/app/privacy/`）に、守るもの・守らないもの・URL のプレビュー・なくしたときを書く（design-recovery.md の文言の方針）
 - [x] 2.6 Playwright の仮想の認証器（PRF あり・なし）で、鍵の準備の E2E を書く（PRF ありはパスキーの包みができ、なしは復旧キーの包みだけ）
-- [ ] 2.7 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run build`・`npm run test:e2e:local`
+- [x] 2.7 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 3: データの暗号化と移行（リリース C。B が本番に出てから）
 
