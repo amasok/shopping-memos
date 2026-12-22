@@ -42,7 +42,11 @@ export async function replaceOldServiceWorker(container: ServiceWorkerContainer)
         () => true,
         () => false
       )
-      if (updated && !registration.waiting && !registration.installing) await registration.unregister()
+      if (updated && !registration.waiting && !registration.installing) {
+        // 答えが遅れただけの今の版を解除しないよう、もう一度聞く
+        if (await knowsUserDb(active)) return
+        await registration.unregister()
+      }
     }
     await sleep(RETRY_MS)
   }

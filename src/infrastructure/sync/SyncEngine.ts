@@ -269,21 +269,21 @@ export class SyncEngine {
       const cipher = e2ee ? await this.beginCipher(e2ee) : null
       if (e2ee && !cipher) return
       const key = cipher?.key ?? null
-      if (key && cipher?.sealing) await sealLocalRows(db, key, () => this.stopped)
-      // 写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
-      // 前の写しは残っているので、最後に再試行を予約する
-      let copyError: unknown = null
-      const keepCopyError = (error: unknown) => {
-        copyError ??= error
+      // 端末の行の書き換えや、写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
+      // 端末の行も前の写しも残っているので、最後に再試行を予約する
+      let localError: unknown = null
+      const keepLocalError = (error: unknown) => {
+        localError ??= error
       }
-      if (key && cipher?.sealing && !this.stopped) await resetCopy?.restore(key).catch(keepCopyError)
+      if (key && cipher?.sealing) await sealLocalRows(db, key, () => this.stopped).catch(keepLocalError)
+      if (key && cipher?.sealing && !this.stopped) await resetCopy?.restore(key).catch(keepLocalError)
       await this.push(cipher)
       await this.pull(cipher)
-      if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepCopyError)
+      if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
       if (e2ee && key && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
-      // push と pull はできたので、写しの失敗（端末の容量など）をオフラインとは数えない
+      // push と pull はできたので、端末の中の失敗（容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
-      if (copyError !== null) return this.handleError(classifySyncError(copyError), copyError, true)
+      if (localError !== null) return this.handleError(classifySyncError(localError), localError, true)
       this.attempt = 0
     } catch (error) {
       if (error instanceof KeyUnusable) return

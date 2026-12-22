@@ -232,6 +232,9 @@ async function plaintextRows(db: ShoppingMemosDB, limit: number) {
   return found
 }
 
+/** 暗号化して解いた後の形。絵文字の途中で切れた文字は、UTF-8 にできないので「�」になる */
+const asUtf8 = (value: string) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(value))
+
 /**
  * 端末の個人の行の平文を `e1.` に書き換える（#299 の段階 4 の、端末の中の移行。サーバーには送らない）。
  * 途中で止まっても、次の同期で残りから続く。暗号化はトランザクションの外でするので、書くときに、値もグループも
@@ -248,7 +251,8 @@ export async function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldSt
         const values = await sealRecord(key, name, row.id, row.values)
         // 解いて元の値に戻ることを確かめる（戻せない値で、ただ 1 つの値を上書きしないため）
         const opened = await openRecord(key, name, row.id, values, true)
-        if (JSON.stringify(opened) !== JSON.stringify(row.values)) throw new Error("端末のデータを暗号化できませんでした")
+        const isSame = Object.entries(row.values).every(([column, value]) => opened[column] === asUtf8(value))
+        if (!isSame) throw new Error("端末のデータを暗号化できませんでした")
         return { ...row, sealed: values }
       })
     )

@@ -98,8 +98,21 @@ describe("前の版の Service Worker を新しくする", () => {
     const old = registered()
     registration = old
     const done = start()
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(8_000)
     expect(old.unregister).toHaveBeenCalledTimes(1)
+    expect(done).toHaveBeenCalled()
+  })
+
+  it("今の版の SW の答えが 1 回遅れただけなら、解除しない", async () => {
+    const slow = worker(USER_DB_VERSION)
+    slow.postMessage.mockImplementationOnce(() => {})
+    const current = registered({ active: slow })
+    registration = current
+    const done = start()
+    await vi.advanceTimersByTimeAsync(3_100)
+    await messages()
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(current.unregister).not.toHaveBeenCalled()
     expect(done).toHaveBeenCalled()
   })
 })

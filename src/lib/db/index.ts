@@ -311,7 +311,20 @@ export class ShoppingMemosDB extends Dexie {
   /** 表を読み書きすると、Dexie が自動で呼ぶ */
   override open(): PromiseExtended<Dexie> {
     const waiting = this.beforeOpen?.()
-    return waiting ? Dexie.Promise.resolve(waiting).then(() => super.open()) : super.open()
+    if (!waiting) return super.open()
+    const { closedCount } = this
+    return Dexie.Promise.resolve(waiting).then(() => {
+      // 待つ間に閉じられた（ログアウトで消したなど）。開くと、空の DB を作り直してしまう
+      if (this.closedCount !== closedCount) throw new Dexie.DatabaseClosedError()
+      return super.open()
+    })
+  }
+
+  private closedCount = 0
+
+  override close(options?: { disableAutoOpen: boolean }): void {
+    this.closedCount += 1
+    super.close(options)
   }
 }
 

@@ -191,6 +191,31 @@ describe("段階 3 の端末の DB の書き換え", () => {
     expect((await db.items.get(ITEM))?.name).toBe("牛乳")
   })
 
+  it("絵文字の途中で切れた名前があっても、止まらずに全部を書き換える", async () => {
+    await db.items.bulkAdd([localItem(ITEM, "牛乳\ud83e"), localItem(uuid(5), "卵")])
+    const { engine, key } = await setup()
+    await engine.sync()
+    expect(await shownNames(key)).toEqual({ [ITEM]: "牛乳\ufffd", [uuid(5)]: "卵" })
+    expect(await rawRows()).not.toContain("卵")
+  })
+
+  it("端末の行を書き換えられなくても、送り、受け取り、オフラインとは数えない", async () => {
+    await db.items.add(localItem(ITEM, "牛乳"))
+    const { engine, push, pull, key } = await setup()
+    await db.syncQueue.add(queueOp(5, { patch: await sealRecord(key, "items", uuid(5), { name: "卵" }) }))
+    pull.mockResolvedValue(page({ items: [await sealRecord(key, "items", uuid(6), serverItem({ id: uuid(6), name: "米" }))] }))
+    vi.spyOn(crypto.subtle, "encrypt").mockRejectedValue(new DOMException("failed", "OperationError"))
+    await engine.sync()
+    expect(sentOps(push)).toHaveLength(1)
+    expect(await db.items.get(uuid(6))).toBeDefined()
+    expect(engine.getState().isOnline).toBe(true)
+    expect((await db.items.get(ITEM))?.name).toBe("牛乳")
+    vi.restoreAllMocks()
+    await engine.sync()
+    expect(await shownNames(key)).toMatchObject({ [ITEM]: "牛乳" })
+    expect(await rawRows()).not.toContain("牛乳")
+  })
+
   it("未送信の操作（平文と e1）がある端末でも、端末の行とキューの両方が e1 になって届く", async () => {
     await db.items.add(localItem(ITEM, "牛乳"))
     const { engine, push, key } = await setup()

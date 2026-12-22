@@ -128,6 +128,22 @@ describe("v11 → v12 の移行（#299 の段階 4）", () => {
     expect(counted).toHaveBeenCalledWith(0)
     await database.delete()
   })
+
+  it("待つ間に閉じて消した DB を、待った後に作り直さない", async () => {
+    let finish = () => {}
+    const waiting = new Promise<void>((resolve) => (finish = resolve))
+    const name = `closed-${crypto.randomUUID()}`
+    const database = new ShoppingMemosDB(name, () => waiting)
+    const opening = database.open().then(
+      () => "opened",
+      (error: Error) => error.name
+    )
+    database.close()
+    await Dexie.delete(name)
+    finish()
+    expect(await opening).toBe("DatabaseClosedError")
+    expect(await Dexie.exists(name)).toBe(false)
+  })
 })
 
 describe("バージョン更新のイベント", () => {
