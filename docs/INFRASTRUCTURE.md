@@ -242,6 +242,7 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 | `BETTER_AUTH_URL` | `https://list.kounoco.net` / Preview は develop の固定 URL `https://shopping-memos-git-develop-amasoks-projects.vercel.app` | ○ | ○ |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Preview のほかのホスト（カンマ区切りのオリジン） | — | 必要なら |
 | `OTP_EVENT_HMAC_KEY` | `openssl rand -base64 32`（`BETTER_AUTH_SECRET` と別の値） | ○ | ○ |
+| `AUTH_INVESTIGATION_TOKEN` | 不正ログインの調査用の API のトークン（#306）。`openssl rand -base64 48`（32 文字以上。`MAINTENANCE_TOKEN` と別の値）。Sensitive。使った後は、置いている間に作ったデプロイも消す（`docs/operations/auth-investigation.md`） | **調査の間だけ** | **入れない** |
 | `TURNSTILE_SECRET_KEY` | Turnstile の非表示のウィジェットの secret | ○（テスト用のキーは起動時に拒否） | テスト用のキー `1x0000000000000000000000000000000AA` |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | 同じウィジェットのサイトキー（ビルド時に埋め込まれる） | ○ | テスト用のキー `1x00000000000000000000AA` |
 | `TURNSTILE_CHALLENGE_SECRET_KEY` | 狙われたアドレス用の対話型のウィジェットの secret（A3b） | ○（テスト用のキーは起動時に拒否） | テスト用のキー `1x0000000000000000000000000000000AA` |
@@ -279,7 +280,7 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 - [ ] ログアウトするとゲストモードに戻る
 - [ ] iPhone のホーム画面に追加した状態でも、コード入力でログインが完結する
 - [ ] 許可リスト外のアドレスでは、メールが届かない（画面の表示は同じ）
-- [ ] 偽の `x-real-ip`・`x-forwarded-for` を付けたコードの送信で、記録される IP（`otp_events.ip`・`rate_limits.key`）がクライアントの値にならない（例: `curl -X POST <Preview>/api/auth/email-otp/send-verification-otp -H 'origin: <Preview>' -H 'x-real-ip: 192.0.2.123' -H 'x-forwarded-for: 192.0.2.124' -H 'x-turnstile-token: x' -H 'content-type: application/json' -d '{"email":"<許可リストのアドレス>","type":"sign-in"}'` の後、Preview の DB で `select ip from otp_events order by created_at desc limit 1` と `select key from rate_limits order by last_request desc limit 1` が 192.0.2.123・192.0.2.124 でないこと）
+- [ ] 偽の `x-real-ip`・`x-forwarded-for` を付けたコードの送信で、記録される IP（`otp_events.ip`・`rate_limits.key`）がクライアントの値にならない（例: `curl -X POST <Preview>/api/auth/email-otp/send-verification-otp -H 'origin: <Preview>' -H 'x-real-ip: 192.0.2.123' -H 'x-forwarded-for: 192.0.2.124' -H 'x-turnstile-token: x' -H 'content-type: application/json' -d '{"email":"<許可リストのアドレス>","type":"sign-in"}'` の後、Preview の DB で `select ip from otp_events order by created_at desc limit 1` と `select key from rate_limits order by last_request desc limit 1` が 192.0.2.123・192.0.2.124 でないこと。#306 からは `ip` は暗号文、`key` はハッシュで読めないので、代わりに、偽の値を変えて 2 回送り、`select ip_hash from otp_events order by created_at desc limit 2` の 2 行が同じ値になること）
 - [ ] ブラウザの開発者ツールで、ログイン画面と Turnstile の CSP（Report-Only）の違反が出ない
 ```
 

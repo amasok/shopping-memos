@@ -1,6 +1,6 @@
 # 列の暗号化の鍵と書き戻し（#297）
 
-サーバーの DB の、個人情報が入りうる列（商品・タグ・リストの名前とメモ、グループの名前、ユーザーの名前とメール、パスキーの名前、同期の操作の記録）は、アプリが AES-256-GCM で暗号化して保存する。この文書は、鍵の置き方・既存の値の書き戻し・鍵の入れ替え・後始末の手順をまとめる。設計は `openspec/changes/297-server-field-encryption/design.md`（archive の後は `openspec/changes/archive/` の下）。
+サーバーの DB の、個人情報が入りうる列（商品・タグ・リストの名前とメモ、グループの名前、ユーザーの名前とメール、パスキーの名前、同期の操作の記録、認証の記録の IP・ブラウザの情報など（#306。下の 8））は、アプリが AES-256-GCM で暗号化して保存する。この文書は、鍵の置き方・既存の値の書き戻し・鍵の入れ替え・後始末の手順をまとめる。設計は `openspec/changes/297-server-field-encryption/design.md`（archive の後は `openspec/changes/archive/` の下）。
 
 ## 1. 環境変数
 
@@ -126,6 +126,10 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 - 1 と 2 を分けるのは、デプロイの途中で古いインスタンスが新しい版の値を読めないことがないようにするため
 - 古い鍵が漏れたときも同じ手順にする。ただし、古い鍵で暗号化したバックアップ（Neon の PITR）は、保存期間が過ぎるまで読める
+- `OTP_EVENT_HMAC_KEY` は、値を変えて Redeploy すれば入れ替えられる（書き戻しは要らない）。起きること:
+  - コードの送信と照合の回数・ロック・パスキーの登録の回数は、数え直しになる（24 時間ぶん）
+  - 送ったばかりで、まだ入れていないコードは使えなくなる（送り直してもらう）。途中のパスキーの登録やログインもやり直しになる
+  - `email_hash` も変わるので、入れ替えの前の `otp_events` は調査用の API（`docs/operations/auth-investigation.md`）で引けなくなる。調査の途中なら、先に見ておく
 - `EMAIL_LOOKUP_KEY` は入れ替えを予定しない（入れ替えるには、新旧の鍵で引くコードと `email_hash` の計算し直しが別に要る）
 
 ## 7. 後始末
@@ -179,3 +183,91 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 - `MAINTENANCE_TOKEN` は、後始末が済んだら上のとおり消す
 - Vercel に残っている `FIELD_ENCRYPTION_WRITE` は、段階 4 のコードは見ない。段階 1〜3 のデプロイに戻すことがなくなったら（リリース B が落ち着いたら）、Production と Preview から消す（戻し先のリリース A のコードは、これがないと平文で書くため。消しただけでは動いているデプロイは変わらない）
+
+## 8. 認証の記録の暗号化（#306）の書き戻し
+
+対象の列（`encrypt`・`rekey`・`status` に自動で入る）:
+
+| 表 | 列 | 平文の行 |
+|----|----|---------|
+| `auth_sessions` | `ip_address`・`user_agent` | リリース A の前の行にある |
+| `auth_verifications` | `value` | 同じ（数分で期限が切れる） |
+| `otp_events` | `ip` | 同じ（30 日で消える） |
+| `login_events` | `ip`・`user_agent` | なし（新しい表） |
+| `auth_record_views` | `ip`・`reason` | なし（新しい表） |
+
+`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key` は暗号文ではなく HMAC なので、`status` には出ない。
+
+リリース A は #306 の段階 1〜3、リリース B は段階 4。次の順番で流す。
+
+### 8.1 リリース A の直前: 暗号文の形の行を消す
+
+User-Agent は利用者が決められる文字列なので、暗号文の形の平文が入っていることがありうる。A の後はその行を復号できず、その本人の要求が 500 になるので、A を出す直前に消す（消えた人は、ログインし直しになる）。
+
+> **A が出た後は、絶対に流さない。** A の後は正しい行もすべてこの形になるので、`DELETE` が正しい暗号文の行まで消し、**全員がログアウトになる**。A を出した後で前の版に戻していても、同じ理由で流さない。A のコードは develop に入った時点で Preview で動いているので、Preview（Neon の develop ブランチ）でも流さない。
+
+1. Vercel の画面で、Production の今のデプロイがリリース A より前で、A を一度も出していないのを確かめる
+2. Neon の SQL Editor で本番のブランチを選び、**先に件数を見る**
+
+   ```sql
+   SELECT count(*) FROM auth_sessions
+   WHERE ip_address ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$'
+      OR user_agent ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$';
+   ```
+
+3. ふつうは 0 件で、何もしない。1〜数件なら、同じ条件で消す。**それより多ければ、A がもう出ている見込みなので、消さずに止める**
+
+   ```sql
+   DELETE FROM auth_sessions
+   WHERE ip_address ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$'
+      OR user_agent ~ '^s1\.[1-9][0-9]*\.[A-Za-z0-9_-]{38,}$';
+   ```
+
+4. 続けてリリース A を出す（migration は、この手順の前に `migrate-production.yml` で当てておく）
+
+### 8.2 リリース A の後: 24 時間以上待ってから書き戻す
+
+> **A の後 24 時間たつまで、`encrypt` を流さない。** `encrypt` は、A の前の行（`ip_hash` のない行）の平文の IP も暗号化する。早く流すと、その行を IP で引けなくなり、**IP ごとの上限とロックから外れる**。
+
+1. 24 時間以内の、`ip_hash` のない行が 0 件なのを確かめる（0 でなければ待つ。A から前の版に戻した時間があれば、もう一度 A を出してから 24 時間待つ）
+
+   ```sql
+   SELECT count(*) FROM otp_events
+   WHERE ip_hash IS NULL AND created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours';
+   ```
+
+2. 残りが 0 になるまで流し、`status` で、上の表の列の `plaintext` と `undecryptable` が 0 なのを確かめる（`MAINTENANCE_TOKEN` の置き方は 2、片付けは 7）
+
+   ```bash
+   bash scripts/encryption-maintenance.sh <url> encrypt
+   bash scripts/encryption-maintenance.sh <url> status
+   ```
+
+3. 平文の IP の入った回数制限の行が 0 件なのを確かめる（A の後に、だれかが認証の API を呼べば自然に消える）
+
+   ```sql
+   SELECT count(*) FROM rate_limits WHERE key LIKE '%|%';
+   ```
+
+4. Preview でも 1〜3 を流す（合言葉の渡し方は 3 の 6）
+
+`undecryptable` が 0 でなければ、リリース B に進まず原因を調べる（3 の「書き戻しの振る舞い」）。
+
+### 8.3 リリース B の後: `VACUUM FULL`
+
+7 の「`VACUUM FULL`」と同じ手順で、次を 1 文ずつ流す。
+
+```sql
+VACUUM (FULL, ANALYZE) auth_sessions;
+VACUUM (FULL, ANALYZE) otp_events;
+VACUUM (FULL, ANALYZE) auth_verifications;
+VACUUM (FULL, ANALYZE) rate_limits;
+VACUUM (FULL, ANALYZE) users;
+```
+
+```sql
+SELECT relname, n_dead_tup FROM pg_stat_user_tables
+WHERE relname IN ('auth_sessions','otp_events','auth_verifications','rate_limits','users');
+```
+
+Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
