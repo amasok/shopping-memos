@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { readResetCopy, readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import { newValueKey } from "@/test/valueKey"
 import {
   cleanupUserDevice,
   readPendingUserDbDeletion,
@@ -30,9 +30,9 @@ async function seed() {
   const db = getUserDb(A)
   const at = new Date()
   await db.tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
-  await saveResetCopy(db, A, 1)
-  const dataKey = await importAesKey(generateDataKey())
-  await deviceKeyStore.write(A, { generation: 1, method: "prf", dataKey, lastUsedAt: Date.now() })
+  const key = await newValueKey(1)
+  await saveResetCopy(db, A, key)
+  await deviceKeyStore.write(A, { generation: 1, method: "prf", dataKey: key.key, lastUsedAt: Date.now() })
 }
 
 describe("作り直しの写しがある利用者の後始末", () => {
@@ -47,7 +47,7 @@ describe("作り直しの写しがある利用者の後始末", () => {
     await retryPendingUserDbDeletion()
     expect(await readResetCopyView(A)).toMatchObject({ phase: "preparing", rowCount: 1 })
 
-    await retirePersonalData(getUserDb(A), A, 2, false)
+    await retirePersonalData(getUserDb(A), A, 2, null)
     expect(await readResetCopy(getUserDb(A))).toMatchObject({ phase: "restore", rowCount: 1 })
   })
 

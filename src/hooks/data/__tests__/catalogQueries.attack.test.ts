@@ -28,7 +28,7 @@ async function list(status: "in_progress" | "completed", names: string[], groupI
   }
 }
 
-const ids = async (o: Parameters<typeof queryItems>[1]) => (await queryItems(db, o)).map((i) => i.id)
+const ids = async (o: Parameters<typeof queryItems>[1]) => (await queryItems({ db, queue: false }, o)).map((i) => i.id)
 
 beforeEach(() => {
   seq = 0

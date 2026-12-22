@@ -11,7 +11,8 @@ import { z } from "@/shared/schemas/z"
  *   CI・開発用の既知のダミー（not-for-production・dev-only を含む値）の secret・鍵も拒否する
  *
  * - パスキー（#61 A5 の D3）: NEXT_PUBLIC_PASSKEY_ENABLED が "true" のときだけ有効。RP ID は PASSKEY_RP_ID で固定し、
- *   BETTER_AUTH_URL のホスト名と完全に一致させる（親のドメインも認めない）。Preview では有効にできない
+ *   BETTER_AUTH_URL のホスト名と完全に一致させる（親のドメインも認めない）。Preview では、固定のドメイン（vercel.app 以外）のときだけ
+ *   有効にできる（#347）
  *
  * エラーのメッセージには環境変数の名前だけを書き、値は書かない
  */
@@ -99,12 +100,19 @@ const envSchema = z.object({
 /** ホスト名だけ（小文字の英数字・-・.。scheme・ポート・パス・空白・末尾の . を含まない） */
 const RP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/
 
+/** Vercel が付けるホストか。デプロイごとに変わるので、登録したパスキーが使えなくなる（#347） */
+function isVercelAppHost(host: string): boolean {
+  return host === "vercel.app" || host.endsWith(".vercel.app")
+}
+
 function resolvePasskey(env: Env, enabled: boolean, baseURL: string): AuthEnv["passkey"] {
   if (!enabled) return null
-  if (env.VERCEL_ENV === "preview") {
-    throw new AuthConfigError("Vercel の Preview ではパスキーを有効にできません: NEXT_PUBLIC_PASSKEY_ENABLED")
-  }
   const host = new URL(baseURL).hostname
+  if (env.VERCEL_ENV === "preview" && isVercelAppHost(host)) {
+    throw new AuthConfigError(
+      "Vercel の Preview でパスキーを有効にするには、BETTER_AUTH_URL を固定のドメインにしてください: NEXT_PUBLIC_PASSKEY_ENABLED"
+    )
+  }
   // 空文字は「入れていない」ではなく誤りとして扱う（本番で空のまま保存した値を見逃さない）
   const raw = env.PASSKEY_RP_ID
   if (raw === undefined) {

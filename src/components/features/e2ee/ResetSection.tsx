@@ -334,7 +334,7 @@ export function ResetRequest({
       await requestResetWithCopy(
         userId,
         {
-          generation: deviceKeys.currentKey(userId)?.version ?? null,
+          key: deviceKeys.currentKey(userId),
           withoutCopy,
           request: () => api.requestReset({ confirmation: E2EE_RESET_CONFIRMATION }),
           isRefused: (cause) => serverErrorCode(cause) !== null,

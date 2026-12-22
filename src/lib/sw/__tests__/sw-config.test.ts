@@ -18,7 +18,11 @@ describe("SW のキャッシュ設定", () => {
     for (const name of Object.values(CACHE_NAMES)) {
       expect(name.startsWith(CACHE_PREFIX)).toBe(true)
     }
-    expect(CACHE_PREFIX).toBe("sm-v1-")
+    expect(CACHE_PREFIX).toBe("sm-v2-")
+  })
+
+  it("端末の DB を e1 にする前（段階 3）のアプリの HTML が残ったキャッシュは消す（#299 の段階 4）", () => {
+    expect(isStaleAppCache("sm-v1-pages")).toBe(true)
   })
 
   it("現在のバージョン以外の sm- キャッシュだけが削除対象になる", () => {

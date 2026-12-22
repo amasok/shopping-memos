@@ -196,23 +196,46 @@ describe("パスキーの環境変数の確認（#61 A5 D3）", () => {
     expect(env.baseURL).toBe("https://list.kounoco.net")
   })
 
-  it("Preview でパスキーを有効にすると起動で止まり、メッセージには名前だけが入る", () => {
-    let error: unknown
-    try {
-      resolveAuthEnv({
-        ...PROD_ENV,
-        VERCEL_ENV: "preview",
-        BETTER_AUTH_URL: "https://shopping-memos-git-develop.vercel.app",
-        NEXT_PUBLIC_PASSKEY_ENABLED: "true",
-      })
-    } catch (e) {
-      error = e
+  it.each(["shopping-memos-git-develop.vercel.app", "SHOPPING-memos.Vercel.App", "vercel.app"])(
+    "vercel.app の Preview（%s）でパスキーを有効にすると起動で止まり、メッセージには名前だけが入る",
+    (host) => {
+      let error: unknown
+      try {
+        resolveAuthEnv({
+          ...PASSKEY_PROD,
+          VERCEL_ENV: "preview",
+          BETTER_AUTH_URL: `https://${host}`,
+          PASSKEY_RP_ID: host.toLowerCase(),
+        })
+      } catch (e) {
+        error = e
+      }
+      expect(error).toBeInstanceOf(AuthConfigError)
+      const message = (error as Error).message
+      expect(message).toMatch(/NEXT_PUBLIC_PASSKEY_ENABLED/)
+      expect(message).not.toMatch(/vercel\.app|true/i)
     }
-    expect(error).toBeInstanceOf(AuthConfigError)
-    const message = (error as Error).message
-    expect(message).toMatch(/NEXT_PUBLIC_PASSKEY_ENABLED/)
-    expect(message).not.toMatch(/vercel\.app|true/)
+  )
+
+  const PASSKEY_PREVIEW = {
+    ...PASSKEY_PROD,
+    VERCEL_ENV: "preview",
+    BETTER_AUTH_URL: "https://list-dev.kounoco.net",
+    PASSKEY_RP_ID: "list-dev.kounoco.net",
+  }
+
+  it("固定のドメインの Preview ではパスキーを有効にできる（#347）", () => {
+    const env = resolveAuthEnv(PASSKEY_PREVIEW)
+    expect(env.passkey).toEqual({ rpID: "list-dev.kounoco.net" })
+    expect(env.baseURL).toBe("https://list-dev.kounoco.net")
   })
+
+  it.each(["list.kounoco.net", "kounoco.net", undefined])(
+    "固定のドメインの Preview でも RP ID が合わない（%o）と起動で止まる（#347）",
+    (rpID) => {
+      expect(() => resolveAuthEnv({ ...PASSKEY_PREVIEW, PASSKEY_RP_ID: rpID })).toThrow(/PASSKEY_RP_ID/)
+    }
+  )
 
   it.each([
     ["shopping-memos.vercel.app"],

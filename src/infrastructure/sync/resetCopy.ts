@@ -1,3 +1,4 @@
+import { openPersonalRows } from "@/infrastructure/local/rowCipher"
 import type { ListItem, ShoppingItem, ShoppingList, ShoppingMemosDB, Tag } from "@/lib/db"
 import { getMeta } from "@/lib/db/meta"
 import { existingUserDb, withSyncLock } from "@/lib/db/syncLock"
@@ -133,6 +134,17 @@ const isSame = (a: Snapshot, b: Snapshot) =>
   a.copy?.revision === b.copy?.revision &&
   JSON.stringify(a.rows) === JSON.stringify(b.rows)
 
+/** 端末の行の `e1.` を解く（トランザクションの外で呼ぶ）。鍵がないか、解けない値は「（読めない値）」になる */
+async function openPersonalData(key: ValueKey | null, rows: PersonalRows): Promise<PersonalRows> {
+  const [tags, items, lists, listItems] = await Promise.all([
+    openPersonalRows(key, "tags", rows.tags),
+    openPersonalRows(key, "items", rows.items),
+    openPersonalRows(key, "lists", rows.lists),
+    openPersonalRows(key, "listItems", rows.listItems),
+  ])
+  return { tags, items, lists, listItems }
+}
+
 /** 名前を解けなかったリストを書き戻すときの名前 */
 export const UNREADABLE_LIST_NAME = "名前を読めなかったリスト"
 
@@ -188,9 +200,10 @@ const previousRowsOf = (userId: string, copy: ResetCopy | null): Promise<Persona
 export async function saveResetCopy(
   db: ShoppingMemosDB,
   userId: string,
-  generation: number,
+  key: ValueKey,
   requesting = false
 ): Promise<ResetCopy | null> {
+  const generation = key.version
   for (;;) {
     const before = await snapshotOf(db)
     const { copy } = before
@@ -198,7 +211,7 @@ export async function saveResetCopy(
     // ほかのタブが、もう新しい世代に替えた
     if (before.dataGeneration !== undefined && before.dataGeneration !== generation) return copy
     if (rowCountOf(before.rows) === 0) return copy
-    const rows = readableRows(before.rows, await previousRowsOf(userId, copy))
+    const rows = readableRows(await openPersonalData(key, before.rows), await previousRowsOf(userId, copy))
     if (rowCountOf(rows) === 0) return copy
     const next: ResetCopy = {
       phase: requesting ? "preparing" : (copy?.phase ?? "preparing"),
@@ -257,11 +270,11 @@ export async function settleResetCopyWithin(userId: string, api: ResetStatusApi)
 
 /**
  * 作り直しを申し込む。鍵が開いていれば、先に端末のデータを写す（申し込みの後で閉じても、写しが残るように）。
- * generation は開いている鍵の世代（閉じていれば null）。withoutCopy は、写しを置けない端末で利用者が選んだとき
+ * key は開いている鍵（閉じていれば null）。withoutCopy は、写しを置けない端末で利用者が選んだとき
  */
 export async function requestResetWithCopy(
   userId: string,
-  options: { generation: number | null; withoutCopy: boolean; request: () => Promise<unknown>; isRefused: (error: unknown) => boolean },
+  options: { key: ValueKey | null; withoutCopy: boolean; request: () => Promise<unknown>; isRefused: (error: unknown) => boolean },
   api: ResetStatusApi
 ): Promise<void> {
   await withSyncLock(userId, async () => {
@@ -269,9 +282,9 @@ export async function requestResetWithCopy(
     if (db) {
       const existing = await readResetCopy(db)
       if (existing && !isWaiting(existing.phase)) throw new ResetCopyUnresolvedError()
-      if (options.generation !== null && !options.withoutCopy) {
+      if (options.key && !options.withoutCopy) {
         try {
-          await saveResetCopy(db, userId, options.generation, true)
+          await saveResetCopy(db, userId, options.key, true)
         } catch (cause) {
           throw new ResetCopySaveError({ cause })
         }
@@ -292,15 +305,15 @@ export async function requestResetWithCopy(
 
 /**
  * サーバーの世代が進んでいたら（作り直されていたら）、端末に残った前の世代の個人の行・個人の変更・鍵を片づける。
- * グループの行と変更は残す。readable（前の鍵が開いていて読める）なら、消す前に写し、
+ * グループの行と変更は残す。key（前の世代の鍵）が開いていれば、解いて、消す前に写し、
  * 自分で申し込んで待っていた写しは書き戻しに、そうでなければ、書き戻すかを聞く状態にする。
- * 読めなければ、前からある写しだけを残す
+ * 開いていなければ（null）、前からある写しだけを残す
  */
 export async function retirePersonalData(
   db: ShoppingMemosDB,
   userId: string,
   generation: number,
-  readable: boolean
+  key: ValueKey | null
 ): Promise<void> {
   for (;;) {
     const before = await snapshotOf(db)
@@ -318,11 +331,11 @@ export async function retirePersonalData(
       continue
     }
     // 世代を記録する前（段階 3 の前）からの行は、鍵で守っていなかったので、鍵が閉じていても黙って消さない
-    const keepsRows = hasRows && (readable || dataGeneration === undefined)
+    const keepsRows = hasRows && (key !== null || dataGeneration === undefined)
     const previous = keepsRows ? await previousRowsOf(userId, copy) : null
     let next: ResetCopy | null = copy
     if (keepsRows) {
-      const current = readableRows(before.rows, previous)
+      const current = readableRows(await openPersonalData(key, before.rows), previous)
       // 待っていた写しは端末の今の内容に替える（消した商品を戻さない）。書き戻し終えていない写しには足す
       const rows = previous && copy && !isWaiting(copy.phase) ? unionRows(previous, current) : current
       if (rowCountOf(rows) > 0) {
@@ -350,8 +363,8 @@ export async function retirePersonalData(
         { key: "dataGeneration", value: generation },
       ])
       if (next) await db.keyStore.put({ ...next, id: "resetCopy" })
-      const key = await db.keyStore.get("key")
-      if (key?.id === "key" && key.generation < generation) await db.keyStore.delete("key")
+      const stored = await db.keyStore.get("key")
+      if (stored?.id === "key" && stored.generation < generation) await db.keyStore.delete("key")
       return true
     })
     if (!done) continue
@@ -361,14 +374,14 @@ export async function retirePersonalData(
 }
 
 /** 同期のロックを取って retirePersonalData をする。片づけるものがなければ、ロックを待たない */
-export async function retireUserData(userId: string, generation: number, readable: boolean): Promise<void> {
+export async function retireUserData(userId: string, generation: number, key: ValueKey | null): Promise<void> {
   const db = await existingUserDb(userId)
   if (!db) return
   const recorded = await getMeta(db, "dataGeneration")
   if (recorded !== undefined && recorded >= generation) return
   await withSyncLock(userId, async () => {
     const current = await existingUserDb(userId)
-    if (current) await retirePersonalData(current, userId, generation, readable)
+    if (current) await retirePersonalData(current, userId, generation, key)
   })
 }
 
@@ -445,7 +458,7 @@ export async function refreshResetCopy(
   api: ResetStatusApi
 ): Promise<void> {
   const copy = await settleResetCopy(db, api)
-  if (copy?.phase === "waiting" && copy.generation === key.version) await saveResetCopy(db, userId, key.version)
+  if (copy?.phase === "waiting" && copy.generation === key.version) await saveResetCopy(db, userId, key)
 }
 
 // ---- 画面から ----

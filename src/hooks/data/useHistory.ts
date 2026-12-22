@@ -1,7 +1,7 @@
 "use client"
 
-import { useLiveQuery } from "dexie-react-hooks"
 import { useCatalogSource } from "./useCatalogSource"
+import { useStoreQuery } from "./useStoreQuery"
 import { queryHistory } from "./shoppingQueries"
 
 export type { PurchaseHistoryWithItems } from "./shoppingQueries"
@@ -26,12 +26,10 @@ export function useHistory(options: UseHistoryOptions = {}) {
   const effectiveGroupId = "groupId" in options ? groupId : selectedGroupId
 
   // 端末の DB（ゲスト DB・ユーザー DB）のクエリ
-  const localHistory = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryHistory(store.db, { groupId: effectiveGroupId, limit, offset })
-    },
-    [store, effectiveGroupId, limit, offset]
+  const localHistory = useStoreQuery(
+    store,
+    (reader) => queryHistory(reader, { groupId: effectiveGroupId, limit, offset }),
+    [effectiveGroupId, limit, offset]
   )
 
   return {

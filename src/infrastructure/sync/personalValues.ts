@@ -1,4 +1,6 @@
+import { E2EE_TABLE_OF_ROWS } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
+import { getMeta } from "@/lib/db/meta"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
@@ -7,7 +9,7 @@ import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
 /**
- * 同期の境界での、個人の行の値の暗号化と復号（#299 の段階 3。design-migration.md「移行の進め方」）。
+ * 同期での、個人の行の値の扱い（#299。design-migration.md「移行の進め方」と design-local.md「段階 4」）。
  * 個人の行はグループに属さない行。リストの商品だけは、自分の groupId ではなく親のリストで決める（サーバーと同じ）
  */
 
@@ -17,13 +19,6 @@ export const E2EE_TABLE_OF: Record<SyncPushEntity, E2eeTable> = {
   tag: "tags",
   list: "shopping_lists",
   listItem: "list_items",
-}
-
-const E2EE_TABLE_OF_ROWS: Record<SyncPullEntity, E2eeTable> = {
-  items: "items",
-  tags: "tags",
-  lists: "shopping_lists",
-  listItems: "list_items",
 }
 
 export const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
@@ -60,28 +55,29 @@ export async function needsSealing(db: ShoppingMemosDB, op: SyncQueueItem): Prom
  * 前の世代の鍵で暗号化した値がある、これから送る操作か。作り直しに気づく前のほかのタブが積んだもので、
  * そのままではサーバーに断られる
  */
-export function hasOutdatedValues(op: SyncQueueItem, key: ValueKey): boolean {
+export function hasOutdatedValues(op: SyncQueueItem, generation: number): boolean {
   if (op.status === "failed" && !op.lastError?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated)) return false
   return E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]].some((column) => {
     const value = op.patch?.[column]
-    return typeof value === "string" && (parseE1Envelope(value)?.version ?? key.version) < key.version
+    return typeof value === "string" && (parseE1Envelope(value)?.version ?? generation) < generation
   })
 }
 
 /**
- * 前の世代の値を、端末の行の今の値（平文）に置き換えて積み直す。サーバーは断った操作を ID で覚えているので、ID も替える。
- * 端末に行がないか、読めない値なら、送れない変更（failed）として残す
+ * 前の世代の値を、端末の行の今の値（今の世代の `e1.` か平文）に置き換えて積み直す。サーバーは断った操作を ID で
+ * 覚えているので、ID も替える。端末に行がないか、読めない値・ほかの世代の値なら、送れない変更（failed）として残す
  */
 async function requeueOutdated(db: ShoppingMemosDB, key: ValueKey): Promise<void> {
   await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems], async () => {
-    for (const op of await db.syncQueue.filter((candidate) => hasOutdatedValues(candidate, key)).toArray()) {
+    for (const op of await db.syncQueue.filter((candidate) => hasOutdatedValues(candidate, key.version)).toArray()) {
       const row = await db.table<Record<string, unknown>>(TABLE_OF[op.entity]).get(op.entityId)
       const patch = { ...op.patch }
       let readable = row !== undefined
       for (const column of E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]]) {
         if (typeof patch[column] !== "string") continue
         const value = row?.[column]
-        if (value === UNREADABLE_TEXT) readable = false
+        const version = typeof value === "string" ? parseE1Envelope(value)?.version : undefined
+        if (value === UNREADABLE_TEXT || (version !== undefined && version !== key.version)) readable = false
         else patch[column] = value ?? null
       }
       if (!readable) {
@@ -153,29 +149,138 @@ export async function hasPersonalPlaintext(db: ShoppingMemosDB, changes: Partial
   )
 }
 
+/** 暗号化する列の平文を「（読めない値）」にする（`e1.` の値はそのまま） */
+function hidePlaintext(table: E2eeTable, row: ServerRow): ServerRow {
+  const hidden = { ...row }
+  for (const column of E2EE_COLUMNS[table]) if (hasPlaintext(table, { [column]: row[column] })) hidden[column] = UNREADABLE_TEXT
+  return hidden
+}
+
 /**
- * サーバーの行の `e1.` を解く（端末の DB に入れる前に、トランザクションの外で呼ぶ）。解けない値は「（読めない値）」。
- * migrated なら、個人の行の平文も「（読めない値）」にする。
- * グループの行の `e1.` は解かない（個人の行に groupId を付けて返されると、解いた値を平文で送り返してしまうため）
+ * サーバーの行を、端末の DB に入れる形にする（#299 の段階 4。反映のトランザクションの外で呼ぶ）。個人の行は、
+ * - `e1.` の値は、解かずにそのまま入れる（鍵が閉じていても入る）
+ * - 平文は、migrated なら「（読めない値）」にし、そうでなければ暗号化する（sealing が false なら、まだ平文のまま）。
+ *   鍵が閉じている（key が null）と暗号化できないので、入れずに飛ばして held を true にする。削除は値が要らないので反映する
+ *
+ * グループの行の `e1.` は「（読めない値）」にする
  */
-export async function openServerChanges<T extends Partial<ServerChanges>>(
+export async function toStoredChanges<T extends Partial<ServerChanges>>(
   db: ShoppingMemosDB,
-  key: ValueKey,
   changes: T,
-  migrated: boolean
-): Promise<T> {
+  { key, sealing, migrated }: { key: ValueKey | null; sealing: boolean; migrated: boolean }
+): Promise<{ changes: T; held: boolean }> {
   const personal = await personalRowsOf(db, changes)
-  const opened: Partial<ServerChanges> = {}
+  const stored: Partial<ServerChanges> = {}
+  let held = false
   for (const table of ROW_TABLES) {
-    const rows = changes[table]
-    if (!rows) continue
-    opened[table] = await Promise.all(
-      rows.map((row) => {
+    const name = E2EE_TABLE_OF_ROWS[table]
+    const rows = await Promise.all(
+      (changes[table] ?? []).map((row): ServerRow | null | Promise<ServerRow> => {
         if (isTombstone(row)) return row
-        const name = E2EE_TABLE_OF_ROWS[table]
-        return personal.has(row) ? openRecord(key, name, String(row.id), row, migrated) : hideEncrypted(name, row)
+        if (!personal.has(row)) return hideEncrypted(name, row)
+        if (!hasPlaintext(name, row)) return row
+        if (!key) return null
+        if (migrated) return hidePlaintext(name, row)
+        return sealing ? sealRecord(key, name, String(row.id), row) : row
       })
     )
+    held ||= rows.includes(null)
+    if (changes[table]) stored[table] = rows.filter((row) => row !== null)
   }
-  return opened as T
+  return { changes: stored as T, held }
+}
+
+// ---- 端末の行 ----
+
+/** 1 回のトランザクションで書き換える行の数（画面の書き込みを長く待たせない） */
+const SEAL_BATCH = 200
+/** ほかの書き込みと重なり続けたら、残りは次の同期に任せる */
+const MAX_SEAL_ROUNDS = 100
+
+type StoredRow = ServerRow & { id: string }
+
+/** 端末の行の、暗号化する列の平文（なければ null）。解けなかった値の代わりの文字は、暗号化しない */
+function plainValuesOf(table: SyncPullEntity, row: ServerRow): Record<string, string> | null {
+  const name = E2EE_TABLE_OF_ROWS[table]
+  const values: Record<string, string> = {}
+  for (const column of E2EE_COLUMNS[name]) {
+    const value = row[column]
+    if (typeof value === "string" && value !== UNREADABLE_TEXT && hasPlaintext(name, { [column]: value })) values[column] = value
+  }
+  return Object.keys(values).length > 0 ? values : null
+}
+
+/** 端末の個人の行のうち、平文の値があるもの（limit 件まで） */
+async function plaintextRows(db: ShoppingMemosDB, limit: number) {
+  const groupLists = new Set((await db.lists.filter((list) => Boolean(list.groupId)).primaryKeys()) as string[])
+  const personalLists = new Set((await db.lists.filter((list) => !list.groupId).primaryKeys()) as string[])
+  const isPersonal = (table: SyncPullEntity, row: StoredRow) => {
+    const listId = String(row.listId)
+    if (table === "listItems" && (groupLists.has(listId) || personalLists.has(listId))) return personalLists.has(listId)
+    return !groupIdOf(row)
+  }
+  const found: { table: SyncPullEntity; id: string; values: Record<string, string> }[] = []
+  for (const table of ROW_TABLES) {
+    const rows = await db
+      .table<StoredRow>(table)
+      .filter((row) => isPersonal(table, row) && plainValuesOf(table, row) !== null)
+      .limit(limit - found.length)
+      .toArray()
+    for (const row of rows) found.push({ table, id: row.id, values: plainValuesOf(table, row)! })
+    if (found.length >= limit) break
+  }
+  return found
+}
+
+/** 暗号化して解いた後の形。絵文字の途中で切れた文字は、UTF-8 にできないので「�」になる */
+const asUtf8 = (value: string) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(value))
+
+/**
+ * 端末の個人の行の平文を `e1.` に書き換える（#299 の段階 4 の、端末の中の移行。サーバーには送らない）。
+ * 途中で止まっても、次の同期で残りから続く。暗号化はトランザクションの外でするので、書くときに、値もグループも
+ * 読んだときから変わっていないことを確かめる。変わっていた行は、読み直してもう一度見る
+ */
+export async function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldStop: () => boolean = () => false): Promise<void> {
+  const tables = [db.tags, db.items, db.lists, db.listItems, db.meta]
+  for (let round = 0; round < MAX_SEAL_ROUNDS && !shouldStop(); round++) {
+    const rows = await db.transaction("r", tables, () => plaintextRows(db, SEAL_BATCH))
+    if (rows.length === 0) return
+    const sealed = await Promise.all(
+      rows.map(async (row) => {
+        const name = E2EE_TABLE_OF_ROWS[row.table]
+        const values = await sealRecord(key, name, row.id, row.values)
+        // 解いて元の値に戻ることを確かめる（戻せない値で、ただ 1 つの値を上書きしないため）
+        const opened = await openRecord(key, name, row.id, values, true)
+        const isSame = Object.entries(row.values).every(([column, value]) => opened[column] === asUtf8(value))
+        if (!isSame) throw new Error("端末のデータを暗号化できませんでした")
+        return { ...row, sealed: values }
+      })
+    )
+    const isRetired = await db.transaction("rw", tables, async () => {
+      // ほかのタブが、作り直しの後の世代に替えた
+      if (((await getMeta(db, "dataGeneration")) ?? key.version) > key.version) return true
+      const current = await currentRows(db, sealed)
+      const personal = await personalRowsOf(db, current)
+      for (const { table, id, values, sealed: next } of sealed) {
+        const row = current[table]!.find((candidate) => candidate.id === id)
+        if (!row || !personal.has(row)) continue
+        if (JSON.stringify(plainValuesOf(table, row)) === JSON.stringify(values)) await db.table(table).update(id, next)
+      }
+      return false
+    })
+    if (isRetired) return
+  }
+}
+
+/** 同じ行の、端末の今の値 */
+async function currentRows(
+  db: ShoppingMemosDB,
+  rows: readonly { table: SyncPullEntity; id: string }[]
+): Promise<Partial<ServerChanges>> {
+  const current: Partial<ServerChanges> = {}
+  for (const table of ROW_TABLES) {
+    const ids = rows.filter((row) => row.table === table).map((row) => row.id)
+    current[table] = (await db.table<ServerRow>(table).bulkGet(ids)).filter((row) => row !== undefined)
+  }
+  return current
 }

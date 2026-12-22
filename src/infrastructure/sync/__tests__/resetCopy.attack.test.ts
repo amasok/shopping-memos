@@ -9,7 +9,8 @@ import type { MergeInput } from "@/lib/merge/mergePayload"
 import { createFakeKeys, createFakeServer } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { generateDataKey, importAesKey, openDeviceCopy } from "@/modules/e2ee/domain/crypto"
+import { openDeviceCopy } from "@/modules/e2ee/domain/crypto"
+import { newValueKey } from "@/test/valueKey"
 import type { SyncPullOutput } from "@/shared/schemas/sync"
 import {
   readResetCopy,
@@ -44,7 +45,9 @@ async function seed() {
 }
 /** 画面で「書き戻す」を選ぶ */
 const chooseRestore = async () => resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
-const newKey = async (version: number) => ({ version, key: await importAesKey(generateDataKey()) })
+const newKey = newValueKey
+/** 作り直す前の世代の鍵 */
+const oldKey = await newKey(1)
 const copiedIds = async () => {
   const copy = (await readResetCopy(db))!
   const rows = JSON.parse(await openDeviceCopy(copy.key, USER, copy.sealed)) as Record<string, { id: string }[]>
@@ -79,19 +82,19 @@ afterEach(async () => {
 describe("片づけと書き戻しが重なる（Web Locks のないブラウザ）", () => {
   it("2 つのタブが同時に片づけても、写しは 1 つで行は失われず増えない", async () => {
     await seed()
-    await Promise.all([retirePersonalData(db, USER, 2, true), retirePersonalData(db, USER, 2, true)])
+    await Promise.all([retirePersonalData(db, USER, 2, oldKey), retirePersonalData(db, USER, 2, oldKey)])
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
     expect(await db.items.toCollection().primaryKeys()).toEqual([uuid(5)])
   })
 
   it("送っている間にもう一度作り直されたら、書き戻しが成功しても写しを消さず、次の世代で送り直す", async () => {
     await seed()
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     await chooseRestore()
     const { transport } = mergeServer()
     transport.merge.mockImplementationOnce(async () => {
       await db.items.add(item(uuid(20), "豆腐"))
-      await retirePersonalData(db, USER, 3, true)
+      await retirePersonalData(db, USER, 3, oldKey)
       return { mergeResult: { notImportedCount: 0 } }
     })
     await restoreResetCopy(db, USER, await newKey(2), false, transport)
@@ -109,14 +112,14 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
 
   it("片づけの暗号化の間に取り消しで写しが消されても、行は写し直してから消す", async () => {
     await seed()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: TIME }) })
     const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
     vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
       await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: null }) })
       return encrypt(...args)
     })
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
     // 取り消された写しを「書き戻し」として生き返らせない。聞き直す
     expect((await readResetCopy(db))?.phase).toBe("ask")
@@ -129,7 +132,7 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
     await requestResetWithCopy(
       USER,
       {
-        generation: 1,
+        key: oldKey,
         withoutCopy: false,
         isRefused: () => false,
         request: async () => {
@@ -144,7 +147,7 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
 
   it("申し込みが届かないまま残った準備中の写しは、しばらくたてば片づける", async () => {
     await seed()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     const now = Date.now()
     vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60 * 1000)
     await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: null }) })
@@ -157,7 +160,7 @@ describe("読めない値", () => {
     await seed()
     await db.lists.add({ id: uuid(3), name: UNREADABLE_TEXT, status: "in_progress", ...at } as never)
     await db.listItems.add({ id: uuid(4), listId: uuid(3), name: "パン", quantity: 1, tagIds: [], checked: false, ...at } as never)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     const copy = (await readResetCopy(db))!
     const rows = JSON.parse(await openDeviceCopy(copy.key, USER, copy.sealed))
     expect(rows.lists).toMatchObject([{ id: uuid(3), name: UNREADABLE_LIST_NAME }])
@@ -175,7 +178,7 @@ describe("途中で落ちる", () => {
     } as SyncQueueItem)
     await db.keyStore.put({ id: "key", generation: 1, method: "prf", dataKey: (await newKey(1)).key, lastUsedAt: 0 })
     const fail = vi.spyOn(db.meta, "bulkPut").mockRejectedValueOnce(new DOMException("closed", "AbortError"))
-    await expect(retirePersonalData(db, USER, 2, true)).rejects.toThrow()
+    await expect(retirePersonalData(db, USER, 2, oldKey)).rejects.toThrow()
     fail.mockRestore()
     expect(await db.items.count()).toBe(2)
     expect(await db.tags.count()).toBe(1)
@@ -183,7 +186,7 @@ describe("途中で落ちる", () => {
     expect(await db.keyStore.get("key")).toBeDefined()
     expect(await getMeta(db, "dataGeneration")).toBe(1)
 
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
     expect(await db.syncQueue.count()).toBe(0)
   })
@@ -202,7 +205,7 @@ describe("途中で落ちる", () => {
 
     // 次の起動では鍵が閉じていて、行は読めないものとして消える。写しから書き戻す
     keyVault.clear()
-    await retireUserData(USER, 2, false)
+    await retireUserData(USER, 2, null)
     expect(await readResetCopy(db)).toMatchObject({ phase: "restore" })
     expect(await copiedIds()).toEqual([uuid(1), uuid(2)])
   })
@@ -211,7 +214,7 @@ describe("途中で落ちる", () => {
     const ids = Array.from({ length: 2_500 }, (_, i) => uuid(1_000 + i))
     await db.items.bulkAdd(ids.map((id) => item(id, "米")))
     await setMeta(db, "dataGeneration", 1)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     await chooseRestore()
     const { received, transport } = mergeServer()
     const key = await newKey(2)
@@ -229,7 +232,7 @@ describe("途中で落ちる", () => {
 
   it("書き戻しが届いた後の、写しを消すところで失敗したら、写しを残してやり直せる", async () => {
     await seed()
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     await chooseRestore()
     const { transport } = mergeServer()
     const key = await newKey(2)
@@ -245,11 +248,11 @@ describe("途中で落ちる", () => {
 describe("続けて 2 回作り直す", () => {
   it("待っていた端末が世代 1 から 3 に飛んでも、写しを世代 3 の鍵で書き戻し、前の世代の値は送らない", async () => {
     await seed()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     await settleResetCopy(db, { getKeySet: async () => ({ generation: 1, resetExecuteAfter: TIME }) })
     // 世代が違うサーバーの答えでは、写しを消さない
     await settleResetCopy(db, { getKeySet: async () => ({ generation: 3, resetExecuteAfter: null }) })
-    await retirePersonalData(db, USER, 3, false)
+    await retirePersonalData(db, USER, 3, null)
     expect(await readResetCopy(db)).toMatchObject({ phase: "restore", generation: 2 })
 
     const { received, transport } = mergeServer(3)
@@ -270,7 +273,7 @@ describe("pull で作り直しに気づく", () => {
       userId: USER,
       api: server.api,
       keys: device.keys,
-      retire: (generation, readable) => retirePersonalData(db, USER, generation, readable),
+      retire: (generation, key) => retirePersonalData(db, USER, generation, key),
     })
     let generation = 1
     const pull = vi.fn(

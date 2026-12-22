@@ -139,7 +139,7 @@ Google OAuth を廃止し、**メールアドレス + ワンタイムコード�
 
 - WebAuthn は RP ID（ドメイン）に紐づくため、パスキーは**本番ドメインと localhost でのみ有効**にする（`PASSKEY_RP_ID`、`BETTER_AUTH_URL` を環境ごとに設定）
 - **本番ドメインを確定してからパスキーを導入する**。`*.vercel.app` で登録したパスキーは、あとで独自ドメインに移ると全部使えなくなる。そのため、パスキーの PR（A5）は「本番ドメインの確定」に依存させる（「## 未確定事項」参照）
-- Vercel のプレビュー環境（`*-shopping-memos.vercel.app`）はデプロイごとにホストが変わるため、パスキーの UI を非表示にし、メール OTP だけでログインさせる（`NEXT_PUBLIC_PASSKEY_ENABLED=false`）
+- Vercel のプレビュー環境（`*-shopping-memos.vercel.app`）はデプロイごとにホストが変わるため、パスキーの UI を非表示にし、メール OTP だけでログインさせる（`NEXT_PUBLIC_PASSKEY_ENABLED=false`）。**#347 で変更**: develop に固定のドメイン `list-dev.kounoco.net` を割り当て、そこではパスキーを使う
 
 ## 実装方針
 
@@ -373,7 +373,7 @@ develop に PR をマージ
 
 #### Preview での確認チェックリスト（ユーザーが実施）
 
-Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-develop-<team>.vercel.app`）を使う。Preview の DB には、本番相当のテストデータ（Google で作られた形の `users` / `accounts` 行、グループ、アイテム）を用意しておく（A2 の PR で用意する手順を書く）。
+Preview の URL は、develop ブランチの固定 URL（#347 から `list-dev.kounoco.net`。前は `shopping-memos-git-develop-<team>.vercel.app`）を使う。Preview の DB には、本番相当のテストデータ（Google で作られた形の `users` / `accounts` 行、グループ、アイテム）を用意しておく（A2 の PR で用意する手順を書く）。
 
 **R0**
 - [ ] Google でログインできる（従来どおり）
@@ -397,8 +397,8 @@ Preview の URL は、develop ブランチの固定 URL（`shopping-memos-git-de
 - [ ] 許可リスト外のアドレスでは、メールが届かない（画面の表示は同じ）
 
 **R2**
-- [ ] ※ パスキーは本番ドメインでしか有効にしないため、Preview ではパスキーの UI が出ないことだけを確認する
-- [ ] Preview でパスキーのボタン・登録の提案・設定のパスキー欄が表示されない
+- [ ] ※ パスキーは本番ドメインでしか有効にしないため、Preview ではパスキーの UI が出ないことだけを確認する（#347 の後は、`list-dev.kounoco.net` で登録とログインを確認する）
+- [ ] Preview でパスキーのボタン・登録の提案・設定のパスキー欄が表示されない（#347 の前まで）
 - [ ] 本番のリリース直後に、自分の端末で「パスキーを登録 → ログアウト → パスキーでログイン → 設定で削除」を確認する（本番でのチェック項目）
 
 **R3**

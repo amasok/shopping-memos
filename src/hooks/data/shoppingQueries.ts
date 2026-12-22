@@ -1,4 +1,5 @@
-import type { ListItem, ShoppingList, ShoppingMemosDB } from "@/lib/db"
+import { openRows, personalEntryCheck, type LocalReader } from "@/infrastructure/local/rowCipher"
+import type { ListItem, ShoppingList } from "@/lib/db"
 
 /**
  * 端末の DB（ゲスト DB・ユーザー DB）から買い物の一覧を読む（#62 O8。openspec の shopping「端末の DB の買い物の一覧」）
@@ -6,6 +7,8 @@ import type { ListItem, ShoppingList, ShoppingMemosDB } from "@/lib/db"
  * 並びは、ゲストもローカルファーストもサーバーと同じにする（62-o8b）
  * - リストとリストの商品: 作成日時の古い順
  * - 履歴: 購入日時の新しい順
+ *
+ * ユーザー DB の個人の行の `e1.` は、DB を読み終えてから解く（#299）
  */
 
 /** 購入履歴（purchasedAtが入っているリスト）にlistItemsを付与した型 */
@@ -29,9 +32,9 @@ const toMillis = (value: Date | string | undefined) => (value === undefined ? 0 
 
 const byCreatedAt = <T extends { createdAt: Date }>(a: T, b: T) => toMillis(a.createdAt) - toMillis(b.createdAt)
 
-export async function queryLists(db: ShoppingMemosDB, options: ListQueryOptions): Promise<ShoppingList[]> {
+export async function queryLists(reader: LocalReader, options: ListQueryOptions): Promise<ShoppingList[]> {
   const { groupId, status, includeCompleted = false, includeAllGroups = false } = options
-  const lists = await db.lists
+  const lists = await reader.db.lists
     .filter((list) => {
       if (!includeAllGroups && list.groupId !== groupId) return false
       if (status && list.status !== status) return false
@@ -39,25 +42,36 @@ export async function queryLists(db: ShoppingMemosDB, options: ListQueryOptions)
       return true
     })
     .toArray()
-  return lists.sort(byCreatedAt)
+  return openRows(reader, "lists", lists.sort(byCreatedAt))
 }
 
-export async function queryListItems(db: ShoppingMemosDB, listIds: string[]): Promise<ListItem[]> {
+export async function queryList(reader: LocalReader, listId: string): Promise<ShoppingList | undefined> {
+  const list = await reader.db.lists.get(listId)
+  return list && (await openRows(reader, "lists", [list]))[0]
+}
+
+export async function queryListItems(reader: LocalReader, listIds: string[]): Promise<ListItem[]> {
   if (listIds.length === 0) return []
-  const items = await db.listItems.where("listId").anyOf(listIds).toArray()
-  return items.sort(byCreatedAt)
+  const items = await reader.db.listItems.where("listId").anyOf(listIds).toArray()
+  const isPersonal = await personalEntryCheck(reader.db, items)
+  return openRows(reader, "listItems", items.sort(byCreatedAt), isPersonal)
 }
 
 export async function queryHistory(
-  db: ShoppingMemosDB,
+  reader: LocalReader,
   options: { groupId: string | undefined; limit?: number; offset?: number }
 ): Promise<PurchaseHistoryWithItems[]> {
-  const lists = await db.lists.filter((list) => list.groupId === options.groupId && !!list.purchasedAt).toArray()
+  const lists = await reader.db.lists.filter((list) => list.groupId === options.groupId && !!list.purchasedAt).toArray()
   lists.sort((a, b) => toMillis(b.purchasedAt) - toMillis(a.purchasedAt))
   let page = lists
   if (options.offset) page = page.slice(options.offset)
   if (options.limit) page = page.slice(0, options.limit)
-  return Promise.all(
-    page.map(async (list) => ({ ...list, listItems: await queryListItems(db, [list.id]) }))
+  const entries = await queryListItems(
+    reader,
+    page.map((list) => list.id)
   )
+  return (await openRows(reader, "lists", page)).map((list) => ({
+    ...list,
+    listItems: entries.filter((entry) => entry.listId === list.id),
+  }))
 }

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import type { SyncQueueItem } from "@/lib/db"
 import { readResetCopyView, saveResetCopy } from "@/infrastructure/sync/resetCopy"
+import { newValueKey } from "@/test/valueKey"
 
 /**
  * ログアウトの後始末・違うユーザー・セッション切れ（#62 O9 の D2・D3。tasks 3.2・3.3）
@@ -160,7 +161,7 @@ describe("ログアウトのときの端末の後始末", () => {
     await waitFor(() => expect(outcomes).toEqual(["logout:ok"]))
 
     expect(await exists(A)).toBe(false)
-    expect(deletedCaches.sort()).toEqual(["sm-v1-images", "sm-v1-pages", "sm-v1-rsc"])
+    expect(deletedCaches.sort()).toEqual(["sm-v2-images", "sm-v2-pages", "sm-v2-rsc"])
     expect(knownId()).toBeNull()
     expect(assign).toHaveBeenCalledWith("/")
   })
@@ -269,7 +270,7 @@ describe("違うユーザーでのログイン", () => {
 
   it("作り直しの待ちの写しがあるユーザーの DB は、違うユーザーでログインしても消さず、戻れば続けられる", async () => {
     await getUserDb(A).tags.add({ id: "t1", name: "食品", createdAt: new Date(), updatedAt: new Date() } as never)
-    await saveResetCopy(getUserDb(A), A, 1)
+    await saveResetCopy(getUserDb(A), A, await newValueKey(1))
     storeKnown(A)
     state.session = { data: sessionOf(B), isPending: false, error: null }
     const { unmount } = renderProbe()

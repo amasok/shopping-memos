@@ -90,31 +90,6 @@ function ShoppingListContent() {
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
-  // sessionStorageから新規アイテムを追加（リスト作成画面から遷移してきた場合）
-  useEffect(() => {
-    const storageKey = `newListItems_${listId}`
-    const stored = sessionStorage.getItem(storageKey)
-    if (stored) {
-      sessionStorage.removeItem(storageKey)
-      const newItems: NewItemInput[] = JSON.parse(stored)
-
-      // 非同期で新規アイテムを追加
-      const addItems = async () => {
-        for (const item of newItems) {
-          await addNewItemToList({
-            listId,
-            name: item.name,
-            quantity: item.quantity,
-            memo: item.memo,
-            tagIds: item.tagIds,
-          })
-        }
-        refetchList()
-      }
-      addItems()
-    }
-  }, [listId, addNewItemToList, refetchList])
-
   // リスト名編集の初期化（listが変わった時のみ同期）
   const [prevListName, setPrevListName] = useState<string | undefined>(undefined)
   if (list && !isEditingName && list.name !== prevListName) {
