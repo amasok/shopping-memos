@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
-import { compoundPatchSchemas, legacyCompoundPatchSchemas } from "../application/pushPatches"
+import { compoundPatchSchemas } from "../application/pushPatches"
 
 /** n 件の UUID */
 const uuids = (n: number) =>
@@ -46,27 +46,5 @@ describe("複合操作の patch（版 2。#298）", () => {
     expect(parsed.itemIds).toEqual([A, B])
     expect(parsed.checkedEntryIds).toEqual([C])
     expect(revertHistory.parse({ itemIds: [A, A] }).itemIds).toEqual([A])
-  })
-})
-
-describe("複合操作の patch（版 1。段階 3 で消す）", () => {
-  const { finishShopping, revertHistory } = legacyCompoundPatchSchemas
-
-  it("今までの形（itemIds なし）を受け付ける", () => {
-    expect(finishShopping.safeParse({}).success).toBe(true)
-    expect(finishShopping.safeParse({ location: "店" }).success).toBe(true)
-    expect(revertHistory.safeParse({}).success).toBe(true)
-  })
-
-  it("版 2 のアプリが積んだ itemIds・checkedEntryIds も受け付ける", () => {
-    expect(finishShopping.safeParse({ itemIds: [A], checkedEntryIds: [B] }).success).toBe(true)
-    expect(revertHistory.safeParse({ itemIds: [A] }).success).toBe(true)
-  })
-
-  it("itemIds があっても UUID の形と上限は確かめ、未知のフィールドは断る", () => {
-    expect(finishShopping.safeParse({ itemIds: ["x"] }).success).toBe(false)
-    expect(revertHistory.safeParse({ itemIds: uuids(REQUEST_LIMITS.compoundItemIds + 1) }).success).toBe(false)
-    expect(revertHistory.safeParse({ checkedEntryIds: [A] }).success).toBe(false)
-    expect(finishShopping.safeParse({ status: "completed" }).success).toBe(false)
   })
 })

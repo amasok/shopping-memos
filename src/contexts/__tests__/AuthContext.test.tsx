@@ -276,18 +276,13 @@ describe("オフラインのときのセッションの保持（#62 O9 の D1）
   beforeEach(() => {
     localStorage.clear()
     seen.length = 0
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "true")
   })
 
   afterEach(() => {
     vi.unstubAllEnvs()
   })
 
-  it.each([
-    ["true", "true"],
-    ["false", undefined],
-  ])("ログインを確かめると lastKnownUser に id・name・email と verifiedAt を保存する（フラグ %s）", (_label, flag) => {
-    vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", flag ?? "")
+  it("ログインを確かめると lastKnownUser に id・name・email と verifiedAt を保存する", () => {
     setSession({ data: { user: { id: UID, name: "花子", email: "h@example.com", image: "https://x/a.png" } }, isPending: false, error: null })
     renderOffline()
     const stored = JSON.parse(localStorage.getItem("lastKnownUser")!)
@@ -345,13 +340,12 @@ describe("オフラインのときのセッションの保持（#62 O9 の D1）
     expect(localStorage.getItem("lastKnownUser")).toBeNull()
   })
 
-  it("フラグが false なら offline にならない", () => {
+  it("消したフラグ（NEXT_PUBLIC_LOCAL_FIRST）が false で残っていても offline になる（#62 O11）", () => {
     vi.stubEnv("NEXT_PUBLIC_LOCAL_FIRST", "false")
     storeUser()
     setSession({ data: null, isPending: false, error: NETWORK_ERROR })
     renderOffline()
-    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
-    expect(screen.getByTestId("user")).toHaveTextContent("none")
+    expect(screen.getByTestId("status")).toHaveTextContent("offline")
   })
 
   it("offline の間の取り直しでは loading にならず、user は同じオブジェクトのまま", () => {

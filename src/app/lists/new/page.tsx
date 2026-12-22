@@ -48,7 +48,7 @@ function NewListPageContent() {
     }
   }, [urlGroupId, setContextGroupId])
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })

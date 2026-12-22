@@ -7,10 +7,6 @@ import { E2E_OFFLINE_ORIGIN, E2E_OFFLINE_PORT, E2E_ORIGIN, E2E_PORT } from "./e2
 // 自分で起動したサーバーを再利用する場合は、サーバーとテストの両方に同じ E2E_SEED_TOKEN を設定する
 process.env.E2E_SEED_TOKEN ||= randomBytes(32).toString("hex")
 
-// ローカルファースト（#62 O9 の R3）。本番でフラグを true にするので、E2E も true で回す（false の経路はユニットテストで守る）。
-// dev サーバーはここで渡した値で動く。本番ビルド（CI・scripts/e2e-local.sh）は、ビルドのときにも同じ値を渡す
-process.env.NEXT_PUBLIC_LOCAL_FIRST ||= "true"
-
 // 本番ビルド（next start）で起動するか。CI と scripts/e2e-local.sh（E2E_START=true）は、事前に
 // E2E_BUILD=true npm run build したものを使う。それ以外（手元で npx playwright test）は dev サーバー
 const useBuild = !!process.env.CI || process.env.E2E_START === "true"

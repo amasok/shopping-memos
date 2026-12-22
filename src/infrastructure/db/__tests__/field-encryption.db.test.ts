@@ -5,7 +5,7 @@ import { withEmailHash } from "@/test/userRows"
 
 /**
  * 列の暗号化（#297 段階 1）を実 DB で確かめるテスト。
- * insert・select・returning・sync.push・sync.pull・グループのメンバーの一覧・名前の検索と並び・名前で消す処理
+ * insert・select・returning・sync.push・sync.pull・グループのメンバーの一覧・ゲストのデータのマージ
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db（テスト用の鍵）
  */
@@ -44,13 +44,10 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
     raw: import("postgres").Sql
     schema: typeof import("@/infrastructure/db/drizzle/schema")
     drizzle: typeof import("drizzle-orm")
-    items: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository").itemRepository
-    tags: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository").tagRepository
     groups: typeof import("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository").groupRepository
     push: typeof import("@/modules/sync/application/services/SyncPushService").syncPushService
     pull: typeof import("@/modules/sync/application/services/SyncPullService").syncPullService
     merge: typeof import("@/modules/sync/application/services/DataMergeService").dataMergeService
-    scope: typeof import("@/modules/shopping/application/services/catalogItemScope")
     cipher: typeof import("@/infrastructure/crypto/fieldCipher")
   }
   let ctx: Ctx
@@ -63,13 +60,10 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       raw: postgres(TEST_DB_URL!, { max: 2, prepare: false, onnotice: () => {} }),
       schema: await import("@/infrastructure/db/drizzle/schema"),
       drizzle: await import("drizzle-orm"),
-      items: (await import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository")).itemRepository,
-      tags: (await import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository")).tagRepository,
       groups: (await import("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository")).groupRepository,
       push: (await import("@/modules/sync/application/services/SyncPushService")).syncPushService,
       pull: (await import("@/modules/sync/application/services/SyncPullService")).syncPullService,
       merge: (await import("@/modules/sync/application/services/DataMergeService")).dataMergeService,
-      scope: await import("@/modules/shopping/application/services/catalogItemScope"),
       cipher: await import("@/infrastructure/crypto/fieldCipher"),
     }
     const { db, schema } = ctx
@@ -121,6 +115,15 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
     return { id, returned: row }
   }
 
+  /** ユーザーの論理削除されていない商品を読む（列の復号を通す。サーバーの商品の一覧は #62 O11 で消した） */
+  function readItems(userId: string) {
+    const { db, schema, drizzle } = ctx
+    return db
+      .select()
+      .from(schema.items)
+      .where(drizzle.and(drizzle.eq(schema.items.userId, userId), drizzle.isNull(schema.items.deletedAt)))
+  }
+
   describe("保存と読み出し", () => {
     it("商品の名前とメモは暗号文で保存され、読むと元の値が返る", async () => {
       const { id, returned } = await insertItem(owner, "牛乳", "低脂肪")
@@ -160,7 +163,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
         await insertItem(user, "卵")
         const log = vi.spyOn(console, "error").mockImplementation(() => {})
         for (const read of [
-          () => ctx.items.findMany({ userId: user, includePurchased: true }),
+          () => readItems(user),
           () => ctx.pull.pull(user, undefined),
         ]) {
           let caught: unknown
@@ -191,7 +194,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       const stored = (await rawRow("items", id)).name as string
       expect(stored).not.toBe(input)
       expect(ctx.cipher.isEnvelope(stored)).toBe(true)
-      expect((await ctx.items.findMany({ userId: user })).map((i) => i.name)).toEqual([input])
+      expect((await readItems(user)).map((i) => i.name)).toEqual([input])
       const page = await ctx.pull.pull(user, undefined)
       expect(JSON.stringify(page)).toContain(input)
     })
@@ -209,7 +212,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {})
       let caught: unknown
       try {
-        await ctx.items.findMany({ userId: user })
+        await readItems(user)
       } catch (e) {
         caught = e
       }
@@ -304,133 +307,32 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
     })
   })
 
-  describe("名前の検索と並び（アプリで比べる）", () => {
-    it("名前の一部で商品を探せる", async () => {
-      const user = await newOwner()
-      for (const name of ["牛乳", "豆乳", "卵"]) await insertItem(user, name)
-      const found = await ctx.items.findMany({ userId: user, searchText: "乳" })
-      expect(found.map((i) => i.name).sort()).toEqual(["牛乳", "豆乳"].sort())
-    })
-
-    it("% と _ は文字そのものとして探す", async () => {
-      const user = await newOwner()
-      for (const name of ["100%ジュース", "りんご"]) await insertItem(user, name)
-      expect((await ctx.items.findMany({ userId: user, searchText: "%" })).map((i) => i.name)).toEqual(["100%ジュース"])
-      expect(await ctx.items.findMany({ userId: user, searchText: "_" })).toEqual([])
-    })
-
-    it("サーバーのタグの一覧も名前の文字コードの順に出す", async () => {
-      const user = await newOwner()
-      for (const name of ["食品", "日用品", "Banana", "apple"]) {
-        await ctx.db.insert(ctx.schema.tags).values({ id: crypto.randomUUID(), name, userId: user })
-      }
-      const tags = await ctx.tags.findMany({ userId: user })
-      expect(tags.map((t) => t.name)).toEqual(["Banana", "apple", "日用品", "食品"])
-    })
-  })
-
   describe("名前で比べる処理", () => {
-    it("リストと一緒に同じスコープの同じ名前の商品を削除する（名前の違う商品と別のスコープは残す）", async () => {
-      const user = await newOwner()
-      const milk = await insertItem(user, "牛乳")
-      const egg = await insertItem(user, "卵")
-      const other = await insertItem(owner, "牛乳")
-      const ids = await ctx.db.transaction((tx) =>
-        ctx.scope.deleteScopedItemsByName(tx, { userId: user, groupId: null }, "牛乳")
-      )
-      expect(ids).toEqual([milk.id])
-      const deleted = await ctx.raw<{ id: string; deleted_at: Date | null }[]>`
-        SELECT id, deleted_at FROM items WHERE id IN ${ctx.raw([milk.id, egg.id, other.id])}`
-      const byId = new Map(deleted.map((r) => [r.id, r.deleted_at]))
-      expect(byId.get(milk.id)).not.toBeNull()
-      expect(byId.get(egg.id)).toBeNull()
-      expect(byId.get(other.id)).toBeNull()
-    })
-
-    it("名前で消す間に名前を変えた商品は消さない", async () => {
-      const user = await newOwner()
-      const renamed = await insertItem(user, "牛乳")
-      const kept = await insertItem(user, "牛乳")
-      const { drizzle: drizzleClient } = await import("drizzle-orm/postgres-js")
-      const postgres = (await import("postgres")).default
-      const otherClient = postgres(TEST_DB_URL!, { max: 1, prepare: false, onnotice: () => {} })
-      const otherDb = drizzleClient(otherClient, { schema: ctx.schema })
-      try {
-        let release!: () => void
-        const hold = new Promise<void>((r) => (release = r))
-        let locked!: () => void
-        const lockedP = new Promise<void>((r) => (locked = r))
-        // 別の要求が名前を「豆乳」に変える（コミットの前に、行のロックを持ったまま待つ）
-        const rename = otherDb.transaction(async (tx) => {
-          await tx
-            .update(ctx.schema.items)
-            .set({ name: "豆乳" })
-            .where(ctx.drizzle.eq(ctx.schema.items.id, renamed.id))
-          locked()
-          await hold
-        })
-        await lockedP
-        const deleting = ctx.db.transaction((tx) =>
-          ctx.scope.deleteScopedItemsByName(tx, { userId: user, groupId: null }, "牛乳")
-        )
-        // 名前で消す側が行のロックを待つまで少し待ってから、名前の変更をコミットする
-        await new Promise((r) => setTimeout(r, 300))
-        release()
-        await rename
-        const ids = await deleting
-        expect(ids).toEqual([kept.id])
-        const [row] = await ctx.db
-          .select({ name: ctx.schema.items.name, deletedAt: ctx.schema.items.deletedAt })
-          .from(ctx.schema.items)
-          .where(ctx.drizzle.eq(ctx.schema.items.id, renamed.id))
-        expect(row).toEqual({ name: "豆乳", deletedAt: null })
-      } finally {
-        await otherClient.end()
-      }
-    })
-
-    it("ゲストのデータのマージで同じ名前の個人のタグを使い回し、ゲストの同じ名前のタグ 2 つはサーバーで 1 つになる", async () => {
+    it("サーバーはゲストのタグを名前でまとめない（突き合わせは端末がする。#298）", async () => {
       const user = await newOwner()
       const existing = crypto.randomUUID()
       await ctx.db.insert(ctx.schema.tags).values({ id: existing, name: "食品", userId: user })
       const now = new Date()
-      const guestA = crypto.randomUUID()
-      const guestB = crypto.randomUUID()
-      const guestC = crypto.randomUUID()
-      const guestD = crypto.randomUUID()
-      const itemA = crypto.randomUUID()
-      const itemC = crypto.randomUUID()
-      const itemD = crypto.randomUUID()
+      const guest = crypto.randomUUID()
+      const item = crypto.randomUUID()
       const result = await ctx.merge.merge(user, {
-        tags: [
-          { id: guestA, name: "食品", createdAt: now },
-          { id: guestC, name: "日用品", createdAt: now },
-          { id: guestD, name: "日用品", createdAt: now },
-          { id: guestB, name: "食品", createdAt: now },
-        ],
-        items: [
-          { id: itemA, name: "牛乳", quantity: 1, tagIds: [guestA, guestB], createdAt: now },
-          { id: itemC, name: "洗剤", quantity: 1, tagIds: [guestC], createdAt: now },
-          { id: itemD, name: "石けん", quantity: 1, tagIds: [guestD], createdAt: now },
-        ],
+        tags: [{ id: guest, name: "食品", createdAt: now }],
+        items: [{ id: item, name: "牛乳", quantity: 1, tagIds: [guest], createdAt: now }],
         lists: [],
         listItems: [],
         history: [],
       })
-      expect(result.failedCount).toBe(0)
+      expect(result).toMatchObject({ failedCount: 0, idMappings: [] })
       const tags = await ctx.db
         .select({ id: ctx.schema.tags.id, name: ctx.schema.tags.name })
         .from(ctx.schema.tags)
         .where(ctx.drizzle.eq(ctx.schema.tags.userId, user))
-      expect(tags.filter((t) => t.name === "食品").map((t) => t.id)).toEqual([existing])
-      expect(tags.filter((t) => t.name === "日用品").map((t) => t.id)).toEqual([guestC])
+      expect(tags.map((t) => `${t.id}:${t.name}`).sort()).toEqual([`${existing}:食品`, `${guest}:食品`].sort())
       const links = await ctx.db
         .select()
         .from(ctx.schema.itemTags)
-        .where(ctx.drizzle.inArray(ctx.schema.itemTags.itemId, [itemA, itemC, itemD]))
-      expect(links.map((l) => `${l.itemId}:${l.tagId}`).sort()).toEqual(
-        [`${itemA}:${existing}`, `${itemC}:${guestC}`, `${itemD}:${guestC}`].sort()
-      )
+        .where(ctx.drizzle.eq(ctx.schema.itemTags.itemId, item))
+      expect(links.map((l) => l.tagId)).toEqual([guest])
     })
   })
 })

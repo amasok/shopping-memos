@@ -11,7 +11,6 @@ const h = vi.hoisted(() => ({
   createTag: vi.fn(),
   tagsLoading: false,
   groupsLoading: false,
-  processing: false,
   lastTagsArg: undefined as unknown,
 }))
 
@@ -26,9 +25,6 @@ vi.mock("@/hooks/data", () => ({
     createItem: h.createItem,
     updateItem: h.updateItem,
     deleteItem: h.deleteItem,
-    isCreating: h.processing,
-    isUpdating: false,
-    isDeleting: false,
   }),
   useTagMutations: () => ({ createTag: h.createTag }),
 }))
@@ -51,7 +47,6 @@ beforeEach(() => {
   h.tags = [{ id: "t1", name: "食品" }, { id: "t2", name: "日用品" }]
   h.tagsLoading = false
   h.groupsLoading = false
-  h.processing = false
   h.createItem.mockResolvedValue(undefined)
   h.updateItem.mockResolvedValue(undefined)
   h.deleteItem.mockResolvedValue(undefined)
@@ -102,11 +97,17 @@ describe("ItemForm: 追加", () => {
     await waitFor(() => expect(screen.getByTestId("item-submit")).not.toBeDisabled())
   })
 
-  it("保存中は「保存中...」を出して押せない", () => {
-    h.processing = true
+  it("保存中は「保存中...」を出して押せない", async () => {
+    let release!: () => void
+    h.createItem.mockImplementation(() => new Promise<void>((r) => (release = r)))
     render(<ItemForm onClose={vi.fn()} />)
-    expect(screen.getByTestId("item-submit")).toHaveTextContent("保存中...")
+    type("item-name-input", "卵")
+    fireEvent.click(screen.getByTestId("item-submit"))
+    await waitFor(() => expect(screen.getByTestId("item-submit")).toHaveTextContent("保存中..."))
     expect(screen.getByTestId("item-submit")).toBeDisabled()
+    fireEvent.click(screen.getByTestId("item-submit"))
+    expect(h.createItem).toHaveBeenCalledTimes(1)
+    release()
   })
 
   it("読み込み中はスピナーだけを出す", () => {

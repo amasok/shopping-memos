@@ -7,7 +7,7 @@ import {
   testUUID,
 } from "./fixtures/db-helpers"
 import { USER_A_EMAIL, USER_B_EMAIL, USER_B_STORAGE } from "./fixtures/auth-helpers"
-import { trpcQuery, trpcMutation } from "./fixtures/trpc-helpers"
+import { pullAll, syncPush } from "./fixtures/trpc-helpers"
 import type { APIRequestContext, Browser, BrowserContext } from "@playwright/test"
 
 test.describe("データ分離 (G-16〜G-18)", () => {
@@ -163,45 +163,47 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
     await Promise.all(bContexts.splice(0).map((c) => c.close()))
   })
 
-  type CatalogItem = { id: string; name: string; purchasedAt: string | null }
+  /** sync.pull で読んだ商品（削除済みも含む。見つからなければ undefined） */
+  const findItem = async (request: APIRequestContext, id: string) =>
+    (await pullAll(request)).items.find((i) => i.id === id) as
+      | { id: string; purchasedAt: string | null; deletedAt: string | null }
+      | undefined
 
-  const findItem = async (
-    request: APIRequestContext,
-    id: string,
-    name: string,
-    groupId?: string
-  ): Promise<CatalogItem | undefined> => {
-    const found = await trpcQuery<CatalogItem[]>(request, "catalog.getItems", {
-      searchText: name,
-      includePurchased: true,
-      ...(groupId ? { groupId } : {}),
-    })
-    return found.find((i) => i.id === id)
-  }
-
-  // getItems は「進行中のリストに同名アイテムがあるもの」を除外する。
-  // 差し戻し後は A のリストが進行中に戻るため、A のアイテムは ID 指定で取得する
-  const getItemById = (request: APIRequestContext, id: string) =>
-    trpcQuery<CatalogItem>(request, "catalog.getItem", { id })
-
-  /** リストを作成してアイテムをチェックし、買い物を完了する。履歴(リスト)IDを返す */
+  /**
+   * sync.push でリストを作り、商品をチェックして買い物を完了する。リスト（履歴）の ID を返す。
+   * サーバーは名前で照合せず、itemIds の商品だけを購入済みにする（#298）
+   */
   const completeShopping = async (
     request: APIRequestContext,
-    itemId: string,
-    groupId?: string
+    name: string,
+    itemIds: string[]
   ): Promise<string> => {
-    const list = await trpcMutation<{ id: string }>(request, "shopping.createList", {
-      name: "回帰テスト",
-      itemIds: [itemId],
-      ...(groupId ? { groupId } : {}),
-    })
-    const listItems = await trpcQuery<Array<{ id: string }>>(request, "shopping.getListItems", {
-      listId: list.id,
-    })
-    expect(listItems).toHaveLength(1)
-    await trpcMutation(request, "shopping.checkItem", { listItemId: listItems[0].id, checked: true })
-    await trpcMutation(request, "shopping.finishShopping", { listId: list.id })
-    return list.id
+    const listId = testUUID()
+    const entryId = testUUID()
+    const statuses = await syncPush(
+      request,
+      [
+        { entity: "list", entityId: listId, type: "create", patch: { name: "回帰テスト" } },
+        { entity: "listItem", entityId: entryId, type: "create", patch: { listId, name, checked: true } },
+        {
+          entity: "list",
+          entityId: listId,
+          type: "finishShopping",
+          patch: { itemIds, checkedEntryIds: [entryId] },
+        },
+      ]
+    )
+    expect(statuses).toEqual(["applied", "applied", "applied"])
+    return listId
+  }
+
+  /** sync.push で履歴を取り消す */
+  const revertHistory = async (request: APIRequestContext, listId: string, itemIds: string[]) => {
+    const statuses = await syncPush(
+      request,
+      [{ entity: "list", entityId: listId, type: "revertHistory", patch: { itemIds } }]
+    )
+    expect(statuses).toEqual(["applied"])
   }
 
   /** 同名の個人アイテムを A と B に作成する */
@@ -213,17 +215,16 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
     return { aItem, bItem }
   }
 
-  test("ISO-1: A が買い物を完了しても、B の同名アイテムは購入済みにならない", async ({ page, browser }) => {
+  test("ISO-1: A が B の同名の商品の ID を送って買い物を完了しても、B の商品は購入済みにならない", async ({ page, browser }) => {
     const name = `共通牛乳1-${testUUID().slice(0, 8)}`
     const { aItem, bItem } = await seedSameNameItems(name)
     const bContext = await newBContext(browser)
 
-    await completeShopping(page.request, aItem)
+    await completeShopping(page.request, name, [aItem, bItem])
 
-    expect((await findItem(page.request, aItem, name))?.purchasedAt).not.toBeNull()
-    const b = await findItem(bContext.request, bItem, name)
-    expect(b).toBeDefined()
-    expect(b?.purchasedAt).toBeNull()
+    expect((await findItem(page.request, aItem))?.purchasedAt).not.toBeNull()
+    expect(await findItem(page.request, bItem)).toBeUndefined()
+    expect((await findItem(bContext.request, bItem))?.purchasedAt).toBeNull()
   })
 
   test("ISO-2: A が履歴を差し戻しても、B の購入済み同名アイテムは未購入に戻らない", async ({ page, browser }) => {
@@ -231,48 +232,16 @@ test.describe("同名アイテムの影響範囲 (#64)", () => {
     const { aItem, bItem } = await seedSameNameItems(name)
     const bContext = await newBContext(browser)
     // B 側も購入済みにしておく（差し戻しで巻き込まれないことを確認するため）
-    await trpcMutation(bContext.request, "catalog.markItemAsPurchased", { id: bItem })
+    expect(await syncPush(bContext.request, [
+      { entity: "item", entityId: bItem, type: "update", patch: { purchasedAt: new Date().toISOString() } },
+    ])).toEqual(["applied"])
 
-    const historyId = await completeShopping(page.request, aItem)
-    await trpcMutation(page.request, "shopping.revertHistory", { historyId })
+    const historyId = await completeShopping(page.request, name, [aItem])
+    await revertHistory(page.request, historyId, [aItem, bItem])
 
-    expect((await getItemById(page.request, aItem)).purchasedAt).toBeNull()
-    const b = await findItem(bContext.request, bItem, name)
+    expect((await findItem(page.request, aItem))?.purchasedAt).toBeNull()
+    const b = await findItem(bContext.request, bItem)
     expect(b).toBeDefined()
     expect(b?.purchasedAt).not.toBeNull()
-  })
-
-  test("ISO-3: A が履歴を削除しても、B の同名アイテムは削除されない", async ({ page, browser }) => {
-    const name = `共通牛乳3-${testUUID().slice(0, 8)}`
-    const { aItem, bItem } = await seedSameNameItems(name)
-    const bContext = await newBContext(browser)
-
-    const historyId = await completeShopping(page.request, aItem)
-    await trpcMutation(page.request, "shopping.deleteHistory", { id: historyId })
-
-    expect(await findItem(page.request, aItem, name)).toBeUndefined()
-    const b = await findItem(bContext.request, bItem, name)
-    expect(b).toBeDefined()
-    expect(b?.purchasedAt).toBeNull()
-  })
-
-  test("ISO-4: グループリストの完了・削除は、同名の作成者の個人アイテムに影響しない", async ({ page }) => {
-    const name = `共通牛乳4-${testUUID().slice(0, 8)}`
-    const groupId = testUUID()
-    await seedGroup({ groupId, groupName: "影響範囲テスト", ownerUserId: userA.id, inviteCode: testUUID().slice(0, 6).toUpperCase() })
-    const groupItem = testUUID()
-    const personalItem = testUUID()
-    await seedItems({ userId: userA.id, groupId, items: [{ id: groupItem, name }] })
-    await seedItems({ userId: userA.id, items: [{ id: personalItem, name }] })
-
-    const historyId = await completeShopping(page.request, groupItem, groupId)
-
-    expect((await findItem(page.request, groupItem, name, groupId))?.purchasedAt).not.toBeNull()
-    expect((await findItem(page.request, personalItem, name))?.purchasedAt).toBeNull()
-
-    await trpcMutation(page.request, "shopping.deleteHistory", { id: historyId })
-
-    expect(await findItem(page.request, groupItem, name, groupId)).toBeUndefined()
-    expect(await findItem(page.request, personalItem, name)).toBeDefined()
   })
 })

@@ -17,7 +17,7 @@ export default function ListsPage() {
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { lists, listItems, isLoading: isListsLoading } = useListsWithItems({ status: "in_progress" })
 

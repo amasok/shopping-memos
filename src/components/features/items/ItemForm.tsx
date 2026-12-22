@@ -45,16 +45,15 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
-  // サーバーファースト対応のhooksを使用
+  // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
-  const { createItem, updateItem, deleteItem, isCreating, isUpdating, isDeleting } = useItemMutations()
+  const { createItem, updateItem, deleteItem } = useItemMutations()
   const { showError } = useToast()
   const { createTag } = useTagMutations()
 
   const isEditing = !!item
   const isLoading = isTagsLoading || (user && isGroupsLoading)
-  const isProcessing = isCreating || isUpdating || isDeleting
 
   // アイテムが変更されたらフォームをリセット（レンダリング中に同期）
   const [prevItemId, setPrevItemId] = useState<string | null | undefined>(undefined)
@@ -480,7 +479,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
               type="button"
               variant="secondary"
               className="flex-1 text-base font-semibold"
-              disabled={!isValid || isSubmitting || isProcessing}
+              disabled={!isValid || isSubmitting}
               onClick={(e) => handleSubmit(e, true)}
               data-testid="item-add-continue"
             >
@@ -489,20 +488,20 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
             <Button
               type="submit"
               className="flex-1 text-base font-semibold"
-              disabled={!isValid || isSubmitting || isProcessing}
+              disabled={!isValid || isSubmitting}
               data-testid="item-add-close"
             >
-              {isSubmitting || isProcessing ? "保存中..." : "追加して閉じる"}
+              {isSubmitting ? "保存中..." : "追加して閉じる"}
             </Button>
           </div>
         ) : (
           <Button
             type="submit"
             className="w-full text-lg font-semibold"
-            disabled={!isValid || isSubmitting || isProcessing}
+            disabled={!isValid || isSubmitting}
             data-testid="item-submit"
           >
-            {isSubmitting || isProcessing ? "保存中..." : isEditing ? "更新" : "追加"}
+            {isSubmitting ? "保存中..." : isEditing ? "更新" : "追加"}
           </Button>
         )}
 
@@ -532,7 +531,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
                     variant="danger"
                     className="flex-1"
                     onClick={handleDelete}
-                    disabled={isSubmitting || isProcessing}
+                    disabled={isSubmitting}
                     data-testid="item-delete-confirm-yes"
                   >
                     削除する

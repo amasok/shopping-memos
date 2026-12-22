@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
 import { USER_B_STORAGE } from "./fixtures/auth-helpers"
-import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems, trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
 
 /**
  * #116: 他のユーザーが持つ ID と衝突したレコードは、「取り込み済み」として数えない（実 DB）
@@ -9,7 +9,7 @@ import { trpcMutation, trpcQuery } from "./fixtures/trpc-helpers"
  * 分割送信の再試行では、同じユーザーが前回取り込んだ同じ ID の INSERT 失敗を失敗に数えない（alreadyMergedCount）。
  * その判定が他人のデータには働かないこと、他人のデータは変わらないことを確かめる。
  * アイテム・リストは失敗として数える。タグは、同じブラウザで別のアカウントが先に取り込んだ初期タグで起きるため、
- * 失敗にせず、新しい ID（または同じ名前の自分のタグ）に付け替える
+ * 失敗にせず、新しい ID に付け替える
  */
 test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
   type MergeResponse = {
@@ -83,10 +83,7 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
       // B のデータは変わっていない
       const bTags = await trpcQuery<Array<{ id: string; name: string }>>(bRequest, "catalog.getTags", {})
       expect(bTags.find((t) => t.id === tagId)?.name).toBe(bTagName)
-      const bItems = await trpcQuery<Array<{ id: string; name: string }>>(bRequest, "catalog.getItems", {
-        searchText: bItemName,
-        includePurchased: true,
-      })
+      const bItems = await serverItems(bRequest, null)
       expect(bItems.find((i) => i.id === itemId)?.name).toBe(bItemName)
 
       // A の側には、B の ID のレコードは現れない（A のデータとして取り込まれていない）

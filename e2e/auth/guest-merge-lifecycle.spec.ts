@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { loginWithOtp, openHomeAndWaitForMerge } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems, trpcQuery } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
 
@@ -62,10 +62,7 @@ async function loginAndMerge(page: Page, options: { reloads: boolean }) {
 
 /** サーバーにある、この名前のアイテムの件数 */
 async function serverItemCount(page: Page, name: string): Promise<number> {
-  const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", {
-    searchText: name,
-    includePurchased: true,
-  })
+  const items = await serverItems(page.request, null)
   return items.filter((i) => i.name === name).length
 }
 
@@ -113,7 +110,7 @@ test("ログイン → merge → ログアウト → ゲストで追加 → 再�
   expect(await serverItemCount(page, first)).toBe(1)
   await expect.poll(() => countGuestRows(page, "items")).toBe(0)
 
-  // 5. 初期タグは、ログインのたびに二重にならない（同じ名前の自分のタグにまとめる）
+  // 5. 初期タグは、ログインのたびに二重にならない（端末が送る前に、同じ名前の自分のタグに付け替える。#298）
   const tags = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getTags", {})
   expect(tags.filter((t) => t.name === "食品")).toHaveLength(1)
 })

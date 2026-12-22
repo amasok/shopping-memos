@@ -136,15 +136,14 @@ src/contexts/*       Auth → DataMerge → Sync → Group の Provider（src/ap
 
 ## 4. データの流れ
 
-### 3 つのモード
+### 2 つのモード
 
 | モード | 条件 | 読み書き先 |
 |--------|------|-----------|
 | ゲスト | 未ログイン、またはログイン直後で merge が終わる前 | ゲスト DB `ShoppingMemosDB`（Dexie）を hooks が直接読み書き |
-| サーバーファースト | ログイン中で merge 済み（`useServer = !!user && isMergeCompleted`、`useDataSource.ts`） | tRPC。TanStack Query のキャッシュ |
-| ローカルファースト（#62） | 上に加えて `NEXT_PUBLIC_LOCAL_FIRST=true` | ユーザー DB `ShoppingMemosDB-u-<id>` に書いて `syncQueue` に積み、SyncEngine が push / pull |
+| ローカルファースト（#62） | ログイン中で merge 済み（`resolveCatalogMode`、`useCatalogSource.ts`） | ユーザー DB `ShoppingMemosDB-u-<id>` に書いて `syncQueue` に積み、SyncEngine が push / pull |
 
-**O7 の時点の注意**: フラグを true にすると、SyncEngine が `full`（push + pull）で動き、カタログ（商品・タグ）とグループの一覧がユーザー DB を読む（書き込みは `infrastructure/local/catalogRepository.ts` 経由）。買い物（リスト・履歴）は O8 まで tRPC のまま。フラグの既定は false（`src/lib/featureFlags.ts`）で、R3 で環境変数で有効にする。false のとき SyncEngine は `drain`（残ったキューを送るだけ）。
+ログイン中のサーバーファースト（tRPC で直に読み書きする経路）と、切り替えのフラグ `NEXT_PUBLIC_LOCAL_FIRST`、SyncEngine の `drain` モードは O11 で消した。tRPC に残るのは、同期（`sync.*`）・グループ（`identity.*`）・個人のタグの一覧（`catalog.getTags`。ゲストの取り込みの直前に読む）など。
 
 ```mermaid
 sequenceDiagram
@@ -153,11 +152,13 @@ sequenceDiagram
   participant S as サーバー
   participant U as ユーザー DB
   Note over G: 未ログインの間はここだけを使う
-  M->>S: ログイン後に一度 sync.merge（分割して送る）
+  M->>S: 自分の個人のタグを読む（catalog.getTags）
+  M->>M: 同じ名前のタグは送らず、自分のタグの ID に付け替える（planGuestTagMerge）
+  M->>S: ログイン後に一度 sync.merge（分割して送る。サーバーはタグを名前でまとめない）
   S-->>M: 取り込めた ID
   M->>G: 取り込めた分を消す・残りは pendingMerge へ
   M->>M: data-merge-completed-{userId} を記録してリロード
-  Note over S,U: 以後はサーバーファースト（tRPC）。<br/>ローカルファーストでは SyncEngine が U と S を同期
+  Note over S,U: 以後は SyncEngine が U と S を同期（sync.push / sync.pull）
 ```
 
 - ログアウトすると merge 済みの印を消し、空のゲストに戻る（offline-support.md「4b」）
@@ -170,8 +171,9 @@ sequenceDiagram
 ### sync.push
 
 - 入力: `{ protocolVersion, operations[≤100] }`。1 操作は `{ opId(uuid), entity: item|tag|list|listItem, entityId, type: create|update|delete|finishShopping|revertHistory, patch?, fieldTimes?, clientTime }`。複合操作（finishShopping / revertHistory）は list だけ
+- 完了・取り消しのカタログの商品は、端末が名前で突き合わせて選び、書き換えた商品の ID を patch の `itemIds` で送る（完了は、照合に使ったチェック済みのリストの商品の ID `checkedEntryIds` も）。サーバーは名前を読まず、`itemIds` のうちリストと同じスコープの商品だけを書き換える。`checkedEntryIds` がサーバーのチェック済みと違えば conflict（`stale`）（#298）
 - 出力: `{ serverTime, results[{ opId, status, reason?, serverRow? }] }`。status は `applied` / `partial`（一部のフィールドが LWW で負けた）/ `duplicate` / `conflict`（削除済みなど。serverRow を返す）/ `rejected`
-- サーバーの処理（`SyncPushService.ts`）: 1 操作 = 1 トランザクション。先に `sync_operations` に opId を記録して冪等にする（既にあれば duplicate、reason に最初の結果）。フィールド単位の LWW（`field_modified_at`）、削除は常に勝つ、未来の時刻は serverTime に丸める。他人の行への update・delete・複合操作は not_found、他人の行と同じ ID の create は `rejected:id_conflict`、他人の opId は `rejected:op_conflict`。対応外の protocolVersion は `CLIENT_TOO_OLD`
+- サーバーの処理（`SyncPushService.ts`）: 1 操作 = 1 トランザクション。先に `sync_operations` に opId を記録して冪等にする（既にあれば duplicate、reason に最初の結果）。フィールド単位の LWW（`field_modified_at`）、削除は常に勝つ、未来の時刻は serverTime に丸める。他人の行への update・delete・複合操作は not_found、他人の行と同じ ID の create は `rejected:id_conflict`、他人の opId は `rejected:op_conflict`。protocolVersion は 2 だけを受け付け、ほか（版 1 を含む）は `CLIENT_TOO_OLD`
 
 ### sync.pull
 
@@ -193,7 +195,7 @@ sequenceDiagram
 - O7: catalog の hooks をリポジトリ経由に、初回の全件 pull（merge 後のゲスト DB の消去は #144 で実装済み。7.9）
 - O8: shopping の hooks、finishShopping / revertHistory の複合操作
 - O9: オフライン時のセッション保持、同期状態の UI、ログアウト時のユーザー DB の消去（`deleteUserDb` はまだ呼ばれない）
-- O10（docs）、O11（サーバーファーストの分岐とフラグの削除）。リリースは O6〜O9 を R3 でまとめて出す
+- O10（docs）、O11（サーバーファーストの分岐とフラグの削除。済み）。リリースは O6〜O9 を R3 でまとめて出した
 
 ## 6. データモデル
 
@@ -336,12 +338,12 @@ ADR はその時点の決定の記録として残し、直しは別の PR（下�
 | 002 | commands / queries のファイル（CreateGroup、FinishShopping、RevertHistory など） | .gitkeep だけ。`*Service` / `*SyncService` が代わり |
 | 002 | 値オブジェクト Quantity・Role、エンティティ User・PurchaseHistory | ない。数量は number、役割は `GroupRole` 型、履歴は `purchasedAt` の入ったリスト |
 | 002 | domain/services/ShoppingService | application/services にあり、Drizzle を直接使う |
-| 002 | ACL が必要 | ない。名前で照合して他コンテキストの表を直接更新 |
+| 002 | ACL が必要 | ない。端末が送った ID で他コンテキストの表を直接更新 |
 | 002 | in_progress → completed の一方通行 | revertHistory で戻せる |
 | 002 | 未チェックの商品はそのまま残る | 削除する（サーバーは論理削除、ゲストは物理削除） |
 | 002 | スナップショットの groupId は item.groupId | サーバーはリストの groupId |
 | 003 | Command / Query の Handler、Item クラスと Item.create、Quantity | Handler はない。エンティティは interface |
-| 003 | FinishShopping で PurchaseHistory を作り、ID で購入済みにする | 履歴の行は作らない。名前で照合 |
+| 003 | FinishShopping で PurchaseHistory を作り、ID で購入済みにする | 履歴の行は作らない。端末が名前で照合し、サーバーは ID で購入済みにする（#298） |
 | 003 | 「現状」は Dexie で直接 CRUD | ゲストは今もそう。ログイン中は tRPC |
 | 004 / 005 | オフライン同期・PWA | 今の設計は offline-support.md（ずれは 7.9）。ADR の更新は O10 |
 

@@ -8,24 +8,17 @@ import * as shoppingRepository from "@/infrastructure/local/shoppingRepository"
 import type { LocalStore } from "@/infrastructure/local/repository"
 
 /**
- * 選んだ商品の一括の操作（#256。catalog「選んだ商品の削除」「…のグループの移動」「…へのタグの一括付け」「一括の操作の一部の失敗」「一括の操作の処理中」）
+ * 選んだ商品の一括の操作（#256。catalog「選んだ商品の削除」「…へのタグの一括付け」「選んだ商品の削除とタグの一括付けの一部の失敗」「一括の操作の処理中」）
  *
- * コンテキストと tRPC をモックし、本物の useItemMutations・useTagMutations を通す。
- * ゲストはゲスト DB（fake-indexeddb）、ローカルファーストはテスト用のユーザー DB に書く
+ * コンテキストをモックし、本物の useItemMutations・useListMutations を通す。
+ * ゲストはゲスト DB（fake-indexeddb）、ログイン中はテスト用のユーザー DB に書く。
+ * 端末の DB のリポジトリの関数は、本物を包んだモックにして、呼ばれ方と失敗を確かめる
  */
 const state = vi.hoisted(() => ({
   user: null as null | { id: string },
   isMergeCompleted: false,
-  localFirst: false,
   engine: null as null | { getClock: () => unknown },
   userDb: null as unknown,
-  createItem: vi.fn(),
-  updateItem: vi.fn(),
-  deleteItem: vi.fn(),
-  createTag: vi.fn(),
-  fetchTags: vi.fn(),
-  fetchItem: vi.fn(),
-  addItemToList: vi.fn(),
 }))
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user, isLoading: false }) }))
@@ -34,47 +27,23 @@ vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCo
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({ engine: state.engine, requestSync: vi.fn(), lastSyncAt: new Date() }),
 }))
-vi.mock("@/lib/featureFlags", () => ({ isLocalFirstEnabled: () => state.localFirst }))
 vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: () => state.userDb }))
-vi.mock("@/infrastructure/trpc/client", () => {
-  const mutation = (fn: (...args: unknown[]) => unknown) => ({
-    useMutation: () => ({ mutateAsync: (...args: unknown[]) => fn(...args), isPending: false }),
-  })
-  const utils = {
-    catalog: {
-      getItems: { invalidate: vi.fn() },
-      getItem: { fetch: (...args: unknown[]) => state.fetchItem(...args) },
-      getTags: { invalidate: vi.fn(), fetch: (...args: unknown[]) => state.fetchTags(...args) },
-    },
-    shopping: { getList: { invalidate: vi.fn() }, getLists: { invalidate: vi.fn() } },
-  }
-  return {
-    trpc: {
-      useUtils: () => utils,
-      catalog: {
-        createItem: mutation((...a) => state.createItem(...a)),
-        updateItem: mutation((...a) => state.updateItem(...a)),
-        deleteItem: mutation((...a) => state.deleteItem(...a)),
-        createTag: mutation((...a) => state.createTag(...a)),
-        updateTag: mutation(vi.fn()),
-        deleteTag: mutation(vi.fn()),
-      },
-      // useListMutations が使う。リストへの追加だけを state で見る（#293）
-      shopping: new Proxy(
-        {},
-        {
-          get: (_target, name) =>
-            name === "addItemToList" ? mutation((...a) => state.addItemToList(...a)) : mutation(vi.fn()),
-        }
-      ),
-    },
-  }
+vi.mock("@/infrastructure/local/catalogRepository", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/infrastructure/local/catalogRepository")>()
+  return { ...actual, deleteItem: vi.fn(actual.deleteItem), updateItem: vi.fn(actual.updateItem) }
+})
+vi.mock("@/infrastructure/local/shoppingRepository", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/infrastructure/local/shoppingRepository")>()
+  return { ...actual, addItemToList: vi.fn(actual.addItemToList) }
 })
 
 import { useBulkItemActions } from "../useBulkItemActions"
 
-const GROUP = "22222222-2222-4222-8222-222222222222"
+const deleteItem = vi.mocked(catalogRepository.deleteItem)
+const updateItem = vi.mocked(catalogRepository.updateItem)
+const addItemToList = vi.mocked(shoppingRepository.addItemToList)
+
 const item = (id: string, tagIds: string[] = [], extra: Partial<{ name: string; quantity: number; memo: string }> = {}) => ({
   id,
   name: extra.name ?? `商品${id}`,
@@ -83,42 +52,42 @@ const item = (id: string, tagIds: string[] = [], extra: Partial<{ name: string; 
   tagIds,
 })
 
-/** tRPC のクライアントのエラー（data.code だけを持つ） */
-function trpcError(code: string) {
-  return Object.assign(new Error(code), { data: { code } })
-}
+let loggedInDb: ShoppingMemosDB | null = null
 
-function asServer() {
+/** ログイン中（merge 済み）。リポジトリの書き込みは、呼ばれた入力だけを記録して何もしない */
+function asLoggedIn() {
+  loggedInDb = new ShoppingMemosDB(`bulk-login-${crypto.randomUUID()}`)
+  state.userDb = loggedInDb
   state.user = { id: "u1" }
   state.isMergeCompleted = true
-  state.localFirst = false
+  state.engine = { getClock: () => createClock(0) }
+  deleteItem.mockImplementation(async () => {})
+  updateItem.mockImplementation(async () => {})
+  addItemToList.mockImplementation(async () => ({}) as never)
 }
 
 beforeEach(async () => {
   state.user = null
   state.isMergeCompleted = false
-  state.localFirst = false
   state.engine = null
   state.userDb = null
-  state.createItem.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-${input.name}` }))
-  state.updateItem.mockReset().mockImplementation(async (input: { id: string }) => ({ id: input.id }))
-  state.deleteItem.mockReset().mockResolvedValue({ success: true })
-  state.createTag.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-tag-${input.name}` }))
-  state.fetchTags.mockReset().mockResolvedValue([])
-  state.fetchItem.mockReset().mockRejectedValue(trpcError("NOT_FOUND"))
-  state.addItemToList.mockReset().mockResolvedValue({ id: "li" })
+  deleteItem.mockReset()
+  updateItem.mockReset()
+  addItemToList.mockReset()
   vi.spyOn(console, "error").mockImplementation(() => {})
   await guestDb.items.clear()
   await guestDb.tags.clear()
   await guestDb.lists.clear()
   await guestDb.listItems.clear()
 })
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks()
+  await loggedInDb?.delete()
+  loggedInDb = null
 })
 
-describe("一括の削除（サーバーファースト）", () => {
-  beforeEach(asServer)
+describe("一括の削除（ログイン中）", () => {
+  beforeEach(asLoggedIn)
 
   it("確認してから選んだ商品を削除する: 選んだ順に 1 件ずつ消す", async () => {
     const { result } = renderHook(() => useBulkItemActions())
@@ -126,28 +95,27 @@ describe("一括の削除（サーバーファースト）", () => {
     await act(async () => {
       res = await result.current.deleteItems(["a", "b"])
     })
-    expect(state.deleteItem.mock.calls.map((c) => c[0])).toEqual([{ id: "a" }, { id: "b" }])
+    expect(deleteItem.mock.calls.map((c) => c[1])).toEqual(["a", "b"])
     expect(res).toEqual({ failed: 0 })
     expect(result.current.isRunning).toBe(false)
   })
 
   it("一部の商品の削除に失敗しても残りを消して件数を返す", async () => {
-    state.deleteItem.mockImplementation(async ({ id }: { id: string }) => {
+    deleteItem.mockImplementation(async (_store, id) => {
       if (id === "b") throw new Error("boom")
-      return { success: true }
     })
     const { result } = renderHook(() => useBulkItemActions())
     let res: unknown
     await act(async () => {
       res = await result.current.deleteItems(["a", "b", "c"])
     })
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "b", "c"])
+    expect(deleteItem.mock.calls.map((c) => c[1])).toEqual(["a", "b", "c"])
     expect(res).toEqual({ failed: 1 })
   })
 
   it("処理中は削除するを二度押しても 1 回だけ消す", async () => {
     let release!: () => void
-    state.deleteItem.mockImplementationOnce(() => new Promise((r) => (release = () => r({ success: true }))))
+    deleteItem.mockImplementationOnce(() => new Promise<void>((r) => (release = () => r())))
     const { result } = renderHook(() => useBulkItemActions())
     let first!: Promise<unknown>
     let second: unknown
@@ -167,22 +135,22 @@ describe("一括の削除（サーバーファースト）", () => {
       release()
       await first
     })
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "b"])
-    expect(state.updateItem).not.toHaveBeenCalled()
+    expect(deleteItem.mock.calls.map((c) => c[1])).toEqual(["a", "b"])
+    expect(updateItem).not.toHaveBeenCalled()
     expect(result.current.isRunning).toBe(false)
   })
 })
 
-describe("タグの一括付け（サーバーファースト）", () => {
-  beforeEach(asServer)
+describe("タグの一括付け（ログイン中）", () => {
+  beforeEach(asLoggedIn)
 
-  it("選んだ商品にタグをまとめてつけ、もとのタグも残す。名前・数量・メモは送らない", async () => {
+  it("選んだ商品にタグをまとめてつけ、もとのタグも残す。名前・数量・メモは渡さない", async () => {
     const { result } = renderHook(() => useBulkItemActions())
     let res: unknown
     await act(async () => {
       res = await result.current.addTags([item("a", ["x"], { memo: "メモ", quantity: 3 }), item("b")], ["t"])
     })
-    expect(state.updateItem.mock.calls.map((c) => c[0])).toEqual([
+    expect(updateItem.mock.calls.map((c) => c[1])).toEqual([
       { id: "a", tagIds: ["x", "t"] },
       { id: "b", tagIds: ["t"] },
     ])
@@ -194,7 +162,7 @@ describe("タグの一括付け（サーバーファースト）", () => {
     await act(async () => {
       await result.current.addTags([item("a", ["t"]), item("b")], ["t", "t"])
     })
-    expect(state.updateItem.mock.calls.map((c) => c[0])).toEqual([{ id: "b", tagIds: ["t"] }])
+    expect(updateItem.mock.calls.map((c) => c[1])).toEqual([{ id: "b", tagIds: ["t"] }])
   })
 
   it("タグが上限を超える商品には書かずに失敗と数える", async () => {
@@ -204,7 +172,7 @@ describe("タグの一括付け（サーバーファースト）", () => {
     await act(async () => {
       res = await result.current.addTags([item("a", full), item("b")], ["t"])
     })
-    expect(state.updateItem.mock.calls.map((c) => c[0].id)).toEqual(["b"])
+    expect(updateItem.mock.calls.map((c) => (c[1] as { id: string }).id)).toEqual(["b"])
     expect(res).toEqual({ failed: 1 })
   })
 
@@ -215,281 +183,34 @@ describe("タグの一括付け（サーバーファースト）", () => {
     await act(async () => {
       res = await result.current.addTags([item("a", tags49)], ["t"])
     })
-    expect(state.updateItem).toHaveBeenCalledTimes(1)
+    expect(updateItem).toHaveBeenCalledTimes(1)
     expect(res).toEqual({ failed: 0 })
   })
 
   it("一部の商品のタグ付けに失敗したら件数を返し、残りは続ける", async () => {
-    state.updateItem.mockImplementation(async ({ id }: { id: string }) => {
-      if (id === "a") throw new Error("boom")
-      return { id }
+    updateItem.mockImplementation(async (_store, input) => {
+      if ((input as { id: string }).id === "a") throw new Error("boom")
     })
     const { result } = renderHook(() => useBulkItemActions())
     let res: unknown
     await act(async () => {
       res = await result.current.addTags([item("a"), item("b")], ["t"])
     })
-    expect(state.updateItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "b"])
+    expect(updateItem.mock.calls.map((c) => (c[1] as { id: string }).id)).toEqual(["a", "b"])
     expect(res).toEqual({ failed: 1 })
   })
 })
 
-describe("グループの移動（サーバーファースト）", () => {
-  beforeEach(asServer)
-  const sourceTags = [
-    { id: "s-veg", name: "野菜" },
-    { id: "s-frozen", name: "冷凍" },
-  ]
+describe("選んだ商品のリストへの追加（ログイン中。#293）", () => {
+  beforeEach(asLoggedIn)
 
-  it("選んだ商品を別のグループに移す: 同じ名前・数量・メモで作ってから元を消す", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    expect(result.current.canMove).toBe(true)
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a", [], { name: "牛乳", quantity: 2, memo: "低脂肪" }), item("b")], {
-        sourceTags,
-        targetGroupId: GROUP,
-      })
-    })
-    // キャッシュを使わずに読む
-    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: GROUP }, { staleTime: 0 })
-    expect(state.createItem.mock.calls.map((c) => c[0])).toEqual([
-      { id: expect.any(String), name: "牛乳", quantity: 2, memo: "低脂肪", tagIds: [], groupId: GROUP },
-      { id: expect.any(String), name: "商品b", quantity: 1, memo: undefined, tagIds: [], groupId: GROUP },
-    ])
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "b"])
-    expect(res).toEqual({ failed: 0, leftBehind: 0 })
-  })
-
-  it("個人へ移すときは、個人のタグを読み、グループなしで作る", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    await act(async () => {
-      await result.current.moveItems([item("a")], { sourceTags, targetGroupId: undefined })
-    })
-    expect(state.fetchTags).toHaveBeenCalledWith({ groupId: null }, { staleTime: 0 })
-    expect(state.createItem.mock.calls[0][0].groupId).toBeUndefined()
-  })
-
-  it("移動先の同じ名前のタグにつけ替える", async () => {
-    state.fetchTags.mockResolvedValue([{ id: "g-veg", name: "野菜" }])
-    const { result } = renderHook(() => useBulkItemActions())
-    await act(async () => {
-      await result.current.moveItems([item("a", ["s-veg"])], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.createTag).not.toHaveBeenCalled()
-    expect(state.createItem.mock.calls[0][0].tagIds).toEqual(["g-veg"])
-  })
-
-  it("移動先にないタグは移動先に 1 つだけ作って、両方の商品につける", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    await act(async () => {
-      await result.current.moveItems([item("a", ["s-frozen"]), item("b", ["s-frozen"])], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.createTag.mock.calls.map((c) => c[0])).toEqual([{ name: "冷凍", groupId: GROUP }])
-    expect(state.createItem.mock.calls.map((c) => c[0].tagIds)).toEqual([["new-tag-冷凍"], ["new-tag-冷凍"]])
-  })
-
-  it("移動先に作れなかった商品は元から消さない", async () => {
-    state.createItem.mockImplementation(async (input: { name: string }) => {
-      if (input.name === "商品a") throw new Error("boom")
-      return { id: "new" }
-    })
-    const { result } = renderHook(() => useBulkItemActions())
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a"), item("b")], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["b"])
-    expect(res).toEqual({ failed: 1, leftBehind: 0 })
-  })
-
-  it("移動先にタグを作れなかったらそのタグを持つ商品は移さない", async () => {
-    state.createTag.mockRejectedValue(new Error("boom"))
-    const { result } = renderHook(() => useBulkItemActions())
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a", ["s-frozen"]), item("b")], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.createItem.mock.calls.map((c) => c[0].name)).toEqual(["商品b"])
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["b"])
-    expect(res).toEqual({ failed: 1, leftBehind: 0 })
-  })
-
-  it("移動先にできて元を消せなかったら、別に数える", async () => {
-    state.deleteItem.mockRejectedValue(new Error("boom"))
-    const { result } = renderHook(() => useBulkItemActions())
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a")], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.createItem).toHaveBeenCalledTimes(1)
-    expect(res).toEqual({ failed: 0, leftBehind: 1 })
-  })
-
-  it("移動先のタグを読めなければ、何も移さずすべて失敗と数える", async () => {
-    state.fetchTags.mockRejectedValue(new Error("offline"))
-    const { result } = renderHook(() => useBulkItemActions())
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a"), item("b")], { sourceTags, targetGroupId: GROUP })
-    })
-    expect(state.createItem).not.toHaveBeenCalled()
-    expect(state.deleteItem).not.toHaveBeenCalled()
-    expect(res).toEqual({ failed: 2, leftBehind: 0 })
-  })
-})
-
-describe("グループの移動のやり直し（#277。作成のレスポンスだけが届かない）", () => {
-  beforeEach(asServer)
-  const sourceTags: { id: string; name: string }[] = []
-  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-
-  /** サーバーの商品（ID → グループ）。使用済みの ID の作成は CONFLICT にする（サーバーと同じ） */
-  let server: Map<string, string | undefined>
-  beforeEach(() => {
-    server = new Map()
-    state.createItem.mockImplementation(async (input: { id: string; groupId?: string }) => {
-      if (server.has(input.id)) throw trpcError("CONFLICT")
-      server.set(input.id, input.groupId)
-      return { id: input.id }
-    })
-    state.fetchItem.mockImplementation(async ({ id }: { id: string }) => {
-      if (!server.has(id)) throw trpcError("NOT_FOUND")
-      return { id, groupId: server.get(id) ?? null }
-    })
-  })
-
-  /** 1 回目の作成だけ、サーバーに作ったあとでレスポンスを落とす */
-  function loseFirstResponse() {
-    const create = state.createItem.getMockImplementation()!
-    state.createItem.mockImplementationOnce(async (input: unknown) => {
-      await create(input)
-      throw new Error("timeout")
-    })
-  }
-
-  async function move(result: { current: ReturnType<typeof useBulkItemActions> }, items: ReturnType<typeof item>[], target: { groupId: string | undefined } = { groupId: GROUP }) {
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems(items, { sourceTags, targetGroupId: target.groupId })
-    })
-    return res
-  }
-
-  it("作成はできたがレスポンスが届かなかったら、元を残して失敗と数え、押し直すと移動先に 1 つだけ残して元を消す", async () => {
-    loseFirstResponse()
-    const { result } = renderHook(() => useBulkItemActions())
-
-    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.deleteItem).not.toHaveBeenCalled()
-    expect(server.size).toBe(1)
-
-    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
-    // 移動先には 1 つだけ（同じ ID で作り直そうとして CONFLICT になり、できているのを確かめた）
-    expect(server.size).toBe(1)
-    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
-    expect(first).toMatch(UUID)
-    expect(second).toBe(first)
-    expect(state.fetchItem).toHaveBeenCalledWith({ id: first }, { staleTime: 0 })
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a"])
-  })
-
-  it("個人へ移すときも、押し直しで二重に作らない", async () => {
-    loseFirstResponse()
-    const { result } = renderHook(() => useBulkItemActions())
-    await move(result, [item("a")], { groupId: undefined })
-    expect(await move(result, [item("a")], { groupId: undefined })).toEqual({ failed: 0, leftBehind: 0 })
-    expect(server.size).toBe(1)
-    expect([...server.values()]).toEqual([undefined])
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a"])
-  })
-
-  it("商品ごとに別の ID を使い、元を消せたあとは次の移動で新しい ID を使う", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    await move(result, [item("a"), item("b")])
-    const [a, b] = state.createItem.mock.calls.map((c) => c[0].id)
-    expect(a).not.toBe(b)
-    // 同じ商品を（戻ってきたなどで）また移すときは、新しい ID で作る
-    await move(result, [item("a")])
-    expect(state.createItem.mock.calls[2][0].id).not.toBe(a)
-    expect(server.size).toBe(3)
-  })
-
-  it("移動先を変えて移し直すときは、別の ID で作る", async () => {
-    state.createItem.mockRejectedValueOnce(new Error("boom"))
-    const { result } = renderHook(() => useBulkItemActions())
-    await move(result, [item("a")])
-    await move(result, [item("a")], { groupId: undefined })
-    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
-    expect(second).not.toBe(first)
-  })
-
-  it("元を消せずに残ったあとの押し直しでも、移動先に作り直さずに元を消す", async () => {
-    state.deleteItem.mockRejectedValueOnce(new Error("boom"))
-    const { result } = renderHook(() => useBulkItemActions())
-    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 1 })
-    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
-    expect(server.size).toBe(1)
-    expect(state.deleteItem.mock.calls.map((c) => c[0].id)).toEqual(["a", "a"])
-  })
-
-  it("使用済みの ID がほかのスコープの商品なら、元を消さずに失敗と数え、次は別の ID で作る", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    state.createItem.mockImplementationOnce(async (input: { id: string }) => {
-      server.set(input.id, "33333333-3333-4333-8333-333333333333")
-      throw trpcError("CONFLICT")
-    })
-    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.deleteItem).not.toHaveBeenCalled()
-
-    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
-    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
-    expect(second).not.toBe(first)
-    expect(server.get(second)).toBe(GROUP)
-  })
-
-  it("使用済みの ID の商品を読めない（ほかの人の商品）なら、元を消さずに失敗と数える", async () => {
-    const { result } = renderHook(() => useBulkItemActions())
-    state.createItem.mockRejectedValueOnce(trpcError("CONFLICT"))
-    state.fetchItem.mockRejectedValueOnce(trpcError("FORBIDDEN"))
-    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.deleteItem).not.toHaveBeenCalled()
-    await move(result, [item("a")])
-    const [first, second] = state.createItem.mock.calls.map((c) => c[0].id)
-    expect(second).not.toBe(first)
-  })
-
-  it("できているかを確かめられなければ、元を消さずに失敗と数え、次も同じ ID で試す", async () => {
-    loseFirstResponse()
-    const { result } = renderHook(() => useBulkItemActions())
-    await move(result, [item("a")])
-    state.fetchItem.mockRejectedValueOnce(new Error("offline"))
-    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.deleteItem).not.toHaveBeenCalled()
-
-    expect(await move(result, [item("a")])).toEqual({ failed: 0, leftBehind: 0 })
-    expect(new Set(state.createItem.mock.calls.map((c) => c[0].id)).size).toBe(1)
-    expect(server.size).toBe(1)
-  })
-
-  it("CONFLICT でない失敗では、できているかを確かめずに失敗と数える", async () => {
-    state.createItem.mockRejectedValueOnce(trpcError("FORBIDDEN"))
-    const { result } = renderHook(() => useBulkItemActions())
-    expect(await move(result, [item("a")])).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.fetchItem).not.toHaveBeenCalled()
-  })
-})
-
-describe("選んだ商品のリストへの追加（サーバーファースト。#293）", () => {
-  beforeEach(asServer)
-
-  it("選んだ商品を選んだリストに追加する: 選んだ順に 1 件ずつ addItemToList を呼ぶ", async () => {
+  it("選んだ商品を選んだリストに追加する: 選んだ順に 1 件ずつ足す", async () => {
     const { result } = renderHook(() => useBulkItemActions())
     let res: unknown
     await act(async () => {
       res = await result.current.addToList("L", ["a", "b"])
     })
-    expect(state.addItemToList.mock.calls.map((c) => c[0])).toEqual([
+    expect(addItemToList.mock.calls.map((c) => c[1])).toEqual([
       { listId: "L", itemId: "a" },
       { listId: "L", itemId: "b" },
     ])
@@ -498,22 +219,22 @@ describe("選んだ商品のリストへの追加（サーバーファースト�
   })
 
   it("リストへの追加が途中で失敗するとそこで止め、足せた商品だけを返す", async () => {
-    state.addItemToList.mockImplementation(async ({ itemId }: { itemId: string }) => {
-      if (itemId === "b") throw new Error("boom")
-      return { id: "li" }
+    addItemToList.mockImplementation(async (_store, input) => {
+      if (input.itemId === "b") throw new Error("boom")
+      return {} as never
     })
     const { result } = renderHook(() => useBulkItemActions())
     let res: unknown
     await act(async () => {
       res = await result.current.addToList("L", ["a", "b", "c"])
     })
-    expect(state.addItemToList.mock.calls.map((c) => c[0].itemId)).toEqual(["a", "b"])
+    expect(addItemToList.mock.calls.map((c) => c[1].itemId)).toEqual(["a", "b"])
     expect(res).toEqual({ done: ["a"], failed: true })
   })
 
   it("処理中はリストに追加を二度押しても 1 回だけ足す", async () => {
     let release!: () => void
-    state.addItemToList.mockImplementationOnce(() => new Promise((r) => (release = () => r({ id: "li" }))))
+    addItemToList.mockImplementationOnce(() => new Promise((r) => (release = () => r({} as never))))
     const { result } = renderHook(() => useBulkItemActions())
     let first!: Promise<unknown>
     let second: unknown
@@ -532,23 +253,17 @@ describe("選んだ商品のリストへの追加（サーバーファースト�
       release()
       await first
     })
-    expect(state.addItemToList).toHaveBeenCalledTimes(1)
-    expect(state.deleteItem).not.toHaveBeenCalled()
+    expect(addItemToList).toHaveBeenCalledTimes(1)
+    expect(deleteItem).not.toHaveBeenCalled()
   })
 })
 
 describe("ゲスト（端末の DB）", () => {
   const guestStore = (): LocalStore => ({ db: guestDb, clock: createClock(0), queue: false })
 
-  it("ゲストにはグループの移動を出さず、呼ばれても何も移さない", async () => {
+  it("ゲストにはグループの移動の操作がない", () => {
     const { result } = renderHook(() => useBulkItemActions())
-    expect(result.current.canMove).toBe(false)
-    let res: unknown
-    await act(async () => {
-      res = await result.current.moveItems([item("a")], { sourceTags: [], targetGroupId: GROUP })
-    })
-    expect(res).toEqual({ failed: 1, leftBehind: 0 })
-    expect(state.fetchTags).not.toHaveBeenCalled()
+    expect(Object.keys(result.current).sort()).toEqual(["addTags", "addToList", "deleteItems", "isRunning"])
   })
 
   it("タグを一括でつけても名前・数量・メモは変わらない", async () => {
@@ -615,7 +330,6 @@ describe("ローカルファースト（ユーザー DB とキュー）", () => 
     state.userDb = userDb
     state.user = { id: "u1" }
     state.isMergeCompleted = true
-    state.localFirst = true
     state.engine = { getClock: () => createClock(0) }
   })
   afterEach(async () => {
@@ -627,7 +341,7 @@ describe("ローカルファースト（ユーザー DB とキュー）", () => 
     const b = await catalogRepository.createItem(store(), { name: "B", quantity: 1, tagIds: [] })
     await userDb.syncQueue.clear()
     const { result } = renderHook(() => useBulkItemActions())
-    expect(result.current.canMove).toBe(false)
+    expect(result.current).not.toHaveProperty("moveItems")
     await act(async () => {
       await result.current.deleteItems([a.id, b.id])
     })
@@ -656,7 +370,6 @@ describe("ローカルファースト（ユーザー DB とキュー）", () => 
       ["listItem", "create"],
     ])
     expect(ops.map((o) => o.entityId).sort()).toEqual(entries.map((e) => e.id).sort())
-    expect(state.addItemToList).not.toHaveBeenCalled()
   })
 
   it("タグを一括でつけても名前・数量・メモは変わらず、キューにはタグだけを積む", async () => {

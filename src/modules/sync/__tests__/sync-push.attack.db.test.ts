@@ -4,7 +4,7 @@ import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { withEmailHash } from "@/test/userRows"
 
 /**
- * sync.push 版 2 の完了・取り消し（itemIds）を壊しにいく実 DB のテスト（#298 段階 1・攻撃側）
+ * sync.push の完了・取り消し（itemIds）を壊しにいく実 DB のテスト（#298 段階 1・攻撃側）
  * DB_TEST_URL があるときだけ流す。流し方: npm run test:db
  */
 const TEST_DB_URL = process.env.DB_TEST_URL
@@ -16,7 +16,7 @@ const T1 = "2026-01-01T00:00:00.000Z"
 const T2 = "2026-01-02T00:00:00.000Z"
 const T3 = "2026-01-03T00:00:00.000Z"
 
-describe.skipIf(!TEST_DB_URL)("sync.push 版 2 の完了・取り消し（実 DB・攻撃側）", () => {
+describe.skipIf(!TEST_DB_URL)("sync.push の完了・取り消し（実 DB・攻撃側）", () => {
   const owner = crypto.randomUUID()
   const stranger = crypto.randomUUID()
   const group = crypto.randomUUID()
@@ -64,8 +64,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push 版 2 の完了・取り消し（実 DB
     clientTime: T2,
     ...over,
   })
-  const push = async (userId: string, operation: SyncPushOperation, version = 2) =>
-    (await ctx.service.push(userId, [operation], version)).results[0]
+  const push = async (userId: string, operation: SyncPushOperation) =>
+    (await ctx.service.push(userId, [operation])).results[0]
 
   const uniqueName = () => `品-${crypto.randomUUID()}`
 
@@ -313,28 +313,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push 版 2 の完了・取り消し（実 DB
     })
   })
 
-  describe("版の判定", () => {
-    it("版 1 の要求は、itemIds が別の商品を指していても名前で照合し、itemIds の商品には触れない", async () => {
-      const name = uniqueName()
-      const byName = await newItem({ name: "a" })
-      const decoy = await newItem({ name })
-      const list = await newList()
-      // 版 1 の照合: チェック済み (a, b) と同名の商品
-      const r = await push(owner, finish(list.id, { itemIds: [decoy], checkedEntryIds: [] }), 1)
-      expect(r).toMatchObject({ status: "applied" })
-      expect(await purchased(decoy)).toBeNull()
-      expect((await raw("shoppingLists", list.id)).status).toBe("completed")
-      expect(byName).toBeTruthy()
-    })
-
-    it("版 1 の要求の itemIds が他人の商品でも、書き換えない", async () => {
-      const theirs = await newItem({ name: "a", userId: stranger, purchasedAt: new Date(T1) })
-      const list = await newList({ purchasedAt: new Date(T1) })
-      expect(await push(owner, revert(list.id, { itemIds: [theirs] }, T3), 1)).toMatchObject({ status: "applied" })
-      expect(await purchased(theirs)).toBe(T1)
-    })
-
-    it("同じリクエストの複数の操作は、同じ版で当てる", async () => {
+  describe("1 つのリクエストの複数の操作", () => {
+    it("checkedEntryIds のない操作だけを断り、ほかの操作は当てる", async () => {
       const a = await newItem({ name: uniqueName() })
       const b = await newItem({ name: uniqueName() })
       const l1 = await newList()
@@ -343,9 +323,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push 版 2 の完了・取り消し（実 DB
         owner,
         [
           finish(l1.id, { itemIds: [a], checkedEntryIds: [l1.c1, l1.c2] }),
-          finish(l2.id, { itemIds: [b] }), // 版 2 で checkedEntryIds がない → rejected。1 件目は適用される
-        ],
-        2
+          finish(l2.id, { itemIds: [b] }), // checkedEntryIds がない → rejected。1 件目は適用される
+        ]
       )
       expect(results.map((r) => r.status)).toEqual(["applied", "rejected"])
       expect(await purchased(a)).toBe(T2)

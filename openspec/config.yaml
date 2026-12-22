@@ -5,7 +5,7 @@ schema: spec-driven
 context: |
   - 成果物は日本語で書く。識別子・コマンド・パスは原文のまま
   - アプリ: 家族と共有できるお買い物メモ帳の PWA。Next.js App Router / tRPC v11 / Drizzle（PostgreSQL・本番は Neon）/ Dexie（IndexedDB）/ Serwist / Vercel
-  - データの持ち方は 3 通り: ゲスト（端末の Dexie だけ）、ログイン中のサーバーファースト（tRPC）、ローカルファースト（NEXT_PUBLIC_LOCAL_FIRST。Dexie に書いて sync.push / sync.pull で同期。#62）。振る舞いを変える change は、どのモードに当たるかを書き、ゲストとログイン中で結果が同じになるようにする
+  - データの持ち方は 2 通り: ゲスト（端末の Dexie だけ）、ログイン中のローカルファースト（ユーザーごとの Dexie に書いて sync.push / sync.pull で同期。#62）。振る舞いを変える change は、どちらに当たるかを書き、ゲストとログイン中で結果が同じになるようにする
   - 境界づけられたコンテキスト: catalog（商品・タグ）/ shopping（買い物リスト・履歴）/ identity（グループ・招待）/ sync。各コンテキストは domain / application / infrastructure の層
   - 新しいコードでは、domain から infrastructure・Drizzle・Dexie・tRPC を import しない。業務規則は domain の純粋関数に置き、サーバーとクライアントで共用する。既存のコードには守れていない import が残っている（docs/design-doc.md の「現状の課題」）ので、手本にしない
   - タスク管理の正は GitHub Issues。change は Issue に着手するときに作り、名前に Issue 番号を入れる（例: 62-o7-catalog-local-first）
@@ -16,7 +16,7 @@ context: |
 rules:
   proposal:
     - "冒頭に、対応する GitHub Issue へのリンク（例: Issue: #62）を書く"
-    - 対象外（Non-goals）と、ゲスト・サーバーファースト・ローカルファーストのどれに影響するかを書く
+    - 対象外（Non-goals）と、ゲスト・ローカルファースト（ログイン中）のどちらに影響するかを書く
     - ユーザーが決めたこと（UI の選択肢・文言など）は、決めた日付とともに書く
   specs:
     - Scenario は「#### Scenario:」の下に - **WHEN** / - **THEN**（必要なら - **AND**）で書く

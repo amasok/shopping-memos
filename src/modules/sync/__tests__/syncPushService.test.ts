@@ -104,14 +104,6 @@ vi.mock("@/modules/shopping/application/services/shoppingCompletion", () => ({
     [...(state.tables.get("list_items")?.values() ?? [])]
       .filter((r) => r.listId === listId && !r.deletedAt)
       .map((r) => ({ id: r.id, name: r.name, checked: r.checked })),
-  applyFinishPlan: async (_tx: unknown, list: unknown, plan: unknown, options: unknown) => {
-    state.scoped.push(["finish", list, plan, options])
-    return { purchasedItemIds: [], listUpdated: true }
-  },
-  applyRevertPlan: async (_tx: unknown, list: unknown, plan: unknown, options: unknown) => {
-    state.scoped.push(["revert", list, plan, options])
-    return { revertedItemIds: [], listRow: {} }
-  },
   applyFinishPlanByIds: async (_tx: unknown, list: unknown, plan: unknown, itemIds: unknown, options: unknown) => {
     state.scoped.push(["finishByIds", list, plan, itemIds, options])
     return { purchasedItemIds: [], listUpdated: true }
@@ -148,8 +140,8 @@ const op = (over: Partial<SyncPushOperation> & Pick<SyncPushOperation, "entity" 
   clientTime: T1,
   ...over,
 })
-const push1 = async (operation: SyncPushOperation, userId = ME, version = 1) =>
-  (await syncPushService.push(userId, [operation], version)).results[0]
+const push1 = async (operation: SyncPushOperation, userId = ME) =>
+  (await syncPushService.push(userId, [operation])).results[0]
 const rows = (name: string) => {
   if (!state.tables.has(name)) state.tables.set(name, new Map())
   return state.tables.get(name)!
@@ -443,13 +435,13 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
 
   it("完了: チェック済みの名前・未チェックの ID・完了の状態の計画を、操作の時刻で適用に渡す", async () => {
     const list = putList({ id: crypto.randomUUID() })
-    putListItem(list.id as string, "牛乳", true)
+    const milk = putListItem(list.id as string, "牛乳", true)
     const egg = putListItem(list.id as string, "卵", false)
-    const result = await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string, patch: { location: "店" }, clientTime: T2 }))
+    const result = await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string, patch: { location: "店", itemIds: [], checkedEntryIds: [milk.id] }, clientTime: T2 }))
     expect(result).toMatchObject({ status: "applied" })
     expect(state.scoped).toEqual([
       [
-        "finish",
+        "finishByIds",
         { id: list.id, userId: ME, groupId: null, status: "in_progress", purchasedAt: null },
         {
           ok: true,
@@ -457,6 +449,7 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
           removeEntryIds: [egg.id],
           listState: { status: "completed", completedAt: new Date(T2), purchasedAt: new Date(T2), location: "店" },
         },
+        [],
         { opTime: T2 },
       ],
     ])
@@ -465,7 +458,7 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
   it("同期で届いたチェック 0 件の完了は conflict にする（179b）", async () => {
     const list = putList({ id: crypto.randomUUID() })
     putListItem(list.id as string, "牛乳", false)
-    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string, clientTime: T2 }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string, patch: { itemIds: [], checkedEntryIds: [] }, clientTime: T2 }))).toMatchObject({
       status: "conflict",
       reason: "no_checked_items",
       serverRow: { id: list.id },
@@ -477,18 +470,19 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
   it("取り消し: リストのアイテムの名前と進行中の状態の計画を、操作の時刻で適用に渡す", async () => {
     const list = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1), fieldModifiedAt: { status: T1, name: T1 } })
     putListItem(list.id as string, "牛乳", true)
-    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, clientTime: T2 }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, patch: { itemIds: [] }, clientTime: T2 }))).toMatchObject({
       status: "applied",
     })
     expect(state.scoped).toEqual([
       [
-        "revert",
+        "revertByIds",
         { id: list.id, userId: ME, groupId: null, status: "completed", purchasedAt: new Date(T1) },
         {
           ok: true,
           revertNames: ["牛乳"],
           listState: { status: "in_progress", completedAt: null, purchasedAt: null, location: null },
         },
+        [],
         { opTime: T2 },
       ],
     ])
@@ -496,7 +490,7 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
 
   it("取り消しの stale: 購入日時が入っているリストで、状態が操作の時刻より新しければ conflict", async () => {
     const list = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1), fieldModifiedAt: { status: T2 } })
-    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, clientTime: T1 }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, patch: { itemIds: [] }, clientTime: T1 }))).toMatchObject({
       status: "conflict",
       reason: "stale",
     })
@@ -505,18 +499,18 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
 
   it("完了済みの完了・未完了の取り消し・新しい状態がある古い操作は conflict", async () => {
     const done = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1) })
-    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: done.id as string }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: done.id as string, patch: { itemIds: [], checkedEntryIds: [] } }))).toMatchObject({
       status: "conflict",
       reason: "already_completed",
     })
     const open = putList({ id: crypto.randomUUID() })
-    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: open.id as string }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "revertHistory", entityId: open.id as string, patch: { itemIds: [] } }))).toMatchObject({
       status: "conflict",
       reason: "not_completed",
     })
     const reverted = putList({ id: crypto.randomUUID(), fieldModifiedAt: { status: T2 } })
     putListItem(reverted.id as string, "牛乳", true)
-    const late = await push1(op({ entity: "list", type: "finishShopping", entityId: reverted.id as string, clientTime: T1 }))
+    const late = await push1(op({ entity: "list", type: "finishShopping", entityId: reverted.id as string, patch: { itemIds: [], checkedEntryIds: [] }, clientTime: T1 }))
     expect(late).toMatchObject({ status: "conflict", reason: "stale", serverRow: { id: reverted.id } })
     expect(reverted.status).toBe("in_progress")
     expect(state.scoped).toEqual([])
@@ -524,23 +518,23 @@ describe("SyncPushService: 複合操作（#62 O4b）", () => {
 
   it("リスト以外・不正なパッチ・使えないリスト・削除済みのリストには適用しない", async () => {
     const item = putItem({ id: crypto.randomUUID() })
-    expect(await push1(op({ entity: "item", type: "finishShopping", entityId: item.id as string }))).toMatchObject({ reason: "invalid_patch" })
+    expect(await push1(op({ entity: "item", type: "finishShopping", entityId: item.id as string, patch: { itemIds: [], checkedEntryIds: [] } }))).toMatchObject({ reason: "invalid_patch" })
     const list = putList({ id: crypto.randomUUID() })
     expect(await push1(op({ entity: "list", type: "revertHistory", entityId: list.id as string, patch: { x: 1 } }))).toMatchObject({
       reason: "invalid_patch",
     })
-    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string }), OTHER)).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: list.id as string, patch: { itemIds: [], checkedEntryIds: [] } }), OTHER)).toMatchObject({
       reason: "not_found",
     })
     const gone = putList({ id: crypto.randomUUID(), deletedAt: new Date() })
-    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: gone.id as string }))).toMatchObject({
+    expect(await push1(op({ entity: "list", type: "finishShopping", entityId: gone.id as string, patch: { itemIds: [], checkedEntryIds: [] } }))).toMatchObject({
       status: "conflict",
       reason: "deleted",
     })
   })
 })
 
-describe("SyncPushService: 版 2 の複合操作（#298）", () => {
+describe("SyncPushService: 複合操作の itemIds・checkedEntryIds（#298）", () => {
   const A = "00000000-0000-4000-8000-00000000000a"
   const B = "00000000-0000-4000-8000-00000000000b"
   const putList = (row: Record<string, unknown>) => {
@@ -558,11 +552,11 @@ describe("SyncPushService: 版 2 の複合操作（#298）", () => {
   const finish = (listId: string, patch: Record<string, unknown>) =>
     op({ entity: "list", type: "finishShopping", entityId: listId, patch, clientTime: T2 })
 
-  it("完了は、計画と itemIds を ID で当てる手順に渡す（名前の照合の手順は呼ばない）", async () => {
+  it("完了は、計画と itemIds を ID で当てる手順に渡す", async () => {
     const list = putList({ id: crypto.randomUUID() })
     const milk = putListItem(list.id as string, "牛乳", true)
     const egg = putListItem(list.id as string, "卵", false)
-    const result = await push1(finish(list.id as string, { location: "店", itemIds: [A, B, A], checkedEntryIds: [milk.id] }), ME, 2)
+    const result = await push1(finish(list.id as string, { location: "店", itemIds: [A, B, A], checkedEntryIds: [milk.id] }))
     expect(result).toMatchObject({ status: "applied" })
     expect(state.scoped).toEqual([
       [
@@ -579,27 +573,27 @@ describe("SyncPushService: 版 2 の複合操作（#298）", () => {
     const list = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1), fieldModifiedAt: { status: T1 } })
     putListItem(list.id as string, "牛乳", true)
     const revert = op({ entity: "list", type: "revertHistory", entityId: list.id as string, patch: { itemIds: [A] }, clientTime: T2 })
-    expect(await push1(revert, ME, 2)).toMatchObject({ status: "applied" })
+    expect(await push1(revert)).toMatchObject({ status: "applied" })
     expect(state.scoped).toEqual([["revertByIds", expect.objectContaining({ id: list.id }), expect.objectContaining({ ok: true }), [A], { opTime: T2 }]])
   })
 
   it("itemIds のない完了・取り消しは rejected（invalid_patch）で、何も当てない", async () => {
     const list = putList({ id: crypto.randomUUID() })
     const milk = putListItem(list.id as string, "牛乳", true)
-    expect(await push1(finish(list.id as string, { checkedEntryIds: [milk.id] }), ME, 2)).toMatchObject({
+    expect(await push1(finish(list.id as string, { checkedEntryIds: [milk.id] }))).toMatchObject({
       status: "rejected",
       reason: "invalid_patch",
     })
     const done = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1) })
     const revert = op({ entity: "list", type: "revertHistory", entityId: done.id as string, clientTime: T2 })
-    expect(await push1(revert, ME, 2)).toMatchObject({ status: "rejected", reason: "invalid_patch" })
+    expect(await push1(revert)).toMatchObject({ status: "rejected", reason: "invalid_patch" })
     expect(state.scoped).toEqual([])
   })
 
   it("patch の形は、リストの有無より先に確かめる（使えないリストでも invalid_patch）", async () => {
     const list = putList({ id: crypto.randomUUID() })
-    expect(await push1(finish(list.id as string, {}), OTHER, 2)).toMatchObject({ reason: "invalid_patch" })
-    expect(await push1(finish(list.id as string, { itemIds: [], checkedEntryIds: [] }), OTHER, 2)).toMatchObject({
+    expect(await push1(finish(list.id as string, {}), OTHER)).toMatchObject({ reason: "invalid_patch" })
+    expect(await push1(finish(list.id as string, { itemIds: [], checkedEntryIds: [] }), OTHER)).toMatchObject({
       reason: "not_found",
     })
   })
@@ -609,11 +603,11 @@ describe("SyncPushService: 版 2 の複合操作（#298）", () => {
     const milk = putListItem(list.id as string, "牛乳", true)
     const egg = putListItem(list.id as string, "卵", false)
     // 端末 1 は卵もチェックしていた（端末 2 が先に外した）
-    const more = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [milk.id, egg.id] }), ME, 2)
+    const more = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [milk.id, egg.id] }))
     expect(more).toMatchObject({ status: "conflict", reason: "stale", serverRow: { id: list.id } })
     // 端末 1 は牛乳しかチェックしていなかった（端末 2 が卵をチェックした）
     egg.checked = true
-    const fewer = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [milk.id] }), ME, 2)
+    const fewer = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [milk.id] }))
     expect(fewer).toMatchObject({ status: "conflict", reason: "stale" })
     expect(list.status).toBe("in_progress")
     expect(state.scoped).toEqual([])
@@ -623,39 +617,22 @@ describe("SyncPushService: 版 2 の複合操作（#298）", () => {
     const list = putList({ id: crypto.randomUUID() })
     const milk = putListItem(list.id as string, "牛乳", true)
     const egg = putListItem(list.id as string, "卵", true)
-    const result = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [egg.id, milk.id, egg.id] }), ME, 2)
+    const result = await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [egg.id, milk.id, egg.id] }))
     expect(result).toMatchObject({ status: "applied" })
   })
 
   it("リストの状態の確かめ（完了済み・古い操作）は、checkedEntryIds の比較より先に効く", async () => {
     const done = putList({ id: crypto.randomUUID(), status: "completed", purchasedAt: new Date(T1) })
-    expect(await push1(finish(done.id as string, { itemIds: [A], checkedEntryIds: [B] }), ME, 2)).toMatchObject({
+    expect(await push1(finish(done.id as string, { itemIds: [A], checkedEntryIds: [B] }))).toMatchObject({
       status: "conflict",
       reason: "already_completed",
     })
     const newer = putList({ id: crypto.randomUUID(), fieldModifiedAt: { status: "2026-01-03T00:00:00.000Z" } })
     putListItem(newer.id as string, "牛乳", true)
-    expect(await push1(finish(newer.id as string, { itemIds: [A], checkedEntryIds: [B] }), ME, 2)).toMatchObject({
+    expect(await push1(finish(newer.id as string, { itemIds: [A], checkedEntryIds: [B] }))).toMatchObject({
       status: "conflict",
       reason: "stale",
     })
     expect(state.scoped).toEqual([])
-  })
-
-  it("版 1 の要求は、itemIds があっても名前の照合の手順に渡す", async () => {
-    const list = putList({ id: crypto.randomUUID() })
-    const milk = putListItem(list.id as string, "牛乳", true)
-    expect(await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [milk.id] }), ME, 1)).toMatchObject({
-      status: "applied",
-    })
-    expect(state.scoped.map((s) => s[0])).toEqual(["finish"])
-  })
-
-  it("版 1 の要求は、checkedEntryIds が違っても比べない（今までどおり）", async () => {
-    const list = putList({ id: crypto.randomUUID() })
-    putListItem(list.id as string, "牛乳", true)
-    expect(await push1(finish(list.id as string, { itemIds: [A], checkedEntryIds: [B] }), ME, 1)).toMatchObject({
-      status: "applied",
-    })
   })
 })

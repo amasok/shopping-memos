@@ -2,7 +2,7 @@ import { test, expect, type CDPSession, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
 import { e2eHeaders } from "./fixtures/db-helpers"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcQuery } from "./fixtures/trpc-helpers"
+import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
 import { createItem } from "../fixtures/test-data"
 
@@ -243,10 +243,7 @@ test("パスキーでログインするとゲストのデータが取り込ま�
   await expect
     .poll(
       async () => {
-        const items = await trpcQuery<Array<{ name: string }>>(page.request, "catalog.getItems", {
-          searchText: name,
-          includePurchased: true,
-        }).catch(() => [])
+        const items = await serverItems(page.request, null).catch(() => [])
         return items.filter((i) => i.name === name).length
       },
       { timeout: 30_000 }

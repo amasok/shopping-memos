@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react"
 
-/** 選ぶモードの部品（#256。catalog「商品を選ぶモード」「選んだ商品のグループの移動」「…へのタグの一括付け」） */
+/** 選ぶモードの部品（#256。catalog「商品を選ぶモード」「選んだ商品へのタグの一括付け」） */
 const h = vi.hoisted(() => ({ createTag: vi.fn(), showError: vi.fn() }))
 
 vi.mock("@/hooks/data", () => ({ useTagMutations: () => ({ createTag: h.createTag }) }))
 vi.mock("@/contexts/ToastContext", () => ({ useToast: () => ({ showError: h.showError, showToast: vi.fn() }) }))
 
 import { SelectionActionBar } from "../SelectionActionBar"
-import { MoveGroupSheet, moveTargets } from "../MoveGroupSheet"
 import { BulkTagSheet } from "../BulkTagSheet"
 import { useItemSelection } from "../useItemSelection"
 
@@ -25,72 +24,40 @@ afterEach(() => {
 const noop = () => {}
 const barProps = {
   count: 2,
-  canMove: true,
   canAddToList: true,
   disabled: false,
   onDelete: noop,
   onCreateList: noop,
   onAddToList: noop,
-  onMove: noop,
   onTag: noop,
   onCancel: noop,
 }
 
 describe("SelectionActionBar", () => {
-  it("件数と 4 つの操作と「選ぶのをやめる」を出す", () => {
-    const onMove = vi.fn()
-    render(<SelectionActionBar {...barProps} onMove={onMove} />)
+  it("件数と操作と「選ぶのをやめる」を出す", () => {
+    const onTag = vi.fn()
+    render(<SelectionActionBar {...barProps} onTag={onTag} />)
     expect(screen.getByTestId("selection-count").textContent).toBe("2 件を選択中")
-    for (const label of ["削除", "リストを作る", "グループを移動", "タグをつける"]) {
+    for (const label of ["削除", "リストを作る", "タグをつける"]) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy()
     }
     expect(screen.getByRole("button", { name: "選ぶのをやめる" })).toBeTruthy()
-    fireEvent.click(screen.getByTestId("bulk-move"))
-    expect(onMove).toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId("bulk-tag"))
+    expect(onTag).toHaveBeenCalled()
   })
 
-  it("ゲストとローカルファースト（canMove が false）にはグループを移動の操作を出さない", () => {
-    render(<SelectionActionBar {...barProps} canMove={false} />)
+  it("グループを移動の操作は出さない（#62 O11 で消した）", () => {
+    render(<SelectionActionBar {...barProps} />)
     expect(screen.queryByTestId("bulk-move")).toBeNull()
+    expect(screen.queryByRole("button", { name: "グループを移動" })).toBeNull()
     expect(screen.getByTestId("bulk-delete")).toBeTruthy()
   })
 
   it("処理中はすべてのボタンを押せない", () => {
     render(<SelectionActionBar {...barProps} disabled />)
-    for (const id of ["bulk-delete", "bulk-create-list", "bulk-add-to-list", "bulk-move", "bulk-tag", "selection-cancel"]) {
+    for (const id of ["bulk-delete", "bulk-create-list", "bulk-add-to-list", "bulk-tag", "selection-cancel"]) {
       expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true)
     }
-  })
-})
-
-describe("MoveGroupSheet", () => {
-  const groups = [
-    { id: "g1", name: "家族" },
-    { id: "g2", name: "職場" },
-  ]
-
-  it("移動先のシートに今のグループは出さない", () => {
-    render(<MoveGroupSheet isOpen onClose={noop} targets={moveTargets("g1", groups)} disabled={false} onSelect={noop} />)
-    expect(screen.getByTestId("bottom-sheet-title").textContent).toBe("移動先のグループ")
-    const names = screen.getAllByRole("button").map((b) => b.textContent).filter((t) => t !== "")
-    expect(names).toEqual(["個人", "職場"])
-  })
-
-  it("個人を表示中なら「個人」は出さず、グループだけを出す", () => {
-    expect(moveTargets(undefined, groups).map((t) => t.name)).toEqual(["家族", "職場"])
-  })
-
-  it("移動先を選ぶとその ID（個人は undefined）を返す", () => {
-    const onSelect = vi.fn()
-    render(<MoveGroupSheet isOpen onClose={noop} targets={moveTargets("g1", groups)} disabled={false} onSelect={onSelect} />)
-    fireEvent.click(screen.getByTestId("move-target-personal"))
-    fireEvent.click(screen.getByTestId("move-target-g2"))
-    expect(onSelect.mock.calls).toEqual([[undefined], ["g2"]])
-  })
-
-  it("処理中は移動先を押せない", () => {
-    render(<MoveGroupSheet isOpen onClose={noop} targets={moveTargets("g1", groups)} disabled onSelect={noop} />)
-    expect((screen.getByTestId("move-target-g2") as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

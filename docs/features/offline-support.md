@@ -160,7 +160,7 @@
 - SW の登録は `updateViaCache: "none"` にし、`/serwist/sw.js` は `Cache-Control: no-cache, no-store, must-revalidate` で配信する（Next.js 公式の PWA ガイドの推奨）。スクリプトの置き場所が `/serwist/` 配下でスコープが `/` なので、`Service-Worker-Allowed: /` ヘッダが付くことを E2E で確認する
 - **既存の `/sw.js` からの移行**: 本番の利用者の端末には、今の素通しの `/sw.js` がスコープ `/` で登録されている。新しい SW を同じスコープ `/` で登録すると、同じ登録のスクリプトが置き換わる。新しいページをまだ読み込んでいない端末も確実に掃除するため、`public/sw.js` は削除せず、**自分の登録を解除する SW** に書き換えて残す（キャッシュを消し、`registration.unregister()` するだけ）。R3 の安定を確認したら O11 で削除する
 - **新旧クライアントの混在**: 更新は利用者任意なので、古いシェルのまま新しい API を呼ぶ端末が残る。オフラインだった端末は、古いコードのまま数日後に push してくることもある。そこで次のようにする
-  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける
+  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける。例外: 版 1 は、全員がログインし直して版 2 の端末になったことを確かめたので、30 日を待たずに外した（#298。2026-12-22）
   - 対応外のバージョンなら `CLIENT_TOO_OLD` エラーを返す。未送信の操作はキューに残したまま、強制更新（下記）に進む
 - **強制更新（最低バージョン）**: 重大な不具合や API の非互換のときに、利用者の選択を待たずに更新させる
   - ビルドごとに `NEXT_PUBLIC_APP_VERSION`（コミット SHA）と `NEXT_PUBLIC_BUILD_TIME`（`next.config.ts` でビルド時の `Date.now()` を埋め込む）を持たせる。**リリース番号にはビルド時刻を使う**（Vercel のビルドは shallow clone なので、`git rev-list --count` でのコミット数は使えない。ビルド時刻なら、新しいデプロイほど必ず大きい）
@@ -218,7 +218,7 @@ R1 の時点（ゲスト用の `ShoppingMemosDB` だけがある）での振る�
 | 残したものの再送 | 同じアカウントで次にログインしたときに、もう一度送る。取り込み済みになっていれば「取り込み済み」になるだけで重複しない |
 | 取り込めなかった通知 | ログイン後の通知（「n 件のデータは取り込めませんでした」）に「**破棄する**」を付ける。押したら、そのアカウントの `pendingMerge` のレコードを消す（何度送っても取り込めないものを、利用者が消せるように。ゲストの画面には出さないため、ほかに消す方法がない）。「閉じる」は通知だけを閉じ、次のログインでまた送る |
 | 同じログインの間 | 再読み込みしても merge しない（`data-merge-completed-<userId>` は「このログインの間は merge 済み」の印。ゲストに戻ったら消す） |
-| タグ | 同じ名前の自分の個人タグがあれば、新しく作らずにそれにまとめる。ID が別のユーザーのタグと重なったタグは、新しい ID で作る。どちらも `idMappings` で付け替えを返し、クライアントは分割送信の後のリクエストの `tagIds` を付け替える。**`pendingMerge` に移したアイテム・リストアイテムが参照しているタグも、同じアカウントの分として `pendingMerge` に入れる**（再送のときにタグの参照が切れないように。通常のテーブルに残すと、タグの名前がほかのゲストに見える） |
+| タグ | 名前の突き合わせは端末がする（#298）。送る前に自分の個人タグを `catalog.getTags` で読み、同じ名前のタグがあれば、そのゲストのタグは送らず、`tagIds` を自分のタグの ID に付け替える（ゲストの中で同じ名前が重なれば最初の 1 つだけを送る。`planGuestTagMerge`）。自分のタグを読めなければ何も送らず、取り込みを失敗にする。サーバーは名前でまとめず、届いたタグをそのまま取り込む。ID が別のユーザーのタグと重なったタグだけは、サーバーが新しい ID で作って `idMappings` で付け替えを返し、クライアントは分割送信の後のリクエストの `tagIds` を付け替える。**`pendingMerge` に移したアイテム・リストアイテムが参照しているタグも、同じアカウントの分として `pendingMerge` に入れる**（再送のときにタグの参照が切れないように。通常のテーブルに残すと、タグの名前がほかのゲストに見える） |
 | ログアウト | 初期タグだけのゲストに戻る（残したデータは `pendingMerge` にあり、見えない）。ログイン中だけの状態（merge 済みの印・`selectedGroupId`）を消す |
 | セッション切れ | ログアウトと同じく、ゲストに戻った時点でログイン中だけの状態を消す |
 
@@ -330,11 +330,11 @@ output: {
   - リポジトリの「対象なし」（`RowNotFoundError`）は、その操作だけ `rejected`（`not_found`）にする（決まって失敗する操作で、キュー全体を止めない）
   - `purchasedAt` の値も、未来なら `serverTime` に丸める。返す `serverTime` は処理の後の時刻（丸めにはリクエストの開始時刻を使う）。`fieldTimes` のキーは 20 個まで
   - 予期しないエラー（DB の障害など）は、リクエスト全体を 500 にする（クライアントがまとめて再送する。適用済みの操作は `duplicate` になる）。1 操作 1 トランザクションで、`statement_timeout` は 30 秒
-  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。今は 1 と 2 を受け付ける（版 2 は #298 段階 1。端末はまだ 1 で送る）
-  - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで、複合操作の patch は 96KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。版 1 の要求は今までどおり名前で照合する（`itemIds` があっても形だけ確かめて使わない）。詳しくは `openspec/changes/298-client-side-name-matching/`
-  - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは tRPC と同じ（`finishShopping` は `{ location? }`、`revertHistory` は `{}`）。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
-    - `finishShopping`: チェック済みのリストのアイテムと同名の、リストと同じスコープのカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）
-    - `revertHistory`: リストのアイテムと同名の、購入済みのカタログのアイテムを未購入に戻し、リストを進行中に戻す
+  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付けるのは版 2 だけ（版 1 は #298 の段階 3 で断るようにした）
+  - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで。リストに対する複合操作の patch は 96KB まで、ほかの操作は 16KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。`itemIds` か `checkedEntryIds` がなければ `rejected`（`invalid_patch`）。詳しくは `openspec/specs/shopping/spec.md`・`openspec/specs/sync/spec.md`
+  - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは上の版 2 の形。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
+    - `finishShopping`: `itemIds` のうち、リストと同じスコープの未購入のカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）
+    - `revertHistory`: `itemIds` のうち、リストと同じスコープの購入済みのカタログのアイテムを未購入に戻し、リストを進行中に戻す
     - カタログのアイテムは、`purchasedAt` の時刻が操作の時刻より新しいものを変えない（フィールド単位の LWW。オフラインで完了した後に、別の端末で「未購入」に戻したものを、遅れて届いた完了で上書きしない）
     - リストの状態のフィールドが操作の時刻より新しく書き換えられていれば、何もせず `conflict`（`stale`）。完了済みのリストの完了は `conflict`（`already_completed`）、チェック済みのアイテムがないリストの完了は `conflict`（`no_checked_items`。#179 の 179b）、完了していないリストの取り消しは `conflict`（`not_completed`）。どれも `serverRow` に最新のリストを返す。リスト以外・不正なパッチは `rejected`（`invalid_patch`）、使えないリストは `rejected`（`not_found`）、削除済みのリストは `conflict`（`deleted`）
 
@@ -411,7 +411,7 @@ output: {
   - 買い物（tRPC）の変更の後は、`catalog.getItems` の invalidate の代わりに、フラグが true なら `sync()` する（「買いたいもの」の除外を追いつかせる）（O8 で、買い物も端末の DB に書くようになったのでやめた）
 - **O8 での細部（2026-11-17）**（`src/infrastructure/local/shoppingRepository.ts`、`src/hooks/data/shoppingQueries.ts`。仕様は `openspec/specs/shopping` の「端末の DB の…」）:
   - 買い物の hooks も O7 の `useCatalogSource` の経路を使う。ゲストの hooks にあった完了・取り消し・スナップショット・照合のコピーはなくなり、ゲストも同じリポジトリ（キューに積まない）を通る
-  - 完了と取り消しは、端末の DB のカタログの商品・リストの商品・リストを 1 トランザクションで更新し、キューには `finishShopping`（location）/ `revertHistory` を 1 つだけ積む（サーバーが同じ規則で適用する）。端末の照合は、リストと同じ groupId の同じ名前の商品
+  - 完了と取り消しは、端末の DB のカタログの商品・リストの商品・リストを 1 トランザクションで更新し、キューには `finishShopping`（location・`itemIds`・`checkedEntryIds`）/ `revertHistory`（`itemIds`）を 1 つだけ積む（サーバーは `itemIds` の商品だけを書き換える。#298）。端末の照合は、リストと同じ groupId の同じ名前の商品
   - 進行中のリストを消すときは、リストの商品ごとの `delete` も積む（送る前の create を圧縮で一緒に消す）。完了したリスト（履歴の削除を含む）では、リストの `delete` だけを積む（サーバーは完了したリストの商品の削除を `list_completed` で断る）
   - ゲストで残す振る舞い: チェック 0 件の完了はエラー、完了の照合は未購入だけ（`179b-finish-empty-list-dialog` で決める）。リストとリストの商品の並びは今のまま（`62-o8b-shopping-guest-order` で決める）。ローカルファーストはサーバーと同じ（作成の古い順、0 件でも完了でき、購入済みも更新する）
   - 完了・取り消しがサーバーで conflict / rejected になると、端末で変えたカタログの商品は全件の取り直しまでずれが残る（まれ。O9 の失敗の表示で見直す）
@@ -492,7 +492,7 @@ develop に PR をマージ
 | R2a | O3（expand マイグレーションだけ） | 列を足すだけ。古いコードはそのまま動く |
 | R2b | O3b + O4 + O5（論理削除、サーバーの同期 API） | 画面は tRPC の直接呼び出しのまま |
 | R3 | O6 + O7 + O8 + O9（クライアントのローカルファースト化）。**分けずに同時にリリースする**。Vercel の環境変数 `NEXT_PUBLIC_LOCAL_FIRST=true` を Preview（確認の前）と Production（main へのマージの前）に入れる（ビルド時に埋め込むので、入れた後のデプロイから有効） | O7 / O8 だけを出すと、オフライン時にログイン状態が失われ、ゲストの表示に切り替わる（O9 で解消） |
-| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと。O11 の後は、フラグによる切り戻しができなくなる |
+| R4 | O10 + O11（ドキュメント、移行用コードの削除） | R3 から 2 週間安定したあと（2027-01-04 以降）。O11 の後は、フラグによる切り戻しができなくなる。O11 で消した tRPC（`shopping.*`、`catalog.getTags` 以外の `catalog.*`）は 404 になり、R3 より前のビルドを開いたままの端末は読み書きが失敗するので、**main へのマージ（O11 の本番デプロイ）の前に、Vercel の Production の環境変数 `MIN_CLIENT_RELEASE` を R3 のビルドの時刻（R3 の本番の `/api/version` の `buildTime`）にして、R3 より前の端末に更新を求める**（O1b の強制更新。未送信の変更は失わない。値はリーダーがユーザーに確かめてから設定する）。Vercel の環境変数は、入れたあとのデプロイから効く（O11 のデプロイで効く）。比べ方は `clientRelease < min`（`src/lib/sw/version.ts`）なので、R3 の `buildTime` をそのまま入れれば R3 のビルドは強制更新にならない。戻し方はロールバックの表の R4 |
 
 #### Preview での確認チェックリスト（ユーザーが実施）
 
@@ -570,7 +570,8 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 |---------|-------|
 | R1（SW） | **Vercel の Promote では SW が消えない**ので、kill switch の段階 1 → 必要なら段階 2 を前進デプロイする。ルート変更（O2）だけの問題なら Promote でよい |
 | R2a / R2b | R2a は追加だけなので、戻す必要はない。R2b はアプリを Promote で戻せる。ただし R2b 以降に論理削除された行は、古いコードでは一覧に再び出てくる。戻す場合は `deleted_at IS NOT NULL` の行を物理削除する SQL を流す（バックアップを取ってから） |
-| R3 | **`NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイする**（Promote より優先）。サーバーファーストの表示に戻り、SyncEngine は drain モードで未送信のキューを送り切るので、端末内の変更を失わない。Promote で戻すと、未送信の変更はユーザー DB に残ったまま送られなくなる（再び R3 を出したときに送られる）。SW のキャッシュが古い JS を出し続ける場合は、強制更新（`MIN_CLIENT_RELEASE`）か kill switch を併用する |
+| R3 | （O11 まで。O11 のあとは R4 の行を見る）**`NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイする**（Promote より優先）。サーバーファーストの表示に戻り、SyncEngine は drain モードで未送信のキューを送り切るので、端末内の変更を失わない。Promote で戻すと、未送信の変更はユーザー DB に残ったまま送られなくなる（再び R3 を出したときに送られる）。SW のキャッシュが古い JS を出し続ける場合は、強制更新（`MIN_CLIENT_RELEASE`）か kill switch を併用する |
+| R4（O11） | フラグはもうないので、**Vercel の Promote（Instant Rollback）で O11 の前（R3 の系統）のデプロイに戻す**。O11 のクライアントは `sync.*`・`identity.*`・`catalog.getTags` しか呼ばないので、R3 のサーバーとそのまま動き、未送信の変更も失わない。`MIN_CLIENT_RELEASE` は R3 のビルドの時刻のままでよい（戻した先の `buildTime` より大きくならない）。サーバーファーストの表示には戻せない |
 
 ## 実装ステップ（1 ステップ = 1 PR、500 行以下目安）
 
@@ -588,7 +589,7 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 | O8 | `refactor: 買い物（lists/listItems/history）をローカルファーストに移行` | `useLists` / `useListMutations` / `useHistory*` の移行（フラグで切り替え）、`finishShopping` / `revertHistory` の複合操作（`LocalShoppingRepository` が #179 の domain の関数で端末の DB を更新し、複合操作を 1 つ積む）。ゲストも同じリポジトリを通る | O7 | ~500 |
 | O9 | `feat: オフライン時のセッション保持と同期状態 UI を追加` | `lastKnownUser`、`status: "offline"`、セッション切れの処理、ログアウト時の消去と確認、OfflineBanner / SyncStatusBadge / FailedOperationsSheet / 手動更新、オンライン限定操作の無効化。**実装済み（2026-12-20。段階 1〜3 の PR。段階 2 は #305。細部は「O9 での細部」）** | O8、#61 の A3（AuthContext の置き換え） | ~450 |
 | O10 | `docs: ADR-004/005 と同期実装状況を更新` | ADR の更新、`sync-implementation-status.md` の更新 | O9 | ~150 |
-| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除 | O10、R3 から 2 週間安定 | ~300（削除が中心） |
+| O11 | `refactor: サーバーファーストの分岐と移行用コードを削除` | hook の tRPC 分岐、`NEXT_PUBLIC_LOCAL_FIRST` フラグ、`public/sw.js`（自己解除用）の削除。リリース（R4）で `MIN_CLIENT_RELEASE` を R3 のビルドの時刻に上げる（OpenSpec の change `62-o11-remove-server-first`） | O10、R3 から 2 週間安定 | ~300（削除が中心） |
 
 - **セキュリティ Issue との順序**: #64 / #68 / #69 は既存の API の不具合で、本設計のサーバー側ステップ（O3 / O4）が同じサービス層に乗るため、**先に修正してマージする**。#65（依存更新）は O1 の前に行う
 - **本番リリースの単位**は上の「リリース手順」に従う（R1 = O1〜O2、R2a = O3、R2b = O3b〜O5、R3 = O6〜O9 を同時、R4 = O10〜O11）
@@ -677,7 +678,7 @@ R3 のフラグの有効化の手順（O9 まで develop に入ったあと。�
 - **マージ（初回ログイン）との関係**: 既存の `sync.merge` と `DataMergeContext` は維持する。将来、マージを「ゲスト DB のデータを push に積み直す」形に統一できるが、本 Issue の対象外とする
 - **パフォーマンス**: 読み取りを Dexie に一本化することで、画面の表示はサーバーファーストより速くなる。pull はカーソルによる差分取得なので、通信量は小さい
 - **ADR の更新**: ADR-004 の「現在の実装状況：C: 現状維持」を「A: ローカルファースト移行」に、ADR-005 の `@serwist/next` を `@serwist/turbopack` に更新する（O10）
-- **本番で同期の不具合が出たとき**: (1) `NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイし、サーバーファーストに戻す（未送信のキューは drain される）。(2) サーバーが不正な操作を受けている場合は、`MIN_CLIENT_RELEASE` を上げて古いクライアントを強制更新する。(3) SW が原因なら kill switch。(4) `sync_operations` の `rejected` / `conflict` の件数をログで確認し、原因を調べる
+- **本番で同期の不具合が出たとき**: (1) O11 まで: `NEXT_PUBLIC_LOCAL_FIRST=false` で前進デプロイし、サーバーファーストに戻す（未送信のキューは drain される）。O11 のあと: フラグはないので、修正を前進デプロイするか、Promote で O11 の前のデプロイに戻す（ロールバックの表の R4）。(2) サーバーが不正な操作を受けている場合は、`MIN_CLIENT_RELEASE` を上げて古いクライアントを強制更新する。(3) SW が原因なら kill switch。(4) `sync_operations` の `rejected` / `conflict` の件数をログで確認し、原因を調べる
 - **本番 DB の secret（#164）**: `NEON_DATABASE_URL` は production 環境の secret にだけ置き、リポジトリの secret の `NEON_DATABASE_URL` は消す（environment を使わない job からどのブランチでも読めてしまうため）。ci.yml の #139 のガードは、本番の URL の代わりに、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。`pbpaste | bash scripts/db_fingerprint.sh` で求める。秘密ではない）と比べる（2026-12-08）
 - **本番の既存データ**: O3 のマイグレーションは列の追加だけにし、既存のデータを保持する。R3 のリリース直後は、既存のログインユーザーのユーザー DB が空なので、初回の全件 pull が走る（「## 本番環境への影響とリリース手順」参照）
 

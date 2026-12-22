@@ -42,6 +42,13 @@ describe("sync.push の patch の大きさの境界（#298・攻撃側）", () =
     expect(syncPushOperationSchema.safeParse(op("finishShopping", patchOfBytes(small + 1))).success).toBe(true)
   })
 
+  it.each(["item", "tag", "listItem"])("リスト以外 (%s) への複合操作は、16KB を超えると断る（操作の記録に大きな patch を残さない）", (entity) => {
+    for (const type of ["finishShopping", "revertHistory"]) {
+      expect(syncPushOperationSchema.safeParse({ ...op(type, patchOfBytes(small)), entity }).success).toBe(true)
+      expect(syncPushOperationSchema.safeParse({ ...op(type, patchOfBytes(small + 1)), entity }).success).toBe(false)
+    }
+  })
+
   it("マルチバイトの文字は文字数ではなくバイトで数える", () => {
     const patch = { pad: "あ".repeat(Math.ceil(small / 3)) }
     expect(jsonByteLength(patch)).toBeGreaterThan(small)

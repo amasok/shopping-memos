@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
-import { ShoppingMemosDB, db as guestDb, type SyncQueueItem } from "@/lib/db"
+import { ShoppingMemosDB, db as guestDb } from "@/lib/db"
 import { createClock } from "@/infrastructure/local/clock"
 import * as catalogRepository from "@/infrastructure/local/catalogRepository"
 import * as shoppingRepository from "@/infrastructure/local/shoppingRepository"
@@ -10,21 +10,15 @@ import type { LocalStore } from "@/infrastructure/local/repository"
 /**
  * リストへの追加の攻撃テスト（#293）
  *
- * コンテキストと tRPC をモックし、本物の useItemMutations・useTagMutations を通す。
- * ゲストはゲスト DB（fake-indexeddb）、ローカルファーストはテスト用のユーザー DB に書く
+ * コンテキストをモックし、本物の useItemMutations・useListMutations を通す。
+ * ゲストはゲスト DB（fake-indexeddb）に書き、ログイン中は端末の DB の書き込みを state の関数で見る
  */
 const state = vi.hoisted(() => ({
   user: null as null | { id: string },
   isMergeCompleted: false,
-  localFirst: false,
   engine: null as null | { getClock: () => unknown },
   userDb: null as unknown,
-  createItem: vi.fn(),
-  updateItem: vi.fn(),
   deleteItem: vi.fn(),
-  createTag: vi.fn(),
-  fetchTags: vi.fn(),
-  fetchItem: vi.fn(),
   addItemToList: vi.fn(),
 }))
 
@@ -34,78 +28,46 @@ vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCo
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({ engine: state.engine, requestSync: vi.fn(), lastSyncAt: new Date() }),
 }))
-vi.mock("@/lib/featureFlags", () => ({ isLocalFirstEnabled: () => state.localFirst }))
 vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: () => state.userDb }))
-vi.mock("@/infrastructure/trpc/client", () => {
-  const mutation = (fn: (...args: unknown[]) => unknown) => ({
-    useMutation: () => ({ mutateAsync: (...args: unknown[]) => fn(...args), isPending: false }),
-  })
-  const utils = {
-    catalog: {
-      getItems: { invalidate: vi.fn() },
-      getItem: { fetch: (...args: unknown[]) => state.fetchItem(...args) },
-      getTags: { invalidate: vi.fn(), fetch: (...args: unknown[]) => state.fetchTags(...args) },
-    },
-    shopping: { getList: { invalidate: vi.fn() }, getLists: { invalidate: vi.fn() } },
-  }
+// ログイン中は、端末の DB の書き込みを state の関数に渡す（引数は商品の ID か入力だけ）。ゲストは本物を通す
+vi.mock("@/infrastructure/local/catalogRepository", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/infrastructure/local/catalogRepository")>()
   return {
-    trpc: {
-      useUtils: () => utils,
-      catalog: {
-        createItem: mutation((...a) => state.createItem(...a)),
-        updateItem: mutation((...a) => state.updateItem(...a)),
-        deleteItem: mutation((...a) => state.deleteItem(...a)),
-        createTag: mutation((...a) => state.createTag(...a)),
-        updateTag: mutation(vi.fn()),
-        deleteTag: mutation(vi.fn()),
-      },
-      // useListMutations が使う。リストへの追加だけを state で見る（#293）
-      shopping: new Proxy(
-        {},
-        {
-          get: (_target, name) =>
-            name === "addItemToList" ? mutation((...a) => state.addItemToList(...a)) : mutation(vi.fn()),
-        }
-      ),
-    },
+    ...actual,
+    deleteItem: (store: Parameters<typeof actual.deleteItem>[0], id: string) =>
+      state.user ? state.deleteItem({ id }) : actual.deleteItem(store, id),
+  }
+})
+vi.mock("@/infrastructure/local/shoppingRepository", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/infrastructure/local/shoppingRepository")>()
+  return {
+    ...actual,
+    addItemToList: (
+      store: Parameters<typeof actual.addItemToList>[0],
+      input: Parameters<typeof actual.addItemToList>[1]
+    ) => (state.user ? state.addItemToList(input) : actual.addItemToList(store, input)),
   }
 })
 
 import { useBulkItemActions } from "../useBulkItemActions"
 
-const GROUP = "22222222-2222-4222-8222-222222222222"
-const item = (id: string, tagIds: string[] = [], extra: Partial<{ name: string; quantity: number; memo: string }> = {}) => ({
-  id,
-  name: extra.name ?? `商品${id}`,
-  quantity: extra.quantity ?? 1,
-  memo: extra.memo,
-  tagIds,
-})
+let loggedInDb: ShoppingMemosDB | null = null
 
-/** tRPC のクライアントのエラー（data.code だけを持つ） */
-function trpcError(code: string) {
-  return Object.assign(new Error(code), { data: { code } })
-}
-
-function asServer() {
+function asLoggedIn() {
+  loggedInDb = new ShoppingMemosDB(`bulk-add-${crypto.randomUUID()}`)
+  state.userDb = loggedInDb
   state.user = { id: "u1" }
   state.isMergeCompleted = true
-  state.localFirst = false
+  state.engine = { getClock: () => createClock(0) }
 }
 
 beforeEach(async () => {
   state.user = null
   state.isMergeCompleted = false
-  state.localFirst = false
   state.engine = null
   state.userDb = null
-  state.createItem.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-${input.name}` }))
-  state.updateItem.mockReset().mockImplementation(async (input: { id: string }) => ({ id: input.id }))
   state.deleteItem.mockReset().mockResolvedValue({ success: true })
-  state.createTag.mockReset().mockImplementation(async (input: { name: string }) => ({ id: `new-tag-${input.name}` }))
-  state.fetchTags.mockReset().mockResolvedValue([])
-  state.fetchItem.mockReset().mockRejectedValue(trpcError("NOT_FOUND"))
   state.addItemToList.mockReset().mockResolvedValue({ id: "li" })
   vi.spyOn(console, "error").mockImplementation(() => {})
   await guestDb.items.clear()
@@ -113,12 +75,14 @@ beforeEach(async () => {
   await guestDb.lists.clear()
   await guestDb.listItems.clear()
 })
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks()
+  await loggedInDb?.delete()
+  loggedInDb = null
 })
 
-describe("リストへの追加の攻撃（サーバーファースト。#293）", () => {
-  beforeEach(asServer)
+describe("リストへの追加の攻撃（ログイン中。#293）", () => {
+  beforeEach(asLoggedIn)
 
   it("空の ID 列なら何も送らず、失敗にもしない", async () => {
     const { result } = renderHook(() => useBulkItemActions())
