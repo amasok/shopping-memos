@@ -1,0 +1,63 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createUserNotifier } from "../userNotifier"
+
+/** 本人への通知（#61 A5・#299）。認証の hooks を通した確かめは passkey.db.test.ts */
+const NOW = new Date("2026-12-22T03:00:00.000Z")
+
+describe("本人への通知", () => {
+  const sendNotice = vi.fn(async () => {})
+  const otpEvents = { recordPasskeyNotified: vi.fn(async () => {}), checkAlert: vi.fn() }
+  let log: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    otpEvents.recordPasskeyNotified.mockResolvedValue(undefined)
+    otpEvents.checkAlert.mockResolvedValue({ alert: false, sentLast24h: 1 })
+    log = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => log.mockRestore())
+
+  const notifier = (runInBackground?: (task: Promise<unknown>) => void) =>
+    createUserNotifier({ emailSender: { sendOtp: vi.fn(), sendNotice }, otpEvents: otpEvents as never, runInBackground, now: () => NOW })
+
+  it("宛先を引いて、送信数に数えてから送る", async () => {
+    await notifier().notifyUser("通知", async () => "a@example.com", { kind: "e2ee-recovery-replaced" })
+    expect(otpEvents.recordPasskeyNotified).toHaveBeenCalledWith("a@example.com", NOW)
+    expect(sendNotice).toHaveBeenCalledExactlyOnceWith({ to: "a@example.com", notice: { kind: "e2ee-recovery-replaced" } })
+  })
+
+  it("宛先がなければ送らず、数えない", async () => {
+    await notifier().notifyUser("通知", async () => null, { kind: "e2ee-passkey-added" })
+    expect(sendNotice).not.toHaveBeenCalled()
+    expect(otpEvents.recordPasskeyNotified).not.toHaveBeenCalled()
+  })
+
+  it("送信数の記録に失敗しても送る。DB のエラーの値はログに出さない", async () => {
+    otpEvents.recordPasskeyNotified.mockRejectedValue(
+      Object.assign(new Error("Failed query: insert params: a@example.com"), { params: ["a@example.com"] })
+    )
+    await notifier().notifyUser("通知", async () => "a@example.com", { kind: "e2ee-passkey-removed" })
+    expect(sendNotice).toHaveBeenCalledTimes(1)
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls.flat().map(String).join()).not.toContain("a@example.com")
+  })
+
+  it("宛先を引けない・送れないときは、投げずにログに出す", async () => {
+    await notifier().notifyUser("通知", async () => Promise.reject(new Error("db")), { kind: "e2ee-passkey-added" })
+    sendNotice.mockRejectedValueOnce(new Error("send failed"))
+    await notifier().notifyUser("通知", async () => "a@example.com", { kind: "e2ee-passkey-added" })
+    expect(log).toHaveBeenCalledTimes(2)
+  })
+
+  it("runInBackground があれば、送り終わるのを待たない", async () => {
+    let release = () => {}
+    sendNotice.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+    const tasks: Promise<unknown>[] = []
+    await notifier((task) => tasks.push(task)).notifyUser("通知", async () => "a@example.com", { kind: "e2ee-passkey-added" })
+    expect(tasks).toHaveLength(1)
+    await vi.waitFor(() => expect(sendNotice).toHaveBeenCalled())
+    release()
+    await tasks[0]
+  })
+})

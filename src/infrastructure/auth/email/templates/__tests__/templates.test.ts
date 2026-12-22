@@ -56,6 +56,9 @@ describe("通知のメール", () => {
   const notices: EmailNotice[] = [
     { kind: "passkey-added" },
     { kind: "passkey-removed" },
+    { kind: "e2ee-passkey-added" },
+    { kind: "e2ee-passkey-removed" },
+    { kind: "e2ee-recovery-replaced" },
     { kind: "otp-locked" },
     { kind: "otp-alert", sentCount: 71, threshold: 70 },
   ]
@@ -66,6 +69,10 @@ describe("通知のメール", () => {
     expect(mail.text.length).toBeGreaterThan(0)
     expect(mail.text).not.toMatch(URL_PATTERN)
     expect(mail.html).not.toMatch(URL_PATTERN)
+  })
+
+  it("暗号化の鍵のパスキーの追加の通知は、身に覚えのないパスキーの削除も案内する（#299）", () => {
+    expect(renderNoticeEmail({ kind: "e2ee-passkey-added" }).text).toContain("身に覚えのないパスキー")
   })
 
   it("パスキーの追加の通知は、心当たりがなければすべての端末からログアウトするよう案内する", () => {

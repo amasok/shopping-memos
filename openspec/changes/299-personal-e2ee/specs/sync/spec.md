@@ -35,3 +35,27 @@
 #### Scenario: E2EE の理由は利用者の言葉で出す
 - **WHEN** `failed` の理由が `E2EE_KEY_OUTDATED` のとき
 - **THEN** 理由は「暗号化の鍵が新しくなりました。この変更は送れません」と出る
+
+### Requirement: 同期のプロトコルの版
+
+端末は、sync.push・sync.pull・sync.merge に、プロトコルの版 3 を付けて送らなければならない（MUST。#299 の段階 2 までの端末は版 2）。版 3 の操作の形は版 2 と同じ（`finishShopping`・`revertHistory` の patch に `itemIds` を持つ）で、名前・メモ・購入場所に `e1.` の値を送れる。サーバーは、版 2 と 3 だけを受け付け（段階 5 からは版 3 だけ）、ほかの版は `CLIENT_TOO_OLD` で断る。sync.merge で版を省略したら版 2 とみなす。暗号化を始めた利用者の版 2 以下は、どれも `CLIENT_TOO_OLD` で断る（e2ee「利用者ごとの移行の状態と同期の版」）。端末は `CLIENT_TOO_OLD` を受けたら、同期を止めて更新を促し、キューは消さない。
+
+#### Scenario: 端末は版 2 で同期する
+- **WHEN** #299 の段階 2 までの端末で同期する
+- **THEN** sync.push と sync.pull の `protocolVersion` は 2 で、暗号化を始めていない利用者の同期は今までどおり通る
+
+#### Scenario: 端末は版 3 で同期する
+- **WHEN** #299 の段階 3 からの端末で、鍵の開いた利用者が同期する
+- **THEN** sync.push と sync.pull の `protocolVersion` は 3
+
+#### Scenario: 版 1 の同期は CLIENT_TOO_OLD で断る
+- **WHEN** `protocolVersion` を 1 にして sync.push か sync.pull を呼ぶ
+- **THEN** `CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
+
+#### Scenario: 暗号化を始めた利用者の版 2 の取り込みは断る
+- **WHEN** `encryption_started_at` のある利用者が、`protocolVersion` を付けずに sync.merge を呼ぶ
+- **THEN** `CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
+
+#### Scenario: CLIENT_TOO_OLD を受けてもキューは残る
+- **WHEN** キューに未送信の操作がある状態で、sync.push が `CLIENT_TOO_OLD` で断られる
+- **THEN** 同期は止まって更新を促す状態になり、キューの操作は消えない
