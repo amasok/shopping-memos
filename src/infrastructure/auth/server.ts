@@ -286,6 +286,11 @@ export function createAuth(deps: AuthDeps) {
       if (deps.recipientAllowlist && !deps.recipientAllowlist.has(email)) return silent
       const decision = await deps.otpEvents.guardSend(email, ip, now())
       if (decision.kind === "silent") return silent
+      // 切り替えの前に送ったコード（平文の identifier）は、新しいコードを作るときに消す。Better Auth が消すのは HMAC の行だけで、
+      // 残すと、新しいコードを使った後に古いコードでもログインできる（#306 の D4。段階 4 で外す）
+      await deps.db
+        .delete(schema.authVerifications)
+        .where(eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
       // 監視は応答と切り離す（送ったときだけトランザクションが増え、見送ったときとの時間の差が広がらないように）
       await runDetached("送信数の監視", checkSendVolume)
 

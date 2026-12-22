@@ -39,6 +39,12 @@ describe("createKeyedHasher", () => {
       authVerificationIdentifier: "shopping-memos:auth-verification-identifier",
       rateLimitKey: "shopping-memos:rate-limit-key",
     })
+    // HKDF（SHA-256・salt なし・32 バイト）と HMAC-SHA256 を別に計算した値
+    expect(Object.fromEntries(PURPOSES.map((p) => [p, createKeyedHasher(SECRET, p)("203.0.113.5")]))).toEqual({
+      otpEventsIp: "KkQyowCuCAIHvC4Mlbh_veXv4xY7iC8NJAnQh2RykUs",
+      authVerificationIdentifier: "RDhRtz5vwWwM_pVU5uvK2eQ-TxdKHZiWSazr55BUIns",
+      rateLimitKey: "KaiQT2oArswyauEdnsrlL-yCmGZk1oWGu6gYMgH65w8",
+    })
   })
 
   it("元の鍵が空なら作らない", () => {
