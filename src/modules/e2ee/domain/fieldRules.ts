@@ -1,4 +1,4 @@
-import { isE1Envelope } from "@/shared/schemas/e2ee"
+import { E1_PREFIX } from "@/shared/schemas/e2ee"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 
 /**
@@ -37,8 +37,8 @@ export function fieldError(kind: FieldKind, value: string): string | null {
   }
   if (value.length > TEXT_LIMITS[kind]) return `${label}は ${TEXT_LIMITS[kind]} 文字までです`
   if (CONTROL.test(kind === "memo" ? value.replace(MEMO_CONTROLS, "") : value)) return `${label}に使えない文字が含まれています`
-  // 平文なのに暗号化した値に見えるものは、後で解けない値として扱われるので書かない
-  if (isE1Envelope(value.trim())) return `この形の${label}は使えません`
+  // 平文なのに暗号化した値の印で始まるものは、サーバーが断り、端末も解けない値として扱うので書かない
+  if (value.trim().startsWith(E1_PREFIX)) return `この形の${label}は使えません`
   return null
 }
 

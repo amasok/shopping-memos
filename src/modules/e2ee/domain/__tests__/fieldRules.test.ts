@@ -8,7 +8,7 @@ const E1 = `e1.p1.${"A".repeat(40)}`
 
 describe("fieldError（書く前の名前・メモ・購入場所の検証。#299 の 3.2）", () => {
   it.each(NAMES)("%s: 普通の名前・絵文字（ゼロ幅の結合子を含む）は通る", (kind) => {
-    for (const value of ["牛乳", "Milk 1L", "👨\u200d👩\u200d👧 の", "e1.memo", "e1 の電池"]) {
+    for (const value of ["牛乳", "Milk 1L", "👨\u200d👩\u200d👧 の", "e1 の電池", "E1.5"]) {
       expect(fieldError(kind, value)).toBeNull()
     }
   })
@@ -43,8 +43,9 @@ describe("fieldError（書く前の名前・メモ・購入場所の検証。#29
     expect(fieldError(kind, "あ".repeat(max + 1))).toContain(`${max} 文字まで`)
   })
 
-  it.each(ALL)("%s: 暗号化した値の形の文字は、前後に空白があっても断る", (kind) => {
+  it.each(ALL)("%s: 暗号化した値の印（e1.）で始まる文字は、サーバーが断るので、前後に空白があっても断る", (kind) => {
     expect(fieldError(kind, E1)).not.toBeNull()
+    expect(fieldError(kind, "e1.memo")).not.toBeNull()
     expect(fieldError(kind, ` ${E1} `)).not.toBeNull()
   })
 
