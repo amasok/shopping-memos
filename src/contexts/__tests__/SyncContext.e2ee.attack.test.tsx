@@ -24,7 +24,7 @@ const utils = vi.hoisted(() => ({ client: {} }))
 vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   SyncEngine: class {
     calls: string[] = []
-    snapshot = { isOnline: true, isSyncing: false, pendingCount: 0, failedCount: 0, lastSyncAt: null, sessionExpired: false, clientTooOld: false }
+    snapshot = { isOnline: true, isSyncing: false, pendingCount: 0, failedCount: 0, lastSyncAt: null, sessionExpired: false, clientTooOld: false, stuck: false }
     constructor() {
       state.engines.push(this)
     }

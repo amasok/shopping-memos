@@ -92,6 +92,13 @@
       "when": 1797914933046,
       "tag": "0012_306_login_history",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797941006273,
+      "tag": "0013_306_auth_pii_contract",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/contexts/AuthContext"
 import { safeCallbackPath } from "@/lib/auth/callbackUrl"
-import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
+import { logoutFailedMessage, useLogoutFlow, type LogoutFailure } from "@/components/features/sync/LogoutConfirmDialog"
 import { DisplayNameForm } from "./DisplayNameForm"
 
 /**
@@ -18,14 +18,14 @@ export function OnboardingView({ callbackUrl }: { callbackUrl: string | null }) 
   const { user, status, logout } = useAuth()
   const router = useRouter()
   const done = status !== "loading" && (!user || user.name !== "")
-  const [logoutFailed, setLogoutFailed] = useState(false)
+  const [logoutFailure, setLogoutFailure] = useState<LogoutFailure | null>(null)
   const logoutFlow = useLogoutFlow({
     title: "ログアウト",
     message: "ログアウトしますか？ログアウトすると、この端末はゲストの状態に戻ります。",
     confirmLabel: "ログアウト",
     disabled: false,
     onLogout: (options) => logout(options),
-    onError: () => setLogoutFailed(true),
+    onError: setLogoutFailure,
   })
 
   useEffect(() => {
@@ -42,18 +42,19 @@ export function OnboardingView({ callbackUrl }: { callbackUrl: string | null }) 
         <DisplayNameForm submitLabel="はじめる" />
         <button
           type="button"
-          className="w-full text-center text-sm text-gray-600"
+          className="w-full text-center text-sm text-gray-600 disabled:opacity-50"
+          disabled={logoutFlow.pending}
           onClick={() => {
-            setLogoutFailed(false)
+            setLogoutFailure(null)
             void logoutFlow.start()
           }}
           data-testid="onboarding-logout"
         >
           ログアウト
         </button>
-        {logoutFailed && (
+        {logoutFailure && (
           <p role="alert" className="text-center text-sm text-red-600" data-testid="onboarding-logout-error">
-            ログアウトできませんでした。通信を確かめてもう一度お試しください
+            {logoutFailedMessage(logoutFailure)}
           </p>
         )}
         {logoutFlow.dialogs}

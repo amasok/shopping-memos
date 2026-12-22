@@ -6,7 +6,7 @@ import { BottomSheet, Button } from "@/components/ui"
 import { DisplayNameForm } from "@/components/auth/DisplayNameForm"
 import { useAuth } from "@/contexts/AuthContext"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
-import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
+import { logoutFailedMessage, useLogoutFlow, type LogoutFailure } from "@/components/features/sync/LogoutConfirmDialog"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 
 /** アカウントの操作を押せないときの添え書きの id（設定画面のログアウトのボタンからも指す。#62 O9） */
@@ -24,7 +24,7 @@ export const ACCOUNT_ONLINE_ONLY_HINT_ID = "account-online-only-hint"
 export function AccountActions() {
   const { user, logoutAllDevices } = useAuth()
   const [isEditing, setIsEditing] = useState(false)
-  const [logoutAllFailed, setLogoutAllFailed] = useState(false)
+  const [logoutAllFailure, setLogoutAllFailure] = useState<LogoutFailure | null>(null)
   const onlineOnly = useOnlineOnly()
   // 送っていない変更があれば件数を示して選ばせる（#62 O9 の D4）。開いたあとにオフラインになったら閉じる（D6）
   const logoutAllFlow = useLogoutFlow({
@@ -33,7 +33,7 @@ export function AccountActions() {
     confirmLabel: "ログアウトする",
     disabled: onlineOnly.disabled,
     onLogout: (options) => logoutAllDevices(options),
-    onError: () => setLogoutAllFailed(true),
+    onError: setLogoutAllFailure,
   })
   const describedBy = onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined
 
@@ -55,19 +55,19 @@ export function AccountActions() {
         variant="ghost"
         className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
         data-testid="logout-all-devices-button"
-        disabled={onlineOnly.disabled}
+        disabled={onlineOnly.disabled || logoutAllFlow.pending}
         aria-describedby={describedBy}
         onClick={() => {
-          setLogoutAllFailed(false)
+          setLogoutAllFailure(null)
           void logoutAllFlow.start()
         }}
       >
         <LogOut className="mr-2 h-5 w-5" />
         すべての端末からログアウト
       </Button>
-      {logoutAllFailed && (
+      {logoutAllFailure && (
         <p role="alert" className="mt-2 text-sm text-red-600" data-testid="logout-all-devices-error">
-          ログアウトできませんでした。通信を確かめてもう一度お試しください
+          {logoutFailedMessage(logoutAllFailure)}
         </p>
       )}
 

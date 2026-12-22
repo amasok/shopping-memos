@@ -37,11 +37,11 @@
 
 ## 4. 平文を受け付けない（リリース B。contract）
 
-始める条件: リリース A の後 24 時間以上たち、本番と Preview で `encrypt` が済み、`status` でこの change の列の `plaintext` と `undecryptable` が 0。
+始める条件: リリース A の後 24 時間以上たち、本番で `encrypt` が済み、`status` でこの change の列の `plaintext` と `undecryptable` が 0（24 時間以内の `ip_hash` のない行に `locked` がなく数件だけなら、待たずに `encrypt` を流してよい）。Preview の `encrypt` は省いてよい（テスト用のデータだけで、残った平文は 4.2 の migration が片付けるか、30 日で消えるため）。
 
-- [ ] 4.1 `acceptPlaintext`・`ip_hash` のない行の条件・`hasLiveOtp` の元の文字列（平文の `identifier`）での検索と照合・`server.ts` の平文の `identifier` のコードの行を消す処理・`encryptedColumns.test.ts` の除外を消し、移行の間のテストを、平文を断るテストに替える
-- [ ] 4.2 migration（design の「B の migration」の 1〜4）を作り、`*.db.test.ts` で、平文のセッションの値が NULL になってログインが続くこと、`ip_hash` のない行が `legacy` になること、平文の検証の行が引かれなくなること、`users.image` が NULL になることを確かめる。リリース A のコードのまま当てても、ログインとコードの送信が動くことと、`migrate-production.yml` の expand の確かめに当たる文がないことも確かめる
-- [ ] 4.3 プライバシーポリシーから「プロフィール画像」を外し、最終更新日を直す
-- [ ] 4.4 `docs/operations/rollback.md` に、リリース B の migration を当てた時点から、A より前に戻せないことを書く
-- [ ] 4.5 `otp_events` の古いインデックスを消す Issue を作る
-- [ ] 4.6 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 4.1 `acceptPlaintext`・`ip_hash` のない行の条件・`hasLiveOtp` の元の文字列（平文の `identifier`）での検索と照合・`server.ts` の平文の `identifier` のコードの行を消す処理・`encryptedColumns.test.ts` の除外を消し、移行の間のテストを、平文を断るテストに替える
+- [x] 4.2 migration（design の「B の migration」の 1〜4）を作り、`*.db.test.ts` で、平文のセッションの値が NULL になってログインが続くこと、`ip_hash` のない行が `legacy` になること、平文の検証の行が引かれなくなること、`users.image` が NULL になることを確かめる。リリース A のコードのまま当てても、ログインとコードの送信が動くことと、`migrate-production.yml` の expand の確かめに当たる文がないことも確かめる
+- [x] 4.3 プライバシーポリシーから「プロフィール画像」を外し、最終更新日を直す
+- [x] 4.4 `docs/operations/rollback.md` に、リリース B の migration を当てた時点から、A より前に戻せないことを書く
+- [x] 4.5 `otp_events` の古いインデックスを消す Issue の本文の案を作る（Issue はリーダーが PR と一緒に作る）
+- [x] 4.6 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`（`test:run` と `test:e2e:local` の全体は PR の CI で流す。手元では関係するテストだけ）

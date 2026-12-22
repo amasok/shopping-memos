@@ -20,16 +20,17 @@ vi.mock("@/hooks/useOnlineOnly", () => ({
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
 // ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
-const queue = vi.hoisted(() => ({ count: 0 }))
+const queue = vi.hoisted(() => ({ count: 0, wait: null as Promise<number> | null }))
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
-  countQueue: async () => queue.count,
+  countQueue: async () => queue.wait ?? queue.count,
 }))
 vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: { identity: { updateProfile: { useMutation: () => ({ mutateAsync: state.mutateAsync, isPending: false }) } } },
 }))
 
+import { UserDbTimeoutError } from "@/lib/auth/deviceCleanup"
 import { AccountActions } from "../AccountActions"
 
 // jsdom の <dialog> は showModal / close を持たないことがあるので、開閉だけを再現する（ConfirmDialog 用）
@@ -104,6 +105,23 @@ describe("設定画面のアカウント欄", () => {
     expect(screen.getByTestId("logout-all-devices-error")).toHaveTextContent(
       "ログアウトできませんでした。通信を確かめてもう一度お試しください"
     )
+  })
+
+  it("件数を数えている間はボタンを押せず、数えられなければ閉じて開き直す案内を出す（#354）", async () => {
+    let fail: (error: Error) => void = () => {}
+    queue.wait = new Promise<number>((_, reject) => (fail = reject))
+    render(<AccountActions />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("logout-all-devices-button"))
+    })
+    expect(screen.getByTestId("logout-all-devices-button")).toBeDisabled()
+    await act(async () => fail(new UserDbTimeoutError()))
+    queue.wait = null
+    expect(screen.getByTestId("logout-all-devices-button")).toBeEnabled()
+    expect(screen.getByTestId("logout-all-devices-error").textContent).toBe(
+      "ログアウトできませんでした。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください"
+    )
+    expect(state.auth.logoutAllDevices).not.toHaveBeenCalled()
   })
 
   it("確認でキャンセルすると、すべての端末からログアウトしない", async () => {

@@ -15,7 +15,7 @@ export function useDB() {
   return useContext(DBContext)
 }
 
-/** 新しいバージョンの DB を開くのを、古いタブが止めている間の案内（#62 O6） */
+/** 端末の DB を開けずに待っている間の案内（#62 O6・#354。いつ出すかは versionEvents.ts） */
 export function DbBlockedNotice() {
   const blocked = useSyncExternalStore(subscribeDbBlocked, isDbBlocked, () => false)
   if (!blocked) return null
@@ -25,7 +25,7 @@ export function DbBlockedNotice() {
       data-testid="db-blocked-notice"
       className="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 bg-amber-100 px-4 py-3 text-center text-sm text-amber-900"
     >
-      アプリを更新しています。このアプリを開いているほかのタブを閉じてください。
+      データを読み込めません。ほかのタブとホーム画面のアプリを全部閉じて、開き直してください。
     </div>
   )
 }

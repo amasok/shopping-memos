@@ -8,7 +8,7 @@ import { ACCOUNT_ONLINE_ONLY_HINT_ID, AccountActions } from "@/components/featur
 import { EncryptionSection } from "@/components/features/settings/EncryptionSection"
 import { OgpPreviewSetting } from "@/components/features/settings/OgpPreviewSetting"
 import { PasskeySection } from "@/components/features/settings/PasskeySection"
-import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
+import { logoutFailedMessage, useLogoutFlow, type LogoutFailure } from "@/components/features/sync/LogoutConfirmDialog"
 import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
@@ -44,7 +44,7 @@ export default function SettingsPage() {
   // ログアウトはサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
   const { theme, setTheme, isHydrated } = useTheme()
-  const [logoutFailed, setLogoutFailed] = useState(false)
+  const [logoutFailure, setLogoutFailure] = useState<LogoutFailure | null>(null)
   // 送っていない変更があれば件数を示して選ばせる（#62 O9 の D4）。開いたあとにオフラインになったら閉じる（D6）
   const logoutFlow = useLogoutFlow({
     title: "ログアウト",
@@ -52,7 +52,7 @@ export default function SettingsPage() {
     confirmLabel: "ログアウト",
     disabled: onlineOnly.disabled,
     onLogout: (options) => logout(options),
-    onError: () => setLogoutFailed(true),
+    onError: setLogoutFailure,
   })
 
   const handleLogin = async () => {
@@ -60,7 +60,7 @@ export default function SettingsPage() {
   }
 
   const handleLogoutClick = () => {
-    setLogoutFailed(false)
+    setLogoutFailure(null)
     void logoutFlow.start()
   }
 
@@ -104,16 +104,16 @@ export default function SettingsPage() {
                 variant="ghost"
                 className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
                 data-testid="logout-button"
-                disabled={onlineOnly.disabled}
+                disabled={onlineOnly.disabled || logoutFlow.pending}
                 aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
                 onClick={handleLogoutClick}
               >
                 <LogOut className="mr-2 h-5 w-5" />
                 ログアウト
               </Button>
-              {logoutFailed && (
+              {logoutFailure && (
                 <p role="alert" className="mt-2 text-sm text-red-600" data-testid="logout-error">
-                  ログアウトできませんでした。通信を確かめてもう一度お試しください
+                  {logoutFailedMessage(logoutFailure)}
                 </p>
               )}
             </div>

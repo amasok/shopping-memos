@@ -355,6 +355,8 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
         id: crypto.randomUUID(),
         emailHash: t.repo.hashEmail(newEmail()),
         ip: "unknown",
+        // 並列のほかのテストの、IP ごとの送信の数に入らない値
+        ipHash: "filler",
         kind: "sent",
         createdAt: new Date(t.now() - (70 - i) * MIN),
       }))

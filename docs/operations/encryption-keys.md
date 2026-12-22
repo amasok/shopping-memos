@@ -236,12 +236,15 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
 ### 8.2 リリース A の後: 24 時間以上待ってから書き戻す
 
 > **A の後 24 時間たつまで、`encrypt` を流さない。** `encrypt` は、A の前の行（`ip_hash` のない行）の平文の IP も暗号化する。早く流すと、その行を IP で引けなくなり、**IP ごとの上限とロックから外れる**。
+>
+> 例外: 下の 1 の行に `kind = 'locked'` がなく、全部で数件だけなら、待たずに流してよい（解けるロックがなく、上限の数え直しも数件で済む）。
 
-1. 24 時間以内の、`ip_hash` のない行が 0 件なのを確かめる（0 でなければ待つ。A から前の版に戻した時間があれば、もう一度 A を出してから 24 時間待つ）
+1. 24 時間以内の、`ip_hash` のない行が 0 件（結果が 0 行）なのを確かめる（0 でなければ待つ。A から前の版に戻した時間があれば、もう一度 A を出してから 24 時間待つ）
 
    ```sql
-   SELECT count(*) FROM otp_events
-   WHERE ip_hash IS NULL AND created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours';
+   SELECT kind, count(*) FROM otp_events
+   WHERE ip_hash IS NULL AND created_at > (now() AT TIME ZONE 'UTC') - interval '24 hours'
+   GROUP BY kind;
    ```
 
 2. 残りが 0 になるまで流し、`status` で、上の表の列の `plaintext` と `undecryptable` が 0 なのを確かめる（`MAINTENANCE_TOKEN` の置き方は 2、片付けは 7）
@@ -257,11 +260,13 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
    SELECT count(*) FROM rate_limits WHERE key LIKE '%|%';
    ```
 
-4. Preview でも 1〜3 を流す（合言葉の渡し方は 3 の 6）
+4. Preview でも 1〜3 を流す（合言葉の渡し方は 3 の 6）。**省いてもよい**。テスト用のデータだけで、残った平文はリリース B の migration が片付ける（セッションの IP と User-Agent は消してログインは続き、検証の行は使えなくなる）。`otp_events.ip` の平文は残るが、アプリは読まず、30 日で消える
 
 `undecryptable` が 0 でなければ、リリース B に進まず原因を調べる（3 の「書き戻しの振る舞い」）。
 
 ### 8.3 リリース B の後: `VACUUM FULL`
+
+リリース B のコードは、平文の値を読むとエラーにする。書き戻しのもれは、B の migration（0013）が先に片付ける。**この migration を当てた時点から、リリース A より前のコードには戻せない**（`docs/operations/rollback.md` の 1.5）。
 
 7 の「`VACUUM FULL`」と同じ手順で、次を 1 文ずつ流す。
 

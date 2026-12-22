@@ -11,6 +11,7 @@ import type { LocalStore } from "@/infrastructure/local/repository"
 import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
 import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
+import { setDbWaiting } from "@/lib/db/versionEvents"
 import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
@@ -52,6 +53,7 @@ const IDLE_STATE: SyncEngineState = {
   lastSyncAt: null,
   sessionExpired: false,
   clientTooOld: false,
+  stuck: false,
 }
 
 const noopSubscribe = () => () => {}
@@ -167,6 +169,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     engine?.getState ?? idleSnapshot,
     idleSnapshot
   )
+  // 初回の同期を始められないと一覧を出せないので、端末の DB を開けないときと同じ案内を出す（#354）。
+  // 同期済みの端末では一覧が見えるので出さない
+  const isFirstSyncStuck = state.stuck && state.lastSyncAt === null
+  useEffect(() => {
+    if (!isFirstSyncStuck) return
+    const key = {}
+    setDbWaiting(key, true)
+    return () => setDbWaiting(key, false)
+  }, [isFirstSyncStuck])
   const sync = useCallback(async () => {
     await engine?.sync()
   }, [engine])

@@ -213,7 +213,7 @@ sequenceDiagram
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
 - 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
-- 認証の記録の列のうち `auth_sessions` の 2 列・`auth_verifications.value`・`otp_events.ip` は、書き戻しが済むまでの間（#306 の段階 4 まで）、平文の値もそのまま読む
+- `otp_events` の回数の計算は `ip_hash` だけで行い、`ip` は調査用の API だけが読む。`ip_hash` が `legacy` の行は、暗号化の切り替えの前の記録（30 日で消える。#306）
 - 認証の記録の照合は、`OTP_EVENT_HMAC_KEY` から用途ごとに導いた鍵の HMAC で行う（`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key`。`keyedHash.ts`）。`otp_events.email_hash` は `OTP_EVENT_HMAC_KEY` をそのまま鍵にした HMAC
 - 期限を過ぎた認証の記録と、期限の切れたセッション・検証の行は、ログインと `sync.pull` のついでに消す（`authRecordPurge.ts`。プロセスごとに 1 日 1 回まで）。運営者が中身を見るのは調査用の API（`/api/maintenance/auth-records`。`AUTH_INVESTIGATION_TOKEN` が無ければ 404）で、手順は `docs/operations/auth-investigation.md`
 - メールでユーザーを探すときは `users.email_hash`（正規化したアドレスの HMAC-SHA256、NOT NULL・一意のインデックス）だけで引く（`findUserIdByEmail`）。`users.email` は暗号文なので一意の制約を持たない。鍵の入れ替えと状態の確かめは、保守用の API（`src/infrastructure/crypto/backfill.ts` の rekey・status）で流す

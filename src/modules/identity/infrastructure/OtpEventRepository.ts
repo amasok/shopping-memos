@@ -7,7 +7,6 @@ import { otpEvents } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
-import { decodeEncryptedValue, EncryptedValueError } from "@/infrastructure/db/drizzle/encryptedText"
 import {
   OTP_POLICY,
   decideSend,
@@ -39,14 +38,6 @@ const UNKNOWN_IP_KEY = "unknown"
 const READ_LIMIT_PER_IP = 500
 /** 最新の sent の後の attempted（1 つのコードの 3 回の判定用。ロックの中で記録するので 3 件を超えない） */
 const READ_LIMIT_ATTEMPTS_ON_CODE = 100
-/** ip を読めなかった行の IP。HMAC の値（43 文字）と重ならないので、どの IP の回数にも数えない */
-const UNREADABLE_IP_HASH = "unreadable"
-
-/**
- * 移行の間の行（ip_hash が NULL）の ip だけを、DB の値のまま読む。ip_hash のある行の ip は読まない
- * （復号できない行が 1 つあるだけで、そのアドレスの送信と照合が失敗するのを防ぐため。#306 の D4。段階 4 で消す）
- */
-const legacyIpColumn = sql<string | null>`CASE WHEN ${otpEvents.ipHash} IS NULL THEN ${otpEvents.ip} END`
 
 /** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す。HMAC の鍵が要らないので、期限の掃除（authRecordPurge）でも使う */
 export async function purgeExpiredOtpEvents(db: Db, now: Date): Promise<number> {
@@ -63,7 +54,7 @@ export async function purgeExpiredOtpEvents(db: Db, now: Date): Promise<number> 
  *
  * - アドレスは OTP_EVENT_HMAC_KEY を鍵にした HMAC-SHA256 で持ち、平文は残さない
  * - IP は暗号文（ip）と HMAC（ip_hash）で持ち、絞り込み・回数の計算・policy への引数はすべて ip_hash の値で行う（#306）。
- *   切り替えの前の行（ip_hash が NULL で ip が平文）も数え、上限とロックをゆるめない
+ *   ip は書くだけで読まない（読むと、復号できない行が 1 つあるだけで、そのアドレスの送信と照合が失敗するため）
  * - 判定は、アドレスの advisory lock（トランザクションの間）の中で「読む → otpAbusePolicy で判定 → 進むときだけ記録する」の順に行う。
  *   同じアドレスのリクエストは直列になるので、同時の送信・照合でも数えもれがない
  * - 30 日より古い記録は、送信の記録のついでに、プロセスごとに 1 日 1 回まとめて消す（定期ジョブを足さない）
@@ -288,27 +279,9 @@ export class OtpEventRepository {
     }
   }
 
-  /**
-   * この IP の行の条件。移行の間は、切り替えの前の行（ip_hash が NULL で ip が平文）も拾う（#306 の D4。段階 4 で外す）。
-   * ip は暗号化する列なので eq では比べられない（値が暗号化される）。生の SQL で、値はプレースホルダで渡す
-   */
+  /** この IP の行の条件。ip は暗号文なので比べられない。ip_hash で比べる */
   private fromIpCondition(ip: string): SQL {
-    return sql`(${otpEvents.ipHash} = ${this.hashIp(ip)} OR (${otpEvents.ipHash} IS NULL AND ${otpEvents.ip} = ${ip}))`
-  }
-
-  /** 行の IP の HMAC。ip_hash が NULL の行は、ip（平文か、書き戻しの後なら暗号文）から作る */
-  private rowIpHash(row: { ipHash: string | null; legacyIp: string | null }): string {
-    if (row.ipHash !== null) return row.ipHash
-    if (row.legacyIp === null) return UNREADABLE_IP_HASH
-    try {
-      return this.hashIp(
-        decodeEncryptedValue(row.legacyIp, { table: "otp_events", column: "ip" }, { acceptPlaintext: true })
-      )
-    } catch (error) {
-      // 復号できない行があっても、送信と照合は止めない（アドレス全体の回数には数える）
-      if (error instanceof EncryptedValueError) return UNREADABLE_IP_HASH
-      throw error
-    }
+    return eq(otpEvents.ipHash, this.hashIp(ip))
   }
 
   private async lock(tx: Tx, emailHash: string): Promise<void> {
@@ -328,7 +301,6 @@ export class OtpEventRepository {
       id: otpEvents.id,
       kind: otpEvents.kind,
       ipHash: otpEvents.ipHash,
-      legacyIp: legacyIpColumn,
       createdAt: otpEvents.createdAt,
     }
     const ofAddress = eq(otpEvents.emailHash, emailHash)
@@ -363,7 +335,7 @@ export class OtpEventRepository {
 
     const byId = new Map<string, OtpEventRecord>()
     for (const r of [...fromIp, ...lastSent, ...lastUnlocked, ...attemptsOnCode]) {
-      byId.set(r.id, { kind: r.kind as OtpEventKind, ip: this.rowIpHash(r), createdAt: r.createdAt })
+      byId.set(r.id, { kind: r.kind as OtpEventKind, ip: r.ipHash, createdAt: r.createdAt })
     }
     return [...byId.values()]
   }

@@ -146,7 +146,7 @@
 
 B の migration:
 
-1. `otp_events.ip_hash` が NULL の行に `legacy` を入れ、NOT NULL にする。`legacy` は HMAC の値（43 文字）と重ならない。24 時間より古い行なので、回数にも影響しない。調査では `ip` を復号して見られる
+1. `otp_events.ip_hash` が NULL の行に `legacy` を入れ、NOT NULL にする。`legacy` は HMAC の値（43 文字）と重ならない。本番では 24 時間より古い行なので、回数にも影響しない（書き戻しを省いた Preview で 24 時間以内の行があれば、その行は IP ごとの上限とロックから外れる）。調査では `ip` を復号して見られる
 2. `auth_sessions` の `ip_address`・`user_agent` のうち、暗号文の形でない値を NULL にする。書き戻しのもれで利用者がログインできなくなるのを防ぐ
 3. `auth_verifications` の `value` のうち、暗号文の形でない行を、`identifier` は `legacy`、`value` は空文字にする。どこからも引かれなくなり、掃除（D6）で消える
 4. `users.image` を NULL にする
@@ -160,7 +160,7 @@ migration に入れないもの:
 
 1. リリース A を出す直前に、`auth_sessions` の `ip_address`・`user_agent` に暗号文の形（`s1.` で始まる）の値が入った行を SQL で探し、あれば消す（ふつうは 0 件）。そのあと A を出す。新しく書く値は、この時点から暗号文とハッシュになる
 2. **24 時間以上待つ。** `encrypt` は `ip_hash` のない行の平文の IP も暗号化するので、すぐ流すと、その行が IP ごとの上限とロックから外れる
-3. `encryption-maintenance.sh <url> encrypt` を残り 0 まで流し、`status` で、この change の列の `plaintext` と `undecryptable` が 0 なのを確かめる。`undecryptable` が 0 でなければ B に進まず、原因を調べる。`rate_limits` に `|` を含む `key` の行がないことも確かめる。Preview でも同じように流す
+3. `encryption-maintenance.sh <url> encrypt` を残り 0 まで流し、`status` で、この change の列の `plaintext` と `undecryptable` が 0 なのを確かめる。`undecryptable` が 0 でなければ B に進まず、原因を調べる。`rate_limits` に `|` を含む `key` の行がないことも確かめる。Preview は省いてよい（テスト用のデータだけで、残った平文は B の migration が片付ける。`otp_events.ip` の平文は読まれず、30 日で消える）
 4. リリース B を出す
 5. `auth_sessions`・`otp_events`・`auth_verifications`・`rate_limits`・`users` に `VACUUM FULL` を流す（`docs/operations/encryption-keys.md` の 7 と同じ）。Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ
 

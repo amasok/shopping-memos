@@ -4,11 +4,13 @@ import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { readResetCopy, readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import { FakeLocks } from "@/test/fakeLocks"
 import { newValueKey } from "@/test/valueKey"
 import {
   cleanupUserDevice,
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
+  syncLockName,
   userDbExists,
 } from "../deviceCleanup"
 
@@ -56,6 +58,32 @@ describe("作り直しの写しがある利用者の後始末", () => {
     await cleanupUserDevice(A, { locks: null, discardResetCopy: true })
     expect(await userDbExists(A)).toBe(false)
     expect(readPendingUserDbDeletion()).toEqual([])
+  })
+
+  it("確かめた作り直しの写しはロックを取れなくても消える", async () => {
+    await seed()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const locks = new FakeLocks()
+    const release = locks.hold(syncLockName(A))
+
+    await cleanupUserDevice(A, { locks, timeoutMs: 50, discardResetCopy: true, ifLeft: "recount" })
+    expect(await readResetCopyView(A)).toBeNull()
+    expect(await userDbExists(A)).toBe(true)
+    expect(readPendingUserDbDeletion()).toEqual([A])
+
+    release()
+    await retryPendingUserDbDeletion(200, locks)
+    expect(await userDbExists(A)).toBe(false)
+    expect(readPendingUserDbDeletion()).toEqual([])
+  })
+
+  it("消えると確かめていなければ、ロックを取れないときも写しを残す", async () => {
+    await seed()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const locks = new FakeLocks()
+    locks.hold(syncLockName(A))
+    await cleanupUserDevice(A, { locks, timeoutMs: 50 })
+    expect(await readResetCopyView(A)).not.toBeNull()
   })
 
   it("写しがあるか確かめられないときは、DB を残して次の起動に回す", async () => {

@@ -6,7 +6,7 @@ import { nextCookies } from "better-auth/next-js"
 import { emailOTP } from "better-auth/plugins/email-otp"
 import { passkey } from "@better-auth/passkey"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
-import { and, count, eq, gt, inArray, sql } from "drizzle-orm"
+import { and, count, eq, gt, sql } from "drizzle-orm"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/auth/passkey"
 import { requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
@@ -145,17 +145,15 @@ export function createAuth(deps: AuthDeps) {
   /**
    * そのアドレスに期限内のコードがあるか。Better Auth は期限切れの検証の行を、ほかのリクエストのついでに全体から消すので、
    * 期限切れのコードを入れたときに「不一致」になることがある。行がなければ照合に進まず、期限切れと同じ応答にする
-   * identifier は HMAC で持つ（verification.storeIdentifier と同じ関数）。移行の間は、切り替えの前に送ったコードの
-   * 平文の identifier でも引く（#306 の D4。段階 4 で外す）
+   * identifier は HMAC で持つ（verification.storeIdentifier と同じ関数。#306 の D4）
    */
   async function hasLiveOtp(email: string): Promise<boolean> {
-    const identifier = `sign-in-otp-${email}`
     const rows = await deps.db
       .select({ id: schema.authVerifications.id })
       .from(schema.authVerifications)
       .where(
         and(
-          inArray(schema.authVerifications.identifier, [hashIdentifier(identifier), identifier]),
+          eq(schema.authVerifications.identifier, hashIdentifier(`sign-in-otp-${email}`)),
           gt(schema.authVerifications.expiresAt, new Date())
         )
       )
@@ -289,11 +287,6 @@ export function createAuth(deps: AuthDeps) {
       if (deps.recipientAllowlist && !deps.recipientAllowlist.has(email)) return silent
       const decision = await deps.otpEvents.guardSend(email, ip, now())
       if (decision.kind === "silent") return silent
-      // 切り替えの前に送ったコード（平文の identifier）は、新しいコードを作るときに消す。Better Auth が消すのは HMAC の行だけで、
-      // 残すと、新しいコードを使った後に古いコードでもログインできる（#306 の D4。段階 4 で外す）
-      await deps.db
-        .delete(schema.authVerifications)
-        .where(eq(schema.authVerifications.identifier, `sign-in-otp-${email}`))
       // 監視は応答と切り離す（送ったときだけトランザクションが増え、見送ったときとの時間の差が広がらないように）
       await runDetached("送信数の監視", checkSendVolume)
 
@@ -373,7 +366,7 @@ export function createAuth(deps: AuthDeps) {
       additionalFields: {
         // 包む層（encryptingAdapter）が書く。入力には使わず、応答にも返さない
         emailHash: { type: "string", required: false, input: false, returned: false },
-        // プロフィール画像は使わない（#306 の D9）。以前の値があっても応答に返さない。値はリリース B で消す
+        // プロフィール画像は使わない（#306 の D9）。値は 0013 の migration で消した。残っていても応答に返さない
         image: { type: "string", required: false, input: false, returned: false },
       },
     },

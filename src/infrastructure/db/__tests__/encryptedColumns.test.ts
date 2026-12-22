@@ -18,13 +18,6 @@ const EXCLUDED = new Set(
     (p) => path.join(SRC, p)
   )
 )
-/**
- * このファイルのこの列だけを除く（#306 の移行の間。切り替えの前の平文の行を `ip_hash IS NULL AND ip = <平文>` で拾うため）。
- * #306 の段階 4 で消す
- */
-const TEMPORARY_EXCEPTIONS = new Set([
-  "modules/identity/infrastructure/OtpEventRepository.ts: otpEvents.ip",
-])
 const SQL_FUNCTIONS = [
   "eq",
   "ne",
@@ -193,9 +186,7 @@ describe("暗号化する列", () => {
         }
       }
     }
-    // 除いたものが実際に使われていることも確かめる（要らなくなった除外を残さない）
-    expect(violations.filter((v) => TEMPORARY_EXCEPTIONS.has(v)).sort()).toEqual([...TEMPORARY_EXCEPTIONS].sort())
-    expect(violations.filter((v) => !TEMPORARY_EXCEPTIONS.has(v))).toEqual([])
+    expect(violations).toEqual([])
   })
 })
 

@@ -326,18 +326,43 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
     ])
   })
 
-  it("移行の間の平文のセッションと otp_events も読め、長い User-Agent は 512 文字で切る", async () => {
+  it("セッションの長い User-Agent は 512 文字で切る", async () => {
     const user = await newUser()
     const id = crypto.randomUUID()
-    await db.execute(drizzle.sql`
-      INSERT INTO auth_sessions (id, token, user_id, expires_at, ip_address, user_agent)
-      VALUES (${id}, ${id}, ${user.id}, now() + interval '2 days', '203.0.113.8', ${"u".repeat(5000)})`)
-    await db.execute(drizzle.sql`
-      INSERT INTO otp_events (id, email_hash, ip, kind, created_at)
-      VALUES (${id}, ${otp.hashEmail(user.email)}, '203.0.113.8', 'sent', now() - interval '1 day')`)
+    await db.insert(schema.authSessions).values({
+      id,
+      token: id,
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+      ipAddress: "203.0.113.8",
+      userAgent: "u".repeat(5000),
+    })
     const { json } = await call({ email: user.email })
     expect(json.sessions.items[0]).toMatchObject({ ip: "203.0.113.8", userAgent: "u".repeat(512) })
-    expect(json.otpEvents.items[0]).toMatchObject({ ip: "203.0.113.8" })
+  })
+
+  it("切り替えの前の行（ip_hash が legacy）は、書き戻し済みなら ip が見え、平文のままなら「読めない」印になる", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const user = await newUser()
+    const emailHash = otp.hashEmail(user.email)
+    await db.insert(schema.otpEvents).values({
+      id: crypto.randomUUID(),
+      emailHash,
+      ip: "203.0.113.8",
+      ipHash: "legacy",
+      kind: "attempted",
+      createdAt: new Date(Date.now() - 60_000),
+    })
+    await db.execute(drizzle.sql`
+      INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind, created_at)
+      VALUES (${crypto.randomUUID()}, ${emailHash}, '203.0.113.9', 'legacy', 'sent', now() AT TIME ZONE 'UTC' - interval '1 day')`)
+    const { status, json, text } = await call({ email: user.email })
+    expect(status).toBe(200)
+    expect(json.otpEvents.items).toEqual([
+      expect.objectContaining({ kind: "attempted", ip: "203.0.113.8" }),
+      expect.objectContaining({ kind: "sent", ip: { unreadable: true } }),
+    ])
+    expect(text).not.toContain("203.0.113.9")
   })
 
   it("トークンが違えば 404 で、閲覧の記録は増えない", async () => {
