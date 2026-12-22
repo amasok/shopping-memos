@@ -23,6 +23,7 @@ import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/u
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { createUserNotifier } from "./userNotifier"
+import { writeAuthLog } from "./safeLogger"
 import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
@@ -407,6 +408,11 @@ export function createAuth(deps: AuthDeps) {
       },
     },
     disabledPaths: DISABLED_PATHS,
+    // エラーのオブジェクトをそのまま出さない（DB のエラーは params に平文を持つ。#313）
+    logger: { log: writeAuthLog },
+    // 予期しないエラーは route（createAuthRouteHandler）に投げ、要約だけをログに出す。
+    // 投げないと、better-call が logger を通さずに console.error でエラーを丸ごと出す
+    onAPIError: { throw: true },
     advanced: {
       database: { generateId: () => randomUUID() },
       ipAddress: { ipAddressHeaders: [...CLIENT_IP_HEADERS], ipv6Subnet: IPV6_SUBNET },
