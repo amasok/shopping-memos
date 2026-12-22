@@ -19,7 +19,7 @@ cd .worktrees/<branch> && npm ci && npm run lint && npm run typecheck && npm run
 ```
 
 - `scripts/`・`.claude/`・`openspec/` を変えたなら `npm run test:scripts` と `npm run spec:validate` も回します。
-- `src/` を変えたなら、E2E の結果 (`npm run test:e2e:local`。テスト担当が流したもの) を PR の本文に書きます (`.claude/rules/testing.md`)。
+- E2E は PR の CI が全部流します。`E2E Tests` が通るまでマージしません (`.claude/rules/testing.md`)。
 - 失敗したら、出力の末尾だけを見て止まり、担当に直してもらいます。
 
 ## 2. セキュリティレビューを記録する
@@ -35,7 +35,7 @@ cd .worktrees/<branch> && npm ci && npm run lint && npm run typecheck && npm run
 1. PR の本文をスクラッチパッドに書きます。
    - Issue ごとに 1 行の `Closes #n: 何をどう直したか`。change があれば、archive のあとのパス
    - 別の Issue にしたもの
-   - テストの結果 (lint・typecheck・test:run、E2E の件数)
+   - テストの結果 (lint・typecheck・test:run、手元で流した E2E の spec。E2E の全部は CI)
    - 本文は日本語で書きます (タイトルは英語の Conventional Commits)。
    - 末尾に `🤖 Generated with [Claude Code](https://claude.com/claude-code)` を付けます。セッション URL・個人の名前・メールアドレス・`/Users/` で始まるパスは載せません。
 2. 実行します。既に PR があれば push だけをします。

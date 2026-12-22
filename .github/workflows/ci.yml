@@ -49,9 +49,7 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
-      - name: Run unit tests
-        run: npm run test:run
-
+      # カバレッジ付きで全部のユニットテストが 1 回流れるので、test:run は別に流さない
       - name: Run tests with coverage
         run: npm run test:coverage
 
@@ -274,17 +272,30 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DEVELOP_DATABASE_URL }}
 
-  # E2E は main への PR と main への push だけで実行する（#142。Actions の使用量削減）。
-  # develop への PR では動かさず、tester が push の前に npm run test:e2e:local で全件を流して、結果を PR に書く。
-  # CI の E2E は、main へのリリースのときの最後の確認
+  # E2E は PR（develop 向けも main 向けも）と main への push で全部流す。
+  # 以前は main 向けだけだった（#142）が、public リポジトリで標準のランナーが無料なので広げた（2026-12-22）
   # ログイン済みテスト（e2e/auth）は実DBが必要なため Postgres サービスを起動する
-  e2e:
-    name: E2E Tests
+  # 1 本では約 15 分かかるので、分けて同時に流す。DB・サーバー・ログインの準備は組ごとに別なので、互いに影響しない。
+  # 自分でビルドするので、test・build は待たない
+  e2e-shard:
+    name: E2E (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
     # ubuntu-latest(26.04) は Playwright 1.58 が未対応のため、対応OSに固定する
     runs-on: ubuntu-24.04
-    needs: build
-    if: (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     timeout-minutes: 30
+    strategy:
+      # 1 つの組が落ちても、ほかの組の結果を最後まで見る
+      fail-fast: false
+      matrix:
+        # ログイン済み（auth）は 1 件が長いので、ゲスト（guest）と分けて多めに割る（まとめて割ると auth が 1 つの組に固まる）。
+        # shards は、同じ suite の組の数（ずれると一部のテストが流れない。ci-workflow.test.ts で確かめる）
+        include:
+          - { suite: guest, shard: 1, shards: 2 }
+          - { suite: guest, shard: 2, shards: 2 }
+          - { suite: auth, shard: 1, shards: 4 }
+          - { suite: auth, shard: 2, shards: 4 }
+          - { suite: auth, shard: 3, shards: 4 }
+          - { suite: auth, shard: 4, shards: 4 }
 
     services:
       postgres:
@@ -365,19 +376,48 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install chromium
 
-      # E2E ジョブは main への PR と main への push だけで動くので、Mobile Chrome も含めて全部流す（#142）。
+      # Mobile Chrome も含めて全部流す。
       # auth-setup は chromium-auth の dependencies で自動的に入る。npm run test:e2e:local と同じプロジェクト
       - name: Run E2E tests
-        run: npm run test:e2e -- --project=chromium --project=chromium-auth --project="Mobile Chrome"
+        run: |
+          case "$SUITE" in
+            guest) projects=(--project=chromium --project="Mobile Chrome") ;;
+            auth) projects=(--project=chromium-auth) ;;
+            *) echo "unknown suite: ${SUITE}"; exit 1 ;;
+          esac
+          npm run test:e2e -- "${projects[@]}" --shard="$SHARD/$SHARDS"
+        env:
+          SUITE: ${{ matrix.suite }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
 
-      # SW・オフライン（e2e/offline）。SW を有効にするため本番ビルド（next start, port 3100）で実行する
+      # SW・オフライン（e2e/offline）。SW を有効にするため本番ビルド（next start, port 3100）で実行する。
+      # 短い（約 20 秒）ので分けず、ゲストの 1 つ目の組だけで流す
       - name: Run offline E2E tests
+        if: matrix.suite == 'guest' && matrix.shard == 1
         run: E2E_OFFLINE=true npx playwright test --project=offline
 
       - name: Upload E2E report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.suite }}-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 7
+
+  # ブランチ保護の必須チェック「E2E Tests」（main）。組が全部成功したときだけ成功する。
+  # always() がないと、組が落ちたときに skipped になり、必須チェックを通ったことになってしまう
+  e2e:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    needs: e2e-shard
+    if: ${{ always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    permissions: {}
+
+    steps:
+      - name: Check all E2E shards
+        env:
+          RESULT: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "e2e-shard: ${RESULT}"
+          [ "$RESULT" = "success" ]
