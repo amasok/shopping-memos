@@ -429,6 +429,36 @@ describe("同期エンジンとのつながり", () => {
     await engine.stop()
   })
 
+  it("写しの更新が容量不足で失敗しても、オフラインとは数えず、写しを残してまた試す", async () => {
+    await seed()
+    const { engine, server, pull } = await setup(1)
+    await engine.sync()
+    server.state.keySet = { ...server.state.keySet!, resetExecuteAfter: resetAt } as never
+    await saveResetCopy(db, USER, 1)
+    await settleResetCopy(db, status(1, resetAt))
+    vi.spyOn(db.keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
+    await engine.sync()
+    expect(pull).toHaveBeenCalledTimes(2)
+    expect(engine.getState().isOnline).toBe(true)
+    expect((await readResetCopy(db))?.phase).toBe("waiting")
+    await engine.stop()
+  })
+
+  it("購入済みのリストは、購入日と場所をリストの行で書き戻し、上書きになる履歴は送らない", async () => {
+    await seed()
+    await db.lists.add({
+      id: uuid(30), name: "先週", status: "completed", purchasedAt: TIME, completedAt: TIME, location: "駅前の店",
+      createdAt: TIME, updatedAt: TIME,
+    } as never)
+    await retirePersonalData(db, USER, 2, true)
+    await resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
+    const { received, transport } = mergeServer()
+    await restoreResetCopy(db, USER, await newKey(2), false, transport)
+    expect(received.flatMap((chunk) => chunk.history)).toEqual([])
+    const bought = received.flatMap((chunk) => chunk.lists).find((list) => list.id === uuid(30))
+    expect(bought).toMatchObject({ purchasedAt: TIME.toISOString(), location: expect.stringMatching(/^e1\.p2\./) })
+  })
+
   it("新しい鍵が開くと、同期の最初に書き戻す", async () => {
     await copyThenRetire()
     const { engine, received } = await setup(2)

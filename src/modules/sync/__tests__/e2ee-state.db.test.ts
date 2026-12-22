@@ -266,6 +266,42 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       expect(again).toMatchObject({ alreadyMergedCount: 1, failedCount: 0 })
     })
 
+    it("取り込んだ後に変えたり消したりしたリストを送り直しても、変更は戻らず、失敗に数えない（ほかの利用者の行は失敗）", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const [user, other] = [await fixture.user("encrypting"), await fixture.user("encrypting")]
+      const at = new Date()
+      const [reverted, removed] = [crypto.randomUUID(), crypto.randomUUID()]
+      const data = {
+        ...EMPTY,
+        lists: [reverted, removed].map((id) => ({
+          id, name: e1(), status: "completed" as const, createdAt: at, purchasedAt: at, completedAt: at, location: e1(),
+        })),
+        listItems: [reverted, removed].map((listId) => ({
+          id: crypto.randomUUID(), listId, name: e1(), quantity: 1, tagIds: [], checked: true, createdAt: at,
+        })),
+      }
+      expect(await mergeService.merge(user, data, undefined, 3)).toMatchObject({ failedCount: 0 })
+      // 取り込みより後の操作にする（前の時刻だと、項目ごとの時刻の比べで負ける）
+      const later = () => ({ clientTime: new Date(Date.now() + 1000).toISOString() })
+      for (const operation of [
+        op({ entity: "list", type: "revertHistory", entityId: reverted, patch: { itemIds: [] }, ...later() }),
+        op({ entity: "list", type: "delete", entityId: removed, ...later() }),
+      ]) {
+        expect(await push1(user, operation)).toMatchObject({ status: "applied" })
+      }
+
+      expect(await mergeService.merge(user, data, undefined, 3)).toMatchObject({ failedCount: 0, alreadyMergedCount: 4 })
+      const rows = await db.select().from(schema.shoppingLists).where(drizzle.eq(schema.shoppingLists.userId, user))
+      expect(rows.find((row) => row.id === reverted)).toMatchObject({ purchasedAt: null, location: null })
+      expect(rows.find((row) => row.id === removed)?.deletedAt).not.toBeNull()
+
+      expect(await mergeService.merge(other, { ...EMPTY, listItems: data.listItems }, undefined, 3)).toMatchObject({
+        failedCount: 2,
+        alreadyMergedCount: 0,
+      })
+      vi.restoreAllMocks()
+    })
+
     it("暗号化したタグの ID がほかの利用者と重なったら、付け替えずに失敗にする（付け替えると解けない）", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {})
       const [user, other] = [await fixture.user("encrypting"), await fixture.user()]

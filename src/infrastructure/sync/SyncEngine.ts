@@ -265,9 +265,10 @@ export class SyncEngine {
       await this.pull(cipher)
       if (cipher && !this.stopped) await resetCopy?.refresh(cipher.key).catch(keepCopyError)
       if (e2ee && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
-      if (copyError !== null) throw copyError
-      this.attempt = 0
+      // push と pull はできたので、写しの失敗（端末の容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
+      if (copyError !== null) return this.handleError(classifySyncError(copyError), copyError, true)
+      this.attempt = 0
     } catch (error) {
       if (error instanceof KeyUnusable) return
       if (error instanceof SyncStop) this.handleError(error.kind, error.original)
@@ -275,14 +276,14 @@ export class SyncEngine {
     }
   }
 
-  private handleError(kind: ErrorKind, error: unknown): void {
+  private handleError(kind: ErrorKind, error: unknown, reached = false): void {
     if (kind === "auth") return this.setState({ sessionExpired: true })
     if (kind === "tooOld") return this.setState({ clientTooOld: true })
     if (kind === "retry") {
       // 止めた後に失敗した（DB が閉じられたなど）ときは、再試行を予約しない（#232）
       if (this.stopped) return
       // レスポンスが届かなかった（HTTP の状態がない）ときだけ、オフラインとみなす
-      if (httpStatusOf(error) === undefined) this.setState({ isOnline: false })
+      if (!reached && httpStatusOf(error) === undefined) this.setState({ isOnline: false })
       const delay = Math.min(BACKOFF_MIN_MS * 2 ** this.attempt, BACKOFF_MAX_MS)
       this.attempt += 1
       this.retryTimer = this.timer(() => this.background(this.sync()), delay)

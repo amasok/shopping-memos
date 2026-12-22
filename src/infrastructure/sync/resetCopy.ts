@@ -412,7 +412,9 @@ export async function restoreResetCopy(
   )
   const tagIdMap = new Map<string, string>()
   let failedCount = 0
-  for (const chunk of splitMergeInput(await sealMergePayload(key, payload))) {
+  // 履歴は送らない。購入日と場所はリストの行に入っていて、履歴はすでにあるリストを上書きするので、
+  // 送り直しや 2 台目の書き戻しで、書き戻した後の変更（履歴の取り消しなど）を古い内容に戻してしまう
+  for (const chunk of splitMergeInput(await sealMergePayload(key, { ...payload, history: [] }))) {
     const result = await transport.merge(applyTagIdMappings(chunk, tagIdMap))
     for (const { entity, localId, serverId } of result.idMappings ?? []) {
       if (entity === "tag") tagIdMap.set(localId, serverId)
