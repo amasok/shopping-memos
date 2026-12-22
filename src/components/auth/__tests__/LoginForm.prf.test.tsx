@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { recordSignIn, resetSignIns } from "@/lib/auth/pageSession"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 
 /** パスキーのログインで返った PRF の値の受け渡し（#299 の 2.1・2.2） */
@@ -48,6 +49,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  resetSignIns()
   keyVault.clear()
 })
 
@@ -79,7 +81,18 @@ describe("パスキーのログインの後の移り方", () => {
     expect(state.replace).not.toHaveBeenCalled()
   })
 
+  it("ログインの処理の間に、同じユーザーのログインが画面に伝わっていても、読み込み直さない", async () => {
+    state.loadGuest.mockImplementation(async () => {
+      recordSignIn("u1")
+      return { has: false }
+    })
+    await signIn()
+    expect(state.replace).toHaveBeenCalledWith("/groups/g1")
+  })
+
   it.each([
+    ["この画面で前にログイン中だった（セッションが切れた）", () => recordSignIn("u1")],
+    ["この画面で別の人がログイン中だった", () => recordSignIn("u0")],
     ["ゲストのデータがある", () => state.loadGuest.mockResolvedValue({ has: true })],
     ["ゲストのデータを確かめられない", () => state.loadGuest.mockRejectedValue(new Error("x"))],
     ["ログインの状態を読み直せない", () => state.refresh.mockRejectedValue(new Error("x"))],

@@ -28,6 +28,7 @@ vi.mock("@/lib/db/guestData", () => ({
   clearLoginScopedState: () => state.calls.push("clear"),
 }))
 
+import { resetSignIns, signInsOnThisPage } from "@/lib/auth/pageSession"
 import { AuthProvider, useAuth } from "../AuthContext"
 
 let assign: ReturnType<typeof vi.fn>
@@ -65,6 +66,29 @@ function Probe() {
     </div>
   )
 }
+
+describe("この画面でログイン中になった記録（#299）", () => {
+  it("ログイン中になるたびに残し、セッションが切れても消さない", async () => {
+    resetSignIns()
+    const signedIn = { user: { id: "u1", name: "太郎", email: "a@example.com" }, session: {} }
+    state.session = { ...state.session, data: null }
+    const tree = () => (
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    )
+    const view = render(tree())
+    await act(async () => {})
+    expect(signInsOnThisPage()).toEqual([])
+    state.session = { ...state.session, data: signedIn }
+    await act(async () => view.rerender(tree()))
+    state.session = { ...state.session, data: null }
+    await act(async () => view.rerender(tree()))
+    expect(signInsOnThisPage()).toEqual(["u1"])
+    view.unmount()
+    resetSignIns()
+  })
+})
 
 /** logoutAllDevices の失敗（例外）を受け取る */
 function LogoutAllProbe() {

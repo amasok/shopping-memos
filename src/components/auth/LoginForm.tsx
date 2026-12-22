@@ -9,6 +9,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineStatus } from "@/hooks/useOnlineStatus"
 import { authClient } from "@/infrastructure/auth/client"
 import { safeCallbackPath } from "@/lib/auth/callbackUrl"
+import { signInsOnThisPage } from "@/lib/auth/pageSession"
 import { supportsConditionalUI, supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { hasGuestDataToMerge, loadGuestDataForMerge } from "@/lib/db/guestData"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
@@ -88,11 +89,17 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
   /**
    * パスキーでログインした後に、戻り先へ移る。
    * PRF の値が返ったら、読み込み直さずに移る（値はメモリだけに置くので、読み込み直すと消え、もう一度パスキーを求めることになる。#299）。
-   * 取り込むゲストのデータがあるときは、取り込みの後に画面を読み込み直すので、いつもどおり読み込み直して移る
+   * 取り込むゲストのデータがあるときは、取り込みの後に画面を読み込み直すので、いつもどおり読み込み直して移る。
+   * この画面で前にログイン中だった（セッションが切れた・別の人だった）ときも、前の状態を残さないよう読み込み直す
    */
-  async function finishPasskeySignIn({ userId, prf }: { userId: string | null; prf: PasskeyPrf | null }) {
+  async function finishPasskeySignIn(
+    { userId, prf }: { userId: string | null; prf: PasskeyPrf | null },
+    signInsBefore: number
+  ) {
     const path = safeCallbackPath(callbackUrl, window.location.origin)
-    if (prf && userId !== null && !(await hasGuestData(userId))) {
+    const firstSignIn =
+      signInsBefore === 0 && signInsOnThisPage().length <= 1 && signInsOnThisPage().every((id) => id === userId)
+    if (prf && userId !== null && firstSignIn && !(await hasGuestData(userId))) {
       try {
         keyVault.addPendingPrf(prf)
         await refresh()
@@ -117,6 +124,7 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     autoFillStartedRound.current = autoFillRound
     void (async () => {
       if (!(await supportsConditionalUI())) return
+      const signInsBefore = signInsOnThisPage().length
       const result = await signInWithPasskey({ autoFill: true })
       if (result.error) {
         // 候補から選んだパスキーがサーバーにない（削除済み）ときだけ案内する。
@@ -124,7 +132,7 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
         if (result.error.code === "PASSKEY_NOT_FOUND") setError(passkeyLoginErrorMessage(result.error))
         return
       }
-      await finishRef.current(result)
+      await finishRef.current(result, signInsBefore)
     })().catch(() => {})
   }, [passkeyAvailable, autoFillRound])
 
@@ -133,13 +141,14 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     setError(null)
     try {
       // 進んでいる自動の候補の要求は、@simplewebauthn/browser が中止してから始める
+      const signInsBefore = signInsOnThisPage().length
       const result = await signInWithPasskey()
       if (result.error) {
         setError(passkeyLoginErrorMessage(result.error))
         setAutoFillRound((r) => r + 1)
         return
       }
-      await finishPasskeySignIn(result)
+      await finishPasskeySignIn(result, signInsBefore)
     } catch {
       setError(LOGIN_MESSAGES.passkeyCancelled)
       setAutoFillRound((r) => r + 1)
