@@ -69,17 +69,33 @@ export async function generateRecoveryKey(): Promise<{ secret: Bytes; text: stri
 }
 
 /**
- * 入力された復旧キーを読む。全角・小文字・区切り（空白と `-`。日本語入力で入る横棒 `−`・`ー` なども）の違いと、
- * 見まちがえやすい文字（O→0、I・L→1）は直す。
- * 打ち間違い（長さ・文字・確かめの 2 バイトが合わない）なら null
+ * 入力された文字をそろえる。全角・小文字・区切り（空白と `-`。日本語入力で入る横棒 `−`・`ー` なども）の違いと、
+ * 見まちがえやすい文字（O→0、I・L→1）は直す
  */
-export async function parseRecoveryKey(input: string): Promise<Bytes | null> {
-  const text = input
+function normalizeRecoveryText(input: string): string {
+  return input
     .normalize("NFKC")
     .toUpperCase()
     .replace(/[\s\p{Pd}\u2212\u30FC]/gu, "")
     .replaceAll("O", "0")
     .replace(/[IL]/g, "1")
+}
+
+/** 控えたことの確かめで打ってもらう文字の数（区切りは数えない） */
+export const RECOVERY_CONFIRM_CHARS = 4
+
+/** 控えたことの確かめ: 入力が復旧キーの最後の 4 文字か */
+export function matchesRecoveryKeyEnd(input: string, recoveryKey: string): boolean {
+  const typed = normalizeRecoveryText(input)
+  return typed.length === RECOVERY_CONFIRM_CHARS && normalizeRecoveryText(recoveryKey).endsWith(typed)
+}
+
+/**
+ * 入力された復旧キーを読む（文字の違いは normalizeRecoveryText でそろえる）。
+ * 打ち間違い（長さ・文字・確かめの 2 バイトが合わない）なら null
+ */
+export async function parseRecoveryKey(input: string): Promise<Bytes | null> {
+  const text = normalizeRecoveryText(input)
   if (text.length !== TOTAL_CHARS) return null
   const bytes = decodeBase32(text)
   if (!bytes) return null

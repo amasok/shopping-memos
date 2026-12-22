@@ -1,0 +1,70 @@
+import type { PasskeyPrf } from "./keyOperations"
+
+/**
+ * 開いた鍵を、このタブのメモリだけに持つ所（#299 の段階 2）。
+ * IndexedDB・localStorage・sessionStorage には置かない。画面を読み込み直すと消える。
+ * アカウントの鍵（AK）は持たない。包みを変える操作は、その場で開き直して行う（design-recovery.md）
+ */
+
+export interface OpenVault {
+  userId: string
+  generation: number
+  /** 個人のデータの鍵（取り出せない CryptoKey） */
+  dataKey: CryptoKey
+}
+
+/** 使われなかった PRF の値を捨てるまでの長さ */
+export const PENDING_PRF_TTL_MS = 10 * 60 * 1000
+
+interface VaultState {
+  open: OpenVault | null
+  /** まだ包みの作成・解除に使っていない PRF の値（ログイン・登録で返ったもの） */
+  pendingPrfs: readonly PasskeyPrf[]
+}
+
+const EMPTY: VaultState = { open: null, pendingPrfs: [] }
+
+let state: VaultState = EMPTY
+let expiry: ReturnType<typeof setTimeout> | undefined
+const listeners = new Set<() => void>()
+
+function update(next: VaultState): void {
+  state = next
+  for (const listener of listeners) listener()
+}
+
+export const keyVault = {
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+  getSnapshot: (): VaultState => state,
+  getServerSnapshot: (): VaultState => EMPTY,
+
+  setOpen(open: OpenVault): void {
+    update({ ...state, open })
+  },
+
+  /** 同じパスキーの値は新しいもので置き換える */
+  addPendingPrf(prf: PasskeyPrf): void {
+    clearTimeout(expiry)
+    expiry = setTimeout(() => keyVault.clearPendingPrfs(), PENDING_PRF_TTL_MS)
+    update({
+      ...state,
+      pendingPrfs: [...state.pendingPrfs.filter((p) => p.credentialId !== prf.credentialId), prf],
+    })
+  },
+
+  clearPendingPrfs(): void {
+    clearTimeout(expiry)
+    if (state.pendingPrfs.length === 0) return
+    for (const prf of state.pendingPrfs) prf.output.fill(0)
+    update({ ...state, pendingPrfs: [] })
+  },
+
+  /** 鍵も PRF の値も捨てる（ログアウト・ユーザーの切り替え・鍵の作り直し） */
+  clear(): void {
+    keyVault.clearPendingPrfs()
+    if (state.open) update(EMPTY)
+  },
+}
