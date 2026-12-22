@@ -28,11 +28,11 @@
 - ユニット / 統合: 対象の隣の `__tests__/`（例: `src/shared/schemas/__tests__/item.test.ts`）
 - E2E: `e2e/*.spec.ts`（ログインが必要なものは `e2e/auth/`）
 
-## E2E の実行（#142）
+## E2E の実行
 
-- push の前に `npm run test:e2e:local` で全部（chromium・chromium-auth・Mobile Chrome・offline）を流す。Docker の postgres に実行ごとの DB（ブランチ名・worktree のハッシュ・実行 ID）を作って終わったら消し、本番ビルドを空いているポートで動かす。`.env` は使わない。ゲストモードは並列、ログイン済み（chromium-auth）は 1 ワーカーで流す。同じ worktree での同時実行はロックで止まる（.next などを共有するため。別の worktree なら同時に流せる）
-- 一部だけ流すときは `npm run test:e2e:local -- e2e/ogp-preview.spec.ts`（引数は playwright test に渡す。offline は流さない）。ログイン済み（`e2e/auth`）を流すときは `--project=chromium-auth --workers=1` を付ける（同じユーザーを共有するので、並列だと干渉する）
-- tester は結果（件数）を報告に書き、リーダーは PR の本文に書く。CI の E2E は main へのリリースのときだけ動く最後の確認
+- 全部（chromium・chromium-auth・Mobile Chrome・offline）は、PR の CI が流す（develop 向けも。4 つに分けて同時に流す）。push の前に手元で全部流すことは求めない
+- 手元では、変えたところに関係する spec だけを `npm run test:e2e:local -- e2e/ogp-preview.spec.ts` のように流す（引数は playwright test に渡す。offline は流さない）。ログイン済み（`e2e/auth`）を流すときは `--project=chromium-auth --workers=1` を付ける（同じユーザーを共有するので、並列だと干渉する）
+- CI で落ちたら、落ちた spec だけを手元で流して直す。引数なしの `npm run test:e2e:local` は全部を流す（約 12 分。CI が使えないときなど）。Docker の postgres に実行ごとの DB（ブランチ名・worktree のハッシュ・実行 ID）を作って終わったら消し、本番ビルドを空いているポートで動かす。`.env` は使わない。ゲストモードは並列、ログイン済み（chromium-auth）は 1 ワーカーで流す。同じ worktree での同時実行はロックで止まる（.next などを共有するため。別の worktree なら同時に流せる）
 
 ## 実 DB のテスト（#151）
 
