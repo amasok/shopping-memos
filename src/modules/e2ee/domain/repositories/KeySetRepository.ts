@@ -1,3 +1,5 @@
+import type { E2eeTable } from "../encryptedColumns"
+
 /** 利用者の個人の鍵の組（#299。design.md の D1）。サーバーは鍵を持たず、包みとハッシュだけを置く */
 export interface KeySet {
   generation: number
@@ -40,6 +42,23 @@ export interface StoredKeyWrap extends NewKeyWrap {
   createdAt: Date
 }
 
+/** 平文の値が残っている個人の行。values は平文の列だけ */
+export interface PlaintextRow {
+  table: E2eeTable
+  id: string
+  /** マイクロ秒までの文字列。reencrypt の baseUpdatedAt にそのまま返す */
+  updatedAt: string
+  values: Record<string, string>
+}
+
+/** 個人の行に書く、端末が暗号化した値 */
+export interface ReencryptedRow {
+  table: E2eeTable
+  id: string
+  baseUpdatedAt: string
+  values: Record<string, string | undefined>
+}
+
 /**
  * 利用者の鍵の組の行をロックしたトランザクションの中でできること。
  * 同じ利用者の要求はここで順に並ぶ（design.md の D1「サーバーの順番」）
@@ -59,14 +78,37 @@ export interface LockedKeySet {
   holdOwnPasskey(credentialId: string): Promise<boolean>
   /** 暗号化を始めた時刻を入れる */
   startEncryption(now: Date): Promise<void>
+  /**
+   * 本人の個人の行で、updated_at が baseUpdatedAt と同じで、送られた列の今の値がどれも平文の行だけを書き換え、
+   * 書いた件数を返す。field_modified_at は変えず（LWW を動かさない）、updated_at を進める
+   */
+  reencryptRows(rows: readonly ReencryptedRow[]): Promise<number>
+  /** 平文の値が残っている個人の行があるか */
+  hasPlaintextRows(): Promise<boolean>
+  /** 移行済みにし、それまでの操作の記録（平文の patch が入りうる）を消す */
+  completeMigration(now: Date): Promise<void>
+  /** 作り直しの申し込みを入れる */
+  requestReset(now: Date, executeAfter: Date): Promise<void>
+  /** 作り直しの申し込みを消し、取り消した時刻を入れる */
+  cancelReset(now: Date): Promise<void>
+  /** 本人の個人の行と操作の記録を消し、包みを論理削除して、鍵のない generation の組にする。グループの行は残す */
+  executeReset(generation: number, now: Date): Promise<void>
+}
+
+export interface LockOptions {
+  /** 行がなければ先に作る（世代 1・鍵なし） */
+  create: boolean
+  /** 鍵の組の行がないときに始まった書き込み（lockKeySetForWrite）が終わるのも待つ */
+  waitForKeylessWrites?: boolean
 }
 
 export interface KeySetRepository {
   /** 鍵の組と、論理削除されていない包みを、同じ時点で読む。行がなければ null */
   find(userId: string): Promise<{ keySet: KeySet; wraps: StoredKeyWrap[] } | null>
+  /** 平文の値が残っている本人の個人の行（論理削除された行も含む）を limit 件まで読む */
+  findPlaintextRows(userId: string, limit: number): Promise<PlaintextRow[]>
   /**
-   * 1 つのトランザクションで鍵の組の行を `FOR UPDATE` で取り、work を動かす。work が投げれば全部戻る。
-   * create なら、行がなければ先に作る（世代 1・鍵なし）
+   * 1 つのトランザクションで鍵の組の行を `FOR UPDATE` で取り、work を動かす。work が投げれば全部戻る
    */
-  withLock<T>(userId: string, options: { create: boolean }, work: (locked: LockedKeySet) => Promise<T>): Promise<T>
+  withLock<T>(userId: string, options: LockOptions, work: (locked: LockedKeySet) => Promise<T>): Promise<T>
 }

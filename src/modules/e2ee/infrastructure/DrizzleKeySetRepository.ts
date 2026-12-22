@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto"
-import { and, eq, isNull } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
-import { e2eeKeySets, e2eeKeyWraps, passkeys } from "@/infrastructure/db/drizzle/schema"
+import { e2eeKeySets, e2eeKeyWraps, passkeys, syncOperations } from "@/infrastructure/db/drizzle/schema"
 import type {
   KeySet,
   KeySetRepository,
   KeyWrapSlot,
+  LockOptions,
   LockedKeySet,
   NewKeyWrap,
+  PlaintextRow,
+  ReencryptedRow,
   StoredKeyWrap,
 } from "../domain/repositories/KeySetRepository"
+import { deletePersonalRows, findPlaintextRows, reencryptPersonalRows } from "./personalRows"
 
 type Db = PostgresJsDatabase<typeof schema>
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
@@ -33,6 +37,70 @@ const keySetColumns = {
 export async function lockKeySet(tx: Tx, userId: string): Promise<KeySet | null> {
   const [row] = await tx.select(keySetColumns).from(e2eeKeySets).where(eq(e2eeKeySets.userId, userId)).for("update")
   return row ?? null
+}
+
+/** 利用者の鍵の組を、ロックせずに読む（行がなければ null）。書く処理の判定には使わない */
+export async function readKeySet(executor: Pick<Db, "select">, userId: string): Promise<KeySet | null> {
+  const [row] = await executor.select(keySetColumns).from(e2eeKeySets).where(eq(e2eeKeySets.userId, userId))
+  return row ?? null
+}
+
+/** 鍵の組の行がない利用者の書き込みと、移行済みの判定を並ばせる advisory lock のキー */
+function keylessWriteLockKey(userId: string) {
+  return sql`hashtextextended(${`e2ee-keyless-write:${userId}`}, 0)`
+}
+
+/**
+ * 利用者のデータを書く処理（sync.push・sync.merge・グループの削除）が、最初に呼ぶロック。
+ * 鍵の組の行があれば lockKeySet と同じ。行がなければロックするものがないので、advisory lock を共有で取る。
+ * これがないと、行がないときに始まった平文の書き込みが終わる前に、鍵の準備から移行済みの判定まで進めてしまう
+ */
+export async function lockKeySetForWrite(tx: Tx, userId: string): Promise<KeySet | null> {
+  const keySet = await lockKeySet(tx, userId)
+  if (keySet) return keySet
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${keylessWriteLockKey(userId)})`)
+  // 待っている間に鍵の組ができているかもしれないので、読み直す
+  return lockKeySet(tx, userId)
+}
+
+/** 移行済みの利用者を、移行の途中に戻す（平文の個人の行ができたとき。鍵の組の行をロックしてから呼ぶ） */
+export async function reopenMigration(tx: Tx, userIds: readonly string[]): Promise<void> {
+  if (userIds.length === 0) return
+  await tx
+    .update(e2eeKeySets)
+    .set({ migratedAt: null })
+    .where(and(inArray(e2eeKeySets.userId, [...userIds]), isNotNull(e2eeKeySets.migratedAt)))
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+/** 論理削除した包みを残す期間 */
+export const DELETED_WRAP_RETENTION_MS = 30 * DAY_MS
+
+/** 論理削除から 30 日たった包みを消し、件数を返す。論理削除されていない包み（deleted_at が NULL）は対象にならない */
+export async function purgeDeletedWraps(db: Db, now: Date): Promise<number> {
+  const rows = await db
+    .delete(e2eeKeyWraps)
+    .where(
+      and(
+        isNotNull(e2eeKeyWraps.deletedAt),
+        lt(e2eeKeyWraps.deletedAt, new Date(now.getTime() - DELETED_WRAP_RETENTION_MS))
+      )
+    )
+    .returning({ id: e2eeKeyWraps.id })
+  return rows.length
+}
+
+/**
+ * 期限を過ぎた包みの掃除を、1 日に 1 回まで流す関数を作る（otp_events の掃除と同じ形。インスタンスごとに数える）。
+ * 失敗したら投げるので、呼び出し側で応答と切り離して流す（次の日にまた試す）
+ */
+export function createDailyWrapPurge(db: Db): (now: Date) => Promise<void> {
+  let lastPurgedAt = 0
+  return async (now) => {
+    if (now.getTime() - lastPurgedAt < DAY_MS) return
+    lastPurgedAt = now.getTime()
+    await purgeDeletedWraps(db, now)
+  }
 }
 
 async function selectActiveWraps(tx: Tx, userId: string): Promise<StoredKeyWrap[]> {
@@ -114,8 +182,56 @@ class LockedDrizzleKeySet implements LockedKeySet {
     return rows.length > 0
   }
 
-  async startEncryption(now: Date): Promise<void> {
-    await this.tx.update(e2eeKeySets).set({ encryptionStartedAt: now }).where(eq(e2eeKeySets.userId, this.userId))
+  startEncryption(now: Date): Promise<void> {
+    return this.updateKeySet({ encryptionStartedAt: now })
+  }
+
+  reencryptRows(rows: readonly ReencryptedRow[]): Promise<number> {
+    return reencryptPersonalRows(this.tx, this.userId, rows)
+  }
+
+  async hasPlaintextRows(): Promise<boolean> {
+    return (await findPlaintextRows(this.tx, this.userId, 1)).length > 0
+  }
+
+  async completeMigration(now: Date): Promise<void> {
+    await this.updateKeySet({ migratedAt: now })
+    // 同じ利用者の書き込みは止まっているので、今ある記録はすべて migrated_at より前のもの。created_at では絞らない
+    // （サーバーごとの時計のずれで、平文の記録を残さないため）
+    await this.deleteSyncOperations()
+  }
+
+  requestReset(now: Date, executeAfter: Date): Promise<void> {
+    return this.updateKeySet({ resetRequestedAt: now, resetExecuteAfter: executeAfter })
+  }
+
+  cancelReset(now: Date): Promise<void> {
+    return this.updateKeySet({ resetRequestedAt: null, resetExecuteAfter: null, resetCancelledAt: now })
+  }
+
+  async executeReset(generation: number, now: Date): Promise<void> {
+    await deletePersonalRows(this.tx, this.userId)
+    await this.deleteSyncOperations()
+    await this.tx
+      .update(e2eeKeyWraps)
+      .set({ deletedAt: now })
+      .where(and(eq(e2eeKeyWraps.userId, this.userId), isNull(e2eeKeyWraps.deletedAt)))
+    await this.updateKeySet({
+      generation,
+      authKeyHash: null,
+      encryptionStartedAt: null,
+      migratedAt: null,
+      resetRequestedAt: null,
+      resetExecuteAfter: null,
+    })
+  }
+
+  private async updateKeySet(values: Partial<typeof e2eeKeySets.$inferInsert>): Promise<void> {
+    await this.tx.update(e2eeKeySets).set(values).where(eq(e2eeKeySets.userId, this.userId))
+  }
+
+  private async deleteSyncOperations(): Promise<void> {
+    await this.tx.delete(syncOperations).where(eq(syncOperations.userId, this.userId))
   }
 }
 
@@ -126,19 +242,27 @@ export class DrizzleKeySetRepository implements KeySetRepository {
     // 鍵の組と包みを別々の時点で読むと、間に作り直しが入ったときに合わない組を返すので、同じスナップショットで読む
     return this.db.transaction(
       async (tx) => {
-        const [keySet] = await tx.select(keySetColumns).from(e2eeKeySets).where(eq(e2eeKeySets.userId, userId))
+        const keySet = await readKeySet(tx, userId)
         return keySet ? { keySet, wraps: await selectActiveWraps(tx, userId) } : null
       },
       { isolationLevel: "repeatable read", accessMode: "read only" }
     )
   }
 
+  findPlaintextRows(userId: string, limit: number): Promise<PlaintextRow[]> {
+    return findPlaintextRows(this.db, userId, limit)
+  }
+
   async withLock<T>(
     userId: string,
-    { create }: { create: boolean },
+    { create, waitForKeylessWrites = false }: LockOptions,
     work: (locked: LockedKeySet) => Promise<T>
   ): Promise<T> {
     return this.db.transaction(async (tx) => {
+      // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
+      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+      // advisory lock は、いつも鍵の組の行より先に取る
+      if (waitForKeylessWrites) await tx.execute(sql`SELECT pg_advisory_xact_lock(${keylessWriteLockKey(userId)})`)
       // 同時に来た 2 つ目は、1 つ目のトランザクションが終わるまでここで待つ
       if (create) await tx.insert(e2eeKeySets).values({ userId }).onConflictDoNothing()
       return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId)))

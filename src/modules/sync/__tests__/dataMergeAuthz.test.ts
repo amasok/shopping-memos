@@ -5,6 +5,8 @@ const state = vi.hoisted(() => ({
   fake: null as unknown as ReturnType<typeof import("./helpers/fakeTx").createFakeTx>,
 }))
 
+// 鍵の組のない利用者として動かす（#299。鍵の状態ごとの受け付けは実 DB のテストで確かめる）
+vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", () => ({ lockKeySetForWrite: async () => null }))
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: { transaction: (cb: never) => state.fake.db.transaction(cb) },
 }))

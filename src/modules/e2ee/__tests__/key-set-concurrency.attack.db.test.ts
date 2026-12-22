@@ -94,7 +94,9 @@ describe.skipIf(!TEST_DB_URL)("鍵の組の同時の操作（実 DB、複数の�
   it("同じ内容の準備が同時に届いても（送り直し）全部成功し、行は増えない", async () => {
     const { userId, input } = await newUser()
     const results = await Promise.all(Array.from({ length: 5 }, () => service.setup(userId, input)))
-    expect(results).toEqual(Array(5).fill({ generation: 1 }))
+    expect(results.map((r) => r.generation)).toEqual(Array(5).fill(1))
+    // 新しい鍵の組ができたのは 1 回だけ（通知も 1 通だけ）
+    expect(results.filter((r) => r.created)).toHaveLength(1)
     expect(await wrapsOf(userId)).toHaveLength(2)
   })
 
