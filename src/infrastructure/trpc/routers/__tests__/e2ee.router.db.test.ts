@@ -97,6 +97,8 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
     const user = await newUser()
     const keys = await prepareKeys(user.userId)
     await user.caller.setup(keys.input)
+    // 準備の通知は、準備のテストで確かめる
+    notify.mockClear()
     return { ...user, keys }
   }
 
@@ -162,6 +164,16 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
       expect((await wrapsOf(userId)).map((w) => w.wrapped).sort()).toEqual(
         [winners[0].input.recoveryWrap, winners[0].input.accountWrap].sort()
       )
+    })
+
+    it("新しい鍵の組ができたときだけ、本人に知らせる（送り直し・負けた準備では送らない）", async () => {
+      const { userId, caller } = await newUser()
+      const { input } = await prepareKeys(userId)
+      await caller.setup(input)
+      expect(notify).toHaveBeenCalledExactlyOnceWith(userId, expect.any(String), { kind: "e2ee-keys-created" })
+      await caller.setup(input)
+      await expect(caller.setup((await prepareKeys(userId)).input)).rejects.toMatchObject({ message: "E2EE_KEYS_EXIST" })
+      expect(notify).toHaveBeenCalledTimes(1)
     })
 
     it("応答を受け取れずに同じ準備を送り直すと成功し、行は増えない", async () => {

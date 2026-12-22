@@ -21,6 +21,20 @@ const LOGOUT_ADVICE =
 const E2EE_ADVICE =
   "心当たりがない場合は、設定画面の［すべての端末からログアウト］を押してから、復旧キーを作り直してください。"
 
+const jstFormat = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+})
+
+/** 日本時間の日時（例: 2026年12月29日 10:05） */
+function formatJst(date: Date): string {
+  return jstFormat.format(date)
+}
+
 /** パスキーの追加・削除、暗号化の鍵の包みの変更、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
 export function renderNoticeEmail(notice: EmailNotice): EmailContent {
   switch (notice.kind) {
@@ -51,6 +65,26 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       return buildContent("復旧キーが作り直されました", [
         "あなたのアカウントの復旧キーが作り直されました。前の復旧キーは使えません。新しい復旧キーを保管してください。",
         E2EE_ADVICE,
+      ])
+    case "e2ee-keys-created":
+      return buildContent("暗号化の鍵を準備しました", [
+        "あなたのアカウントで、個人のデータの暗号化の鍵を準備しました。表示された復旧キーを保管してください。",
+        "身に覚えがなければ、ほかの人があなたのアカウントにログインした可能性があります。設定画面の［すべての端末からログアウト］を押してください。",
+      ])
+    case "e2ee-reset-requested":
+      return buildContent("個人のデータを消す申し込みがありました", [
+        `個人のデータを消して暗号化の鍵を作り直す申し込みがありました。${formatJst(notice.executeAfter)} 以降に実行できます。`,
+        "心当たりがなければ、鍵を開ける端末でアプリを開いて取り消してください。",
+      ])
+    case "e2ee-reset-cancelled":
+      return buildContent("個人のデータを消す申し込みが取り消されました", [
+        "個人のデータを消して暗号化の鍵を作り直す申し込みが取り消されました。個人のデータは消えません。",
+        E2EE_ADVICE,
+      ])
+    case "e2ee-reset-executed":
+      return buildContent("個人のデータを消しました", [
+        "申し込みのとおり、個人のデータを消し、前の暗号化の鍵を使えなくしました。グループのデータとアカウントは残っています。",
+        "続けて使うには、アプリを開いて新しい鍵を準備してください。",
       ])
     case "otp-locked":
       return buildContent("ログインを一時的に制限しました", [

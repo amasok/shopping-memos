@@ -6,6 +6,7 @@ import { beforeEach, describe, it, expect, vi } from "vitest"
  *
  * getAuth はモックする（実 DB でのセッションの確認は better-auth.db.test.ts）
  */
+const CREATED_AT = new Date("2026-12-01T00:00:00Z")
 const getSession = vi.fn()
 vi.mock("@/infrastructure/auth/server", () => ({
   getAuth: vi.fn(async () => ({ api: { getSession } })),
@@ -32,7 +33,7 @@ describe("tRPC の route（#61 A3a 3.3）", () => {
   })
 
   it("別のオリジンからの mutation は 403 になる", async () => {
-    getSession.mockResolvedValue({ user: { id: "u1", name: "", email: "a@example.com", image: null } })
+    getSession.mockResolvedValue({ user: { id: "u1", name: "", email: "a@example.com", image: null }, session: { createdAt: CREATED_AT } })
     const res = await POST(mutation({ origin: "https://evil.example.com" }))
     expect(res.status).toBe(403)
     // 処理に進まない（セッションも読まない）
@@ -74,10 +75,11 @@ describe("createContext（#61 A3a 3.3）", () => {
   beforeEach(() => getSession.mockReset())
 
   it("セッションがあれば、そのユーザーの ID と情報を入れる", async () => {
-    getSession.mockResolvedValue({ user: { id: "u1", name: "花子", email: "h@example.com", image: null } })
+    getSession.mockResolvedValue({ user: { id: "u1", name: "花子", email: "h@example.com", image: null }, session: { createdAt: CREATED_AT } })
     const req = new Request(`${APP_ORIGIN}/api/trpc/x`, { headers: { cookie: "better-auth.session_token=tok" } })
     await expect(createContext({ req })).resolves.toEqual({
       clientIp: "unknown",
+      sessionCreatedAt: CREATED_AT,
       userId: "u1",
       user: { id: "u1", name: "花子", email: "h@example.com", image: null },
     })

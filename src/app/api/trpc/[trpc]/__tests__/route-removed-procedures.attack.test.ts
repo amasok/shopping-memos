@@ -35,7 +35,7 @@ const get = (path: string, json?: unknown) =>
 beforeEach(() => {
   vi.resetAllMocks()
   resetRateLimiters()
-  getSession.mockResolvedValue({ user: { id: "user-1" } })
+  getSession.mockResolvedValue({ user: { id: "user-1" }, session: { createdAt: new Date() } })
   isMember.mockResolvedValue(true)
   findMany.mockResolvedValue([])
 })

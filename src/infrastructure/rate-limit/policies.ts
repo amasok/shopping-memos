@@ -24,6 +24,13 @@ export const policies = {
    */
   e2eeWrapChangePerUser: createLimiter({ name: "e2eeWrapUser", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
   e2eeWrapChangePerIp: createLimiter({ name: "e2eeWrapIp", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
+  /** e2ee の移行（pendingRows・reencrypt・completeMigration を合わせて）: ユーザーごとに 1 分 120 回（#299） */
+  e2eeMigration: createLimiter({ name: "e2eeMigration", limit: 120, windowSec: 60, store: "redis-or-memory" }),
+  /**
+   * e2ee の作り直しの申し込みと実行（合わせて数える）: ユーザーごとに 1 時間 20 回（#299）。
+   * 取り消しは数えない（セッションだけを持つ他人が枠を使い切って、本人の取り消しを止められないように）
+   */
+  e2eeReset: createLimiter({ name: "e2eeReset", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

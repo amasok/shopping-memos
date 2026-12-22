@@ -59,6 +59,10 @@ describe("通知のメール", () => {
     { kind: "e2ee-passkey-added" },
     { kind: "e2ee-passkey-removed" },
     { kind: "e2ee-recovery-replaced" },
+    { kind: "e2ee-keys-created" },
+    { kind: "e2ee-reset-requested", executeAfter: new Date("2026-12-28T15:30:00Z") },
+    { kind: "e2ee-reset-cancelled" },
+    { kind: "e2ee-reset-executed" },
     { kind: "otp-locked" },
     { kind: "otp-alert", sentCount: 71, threshold: 70 },
   ]
@@ -73,6 +77,18 @@ describe("通知のメール", () => {
 
   it("暗号化の鍵のパスキーの追加の通知は、身に覚えのないパスキーの削除も案内する（#299）", () => {
     expect(renderNoticeEmail({ kind: "e2ee-passkey-added" }).text).toContain("身に覚えのないパスキー")
+  })
+
+  it("鍵の準備の通知は、本人がした準備でも届くので、身に覚えがないときの案内を添える（#299）", () => {
+    const { text } = renderNoticeEmail({ kind: "e2ee-keys-created" })
+    expect(text).toContain("暗号化の鍵を準備しました")
+    expect(text).toContain("身に覚えがなければ")
+  })
+
+  it("作り直しの申し込みの通知は、実行できる日時を日本時間で書き、取り消し方を案内する（#299）", () => {
+    const { text } = renderNoticeEmail({ kind: "e2ee-reset-requested", executeAfter: new Date("2026-12-28T15:30:00Z") })
+    expect(text).toMatch(/2026年12月29日 0?0:30 以降に実行できます/)
+    expect(text).toContain("鍵を開ける端末でアプリを開いて取り消してください")
   })
 
   it("パスキーの追加の通知は、心当たりがなければすべての端末からログアウトするよう案内する", () => {

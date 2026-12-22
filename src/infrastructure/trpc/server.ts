@@ -3,6 +3,7 @@ import { formatErrorShape, toClientError } from "./error-format"
 import superjson from "superjson"
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { getAuth } from "@/infrastructure/auth/server"
+import { SESSION_NOT_FRESH, isSessionFresh } from "@/lib/auth/passkey"
 import { getClientIp } from "@/infrastructure/rate-limit/client-ip"
 
 /**
@@ -17,6 +18,8 @@ export interface Context {
     email?: string | null
     image?: string | null
   }
+  /** セッションを作った時刻（直近のログインを求める操作に使う。#299）。なければ直近のログインではない扱い */
+  sessionCreatedAt?: Date | string
   /** 送信元 IP（回数の制限に使う。#239）。createCaller で作ったときは無い */
   clientIp?: string
 }
@@ -35,6 +38,7 @@ export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "re
   if (!session) return { clientIp }
   return {
     clientIp,
+    sessionCreatedAt: session.session.createdAt,
     userId: session.user.id,
     user: {
       id: session.user.id,
@@ -91,6 +95,16 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
     if (clientError) throw clientError
   }
   return result
+})
+
+/**
+ * 直近 10 分以内にログインしたセッションだけのプロシージャ（パスキーの追加・削除と同じ規則。#299）
+ */
+export const freshSessionProcedure = protectedProcedure.use(({ ctx, next }) => {
+  if (!isSessionFresh(ctx.sessionCreatedAt)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: SESSION_NOT_FRESH })
+  }
+  return next()
 })
 
 /**
