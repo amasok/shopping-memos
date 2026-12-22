@@ -5,6 +5,7 @@ import { readResetCopyView, saveResetCopy, settleResetCopy } from "@/infrastruct
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import { newValueKey } from "@/test/valueKey"
 import { click, confirmRecoveryKey, openByRecoveryKey, polyfillDialog, server, serverError, type, USER } from "./fakeE2ee"
 
 /** 作り直しの端末の流れの画面（#299 の 3.7） */
@@ -187,7 +188,7 @@ describe("設定画面", () => {
     await openDevice()
     const expired = requested(Date.now() - 8 * DAY)
     server.patch(expired)
-    await saveResetCopy(getUserDb(USER), USER, 1)
+    await saveResetCopy(getUserDb(USER), USER, await newValueKey(1))
     await settleResetCopy(getUserDb(USER), server.api)
     await reopen("settings")
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("期限を過ぎて無効"))
@@ -204,7 +205,7 @@ describe("設定画面", () => {
   it("鍵を閉じたままの端末でも、申し込みが取り消されていれば写しを片づける", async () => {
     await openDevice()
     act(() => server.patch(requested(Date.now() + DAY)))
-    await saveResetCopy(getUserDb(USER), USER, 1)
+    await saveResetCopy(getUserDb(USER), USER, await newValueKey(1))
     await settleResetCopy(getUserDb(USER), server.api)
     cleanup()
     keyVault.clear()

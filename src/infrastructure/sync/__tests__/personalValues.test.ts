@@ -2,10 +2,10 @@
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
-import { sealRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
+import { openRecord, sealRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
 import { generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { ServerRow } from "../applyServerRows"
-import { hasPersonalPlaintext, needsSealing, openServerChanges, sealQueue } from "../personalValues"
+import { hasPersonalPlaintext, needsSealing, sealQueue, toStoredChanges } from "../personalValues"
 
 /** 個人の行かどうかの見分けと、キューの書き換え（#299 の 3.3） */
 const GROUP = "22222222-2222-4222-8222-222222222222"
@@ -78,8 +78,7 @@ describe("sealQueue", () => {
     })
     await sealQueue(db, key)
     const patch = (await db.syncQueue.get(target.id))!.patch!
-    const opened = await openServerChanges(db, key, { items: [{ id: uuid(1), ...patch } as ServerRow] }, true)
-    expect(opened.items![0].name).toBe("豆乳")
+    expect(await openRecord(key, "items", uuid(1), patch, true)).toEqual({ name: "豆乳" })
   })
 })
 
@@ -96,20 +95,47 @@ describe("サーバーの行", () => {
 
   it("移行済みなら、個人のリストの商品の平文を受け入れない（親のリストが同じ応答か端末にある）", async () => {
     await addList(uuid(11), GROUP)
-    const opened = await openServerChanges(
+    const sealedList = await sealRecord(key, "shopping_lists", uuid(10), { name: "週末" })
+    const { changes: stored } = await toStoredChanges(
       db,
-      key,
       changes({
-        lists: [{ id: uuid(10), name: await sealRecord(key, "shopping_lists", uuid(10), { name: "週末" }).then((r) => r.name) }],
+        lists: [{ id: uuid(10), ...sealedList }],
         listItems: [
           { id: uuid(20), listId: uuid(10), name: "偽物" },
           { id: uuid(21), listId: uuid(11), name: "パン" },
         ],
       }) as { lists: ServerRow[]; listItems: ServerRow[] },
-      true
+      { key, sealing: true, migrated: true }
     )
-    expect(opened.lists[0].name).toBe("週末")
-    expect(opened.listItems.map((row) => row.name)).toEqual([UNREADABLE_TEXT, "パン"])
+    // 個人の `e1.` は解かずにそのまま入れる
+    expect(stored.lists[0].name).toBe(sealedList.name)
+    expect(stored.listItems.map((row) => row.name)).toEqual([UNREADABLE_TEXT, "パン"])
+  })
+
+  it("個人の行の平文は暗号化し、e1 の値は二重に暗号化せず、鍵が閉じていれば飛ばして、削除とグループの行だけを入れる", async () => {
+    const sealed = await sealRecord(key, "items", uuid(1), { name: "牛乳" })
+    const received = {
+      items: [
+        { id: uuid(1), ...sealed },
+        { id: uuid(2), name: "卵", memo: null },
+        { id: uuid(3), name: "消えた品", deletedAt: NOW.toISOString() },
+        { id: uuid(4), name: "みんなのパン", groupId: GROUP },
+      ] as ServerRow[],
+    }
+    const open = await toStoredChanges(db, received, { key, sealing: true, migrated: false })
+    expect(open.held).toBe(false)
+    expect(open.changes.items[0].name).toBe(sealed.name)
+    expect(open.changes.items[1]).toMatchObject({ name: expect.stringMatching(/^e1\.p1\./), memo: null })
+    expect(await openRecord(key, "items", uuid(2), open.changes.items[1], true)).toMatchObject({ name: "卵" })
+    expect(open.changes.items[3].name).toBe("みんなのパン")
+
+    const closed = await toStoredChanges(db, received, { key: null, sealing: true, migrated: false })
+    expect(closed.held).toBe(true)
+    expect(closed.changes.items.map((row) => row.id)).toEqual([uuid(1), uuid(3), uuid(4)])
+
+    // まだ暗号化を始められない間は、平文のまま入れる
+    const plain = await toStoredChanges(db, received, { key, sealing: false, migrated: false })
+    expect(plain.changes.items[1].name).toBe("卵")
   })
 
   it.each([true, false])(
@@ -118,15 +144,14 @@ describe("サーバーの行", () => {
       const list = await sealRecord(key, "shopping_lists", uuid(10), { name: "秘密のリスト", location: "駅前の店" })
       const item = await sealRecord(key, "items", uuid(1), { name: "秘密の品", memo: "秘密のメモ" })
       const entry = await sealRecord(key, "list_items", uuid(20), { name: "秘密の品" })
-      const opened = await openServerChanges(
+      const { changes: opened } = await toStoredChanges(
         db,
-        key,
         changes({
           lists: [{ id: uuid(10), groupId: GROUP, ...list }],
           items: [{ id: uuid(1), groupId: GROUP, ...item }, { id: uuid(2), groupId: GROUP, name: "パン", memo: null }],
           listItems: [{ id: uuid(20), listId: uuid(10), ...entry }],
         }) as { lists: ServerRow[]; items: ServerRow[]; listItems: ServerRow[] },
-        migrated
+        { key, sealing: true, migrated }
       )
       expect(opened.lists[0]).toMatchObject({ name: UNREADABLE_TEXT, location: UNREADABLE_TEXT })
       expect(opened.items[0]).toMatchObject({ name: UNREADABLE_TEXT, memo: UNREADABLE_TEXT })

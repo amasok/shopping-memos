@@ -1,4 +1,5 @@
-import type { ShoppingItem, ShoppingMemosDB, Tag } from "@/lib/db"
+import { openRows, personalEntryCheck, type LocalReader } from "@/infrastructure/local/rowCipher"
+import type { ListItem, ShoppingItem, ShoppingMemosDB, Tag } from "@/lib/db"
 import { excludeItemsInActiveLists } from "@/modules/shopping/domain/services/activeListExclusion"
 
 /**
@@ -7,6 +8,8 @@ import { excludeItemsInActiveLists } from "@/modules/shopping/domain/services/ac
  * 並びは、ゲストもローカルファーストもサーバーと同じにする（62-o7b）
  * - 商品: 作成日時の古い順
  * - タグ: 名前の文字コードの順（サーバーと同じになるのは、DB の照合順序が C のとき）
+ *
+ * ユーザー DB の個人の行の `e1.` は、DB を読み終えてから解く。名前での照合と並べ替えは、解いた後の値でする（#299）
  */
 
 export interface ItemQueryOptions {
@@ -19,17 +22,17 @@ export interface ItemQueryOptions {
   includeInActiveLists?: boolean
 }
 
-/** 同じグループの、進行中のリストに残っている商品の名前 */
-async function namesInActiveLists(db: ShoppingMemosDB, groupId: string | undefined): Promise<string[]> {
+/** 同じグループの、進行中のリストに残っている商品 */
+async function entriesInActiveLists(db: ShoppingMemosDB, groupId: string | undefined): Promise<ListItem[]> {
   const activeListIds = (await db.lists.filter((l) => l.status === "in_progress" && l.groupId === groupId).toArray()).map(
     (l) => l.id
   )
   if (activeListIds.length === 0) return []
-  const entries = await db.listItems.where("listId").anyOf(activeListIds).toArray()
-  return entries.map((e) => e.name)
+  return db.listItems.where("listId").anyOf(activeListIds).toArray()
 }
 
-export async function queryItems(db: ShoppingMemosDB, options: ItemQueryOptions): Promise<ShoppingItem[]> {
+export async function queryItems(reader: LocalReader, options: ItemQueryOptions): Promise<ShoppingItem[]> {
+  const { db } = reader
   const { groupId, tagIds, includePurchased, purchasedOnly, includeInActiveLists } = options
   const items = await db.items
     .orderBy("createdAt")
@@ -41,14 +44,23 @@ export async function queryItems(db: ShoppingMemosDB, options: ItemQueryOptions)
       return true
     })
     .toArray()
-  if (includeInActiveLists) return items
-  return excludeItemsInActiveLists(items, await namesInActiveLists(db, groupId))
+  if (includeInActiveLists) return openRows(reader, "items", items)
+  const entries = await entriesInActiveLists(db, groupId)
+  const isPersonal = await personalEntryCheck(db, entries)
+  const [openedItems, openedEntries] = await Promise.all([
+    openRows(reader, "items", items),
+    openRows(reader, "listItems", entries, isPersonal),
+  ])
+  return excludeItemsInActiveLists(
+    openedItems,
+    openedEntries.map((e) => e.name)
+  )
 }
 
 /** 名前の文字コード（UTF-16）の順。照合順序が C の DB の ORDER BY と同じ */
 const byCodeUnit = (a: Tag, b: Tag) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
-export async function queryTags(db: ShoppingMemosDB, options: { groupId: string | undefined }): Promise<Tag[]> {
-  const tags = await db.tags.filter((tag) => tag.groupId === options.groupId).toArray()
-  return tags.sort(byCodeUnit)
+export async function queryTags(reader: LocalReader, options: { groupId: string | undefined }): Promise<Tag[]> {
+  const tags = await reader.db.tags.filter((tag) => tag.groupId === options.groupId).toArray()
+  return (await openRows(reader, "tags", tags)).sort(byCodeUnit)
 }

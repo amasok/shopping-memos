@@ -8,8 +8,8 @@ import type { MergeInput } from "@/lib/merge/mergePayload"
 import { createFakeKeys, createFakeServer } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { openRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
 import type { SyncPullOutput, SyncPushInput } from "@/shared/schemas/sync"
+import { newValueKey } from "@/test/valueKey"
 import {
   readResetCopy,
   readResetCopyView,
@@ -25,6 +25,7 @@ import {
   settleResetCopy,
   type ResetCopyTransport,
 } from "../resetCopy"
+import { sealLocalRows } from "../personalValues"
 import { SyncEngine } from "../SyncEngine"
 
 /** 作り直しの端末の写しと書き戻し（#299 の 3.7） */
@@ -66,7 +67,9 @@ const personalCounts = async () =>
     await db.listItems.where("id").equals(LIST_ITEM).count(),
   ].reduce((a, b) => a + b, 0)
 
-const newKey = async (version: number) => ({ version, key: await importAesKey(generateDataKey()) })
+const newKey = newValueKey
+/** 作り直す前の世代の鍵 */
+const oldKey = await newKey(1)
 const resetAt = new Date("2026-12-29T10:00:00.000Z")
 const status = (generation: number, resetExecuteAfter: Date | null) => ({
   getKeySet: vi.fn(async () => ({ generation, resetExecuteAfter })),
@@ -100,16 +103,16 @@ async function copyThenRetire(readable = true) {
   await seed()
   await requestResetWithCopy(
     USER,
-    { generation: 1, withoutCopy: false, request: async () => {}, isRefused: () => false },
+    { key: oldKey, withoutCopy: false, request: async () => {}, isRefused: () => false },
     status(1, resetAt)
   )
-  await retirePersonalData(db, USER, 2, readable)
+  await retirePersonalData(db, USER, 2, readable ? oldKey : null)
 }
 
 describe("申し込みの時の写し", () => {
   it("個人の行だけを、端末だけの取り出せない鍵で暗号化して残す", async () => {
     await seed()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     const copy = (await readResetCopy(db))!
     expect(copy).toMatchObject({ phase: "preparing", generation: 1, rowCount: 4 })
     expect(copy.key.extractable).toBe(false)
@@ -120,7 +123,7 @@ describe("申し込みの時の写し", () => {
   it("申し込みが届いたら待ちになり、断られたら写しを消し、通信が切れて分からなければ残す", async () => {
     await seed()
     const request = (work: () => Promise<unknown>, refused: boolean, api: ReturnType<typeof status>) =>
-      requestResetWithCopy(USER, { generation: 1, withoutCopy: false, request: work, isRefused: () => refused }, api)
+      requestResetWithCopy(USER, { key: oldKey, withoutCopy: false, request: work, isRefused: () => refused }, api)
     const offline = { getKeySet: vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))) }
 
     await expect(request(async () => Promise.reject(new Error("COOLDOWN")), true, status(1, null))).rejects.toThrow("COOLDOWN")
@@ -139,7 +142,7 @@ describe("申し込みの時の写し", () => {
     let during: unknown
     await requestResetWithCopy(
       USER,
-      { generation: 1, withoutCopy: false, isRefused: () => false, request: async () => (during = await readResetCopyView(USER)) },
+      { key: oldKey, withoutCopy: false, isRefused: () => false, request: async () => (during = await readResetCopyView(USER)) },
       status(1, resetAt)
     )
     expect(during).toMatchObject({ phase: "preparing", rowCount: 4 })
@@ -149,7 +152,7 @@ describe("申し込みの時の写し", () => {
     await seed()
     const request = vi.fn(async () => {})
     const put = vi.spyOn(db.keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
-    const options = { generation: 1, withoutCopy: false, request, isRefused: () => false }
+    const options = { key: oldKey, withoutCopy: false, request, isRefused: () => false }
     await expect(requestResetWithCopy(USER, options, status(1, resetAt))).rejects.toBeInstanceOf(ResetCopySaveError)
     expect(request).not.toHaveBeenCalled()
     await requestResetWithCopy(USER, { ...options, withoutCopy: true }, status(1, resetAt))
@@ -161,7 +164,7 @@ describe("申し込みの時の写し", () => {
     await copyThenRetire()
     const request = vi.fn()
     await expect(
-      requestResetWithCopy(USER, { generation: 2, withoutCopy: false, request, isRefused: () => false }, status(2, null))
+      requestResetWithCopy(USER, { key: await newKey(2), withoutCopy: false, request, isRefused: () => false }, status(2, null))
     ).rejects.toBeInstanceOf(ResetCopyUnresolvedError)
     expect(request).not.toHaveBeenCalled()
     expect((await readResetCopy(db))?.rowCount).toBe(4)
@@ -171,7 +174,7 @@ describe("申し込みの時の写し", () => {
 describe("申し込みを待つ間", () => {
   const waiting = async () => {
     await seed()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     await settleResetCopy(db, status(1, resetAt))
   }
 
@@ -191,7 +194,7 @@ describe("申し込みを待つ間", () => {
     await db.items.delete(ITEM)
     await db.items.add(item(uuid(20), "豆腐"))
     await refreshResetCopy(db, USER, await newKey(1), status(1, resetAt))
-    await retirePersonalData(db, USER, 2, false)
+    await retirePersonalData(db, USER, 2, null)
     const { received, transport } = mergeServer()
     const key = await newKey(2)
     await restoreResetCopy(db, USER, key, false, transport)
@@ -213,7 +216,7 @@ describe("世代が変わった端末の片づけ", () => {
     await setMeta(db, "cursor", "c1")
     await db.syncQueue.bulkAdd([op(1, {}), op(2, { entityId: GROUP_ITEM, patch: { name: "卵", groupId: GROUP }, groupScoped: true })])
     await db.keyStore.put({ id: "key", generation: 1, method: "prf", dataKey: (await newKey(1)).key, lastUsedAt: 0 })
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect(await personalCounts()).toBe(0)
     expect(await db.items.get(GROUP_ITEM)).toBeDefined()
     expect(await db.listItems.get(GROUP_LIST_ITEM)).toBeDefined()
@@ -227,7 +230,7 @@ describe("世代が変わった端末の片づけ", () => {
   it("鍵が閉じていて読めない行は、写さずに消す", async () => {
     await seed()
     await setMeta(db, "dataGeneration", 1)
-    await retirePersonalData(db, USER, 2, false)
+    await retirePersonalData(db, USER, 2, null)
     expect(await personalCounts()).toBe(0)
     expect(await readResetCopy(db)).toBeNull()
   })
@@ -239,13 +242,13 @@ describe("世代が変わった端末の片づけ", () => {
 
   it("同じ世代では何もせず、二度片づけても写しは変わらない", async () => {
     await seed()
-    await retirePersonalData(db, USER, 1, true)
-    await retirePersonalData(db, USER, 1, true)
+    await retirePersonalData(db, USER, 1, oldKey)
+    await retirePersonalData(db, USER, 1, oldKey)
     expect(await personalCounts()).toBe(4)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     const { revision } = (await readResetCopy(db))!
     await db.items.add(item(uuid(20), "新しい世代の商品"))
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect((await readResetCopy(db))?.revision).toBe(revision)
     expect(await db.items.get(uuid(20))).toBeDefined()
   })
@@ -254,7 +257,7 @@ describe("世代が変わった端末の片づけ", () => {
     await seed()
     await setMeta(db, "dataGeneration", 1)
     const put = vi.spyOn(db.keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
-    await expect(retirePersonalData(db, USER, 2, true)).rejects.toThrow()
+    await expect(retirePersonalData(db, USER, 2, oldKey)).rejects.toThrow()
     put.mockRestore()
     expect(await personalCounts()).toBe(4)
     expect(await getMeta(db, "dataGeneration")).toBe(1)
@@ -264,7 +267,7 @@ describe("世代が変わった端末の片づけ", () => {
     await seed()
     await db.items.update(ITEM, { name: UNREADABLE_TEXT })
     await setMeta(db, "dataGeneration", 1)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect((await readResetCopy(db))?.rowCount).toBe(3)
   })
 
@@ -276,7 +279,7 @@ describe("世代が変わった端末の片づけ", () => {
       await db.items.add(item(uuid(20), "豆腐"))
       return encrypt(...args)
     })
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     expect((await readResetCopy(db))?.rowCount).toBe(5)
     expect(await personalCounts()).toBe(0)
   })
@@ -284,16 +287,69 @@ describe("世代が変わった端末の片づけ", () => {
   it("書き戻す前にもう一度作り直されても、前の写しと新しい行の両方が残る", async () => {
     await copyThenRetire()
     await db.items.add(item(uuid(20), "豆腐"))
-    await retirePersonalData(db, USER, 3, true)
+    await retirePersonalData(db, USER, 3, oldKey)
     expect(await readResetCopy(db)).toMatchObject({ phase: "restore", generation: 2, rowCount: 5 })
   })
 
   it("DB のない利用者には DB を作らず、ほかの利用者の DB には触れない", async () => {
     await seed()
     await setMeta(db, "dataGeneration", 1)
-    await retireUserData(OTHER, 2, true)
+    await retireUserData(OTHER, 2, oldKey)
     expect(await personalCounts()).toBe(4)
     expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(getUserDb(OTHER).name)
+  })
+})
+
+describe("端末の行が e1 のとき（段階 4）", () => {
+  const rawItems = async () => JSON.stringify(await db.items.toArray())
+
+  it("前の世代の鍵で解いて写し、新しい世代の e1 で書き戻す。グループの行には触れない", async () => {
+    await seed()
+    await sealLocalRows(db, oldKey)
+    expect(await rawItems()).not.toContain("牛乳")
+    const before = await db.items.toArray()
+    await requestResetWithCopy(
+      USER,
+      { key: oldKey, withoutCopy: false, request: async () => {}, isRefused: () => false },
+      status(1, resetAt)
+    )
+    expect((await readResetCopy(db))?.rowCount).toBe(4)
+    // 写しても、端末の行は e1 のまま
+    expect(await db.items.toArray()).toEqual(before)
+    await retirePersonalData(db, USER, 2, oldKey)
+    expect((await db.items.toArray()).map((row) => row.name)).toEqual(["みんなの卵"])
+
+    const { received, transport } = mergeServer()
+    const key = await newKey(2)
+    await restoreResetCopy(db, USER, key, false, transport)
+    expect(await openRecord(key, "items", ITEM, { ...received[0].items[0] }, true)).toMatchObject({ name: "牛乳", memo: "低脂肪" })
+    expect(JSON.stringify(received)).not.toMatch(/e1\.p1\./)
+  })
+
+  it("書き換えの途中（平文と e1 が混ざる）で作り直しに気づいても、全部を写す", async () => {
+    await seed()
+    await setMeta(db, "dataGeneration", 1)
+    await db.items.add(item(uuid(20), "豆腐"))
+    await sealLocalRows(db, oldKey)
+    await db.items.update(uuid(20), { name: "絹豆腐" })
+    await retirePersonalData(db, USER, 2, oldKey)
+    expect(await readResetCopy(db)).toMatchObject({ phase: "ask", rowCount: 5 })
+    await resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
+    const { received, transport } = mergeServer()
+    const key = await newKey(2)
+    await restoreResetCopy(db, USER, key, false, transport)
+    const names = await Promise.all(received[0].items.map(async (row) => (await openRecord(key, "items", row.id, { ...row }, true)).name))
+    expect(names.sort()).toEqual(["牛乳", "絹豆腐"].sort())
+  })
+
+  it("鍵が閉じていれば解けないので、申し込みの時の写しを使い、行だけを消す", async () => {
+    await seed()
+    await sealLocalRows(db, oldKey)
+    await saveResetCopy(db, USER, oldKey)
+    await settleResetCopy(db, status(1, resetAt))
+    await retirePersonalData(db, USER, 2, null)
+    expect(await personalCounts()).toBe(0)
+    expect(await readResetCopy(db)).toMatchObject({ phase: "restore", rowCount: 4 })
   })
 })
 
@@ -345,7 +401,7 @@ describe("書き戻し", () => {
   it("聞いている間（ask）と、前の世代の鍵では送らない", async () => {
     await seed()
     await setMeta(db, "dataGeneration", 1)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     const { transport } = mergeServer()
     await restoreResetCopy(db, USER, await newKey(2), false, transport)
     await resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
@@ -358,7 +414,7 @@ describe("書き戻し", () => {
     await copyThenRetire()
     const view = (await readResetCopyView(USER))!
     await db.items.add(item(uuid(20), "豆腐"))
-    await retirePersonalData(db, USER, 3, true)
+    await retirePersonalData(db, USER, 3, oldKey)
     await resolveResetCopy(USER, view, "discard")
     expect((await readResetCopy(db))?.rowCount).toBe(5)
   })
@@ -373,7 +429,7 @@ describe("同期エンジンとのつながり", () => {
       userId: USER,
       api: server.api,
       keys: device.keys,
-      retire: (g, readable) => retirePersonalData(db, USER, g, readable),
+      retire: (g, key) => retirePersonalData(db, USER, g, key),
     })
     const { received, transport } = mergeServer(generation)
     const push = vi.fn(async (input: SyncPushInput) => ({
@@ -434,7 +490,7 @@ describe("同期エンジンとのつながり", () => {
     const { engine, server, pull } = await setup(1)
     await engine.sync()
     server.state.keySet = { ...server.state.keySet!, resetExecuteAfter: resetAt } as never
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, oldKey)
     await settleResetCopy(db, status(1, resetAt))
     vi.spyOn(db.keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
     await engine.sync()
@@ -450,7 +506,7 @@ describe("同期エンジンとのつながり", () => {
       id: uuid(30), name: "先週", status: "completed", purchasedAt: TIME, completedAt: TIME, location: "駅前の店",
       createdAt: TIME, updatedAt: TIME,
     } as never)
-    await retirePersonalData(db, USER, 2, true)
+    await retirePersonalData(db, USER, 2, oldKey)
     await resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
     const { received, transport } = mergeServer()
     await restoreResetCopy(db, USER, await newKey(2), false, transport)

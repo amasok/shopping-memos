@@ -6,7 +6,8 @@ import { getMeta, setMeta } from "@/lib/db/meta"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { createFakeKeys, createFakeServer, type ServerRow } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
 import { openRecord, sealRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { queryItems } from "@/hooks/data/catalogQueries"
 import type { SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { SyncEngine } from "../SyncEngine"
 
@@ -53,6 +54,11 @@ async function setup(rows: ServerRow[] = [], version = 1) {
 }
 const sentPatches = (push: { mock: { calls: Array<[SyncPushInput]> } }) =>
   push.mock.calls.flatMap(([input]) => input.operations.map((o) => (o as { patch?: Record<string, unknown> }).patch ?? {}))
+/** 画面に出る商品の名前 */
+const shownNames = async (key: ValueKey) => {
+  const items = await queryItems({ db: database, queue: true, openKey: () => key }, { groupId: undefined })
+  return Object.fromEntries(items.map((item) => [item.id, item.name]))
+}
 
 beforeEach(() => {
   database = new ShoppingMemosDB(`engine-e2ee-${crypto.randomUUID()}`)
@@ -112,7 +118,7 @@ describe("送る値", () => {
     expect(JSON.stringify(await database.syncQueue.toArray())).not.toContain("牛乳")
   })
 
-  it("鍵が閉じている間は同期を止め、開くと送る", async () => {
+  it("暗号化を始めたと知らない端末は、鍵が閉じている間は同期を止め、開くと送る", async () => {
     const { device, server, push, pull, instance } = await setup()
     device.state.key = null
     await database.syncQueue.add(queueOp(1, {}))
@@ -155,7 +161,7 @@ describe("送る値", () => {
 })
 
 describe("受けた値", () => {
-  it("e1 の値を解いて端末の DB に入れ、解けない値は「（読めない値）」にする", async () => {
+  it("e1 の値はそのまま端末の DB に入れ、読むときに解く。解けない値は「（読めない値）」と出す", async () => {
     const { device, pull, instance } = await setup()
     const other = { version: 1, key: await importAesKey(generateDataKey()) }
     const good = await sealRecord(device.state.key!, "items", ITEM, itemRow())
@@ -164,7 +170,8 @@ describe("受けた値", () => {
     const moved = { ...good, id: uuid(6) }
     pull.mockResolvedValue(page({ items: [good, bad, moved] as never }))
     await instance.sync()
-    const names = Object.fromEntries((await database.items.toArray()).map((item) => [item.id, item.name]))
+    expect((await database.items.get(ITEM))?.name).toBe(good.name)
+    const names = await shownNames(device.state.key!)
     expect(names).toEqual({ [ITEM]: "牛乳", [uuid(5)]: UNREADABLE_TEXT, [uuid(6)]: UNREADABLE_TEXT })
   })
 
@@ -192,7 +199,7 @@ describe("受けた値", () => {
     server.state.keySet!.migratedAt = null
     pull.mockResolvedValue(page({ items: [itemRow()] as never }))
     await instance.sync()
-    expect((await database.items.get(ITEM))?.name).toBe("牛乳")
+    expect(await shownNames(device.state.key!)).toEqual({ [ITEM]: "牛乳" })
     expect(await openRecord(device.state.key!, "items", ITEM, rows[0].values, true)).toEqual({ name: "牛乳" })
     expect(server.state.keySet!.migratedAt).not.toBeNull()
   })
@@ -201,6 +208,7 @@ describe("受けた値", () => {
 describe("鍵の世代が変わったとき", () => {
   it("作り直した後のほかの端末は古い鍵で書けず、端末の値を残したまま解除に戻る", async () => {
     const { server, device, push, pull, instance } = await setup()
+    const key = device.state.key!
     await instance.sync()
     pull.mockClear()
     await database.items.add({ id: ITEM, name: "牛乳", quantity: 1, tagIds: [], createdAt: new Date(TIME), updatedAt: new Date(TIME) })
@@ -217,12 +225,13 @@ describe("鍵の世代が変わったとき", () => {
     await instance.sync()
     expect(device.keys.discard).toHaveBeenCalledWith(USER)
     expect(pull).not.toHaveBeenCalled()
-    expect((await database.items.get(ITEM))?.name).toBe("牛乳")
+    expect(await shownNames(key)).toEqual({ [ITEM]: "牛乳" })
     expect(await getMeta(database, "cursor")).toBeUndefined()
   })
 
   it("pull の世代が違えば、受けた行を反映しない", async () => {
     const { server, device, pull, instance } = await setup()
+    const key = device.state.key!
     await database.items.add({ id: ITEM, name: "牛乳", quantity: 1, tagIds: [], createdAt: new Date(TIME), updatedAt: new Date(TIME) })
     pull.mockImplementation(async () => {
       server.state.keySet!.generation = 2
@@ -230,7 +239,7 @@ describe("鍵の世代が変わったとき", () => {
     })
     await instance.sync()
     expect(device.state.key).toBeNull()
-    expect((await database.items.get(ITEM))?.name).toBe("牛乳")
+    expect(await shownNames(key)).toEqual({ [ITEM]: "牛乳" })
   })
 })
 

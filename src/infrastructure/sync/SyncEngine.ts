@@ -13,12 +13,21 @@ import {
   type SyncPushResult,
 } from "@/shared/schemas/sync"
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
+import { WritePlan } from "@/infrastructure/local/rowCipher"
 import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
-import { hasOutdatedValues, hasPersonalPlaintext, hasPlainValues, needsSealing, openServerChanges, sealQueue } from "./personalValues"
+import {
+  hasOutdatedValues,
+  hasPersonalPlaintext,
+  hasPlainValues,
+  needsSealing,
+  sealLocalRows,
+  sealQueue,
+  toStoredChanges,
+} from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -28,8 +37,10 @@ import { hasOutdatedValues, hasPersonalPlaintext, hasPlainValues, needsSealing, 
  * - pull: hasMore が false になるまでカーソルで取る。所属グループが変わったら、抜けたグループのデータを消してカーソルなしで取り直す
  * - ネットワークエラー・5xx は指数バックオフ（2 秒〜5 分）、401 はセッション切れで止まる、CLIENT_TOO_OLD でも止まる
  * - 同期は 1 本だけ（タブの中は実行中の Promise、タブ間は Web Locks）
- * - 個人の行の名前・メモ・購入場所は、送る前に暗号化し、受けた後に解く。鍵が閉じている間は同期しない。
- *   push と pull の後に、サーバーに残った平文を暗号化し直す（#299 の段階 3）
+ * - 個人の行の名前・メモ・購入場所は、端末の DB でもキューでも `e1.` のまま扱う（#299 の段階 4）。同期の前に、端末に残った
+ *   平文を書き換え、push と pull の後に、サーバーに残った平文を暗号化し直す
+ * - 鍵が閉じている間も push と pull を続ける。暗号の処理が要る操作は、鍵が開くまで送らずに待つ。受けた個人の行の平文は
+ *   入れずに飛ばし、カーソルと同じトランザクションで印（heldPlaintext）を付け、鍵が開いた最初の同期で取り直す
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -65,10 +76,13 @@ interface LockManagerLike {
 }
 
 /** 個人のデータの暗号化（#299） */
-export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate">
+export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate" | "closedGeneration">
 
-/** 1 回の同期で使う鍵。sealing が false なら、まだ暗号化を始められないので平文で送る */
-type SyncCipher = { key: ValueKey; sealing: boolean }
+/**
+ * 1 回の同期で使う鍵。鍵が閉じていれば key は null。
+ * sealing が false なら、まだ暗号化を始められないので平文で送る（鍵が閉じているときは、いつも true）
+ */
+type SyncCipher = { key: ValueKey | null; generation: number; sealing: boolean }
 
 export interface SyncEngineOptions {
   db: ShoppingMemosDB
@@ -250,21 +264,23 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     if (this.stopped || this.state.sessionExpired || this.state.clientTooOld) return
     this.clearTimer("retryTimer")
-    const { e2ee, resetCopy } = this.options
+    const { db, e2ee, resetCopy } = this.options
     try {
-      const cipher = e2ee ? await e2ee.begin() : null
+      const cipher = e2ee ? await this.beginCipher(e2ee) : null
       if (e2ee && !cipher) return
+      const key = cipher?.key ?? null
+      if (key && cipher?.sealing) await sealLocalRows(db, key, () => this.stopped)
       // 写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
       // 前の写しは残っているので、最後に再試行を予約する
       let copyError: unknown = null
       const keepCopyError = (error: unknown) => {
         copyError ??= error
       }
-      if (cipher?.sealing && !this.stopped) await resetCopy?.restore(cipher.key).catch(keepCopyError)
+      if (key && cipher?.sealing && !this.stopped) await resetCopy?.restore(key).catch(keepCopyError)
       await this.push(cipher)
       await this.pull(cipher)
-      if (cipher && !this.stopped) await resetCopy?.refresh(cipher.key).catch(keepCopyError)
-      if (e2ee && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
+      if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepCopyError)
+      if (e2ee && key && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
       // push と pull はできたので、写しの失敗（端末の容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
       if (copyError !== null) return this.handleError(classifySyncError(copyError), copyError, true)
@@ -294,25 +310,39 @@ export class SyncEngine {
 
   // ---- 暗号化（#299） ----
 
-  /** 応答の鍵の世代が手元の鍵と違う（か、outdated）なら、鍵を確かめ直す。前の版のサーバーは世代を返さない */
+  /** この同期で使う鍵。暗号化を始めた利用者なら、鍵が閉じていても同期する。同期できなければ null */
+  private async beginCipher(e2ee: SyncE2ee): Promise<SyncCipher | null> {
+    const opened = await e2ee.begin()
+    if (opened) return { ...opened, generation: opened.key.version }
+    const generation = e2ee.closedGeneration()
+    return generation === null ? null : { key: null, generation, sealing: true }
+  }
+
+  /**
+   * 応答の鍵の世代が手元の鍵と違う（か、outdated）なら、鍵を確かめ直す。前の版のサーバーは世代を返さない。
+   * 鍵が閉じていれば確かめられないので、同期だけをやめる（端末の行は、鍵の読み戻しの後に EncryptionGate が片づける）
+   */
   private async isKeyUsable(
     cipher: SyncCipher | null,
     generation: number | null | undefined,
     outdated = false
   ): Promise<boolean> {
-    if (!cipher || (!outdated && (generation === undefined || generation === cipher.key.version))) return true
-    return this.options.e2ee!.recheck()
+    if (!cipher || (!outdated && (generation === undefined || generation === cipher.generation))) return true
+    return cipher.key !== null && this.options.e2ee!.recheck()
   }
 
-  /** サーバーの行を、端末の DB に入れる形にする（反映のトランザクションの前に呼ぶ） */
-  private async openChanges<T extends Partial<ServerChanges>>(cipher: SyncCipher | null, changes: T): Promise<T> {
+  /** サーバーの行を、端末の DB に入れる形にする（反映のトランザクションの前に呼ぶ）。held は、飛ばした平文があるか */
+  private async storedChanges<T extends Partial<ServerChanges>>(
+    cipher: SyncCipher | null,
+    changes: T
+  ): Promise<{ changes: T; held: boolean }> {
     const { db, e2ee } = this.options
-    if (!cipher || !e2ee) return changes
+    if (!cipher || !e2ee) return { changes, held: false }
     // 移行済みのはずなのに平文が来た。グループが消えて、移行済みでなくなったのかもしれない
-    if (e2ee.isMigrated() && (await hasPersonalPlaintext(db, changes)) && !(await e2ee.recheck())) {
+    if (cipher.key && e2ee.isMigrated() && (await hasPersonalPlaintext(db, changes)) && !(await e2ee.recheck())) {
       throw new KeyUnusable()
     }
-    return openServerChanges(db, cipher.key, changes, e2ee.isMigrated())
+    return toStoredChanges(db, changes, { ...cipher, migrated: e2ee.isMigrated() })
   }
 
   // ---- push ----
@@ -326,31 +356,53 @@ export class SyncEngine {
     let limit: number = REQUEST_LIMITS.pushOperations
     for (;;) {
       if (this.stopped) return
-      if (cipher && sealing) await sealQueue(db, cipher.key)
+      if (cipher?.key && sealing) await sealQueue(db, cipher.key)
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
-      const batch = await db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], async () => {
-        const pending = await db.syncQueue
+      const plan = new WritePlan()
+      const takeBatch = async (): Promise<SyncQueueItem[] | null> => {
+        let pending = await db.syncQueue
           .orderBy("seq")
           .filter((op) => op.status === "pending")
           .limit(limit)
           .toArray()
         // 書き換えた後に、ほかのタブが平文を積んだ。送らずに、書き換えからやり直す
         // （平文のない操作では待たない。Dexie の要求を挟まない await が続くとトランザクションが閉じる）
-        if (sealing) {
-          if (cipher && pending.some((op) => hasOutdatedValues(op, cipher.key))) return null
+        if (cipher?.key && sealing) {
+          if (pending.some((op) => hasOutdatedValues(op, cipher.generation))) return null
           for (const op of pending) if (hasPlainValues(op) && (await needsSealing(db, op))) return null
+        }
+        // 鍵が閉じていれば、暗号の処理が要る操作（平文・前の世代の値・名前の照合で補うもの）の手前までを送る
+        // （後の操作だけを先に送ると、順が入れ替わる）
+        if (cipher && !cipher.key) {
+          for (const [index, op] of pending.entries()) {
+            const needsKey =
+              hasOutdatedValues(op, cipher.generation) ||
+              needsCompoundBackfill(op) ||
+              (hasPlainValues(op) && (await needsSealing(db, op)))
+            if (!needsKey) continue
+            pending = pending.slice(0, index)
+            break
+          }
         }
         // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
         // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
         const prepared: SyncQueueItem[] = []
         for (const op of pending) {
-          prepared.push(needsCompoundBackfill(op) ? { ...op, patch: await backfillCompoundPatch(db, op) } : op)
+          const patch = needsCompoundBackfill(op)
+            ? await backfillCompoundPatch(db, op, (name, rows, isPersonal) =>
+                cipher ? plan.open(cipher.key, name, rows, isPersonal) : [...rows]
+              )
+            : op.patch
+          prepared.push(patch === op.patch ? op : { ...op, patch })
         }
         // attempted: 送った印。レスポンスが届かずに pending に戻しても、圧縮の対象にしない（サーバーで処理済みかもしれない）
         await db.syncQueue.bulkPut(prepared.map((op) => ({ ...op, status: "inflight" as const, attempted: true })))
         return prepared
-      })
+      }
+      const batch = await plan.run(() =>
+        db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], takeBatch)
+      )
       if (batch === null) continue
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)
@@ -410,6 +462,7 @@ export class SyncEngine {
     const { db } = this.options
     const entityOf = new Map(batch.map((op) => [op.id, op.entity]))
     const results: SyncPushResult[] = []
+    let held = false
     for (const result of received) {
       const entity = entityOf.get(result.opId)
       if (!entity || !result.serverRow) {
@@ -417,15 +470,18 @@ export class SyncEngine {
         continue
       }
       const table = TABLE_OF[entity]
-      const opened: Partial<ServerChanges> = await this.openChanges(cipher, { [table]: [result.serverRow] })
-      results.push({ ...result, serverRow: opened[table]![0] })
+      const received: Partial<ServerChanges> = { [table]: [result.serverRow] }
+      const stored = await this.storedChanges(cipher, received)
+      held ||= stored.held
+      results.push({ ...result, serverRow: stored.changes[table]!.at(0) })
     }
     const byOpId = new Map(results.map((r) => [r.opId, r]))
     const done: string[] = []
     const rows: SyncPushResult[] = []
     let retried = 0
     let refetch = false
-    await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems], async () => {
+    await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems, db.meta], async () => {
+      if (held) await setMeta(db, "heldPlaintext", true)
       for (const op of batch) {
         const result = byOpId.get(op.id)
         const outcome = result ? pushOutcome(result) : "retry"
@@ -465,9 +521,15 @@ export class SyncEngine {
     const { db } = this.options
     const previousGroups = await getMeta(db, "groupIds")
     // カーソルと印は同じトランザクションで読む（間に破棄が入ると、古いカーソルと新しい印の組になるため）
-    let [cursor, epoch] = await db.transaction("r", db.meta, () =>
-      Promise.all([getMeta(db, "cursor"), getMeta(db, "cursorEpoch")])
-    )
+    let [cursor, epoch] = await db.transaction("rw", db.meta, async () => {
+      // 鍵が閉じている間に飛ばした平文を、最初から取り直す。鍵が開いていれば印は付かないので、取り直すのは
+      // 鍵が開いた最初の 1 回だけ。途中で止まっても、カーソルがないか、取り直した所までなので、続きから取れる
+      if (cipher?.key && (await getMeta(db, "heldPlaintext"))) {
+        await deleteMeta(db, "cursor")
+        await deleteMeta(db, "heldPlaintext")
+      }
+      return Promise.all([getMeta(db, "cursor"), getMeta(db, "cursorEpoch")])
+    })
     let firstPage = true
     for (;;) {
       if (this.stopped) return
@@ -500,9 +562,11 @@ export class SyncEngine {
       }
       firstPage = false
 
-      await applyServerChanges(db, await this.openChanges(cipher, page.changes))
+      const { changes, held } = await this.storedChanges(cipher, page.changes)
+      await applyServerChanges(db, changes)
       // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
       const discarded = await db.transaction("rw", db.meta, async () => {
+        if (held) await setMeta(db, "heldPlaintext", true)
         if ((await getMeta(db, "cursorEpoch")) !== epoch) return true
         await setMeta(db, "cursor", page.nextCursor)
         await setMeta(db, "groupIds", page.memberships.groupIds)

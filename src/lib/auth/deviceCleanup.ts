@@ -243,10 +243,11 @@ export async function resetUserDbAfter(
   await withSyncLock(
     userId,
     async () => {
-      const generation = withoutCopy ? null : (deviceKeys.currentKey(userId)?.version ?? null)
-      if (generation !== null && (await userDbExists(userId))) {
+      // 端末の行を解く鍵。サーバーの作業の後に手放すので、先に持っておく
+      const key = withoutCopy ? null : deviceKeys.currentKey(userId)
+      if (key && (await userDbExists(userId))) {
         try {
-          await saveResetCopy(getUserDb(userId), userId, generation)
+          await saveResetCopy(getUserDb(userId), userId, key)
         } catch (cause) {
           throw new ResetCopySaveError({ cause })
         }
@@ -256,7 +257,7 @@ export async function resetUserDbAfter(
       keyVault.revoke(userId)
       if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
       if (await userDbExists(userId)) {
-        await retirePersonalData(getUserDb(userId), userId, nextGeneration, generation !== null)
+        await retirePersonalData(getUserDb(userId), userId, nextGeneration, key)
       }
     },
     locks

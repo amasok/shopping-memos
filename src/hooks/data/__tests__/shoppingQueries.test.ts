@@ -33,12 +33,12 @@ describe("queryLists / queryListItems / queryHistory", () => {
     await list("personal-done", { status: "completed", purchasedAt: at(50) })
     await list("group-open", { groupId: GROUP })
 
-    expect((await queryLists(db, { groupId: undefined })).map((l) => l.id)).toEqual(["personal-open"])
-    expect((await queryLists(db, { groupId: undefined, includeCompleted: true })).map((l) => l.id)).toEqual([
+    expect((await queryLists({ db, queue: false }, { groupId: undefined })).map((l) => l.id)).toEqual(["personal-open"])
+    expect((await queryLists({ db, queue: false }, { groupId: undefined, includeCompleted: true })).map((l) => l.id)).toEqual([
       "personal-open",
       "personal-done",
     ])
-    expect((await queryLists(db, { groupId: undefined, includeAllGroups: true })).map((l) => l.id)).toEqual([
+    expect((await queryLists({ db, queue: false }, { groupId: undefined, includeAllGroups: true })).map((l) => l.id)).toEqual([
       "personal-open",
       "group-open",
     ])
@@ -52,8 +52,8 @@ describe("queryLists / queryListItems / queryHistory", () => {
     await entry("y", "b", 2)
     await entry("x", "b", 3)
 
-    expect((await queryLists(db, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
-    expect((await queryListItems(db, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
+    expect((await queryLists({ db, queue: false }, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
+    expect((await queryListItems({ db, queue: false }, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
   })
 
   it("ゲストのリストとリストの商品もサーバーと同じ作成日時の古い順", async () => {
@@ -64,8 +64,8 @@ describe("queryLists / queryListItems / queryHistory", () => {
     await entry("y", "b", 2)
     await entry("x", "b", 3)
 
-    expect((await queryLists(db, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
-    expect((await queryListItems(db, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
+    expect((await queryLists({ db, queue: false }, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
+    expect((await queryListItems({ db, queue: false }, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
   })
 
   it("日時が ISO 文字列で入っている行（古い端末のデータや E2E の seed）でも作成日時の古い順に並べる", async () => {
@@ -78,9 +78,9 @@ describe("queryLists / queryListItems / queryHistory", () => {
     await list("old", { status: "completed", purchasedAt: at(10).toISOString() as never })
     await list("new", { status: "completed", purchasedAt: at(20) })
 
-    expect((await queryLists(db, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
-    expect((await queryListItems(db, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
-    expect((await queryHistory(db, { groupId: undefined })).map((h) => h.id)).toEqual(["new", "old"])
+    expect((await queryLists({ db, queue: false }, { groupId: undefined })).map((l) => l.id)).toEqual(["b", "a"])
+    expect((await queryListItems({ db, queue: false }, ["b"])).map((e) => e.id)).toEqual(["z", "y", "x"])
+    expect((await queryHistory({ db, queue: false }, { groupId: undefined })).map((h) => h.id)).toEqual(["new", "old"])
   })
 
   it("履歴は購入日時の新しい順にリストの商品つきで出す", async () => {
@@ -90,12 +90,12 @@ describe("queryLists / queryListItems / queryHistory", () => {
     await entry("e1", "old", 1)
     await entry("e2", "new", 2)
 
-    const history = await queryHistory(db, { groupId: undefined })
+    const history = await queryHistory({ db, queue: false }, { groupId: undefined })
 
     expect(history.map((h) => [h.id, h.listItems.map((e) => e.id)])).toEqual([
       ["new", ["e2"]],
       ["old", ["e1"]],
     ])
-    expect((await queryHistory(db, { groupId: undefined, limit: 1, offset: 1 })).map((h) => h.id)).toEqual(["old"])
+    expect((await queryHistory({ db, queue: false }, { groupId: undefined, limit: 1, offset: 1 })).map((h) => h.id)).toEqual(["old"])
   })
 })

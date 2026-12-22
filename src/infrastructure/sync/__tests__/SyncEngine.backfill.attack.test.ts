@@ -290,7 +290,7 @@ describe("needsCompoundBackfill", () => {
 
   it("itemIds が配列で null の patch を補うと、元の patch の location を残して配列にする", async () => {
     await seedList()
-    const patch = await backfillCompoundPatch(database, op(1, { patch: { location: "店", itemIds: null } }))
+    const patch = await backfillCompoundPatch(database, op(1, { patch: { location: "店", itemIds: null } }), (_, rows) => [...rows])
     expect(patch).toEqual({ location: "店", itemIds: [], checkedEntryIds: [] })
   })
 })

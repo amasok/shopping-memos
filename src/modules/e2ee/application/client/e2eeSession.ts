@@ -89,9 +89,9 @@ export function createE2eeSession(params: {
   keys: Pick<DeviceKeys, "currentKey" | "readKeySet" | "rememberKeySet" | "discard">
   /**
    * サーバーの世代を知ったとき、鍵を捨てる前に呼ぶ。端末に残った前の世代の個人の行を片づける（resetCopy.ts の
-   * retirePersonalData）。readable は、今その行を読めるか
+   * retirePersonalData）。key は、その行を読むための今の鍵
    */
-  retire?: (generation: number, readable: boolean) => Promise<void>
+  retire?: (generation: number, key: ValueKey) => Promise<void>
 }) {
   const { userId, api, keys, retire } = params
   /** 暗号化が始まっていると知っている世代 */
@@ -99,6 +99,8 @@ export function createE2eeSession(params: {
   let migrated = false
   /** サーバーの状態を確かめ終えた鍵。開き直すと別の鍵になるので、また確かめる */
   let checkedKey: CryptoKey | null = null
+  /** 確かめたら、知っている世代の鍵がもう使えなかった */
+  let isOutdated = false
 
   const currentKey = (): ValueKey | null => keys.currentKey(userId)
 
@@ -106,7 +108,8 @@ export function createE2eeSession(params: {
   async function check(key: ValueKey): Promise<ServerKeySet | null> {
     const keySet = await api.getKeySet()
     // 失敗したら例外にして、鍵を捨てない（まだ読める行を、読めなくしないため。次の同期でやり直す）
-    if (keySet) await retire?.(keySet.generation, true)
+    if (keySet) await retire?.(keySet.generation, key)
+    isOutdated = !keySet?.ready || keySet.generation !== key.version
     if (keySet?.ready && keySet.generation === key.version) {
       if (keySet.encryptionStartedAt !== null) startedGeneration = keySet.generation
       migrated = keySet.migratedAt !== null
@@ -129,8 +132,8 @@ export function createE2eeSession(params: {
     },
 
     /**
-     * キューに積む値を暗号化する鍵。まだ暗号化を始めていなければ null（平文で積み、送る前に書き換える）。
-     * 始めた後に鍵が閉じていれば、平文を積まないよう KeyClosedError
+     * 端末の DB とキューに入れる値を暗号化する鍵。まだ暗号化を始めていなければ null（平文で入れ、同期の前に書き換える）。
+     * 始めた後に鍵が閉じていれば、平文を入れないよう KeyClosedError
      */
     sealingKey(): ValueKey | null {
       if (startedGeneration === null) return null
@@ -140,7 +143,15 @@ export function createE2eeSession(params: {
     },
 
     /**
-     * 同期を始める前に呼ぶ。暗号化を始めて、送る値の扱いを返す。鍵が閉じている・使えないときは null（同期しない）。
+     * 鍵が閉じているときの同期で使う世代（値は `e1.` のまま送り、受ける）。鍵が開いている・暗号化を始めたと知らない・
+     * 作り直されたと知っているときは null（同期しない）
+     */
+    closedGeneration(): number | null {
+      return currentKey() || isOutdated ? null : startedGeneration
+    },
+
+    /**
+     * 同期を始める前に呼ぶ。暗号化を始めて、送る値の扱いを返す。鍵が閉じている・使えないときは null。
      * sealing が false なのは、サーバーが新しく始めるのを止めているときだけ（平文で同期する）
      */
     async begin(): Promise<{ key: ValueKey; sealing: boolean } | null> {

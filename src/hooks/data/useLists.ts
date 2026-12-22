@@ -1,8 +1,8 @@
 "use client"
 
-import { useLiveQuery } from "dexie-react-hooks"
 import { useCatalogSource } from "./useCatalogSource"
-import { queryListItems, queryLists } from "./shoppingQueries"
+import { queryList, queryListItems, queryLists } from "./shoppingQueries"
+import { useStoreQuery } from "./useStoreQuery"
 
 interface UseListsOptions {
   groupId?: string
@@ -25,12 +25,10 @@ export function useLists(options: UseListsOptions = {}) {
   const effectiveGroupId = "groupId" in options ? groupId : selectedGroupId
 
   // ローカル（Dexie）クエリ
-  const localLists = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryLists(store.db, { groupId: effectiveGroupId, status, includeCompleted, includeAllGroups })
-    },
-    [store, effectiveGroupId, status, includeCompleted, includeAllGroups]
+  const localLists = useStoreQuery(
+    store,
+    (reader) => queryLists(reader, { groupId: effectiveGroupId, status, includeCompleted, includeAllGroups }),
+    [effectiveGroupId, status, includeCompleted, includeAllGroups]
   )
 
   return {
@@ -59,21 +57,17 @@ export function useListsWithItems(options: UseListsWithItemsOptions = {}) {
   const effectiveGroupId = "groupId" in options ? options.groupId : selectedGroupId
 
   // ローカル（Dexie）クエリ - リスト
-  const localLists = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryLists(store.db, { groupId: effectiveGroupId, status, includeCompleted })
-    },
-    [store, effectiveGroupId, status, includeCompleted]
+  const localLists = useStoreQuery(
+    store,
+    (reader) => queryLists(reader, { groupId: effectiveGroupId, status, includeCompleted }),
+    [effectiveGroupId, status, includeCompleted]
   )
 
   // ローカル（Dexie）クエリ - リストアイテム（該当グループのリストに紐づくもの）
-  const localListItems = useLiveQuery(
-    async () => {
-      if (!store || !localLists) return undefined
-      return queryListItems(store.db, localLists.map((list) => list.id))
-    },
-    [store, localLists]
+  const localListItems = useStoreQuery(
+    store,
+    async (reader) => (localLists ? queryListItems(reader, localLists.map((list) => list.id)) : undefined),
+    [localLists]
   )
 
   return {
@@ -97,21 +91,8 @@ export function useList(options: UseListOptions) {
   const { store, awaitingFirstSync, isAuthLoading } = useCatalogSource()
 
   // ローカル（Dexie）クエリ
-  const localList = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return store.db.lists.get(listId)
-    },
-    [store, listId]
-  )
-
-  const localListItems = useLiveQuery(
-    async () => {
-      if (!store) return undefined
-      return queryListItems(store.db, [listId])
-    },
-    [store, listId]
-  )
+  const localList = useStoreQuery(store, (reader) => queryList(reader, listId), [listId])
+  const localListItems = useStoreQuery(store, (reader) => queryListItems(reader, [listId]), [listId])
 
   return {
     list: localList ?? null,

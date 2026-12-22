@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { readResetCopyView, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
+import { newValueKey } from "@/test/valueKey"
 
 /** 作り直しの待ちの写しがある端末の、すべての端末からのログアウト（#299） */
 const A = "user-a"
@@ -42,7 +43,7 @@ beforeEach(async () => {
   Object.defineProperty(window, "location", { configurable: true, value: { ...window.location, assign: vi.fn() } })
   const at = new Date()
   await getUserDb(A).tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
-  await saveResetCopy(getUserDb(A), A, 1)
+  await saveResetCopy(getUserDb(A), A, await newValueKey(1))
   await act(async () => {
     render(
       <AuthProvider>

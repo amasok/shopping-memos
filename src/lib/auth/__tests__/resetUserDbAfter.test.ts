@@ -101,7 +101,7 @@ describe("resetUserDbAfter", () => {
   it("写しを置けない端末でも、写しを残さないと選べば実行でき、前に写した分は書き戻しに残る", async () => {
     const db = await seed()
     await openKey()
-    await saveResetCopy(db, USER, 1)
+    await saveResetCopy(db, USER, { version: 1, key: keyVault.getSnapshot().open!.dataKey })
     await db.tags.add({ id: "t2", name: "後から足した", createdAt: new Date(), updatedAt: new Date() } as never)
     // 大きくなった写しは置けない
     vi.spyOn(crypto.subtle, "encrypt").mockRejectedValue(new DOMException("full", "QuotaExceededError"))

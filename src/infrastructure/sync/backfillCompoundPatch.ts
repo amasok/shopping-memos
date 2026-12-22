@@ -2,6 +2,12 @@ import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 
+type OpenRows = <T extends { id: string }>(
+  name: "items" | "listItems",
+  rows: readonly T[],
+  isPersonal: (row: T) => boolean
+) => T[]
+
 /**
  * 古い形の複合操作の patch を補う（#298 の D4。shopping「古い形の完了・取り消しの操作を送る前に補う」）
  *
@@ -15,7 +21,7 @@ import { REQUEST_LIMITS } from "@/shared/schemas/limits"
  * - リストがユーザー DB にないときは空の配列
  *
  * backfillCompoundPatch は needsCompoundBackfill が true の操作だけに呼ぶ。呼び出し元のトランザクションに
- * lists・listItems・items を含めること
+ * lists・listItems・items を含めること。open は、端末の行を読める形にする（ユーザー DB の個人の名前は `e1.`。#299）
  */
 export function needsCompoundBackfill(op: SyncQueueItem): boolean {
   return (
@@ -26,18 +32,24 @@ export function needsCompoundBackfill(op: SyncQueueItem): boolean {
 }
 
 /** 補った patch を返す（リストがなければ空の配列） */
-export async function backfillCompoundPatch(db: ShoppingMemosDB, op: SyncQueueItem): Promise<Record<string, unknown>> {
+export async function backfillCompoundPatch(
+  db: ShoppingMemosDB,
+  op: SyncQueueItem,
+  open: OpenRows
+): Promise<Record<string, unknown>> {
   const patch = op.patch ?? {}
   const list = await db.lists.get(op.entityId)
   if (!list) {
     return op.type === "finishShopping" ? { ...patch, itemIds: [], checkedEntryIds: [] } : { ...patch, itemIds: [] }
   }
 
-  const entries = await db.listItems.where("listId").equals(list.id).toArray()
+  const isPersonal = () => !list.groupId
+  const entries = open("listItems", await db.listItems.where("listId").equals(list.id).toArray(), isPersonal)
   // 読めない名前（#299）で照合すると、別の商品と取り違える
   const names = new Set(entries.map((e) => e.name).filter((name) => name !== UNREADABLE_TEXT))
   const groupId = list.groupId ?? null
-  const sameName = await db.items.filter((i) => (i.groupId ?? null) === groupId && names.has(i.name)).toArray()
+  const sameScope = await db.items.filter((i) => (i.groupId ?? null) === groupId).toArray()
+  const sameName = open("items", sameScope, isPersonal).filter((i) => names.has(i.name))
   const limit = REQUEST_LIMITS.compoundItemIds
 
   if (op.type === "finishShopping") {
