@@ -160,6 +160,7 @@ describe.skipIf(!TEST_DB_URL)("狙われたアドレスへのチャレンジ・�
         id: crypto.randomUUID(),
         emailHash: repo.hashEmail(email),
         ip: `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`,
+        ipHash: repo.hashIp(`198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`),
         kind,
         createdAt: new Date(clock - (count - i + 1) * MIN),
       }))

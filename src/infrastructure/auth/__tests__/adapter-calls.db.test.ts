@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { createSoftAuthenticator } from "@/test/softAuthenticator"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -25,6 +26,7 @@ interface AdapterCall {
   model: string
   where?: { field: string; operator?: string; value: unknown }[]
   sortBy?: { field: string }
+  data?: Record<string, unknown>
   dataKeys?: string[]
   updateKeys?: string[]
   select?: string[]
@@ -42,6 +44,7 @@ vi.mock("better-auth/adapters/drizzle", async (importOriginal) => {
       model: args.model,
       where: args.where as AdapterCall["where"],
       sortBy: args.sortBy as AdapterCall["sortBy"],
+      data: args.data as AdapterCall["data"],
       dataKeys: args.data ? Object.keys(args.data as object) : undefined,
       updateKeys: args.update ? Object.keys(args.update as object) : undefined,
       select: args.select as string[] | undefined,
@@ -123,7 +126,10 @@ describe.skipIf(!TEST_DB_URL)("Better Auth が adapter に送る呼び出し（�
   afterAll(async () => {
     if (!db) return
     if (userIds.length) await db.delete(schema.users).where(drizzle.inArray(schema.users.id, userIds))
-    if (ips.length) await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.ip, ips))
+    if (ips.length) {
+      const hashIp = createKeyedHasher(resolveAuthEnv({}).otpEventHmacKey, "otpEventsIp")
+      await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.ipHash, ips.map(hashIp)))
+    }
     await client.end()
   })
 
@@ -233,6 +239,47 @@ describe.skipIf(!TEST_DB_URL)("Better Auth が adapter に送る呼び出し（�
     // ユーザーの更新で email を書き換えない（書き換えるなら emailHash も要る）
     for (const c of userCalls.filter((c) => c.method === "update" || c.method === "updateMany")) {
       expect(c.updateKeys ?? []).not.toContain("email")
+    }
+
+    // --- 認証の記録（#306 の design D1・リスク。Better Auth の更新で列の使い方が変わったら気づけるように） ---
+    const HMAC_VALUE = /^[A-Za-z0-9_-]{43}$/
+    const wheres = (calls: AdapterCall[]) => calls.flatMap((c) => c.where ?? [])
+    const of = (...models: string[]) => recorded.calls.filter((c) => models.includes(c.model))
+
+    // セッション: IP と User-Agent は作るときだけ書き、検索・並び・更新に使わない
+    const sessionCalls = of("session", "authSessions")
+    expect(sessionCalls.filter((c) => c.method === "create").length).toBeGreaterThan(0)
+    for (const c of sessionCalls) {
+      for (const field of ["ipAddress", "userAgent"]) {
+        expect((c.where ?? []).map((w) => w.field)).not.toContain(field)
+        expect(c.sortBy?.field).not.toBe(field)
+        expect(c.updateKeys ?? []).not.toContain(field)
+      }
+    }
+
+    // 検証: 識別子はいつも HMAC で書く。value は検索に使わない
+    const verificationCalls = of("verification", "authVerifications")
+    const verificationCreates = verificationCalls.filter((c) => c.method === "create")
+    expect(verificationCreates.length).toBeGreaterThan(0)
+    for (const c of verificationCreates) expect(c.data?.identifier).toMatch(HMAC_VALUE)
+    expect(wheres(verificationCalls).map((w) => w.field)).not.toContain("value")
+    const identifierWheres = wheres(verificationCalls).filter((w) => w.field === "identifier")
+    expect(identifierWheres.length).toBeGreaterThan(0)
+    for (const w of identifierWheres) expect(w.operator ?? "eq").toBe("eq")
+    // コードの送信からログインまでと、パスキーの登録・ログインの where に、メールアドレスは出ない（どのモデルでも）
+    for (const w of wheres(recorded.calls)) expect(String(w.value)).not.toContain("@")
+
+    // 回数制限: key は等号だけで、内側に届くのは HMAC だけ
+    const rateLimitCalls = of("rateLimit", "rateLimits")
+    const rateLimitKeys = wheres(rateLimitCalls).filter((w) => w.field === "key")
+    expect(rateLimitKeys.length).toBeGreaterThan(0)
+    for (const w of rateLimitKeys) {
+      expect(w.operator ?? "eq").toBe("eq")
+      expect(w.value).toMatch(HMAC_VALUE)
+    }
+    for (const c of rateLimitCalls) {
+      if (c.data) expect(c.data.key).toMatch(HMAC_VALUE)
+      expect(c.updateKeys ?? []).not.toContain("key")
     }
   })
 })

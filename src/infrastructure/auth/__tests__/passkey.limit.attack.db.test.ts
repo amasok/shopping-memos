@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup";
+import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash";
 import {
   createSoftAuthenticator,
   type SoftAuthenticator,
@@ -95,10 +96,12 @@ describe.skipIf(!TEST_DB_URL)("パスキーの上限と通知（実 DB・攻撃�
         ),
       );
     }
-    if (ips.length)
+    if (ips.length) {
+      const hashIp = createKeyedHasher(resolveAuthEnv({}).otpEventHmacKey, "otpEventsIp");
       await db
         .delete(schema.otpEvents)
-        .where(drizzle.inArray(schema.otpEvents.ip, ips));
+        .where(drizzle.inArray(schema.otpEvents.ipHash, ips.map(hashIp)));
+    }
     await client.end();
   });
 

@@ -78,7 +78,7 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
 
   beforeEach(async () => {
     restoreEnv(["FIELD_ENCRYPTION_KEYS", "FIELD_ENCRYPTION_ACTIVE_KEY", "FIELD_ENCRYPTION_WRITE"])
-    await ctx.raw`TRUNCATE users, groups, items, tags, shopping_lists, list_items, sync_operations, passkeys CASCADE`
+    await ctx.raw`TRUNCATE users, groups, items, tags, shopping_lists, list_items, sync_operations, passkeys, otp_events, auth_verifications CASCADE`
   })
 
   function aad(table: string, column: string) {
@@ -241,7 +241,50 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
         .where(ctx.drizzle.eq(ctx.schema.users.id, user))
       expect(row).toEqual({ name: "はなこ", email: `${user}@example.com` })
     })
+
+    it("平文のセッション・検証・otp_events が暗号文になり、読むと元の値に戻る（#306）", async () => {
+      const user = await newUser()
+      const ids = await plainAuthRecords(user)
+      const result = await run("encrypt", { limit: 1000 })
+      expect(result).toMatchObject({ processed: 4, skipped: 0, remaining: 0 })
+      for (const value of await rawAuthValues(ids)) expect(value).toMatch(/^s1\.1\./)
+      expect(await appAuthValues(ids)).toEqual(AUTH_VALUES)
+      // 書き戻しは ip_hash を埋めない（だから切り替えから 24 時間待って流す。design の「本番の手順」）
+      const [event] = await ctx.raw`SELECT ip_hash FROM otp_events WHERE id = ${ids.event}`
+      expect(event.ip_hash).toBeNull()
+    })
   })
+
+  const AUTH_VALUES = ["203.0.113.5", "TestBrowser/1.0", '{"name":"taro@example.com"}', "203.0.113.5"]
+
+  /** 切り替えの前のコードが書いた、平文の認証の記録 */
+  async function plainAuthRecords(user: string) {
+    const ids = { session: crypto.randomUUID(), verification: crypto.randomUUID(), event: crypto.randomUUID() }
+    await ctx.raw`INSERT INTO auth_sessions (id, expires_at, token, ip_address, user_agent, user_id)
+      VALUES (${ids.session}, now() + interval '1 day', ${ids.session}, ${AUTH_VALUES[0]}, ${AUTH_VALUES[1]}, ${user})`
+    await ctx.raw`INSERT INTO auth_verifications (id, identifier, value, expires_at)
+      VALUES (${ids.verification}, 'x', ${AUTH_VALUES[2]}, now() + interval '5 minutes')`
+    await ctx.raw`INSERT INTO otp_events (id, email_hash, ip, kind) VALUES (${ids.event}, 'h', ${AUTH_VALUES[3]}, 'sent')`
+    return ids
+  }
+
+  type AuthIds = Awaited<ReturnType<typeof plainAuthRecords>>
+
+  async function rawAuthValues(ids: AuthIds): Promise<string[]> {
+    const [s] = await ctx.raw`SELECT ip_address, user_agent FROM auth_sessions WHERE id = ${ids.session}`
+    const [v] = await ctx.raw`SELECT value FROM auth_verifications WHERE id = ${ids.verification}`
+    const [e] = await ctx.raw`SELECT ip FROM otp_events WHERE id = ${ids.event}`
+    return [s.ip_address, s.user_agent, v.value, e.ip]
+  }
+
+  async function appAuthValues(ids: AuthIds) {
+    const { authSessions, authVerifications, otpEvents } = ctx.schema
+    const { eq } = ctx.drizzle
+    const [s] = await ctx.db.select().from(authSessions).where(eq(authSessions.id, ids.session))
+    const [v] = await ctx.db.select().from(authVerifications).where(eq(authVerifications.id, ids.verification))
+    const [e] = await ctx.db.select().from(otpEvents).where(eq(otpEvents.id, ids.event))
+    return [s.ipAddress, s.userAgent, v.value, e.ip]
+  }
 
   describe("rekey", () => {
     const k1 = "1:dGVzdC1vbmx5LWZpZWxkLWtleS12MS0wMDAwMDAwMDA="
@@ -263,6 +306,25 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       const status = await itemsNameStatus()
       expect(status.versions["1"] ?? 0).toBe(0)
       expect(status.versions["2"]).toBe(1)
+    })
+
+    it("鍵の入れ替えは認証の記録の列にも効く（#306）", async () => {
+      process.env.FIELD_ENCRYPTION_KEYS = k1
+      process.env.FIELD_ENCRYPTION_ACTIVE_KEY = "1"
+      const user = await newUser()
+      const ids = await plainAuthRecords(user)
+      await run("encrypt", { limit: 1000 })
+      for (const value of await rawAuthValues(ids)) expect(value).toMatch(/^s1\.1\./)
+
+      process.env.FIELD_ENCRYPTION_KEYS = `${k1},${k2}`
+      process.env.FIELD_ENCRYPTION_ACTIVE_KEY = "2"
+      let remaining = Infinity
+      for (let i = 0; i < 10 && remaining > 0; i++) {
+        remaining = ((await run("rekey", { limit: 2 })) as import("../backfill").BackfillRunResult).remaining
+      }
+      expect(remaining).toBe(0)
+      for (const value of await rawAuthValues(ids)) expect(value).toMatch(/^s1\.2\./)
+      expect(await appAuthValues(ids)).toEqual(AUTH_VALUES)
     })
 
     it("rekey は読んだ後にユーザーが書き換えた値を上書きしない", async () => {
@@ -340,11 +402,15 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
 
   it("schema の暗号化する列をすべて対象にする", () => {
     expect(ctx.backfill.backfillTargets().map((t) => `${t.table}.${t.column}`)).toEqual([
+      "auth_sessions.ip_address",
+      "auth_sessions.user_agent",
+      "auth_verifications.value",
       "groups.name",
       "items.memo",
       "items.name",
       "list_items.memo",
       "list_items.name",
+      "otp_events.ip",
       "passkeys.name",
       "shopping_lists.location",
       "shopping_lists.name",

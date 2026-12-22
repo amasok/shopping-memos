@@ -18,6 +18,13 @@ const EXCLUDED = new Set(
     (p) => path.join(SRC, p)
   )
 )
+/**
+ * このファイルのこの列だけを除く（#306 の移行の間。切り替えの前の平文の行を `ip_hash IS NULL AND ip = <平文>` で拾うため）。
+ * #306 の段階 4 で消す
+ */
+const TEMPORARY_EXCEPTIONS = new Set([
+  "modules/identity/infrastructure/OtpEventRepository.ts: otpEvents.ip",
+])
 const SQL_FUNCTIONS = [
   "eq",
   "ne",
@@ -138,14 +145,18 @@ function refPattern(ref: string): RegExp {
 describe("暗号化する列", () => {
   const encrypted = collectEncryptedColumns()
 
-  it("schema から暗号化する列を集められる（段階 2 でメールを足して 12 列）", () => {
+  it("schema から暗号化する列を集められる（#297 の 12 列と、#306 の認証の記録の 4 列）", () => {
     expect(encrypted.map((e) => e.ref).sort()).toEqual(
       [
+        "authSessions.ipAddress",
+        "authSessions.userAgent",
+        "authVerifications.value",
         "groups.name",
         "items.memo",
         "items.name",
         "listItems.memo",
         "listItems.name",
+        "otpEvents.ip",
         "passkeys.name",
         "shoppingLists.location",
         "shoppingLists.name",
@@ -178,7 +189,9 @@ describe("暗号化する列", () => {
         }
       }
     }
-    expect(violations).toEqual([])
+    // 除いたものが実際に使われていることも確かめる（要らなくなった除外を残さない）
+    expect(violations.filter((v) => TEMPORARY_EXCEPTIONS.has(v)).sort()).toEqual([...TEMPORARY_EXCEPTIONS].sort())
+    expect(violations.filter((v) => !TEMPORARY_EXCEPTIONS.has(v))).toEqual([])
   })
 })
 
