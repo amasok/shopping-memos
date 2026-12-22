@@ -13,6 +13,8 @@ import { generateDataKey, importAesKey, openDeviceCopy } from "@/modules/e2ee/do
 import type { SyncPullOutput } from "@/shared/schemas/sync"
 import {
   readResetCopy,
+  readResetCopyView,
+  resolveResetCopy,
   restoreResetCopy,
   retirePersonalData,
   retireUserData,
@@ -37,6 +39,8 @@ async function seed() {
   await db.items.bulkAdd([item(uuid(2), "牛乳"), item(uuid(5), "みんなの卵", { groupId: GROUP })])
   await setMeta(db, "dataGeneration", 1)
 }
+/** 画面で「書き戻す」を選ぶ */
+const chooseRestore = async () => resolveResetCopy(USER, (await readResetCopyView(USER))!, "restore")
 const newKey = async (version: number) => ({ version, key: await importAesKey(generateDataKey()) })
 const copiedIds = async () => {
   const copy = (await readResetCopy(db))!
@@ -80,7 +84,7 @@ describe("片づけと書き戻しが重なる（Web Locks のないブラウザ
   it("送っている間にもう一度作り直されたら、書き戻しが成功しても写しを消さず、次の世代で送り直す", async () => {
     await seed()
     await retirePersonalData(db, USER, 2, true)
-    await db.keyStore.update("resetCopy", { phase: "restore" })
+    await chooseRestore()
     const { transport } = mergeServer()
     transport.merge.mockImplementationOnce(async () => {
       await db.items.add(item(uuid(20), "豆腐"))
@@ -161,7 +165,7 @@ describe("途中で落ちる", () => {
     await db.items.bulkAdd(ids.map((id) => item(id, "米")))
     await setMeta(db, "dataGeneration", 1)
     await retirePersonalData(db, USER, 2, true)
-    await db.keyStore.update("resetCopy", { phase: "restore" })
+    await chooseRestore()
     const { received, transport } = mergeServer()
     const key = await newKey(2)
     const accept = transport.merge.getMockImplementation()!
@@ -179,7 +183,7 @@ describe("途中で落ちる", () => {
   it("書き戻しが届いた後の、写しを消すところで失敗したら、写しを残してやり直せる", async () => {
     await seed()
     await retirePersonalData(db, USER, 2, true)
-    await db.keyStore.update("resetCopy", { phase: "restore" })
+    await chooseRestore()
     const { transport } = mergeServer()
     const key = await newKey(2)
     const fail = vi.spyOn(db.meta, "put").mockRejectedValueOnce(new DOMException("closed", "AbortError"))
