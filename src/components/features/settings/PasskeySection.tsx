@@ -8,6 +8,8 @@ import { PASSKEY_MESSAGES, passkeyAddErrorMessage } from "@/components/auth/otpM
 import { passkeyNameFromUserAgent } from "@/lib/auth/passkey"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { registerPasskey, signInWithPasskey } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 
@@ -65,12 +67,12 @@ function PasskeySectionContent() {
     setReauthRequired(false)
     const result =
       action.kind === "add"
-        ? await authClient.passkey.addPasskey({
-            name: passkeyNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints ?? 0),
-          })
+        ? await registerPasskey(passkeyNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints ?? 0))
         : await authClient.passkey.deletePasskey({ id: action.id })
     const error = result?.error as ApiError
     if (!error) {
+      // 「暗号化」の欄で、このパスキーでも鍵を開けるようにするかを聞く（#299）
+      if (result && "prf" in result && result.prf) keyVault.addPendingPrf(result.prf)
       if (action.kind === "add") setNotice({ tone: "status", text: PASSKEY_MESSAGES.registered })
       return
     }
@@ -98,11 +100,12 @@ function PasskeySectionContent() {
   /** 今のユーザーのパスキーで確かめ、通ったら操作を続ける（もう一度 10 分を過ぎていると返ったら、繰り返さずに案内する） */
   function verifyAndContinue(action: PendingAction) {
     void guarded(async () => {
-      const result = await authClient.signIn.passkey()
-      if ((result as { error?: ApiError } | undefined)?.error) {
+      const { error, prf } = await signInWithPasskey()
+      if (error) {
         setReauthRequired(true)
         return
       }
+      if (prf) keyVault.addPendingPrf(prf)
       await run(action, false)
     })
   }

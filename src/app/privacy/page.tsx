@@ -1,5 +1,6 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
 import { PageContainer } from "@/components/ui"
 
 export default function PrivacyPolicyPage() {
@@ -9,7 +10,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月9日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月22日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -90,8 +91,41 @@ export default function PrivacyPolicyPage() {
               </p>
             </section>
 
+            <section className="mb-8" data-testid="privacy-encryption">
+              <h2 className="text-lg font-bold text-gray-900 mb-3">8. 個人のデータの暗号化</h2>
+              <p className="text-gray-700 leading-relaxed mb-3">
+                個人のデータを、お使いの端末だけが開ける鍵で暗号化する準備を進めています。
+                いまは鍵の準備だけができます。データの暗号化は、今後のアップデートで始まります。
+              </p>
+              <h3 className="font-bold text-gray-900 mb-2">暗号化が始まると守られるもの</h3>
+              <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
+                {PROTECTED.map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
+              <h3 className="font-bold text-gray-900 mb-2">守られないもの</h3>
+              <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
+                {NOT_PROTECTED.map((text) => (
+                  <li key={text}>{text}</li>
+                ))}
+              </ul>
+              <h3 className="font-bold text-gray-900 mb-2">鍵をなくしたとき</h3>
+              <p className="text-gray-700 leading-relaxed">
+                <strong>{E2EE_MESSAGES.loss}。</strong>
+                鍵そのものと復旧キーは、サーバーに送りません。
+              </p>
+            </section>
+
             <section className="mb-8">
-              <h2 className="text-lg font-bold text-gray-900 mb-3">8. ポリシーの変更</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">9. URL のプレビュー</h2>
+              <p className="text-gray-700 leading-relaxed">
+                メモに URL を書くと、ページの題名や画像を表示するために、その URL をサーバーに送ります。
+                サーバーは URL を記録しません。設定画面の「URL のプレビューを表示する」を切ると、URL を送りません。
+              </p>
+            </section>
+
+            <section className="mb-8">
+              <h2 className="text-lg font-bold text-gray-900 mb-3">10. ポリシーの変更</h2>
               <p className="text-gray-700 leading-relaxed">
                 本ポリシーは、必要に応じて更新されることがあります。
                 重要な変更がある場合は、アプリ内でお知らせします。
@@ -99,7 +133,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-gray-900 mb-3">9. お問い合わせ</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">11. お問い合わせ</h2>
               <p className="text-gray-700 leading-relaxed">
                 本ポリシーに関するご質問は、アプリの開発者までお問い合わせください。
               </p>

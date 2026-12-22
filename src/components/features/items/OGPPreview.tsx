@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { Link as LinkIcon } from "lucide-react"
+import { useOgpPreviewEnabled } from "@/hooks/useOgpPreviewEnabled"
 import { cn } from "@/lib/utils"
 
 interface OGPData {
@@ -89,15 +90,18 @@ function OGPLinkFallback({ url, checked }: { url: string; checked: boolean }) {
 }
 
 export function OGPPreview({ url, checked = false, fallback = "none" }: OGPPreviewProps) {
+  // 設定で切っているときは、URL をサーバーに送らない（#299）
+  const enabled = useOgpPreviewEnabled()
   const { data, isLoading, isError } = useQuery({
     queryKey: ["ogp", url],
     queryFn: () => fetchOGP(url),
     staleTime: 1000 * 60,
     retry: 0,
+    enabled,
   })
 
   if (isLoading) return <OGPSkeleton />
-  if (isError || !data) {
+  if (!enabled || isError || !data) {
     return fallback === "link" ? <OGPLinkFallback url={url} checked={checked} /> : null
   }
 

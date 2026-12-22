@@ -36,6 +36,7 @@ vi.mock("@/components/features/settings/AccountActions", () => ({
   AccountActions: () => <p id="account-online-only-hint">hint</p>,
 }))
 vi.mock("@/components/features/settings/PasskeySection", () => ({ PasskeySection: () => null }))
+vi.mock("@/components/features/settings/EncryptionSection", () => ({ EncryptionSection: () => null }))
 vi.mock("@/components/pwa/InstallPrompt", () => ({ InstallPrompt: () => null }))
 
 import SettingsPage from "../page"

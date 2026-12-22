@@ -176,6 +176,30 @@ export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DEL
   }
 }
 
+/**
+ * 個人のデータを消して作り直すとき（#299）: 同期を止めてサーバーの作業をし、成功したらユーザー DB の中身を空にする。
+ * 次の同期は最初から読み直すので、サーバーに残ったデータ（グループなど）だけが戻る。
+ * 送っていない変更があれば、何もせずに UnsentChangesError（グループの変更まで失わないように）
+ */
+export async function resetUserDbAfter(
+  userId: string,
+  serverWork: () => Promise<unknown>,
+  locks: LockManagerLike | null = defaultLocks()
+): Promise<void> {
+  const work = async () => {
+    const count = await countQueue(userId)
+    if (count > 0) throw new UnsentChangesError(count)
+    await serverWork()
+    if (!(await userDbExists(userId))) return
+    const db = getUserDb(userId)
+    // サーバーの作業の間に積まれた変更（グループの商品など）は、次の同期で送れるように残す
+    const tables = db.tables.filter((table) => table.name !== db.syncQueue.name)
+    await db.transaction("rw", tables, () => Promise.all(tables.map((table) => table.clear())))
+  }
+  if (locks) await locks.request(syncLockName(userId), work)
+  else await work()
+}
+
 /** ユーザー DB があるか（無ければ作らずに false。IndexedDB のない環境では DB もないので false） */
 export async function userDbExists(userId: string): Promise<boolean> {
   if (!isValidUserId(userId) || typeof indexedDB === "undefined") return false

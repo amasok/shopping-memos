@@ -41,6 +41,7 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ sessionKnown: state.auth.status !== "loading", ...state.auth }),
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({
     containerRef: { current: null },

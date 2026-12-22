@@ -130,7 +130,7 @@ describe("パスキーの登録を勧めるボトムシート", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("passkey-prompt-register"))
     })
-    expect(state.addPasskey).toHaveBeenCalledWith({ name: "iPhone" })
+    expect(state.addPasskey).toHaveBeenCalledWith(expect.objectContaining({ name: "iPhone" }))
     expect(screen.queryByTestId("passkey-prompt-register")).toBeNull()
     expect(screen.getByTestId("passkey-prompt-registered")).toHaveTextContent("パスキーを登録しました")
     // 登録しただけでは「あとで」は覚えない
