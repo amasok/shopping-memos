@@ -324,6 +324,26 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
     })
   })
 
+  describe("切り替えをまたいだ送り直し", () => {
+    it("送り直した新しいコードでログインした後は、切り替えの前の古いコードは使えない", async () => {
+      const t = setup()
+      await t.send()
+      const oldOtp = t.lastOtp()
+      // 切り替えの前のコードが書いた行（平文の identifier と value）にする
+      const identifier = createKeyedHasher(t.env.otpEventHmacKey, "authVerificationIdentifier")(`sign-in-otp-${t.email}`)
+      const value = `${await server.createOtpHasher(t.env.secret)(oldOtp)}:0`
+      await client`UPDATE auth_verifications SET identifier = ${`sign-in-otp-${t.email}`}, value = ${value}
+        WHERE identifier = ${identifier}`
+      // 再送の間隔を超えてから送り直す
+      await client`UPDATE otp_events SET created_at = created_at - interval '2 minutes' WHERE email_hash = ${t.repo.hashEmail(t.email)}`
+      await t.send()
+      const newOtp = t.lastOtp()
+      expect((await t.signIn(newOtp)).status).toBe(200)
+      // 同じ数字になった場合も、使ったコードなので通らない
+      expect((await t.signIn(oldOtp)).status).not.toBe(200)
+    })
+  })
+
   describe("DB のエラー", () => {
     it("平文の IP を条件に持つ読み出しが失敗しても、応答とログに IP は出ない", async () => {
       const postgres = (await import("postgres")).default
