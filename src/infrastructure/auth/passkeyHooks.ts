@@ -1,4 +1,5 @@
 import { APIError } from "better-auth/api"
+import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { isSessionFresh } from "@/lib/auth/passkey"
 import { hasReachedPasskeyLimit, type PasskeyRegistrationDecision } from "@/modules/identity/domain/services/passkeyPolicy"
 import { normalizeEmail } from "@/shared/schemas/email"
@@ -158,7 +159,7 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
         try {
           removed = await deps.removeIfOverLimit(returned.userId, returned.id)
         } catch (error) {
-          console.error("[auth] パスキーの件数の数え直しに失敗しました", error)
+          console.error(`[auth] パスキーの件数の数え直しに失敗しました: ${safeErrorSummary(error)}`)
         }
         if (removed) badRequest("PASSKEY_LIMIT", "Too many passkeys")
       }

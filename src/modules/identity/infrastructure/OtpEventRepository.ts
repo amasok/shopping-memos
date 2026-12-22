@@ -4,6 +4,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { normalizeEmail } from "@/shared/schemas/email"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { otpEvents } from "@/infrastructure/db/drizzle/schema"
+import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import {
   OTP_POLICY,
@@ -258,7 +259,7 @@ export class OtpEventRepository {
       await this.purgeExpired(now)
     } catch (error) {
       // 掃除に失敗しても送信は止めない（次の日にまた試す）
-      console.error("[otp-events] 古い記録の削除に失敗しました", error)
+      console.error(`[otp-events] 古い記録の削除に失敗しました: ${safeErrorSummary(error)}`)
     }
   }
 
