@@ -70,11 +70,11 @@ describe("後始末の二重実行", () => {
     let maxActive = 0
     let chain: Promise<unknown> = Promise.resolve()
     const locks = {
-      request: (_name: string, cb: () => Promise<void>) => {
+      request: (_name: string, _options: object, cb: (lock: unknown) => Promise<void>) => {
         const run = chain.then(async () => {
           active++
           maxActive = Math.max(maxActive, active)
-          await cb()
+          await cb({})
           active--
         })
         chain = run.catch(() => {})
@@ -92,7 +92,7 @@ describe("Web Lock の待ち・失敗", () => {
     saveLastKnownUser({ id: A, name: "A", email: "a@example.com" })
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
-    const locks = { request: async (_n: string, cb: () => Promise<void>) => { await held; await cb() } }
+    const locks = { request: async (_n: string, _o: object, cb: (lock: unknown) => Promise<void>) => { await held; await cb({}) } }
     const done = cleanupUserDevice(A, { locks })
     await tick(20)
     expect(readLastKnownUser()?.id).toBe(A)

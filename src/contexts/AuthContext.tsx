@@ -179,6 +179,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 先に消す記録（pendingUserDbDeletion）に入れる。後始末の途中で閉じても次の起動で消し直し、
     // その間に前のユーザーが "offline" で出ることもない
     const prevId = known.id
+    // 入ってきたユーザーが前に消せずに残っていたら、起動の消し直しに消されないよう、先に記録から外す（#354）
+    forgetPendingUserDbDeletion(next.id)
     addPendingUserDbDeletion(prevId)
     void enqueue(async () => {
       // 前のユーザーが入り直した（ログアウトの途中も）なら、消さない
@@ -220,8 +222,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       if (loggingOut.current || cancelled) return
       if (count === 0) {
-        await cleanupUserDevice(prev.id)
-        setExpiredId(null)
+        // ロックを取れなければ、待つ間にほかのタブが積んだ変更を数えずに消さないよう、次の起動で件数から確かめ直す。
+        // 待つ間に入り直した人の鍵と DB も消さない（#354）
+        const abortIf = () => cancelled || loggingOut.current
+        await cleanupUserDevice(prev.id, { abortIf, ifLeft: "sessionEnded" })
+        if (!abortIf()) setExpiredId(null)
       } else {
         // 変更は残すが、そのユーザーをもう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）
         markSessionEnded(prev.id)
@@ -298,12 +303,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // 後始末を待ってから移る（途中で閉じても、lastKnownUser が残るので次の起動でセッション切れとして片付く）
       try {
-        if (userId) await cleanupUserDevice(userId, { discardResetCopy })
+        if (userId) await cleanupUserDevice(userId, { discardResetCopy, ifLeft: discard ? "delete" : "recount" })
         else clearLastKnownUser()
       } catch (cause) {
         // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない
         if (userId) {
-          addPendingUserDbDeletion(userId)
+          addPendingUserDbDeletion(userId, { recheck: !discard })
           // lastKnownUser の ID は次の起動の消し直しから外れるので、ここで消しておく
           clearLastKnownUser(userId)
         }
@@ -332,7 +337,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const discardExpiredUser = useCallback(async () => {
     const id = expiredId
     if (!id) return
-    await enqueue(() => cleanupUserDevice(id))
+    // 待つ間にその人が入り直したら、消さない（#354）
+    const abortIf = () => loggingOut.current || sessionIdRef.current === id
+    await enqueue(() => cleanupUserDevice(id, { abortIf }))
     setExpiredId(null)
   }, [expiredId, enqueue])
 

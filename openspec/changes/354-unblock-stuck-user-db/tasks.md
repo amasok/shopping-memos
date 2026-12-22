@@ -11,13 +11,13 @@
 
 ## 段階 2: 同期のロックと後始末
 
-- [ ] 2.1 `src/lib/db/syncLock.ts` に `requestLockWithin`・`SyncLockTimeoutError` を作り、`LockManagerLike` の `request` を options 付きにする（`SyncEngine.ts` の同じ名前の型はこちらに寄せる）。`withSyncLock` の振る舞いは変えない。既存のテストの偽のロックも新しい形に合わせる
-- [ ] 2.2 `src/infrastructure/sync/SyncEngine.ts` の `loop`・`withLock`・`SyncEngineState`（`stuck`）を直す（D3）。テストは `SyncEngine.test.ts`（「ロックを取れなければ同期中の表示を止めて push しない」「期限の後にロックが空けばやり直しで同期する」「ロックを取った後の長い同期は打ち切らない」「端末の DB の読みが終わらなければロックを取らない」、前のバックオフの予約が残らないこと、止めた後は再試行を予約しないこと、オフラインと数えないこと）
-- [ ] 2.3 `src/contexts/SyncContext.tsx` の `SyncProvider` で、初回の同期の前の `stuck` を案内につなぐ。テストは `src/contexts/__tests__/` の SyncContext のテスト（「初回の同期の前にロックを取れないと案内が出る」「同期済みの端末ではロックを取れなくても案内を出さない」）
-- [ ] 2.4 `deviceCleanup.ts` の `cleanupUserDevice`・`retryPendingUserDbDeletion` と、`AuthContext.tsx` のセッション切れの effect を直す（D4 の 1〜5。`pendingUserDbDeletionRecheck` を足す）。テストは `deviceCleanup.test.ts`・`deviceCleanup.resetCopy.test.ts`・`AuthContext.cleanup.test.tsx`（「ロックを取れなくてもログアウトが終わり DB は残る」「ロックを取られている間は消し直さない」「ログアウトの後にほかのタブが積んだ変更は消し直しで消さない」「破棄したログアウトの消し直しは変更があっても消す」「消し直しの途中で入り直したユーザーの鍵と DB は消さない」「セッション切れの後始末を待つ間に入り直した人の鍵と DB は消さない」「待つ間に入り直したユーザーの DB は記録に入れない」「セッション切れの後始末でロックを取れなければ次の起動で数え直す」「確かめた作り直しの写しはロックを取れなくても消える」）
-- [ ] 2.5 E2E `e2e/auth/stuck-user-db.spec.ts` を足す。`chromium.launchPersistentContext` で 2 つのページを開く
+- [x] 2.1 `src/lib/db/syncLock.ts` に `requestLockWithin`・`SyncLockTimeoutError` を作り、`LockManagerLike` の `request` を options 付きにする（`SyncEngine.ts` の同じ名前の型はこちらに寄せる）。`withSyncLock` の振る舞いは変えない。既存のテストの偽のロックも新しい形に合わせる
+- [x] 2.2 `src/infrastructure/sync/SyncEngine.ts` の `loop`・`withLock`・`SyncEngineState`（`stuck`）を直す（D3）。テストは `SyncEngine.test.ts`（「ロックを取れなければ同期中の表示を止めて push しない」「期限の後にロックが空けばやり直しで同期する」「ロックを取った後の長い同期は打ち切らない」「端末の DB の読みが終わらなければロックを取らない」、前のバックオフの予約が残らないこと、止めた後は再試行を予約しないこと、オフラインと数えないこと）
+- [x] 2.3 `src/contexts/SyncContext.tsx` の `SyncProvider` で、初回の同期の前の `stuck` を案内につなぐ。テストは `src/contexts/__tests__/` の SyncContext のテスト（「初回の同期の前にロックを取れないと案内が出る」「同期済みの端末ではロックを取れなくても案内を出さない」）
+- [x] 2.4 `deviceCleanup.ts` の `cleanupUserDevice`・`retryPendingUserDbDeletion` と、`AuthContext.tsx` のセッション切れの effect を直す（D4 の 1〜5。`pendingUserDbDeletionRecheck` を足す）。テストは `deviceCleanup.test.ts`・`deviceCleanup.resetCopy.test.ts`・`AuthContext.cleanup.test.tsx`（「ロックを取れなくてもログアウトが終わり DB は残る」「ロックを取られている間は消し直さない」「ログアウトの後にほかのタブが積んだ変更は消し直しで消さない」「破棄したログアウトの消し直しは変更があっても消す」「消し直しの途中で入り直したユーザーの鍵と DB は消さない」「セッション切れの後始末を待つ間に入り直した人の鍵と DB は消さない」「待つ間に入り直したユーザーの DB は記録に入れない」「セッション切れの後始末でロックを取れなければ次の起動で数え直す」「確かめた作り直しの写しはロックを取れなくても消える」）
+- [x] 2.5 E2E `e2e/auth/stuck-user-db.spec.ts` を足す。`chromium.launchPersistentContext` で 2 つのページを開く
   - c2「応答しないページがあるまま再ログインすると案内が出る」: 別のページを `for(;;)` で止める。案内が出た後の設定画面のログアウトで、ボタンの下に文が出ることも見る
   - v「古い版の接続が残っていると読み込み直しても案内が出る」: `/manifest.webmanifest` のページから、版 110 で生の接続を開いて持ち続ける
   - a2「初回の同期の前にロックを取れないと案内が出る」: 別のページで `shopping-memos-sync-<userId>` のロックを持ち続ける。ログアウトがゲストの表示まで進むことも見る
-- [ ] 2.6 `docs/features/offline-support.md` の「Dexie のバージョン更新」とロックの説明に、案内と期限を足す
-- [ ] 2.7 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local -- e2e/auth/stuck-user-db.spec.ts`
+- [x] 2.6 `docs/features/offline-support.md` の「Dexie のバージョン更新」とロックの説明に、案内と期限を足す
+- [x] 2.7 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run build`・`npm run test:e2e:local -- e2e/auth/stuck-user-db.spec.ts`（手元では `test:run` の代わりに、変えたファイルに関係する vitest だけを流した。全体は PR の CI に任せる）

@@ -38,7 +38,7 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   SyncEngine: class {
     listeners = new Set<() => void>()
     snapshot = {
-      isOnline: true, isSyncing: false, pendingCount: 3, failedCount: 1, lastSyncAt: null as Date | null, sessionExpired: false, clientTooOld: false,
+      isOnline: true, isSyncing: false, pendingCount: 3, failedCount: 1, lastSyncAt: null as Date | null, sessionExpired: false, clientTooOld: false, stuck: false,
     }
     start = vi.fn(async () => {})
     sync = vi.fn(async () => {})
@@ -57,6 +57,7 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   },
 }))
 
+import { isDbBlocked } from "@/lib/db/versionEvents"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { ToastProvider } from "../ToastContext"
 import { CONFLICT_TOAST_TEXT, RESUME_SYNC_INTERVAL_MS, SyncProvider, useSync } from "../SyncContext"
@@ -196,6 +197,38 @@ describe("SyncProvider", () => {
     expect(() => result.current.sealingKey!()).toThrow("暗号化の鍵を開いてから")
     state.key = { version: 1, key: {} as CryptoKey }
     expect(result.current.sealingKey!()).toBe(state.key)
+  })
+
+  describe("同期を始められないときの案内（#354）", () => {
+    const setSnapshot = (patch: object) =>
+      act(() => {
+        const engine = latest() as unknown as { snapshot: object; listeners: Set<() => void> }
+        engine.snapshot = { ...engine.snapshot, ...patch }
+        engine.listeners.forEach((listener) => listener())
+      })
+
+    it("初回の同期の前にロックを取れないと案内が出る。始められたら消える", () => {
+      renderProvider()
+      expect(isDbBlocked()).toBe(false)
+      setSnapshot({ stuck: true })
+      expect(isDbBlocked()).toBe(true)
+      setSnapshot({ stuck: false })
+      expect(isDbBlocked()).toBe(false)
+    })
+
+    it("同期済みの端末ではロックを取れなくても案内を出さない", () => {
+      renderProvider()
+      setSnapshot({ stuck: true, lastSyncAt: new Date() })
+      expect(isDbBlocked()).toBe(false)
+    })
+
+    it("ログアウトしたら案内を残さない", () => {
+      const view = renderProvider()
+      setSnapshot({ stuck: true })
+      state.user = null
+      view.rerender(<SyncProvider><Probe /></SyncProvider>)
+      expect(isDbBlocked()).toBe(false)
+    })
   })
 
   it("破棄をエンジンに渡す", async () => {

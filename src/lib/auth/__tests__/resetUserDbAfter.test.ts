@@ -51,9 +51,9 @@ describe("resetUserDbAfter", () => {
     const db = await seed()
     const locked: string[] = []
     const locks = {
-      request: async (name: string, work: () => Promise<unknown>) => {
+      request: async (name: string, _options: object, work: (lock: unknown) => Promise<unknown>) => {
         locked.push(name)
-        return work()
+        return work({})
       },
     }
     let tagsDuring = 0
