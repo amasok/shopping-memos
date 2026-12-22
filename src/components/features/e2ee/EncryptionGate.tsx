@@ -62,7 +62,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   const { user, status, sessionCreatedAt } = useAuth()
   const { isMergeCompleted, error: mergeError } = useDataMerge()
   const pathname = usePathname()
-  const api = useE2eeApi()
+  const api = useE2eeApi(user?.id ?? null)
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
   const [flow, setFlow] = useState<Flow | null>(null)
   const [closedFor, setClosedFor] = useState<string | null>(null)
@@ -75,7 +75,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
     user?.name !== "" &&
     (isMergeCompleted || mergeError !== null) &&
     !SKIP_PATHS.includes(pathname)
-  const { data: keySet, isSuccess } = useKeySet(ready)
+  const { data: keySet, isSuccess } = useKeySet(ready ? userId : null)
 
   const sessionAt = sessionCreatedAt?.getTime() ?? null
   const isOpen = vault.open !== null && vault.open.userId === userId
@@ -92,6 +92,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   useEffect(() => {
     if (!shouldTry || !keySet || userId === null) return
     let cancelled = false
+    const startedAt = keyVault.epoch()
     void (async () => {
       let message: string = E2EE_MESSAGES.passkeyNotYet
       for (const prf of keyVault.getSnapshot().pendingPrfs) {
@@ -102,7 +103,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
         }
         if (opened) {
           opened.accountKey.fill(0)
-          keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey })
+          keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey }, startedAt)
           keyVault.clearPendingPrfs()
           write(local, unlockHandledKey(userId), String(sessionAt))
           return

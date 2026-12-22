@@ -95,6 +95,8 @@ export async function createPasskeyWrap(params: {
   accountKey: Bytes
   prf: PasskeyPrf
 }): Promise<string> {
+  // 消した後の値（全部 0）で包むと、誰でも開ける包みになる
+  if (params.prf.output.every((byte) => byte === 0)) throw new Error("PRF output was already cleared")
   const kek = await derivePasskeyKek(params.prf.output, params.userId)
   return wrapAccountKey(kek, passkeySlot(params.prf.credentialId), params.userId, params.generation, params.accountKey)
 }

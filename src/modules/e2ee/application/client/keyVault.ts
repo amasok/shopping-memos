@@ -25,6 +25,7 @@ interface VaultState {
 const EMPTY: VaultState = { open: null, pendingPrfs: [] }
 
 let state: VaultState = EMPTY
+let epoch = 0
 let expiry: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
 
@@ -41,8 +42,9 @@ export const keyVault = {
   getSnapshot: (): VaultState => state,
   getServerSnapshot: (): VaultState => EMPTY,
 
-  setOpen(open: OpenVault): void {
-    update({ ...state, open })
+  /** startedAt は、鍵を開き始めたときの epoch()。その後に clear されていたら、前のユーザーの鍵なので持たない */
+  setOpen(open: OpenVault, startedAt: number): void {
+    if (startedAt === epoch) update({ ...state, open })
   },
 
   /** 同じパスキーの値は新しいもので置き換える */
@@ -55,6 +57,21 @@ export const keyVault = {
     })
   },
 
+  /**
+   * 待っている PRF の値を受け取る。渡した後は、期限や clear で 0 にならない
+   * （使っている途中で消えると、値が全部 0 の、誰でも開ける包みができてしまうため）。
+   * 受け取った側が、使い終わったら fill(0) で消す
+   */
+  takePendingPrfs(): readonly PasskeyPrf[] {
+    clearTimeout(expiry)
+    const taken = state.pendingPrfs
+    if (taken.length > 0) update({ ...state, pendingPrfs: [] })
+    return taken
+  },
+
+  /** 途中で clear された（ログアウト・ユーザーの切り替え）かを見分ける番号 */
+  epoch: (): number => epoch,
+
   clearPendingPrfs(): void {
     clearTimeout(expiry)
     if (state.pendingPrfs.length === 0) return
@@ -64,6 +81,7 @@ export const keyVault = {
 
   /** 鍵も PRF の値も捨てる（ログアウト・ユーザーの切り替え・鍵の作り直し） */
   clear(): void {
+    epoch++
     keyVault.clearPendingPrfs()
     if (state.open) update(EMPTY)
   },

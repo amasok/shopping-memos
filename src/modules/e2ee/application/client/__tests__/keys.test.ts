@@ -11,7 +11,14 @@ import {
 import type { E2eeCell } from "../../../domain/encryptedColumns"
 import { ACCOUNT_SLOT, passkeySlot, RECOVERY_SLOT } from "../../../domain/repositories/KeySetRepository"
 import { e2eeSetupInputSchema } from "@/shared/schemas/e2ee"
-import { createKeySet, openWithPasskey, openWithRecoveryKey, type KeySetWraps, type PasskeyPrf } from "../keyOperations"
+import {
+  createKeySet,
+  createPasskeyWrap,
+  openWithPasskey,
+  openWithRecoveryKey,
+  type KeySetWraps,
+  type PasskeyPrf,
+} from "../keyOperations"
 import { keyVault, PENDING_PRF_TTL_MS } from "../keyVault"
 import { ensurePasskeyWrap } from "../passkeyWraps"
 
@@ -135,11 +142,37 @@ describe("メモリの置き場", () => {
     sessionStorage.clear()
     const { dataKey } = await setup()
     keyVault.addPendingPrf(prf(5))
-    keyVault.setOpen({ userId: USER, generation: 1, dataKey })
+    keyVault.setOpen({ userId: USER, generation: 1, dataKey }, keyVault.epoch())
+    expect(keyVault.getSnapshot().open).not.toBeNull()
     expect(localStorage).toHaveLength(0)
     expect(sessionStorage).toHaveLength(0)
     keyVault.clear()
     expect(keyVault.getSnapshot()).toEqual({ open: null, pendingPrfs: [] })
+  })
+})
+
+describe("使っている途中で捨てたとき", () => {
+  it("受け取った PRF の値は、期限や clear では消えない", () => {
+    vi.useFakeTimers()
+    const value = prf(5)
+    keyVault.addPendingPrf(value)
+    expect(keyVault.takePendingPrfs()).toEqual([value])
+    vi.advanceTimersByTime(PENDING_PRF_TTL_MS)
+    keyVault.clear()
+    expect(value.output).toEqual(new Uint8Array(32).fill(5))
+  })
+
+  it("0 で消した PRF の値では、包みを作らない", async () => {
+    const accountKey = new Uint8Array(32).fill(1)
+    await expect(createPasskeyWrap({ userId: USER, generation: 1, accountKey, prf: prf(0) })).rejects.toThrow()
+  })
+
+  it("開いている途中でログアウトしたら、前のユーザーの鍵を持たない", async () => {
+    const { dataKey } = await setup()
+    const startedAt = keyVault.epoch()
+    keyVault.clear()
+    keyVault.setOpen({ userId: USER, generation: 1, dataKey }, startedAt)
+    expect(keyVault.getSnapshot().open).toBeNull()
   })
 })
 

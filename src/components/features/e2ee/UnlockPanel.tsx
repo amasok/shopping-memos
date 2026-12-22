@@ -75,18 +75,20 @@ export function UnlockPanel({
     }
   }
 
-  async function finish(opened: OpenedKeys) {
-    let allAdded = true
-    for (const prf of keyVault.getSnapshot().pendingPrfs) {
+  async function finish(opened: OpenedKeys, startedAt: number) {
+    const prfs = keyVault.takePendingPrfs()
+    let allAdded = prfs.length > 0
+    for (const prf of prfs) {
       if (!(await ensurePasskeyWrap(api, { userId, keySet, opened, prf }))) allAdded = false
+      prf.output.fill(0)
     }
-    keyVault.clearPendingPrfs()
-    keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey })
+    keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey }, startedAt)
     await onOpened(opened, allAdded)
   }
 
   const openByPasskey = () =>
     guarded(async () => {
+      const startedAt = keyVault.epoch()
       const result = await evaluatePrf(passkeys)
       if (result.status === "cancelled") {
         setMessage(E2EE_MESSAGES.passkeyCancelled)
@@ -95,7 +97,7 @@ export function UnlockPanel({
       const opened = result.status === "ok" ? await openWithPasskey(userId, keySet, result.prf) : null
       if (opened) {
         if (result.status === "ok") result.prf.output.fill(0)
-        await finish(opened)
+        await finish(opened, startedAt)
         return
       }
       // 値が返ったのに解けないときは、復旧キーで開いた後に包みを作り直す
@@ -107,6 +109,7 @@ export function UnlockPanel({
   function openByRecoveryKey(event: FormEvent) {
     event.preventDefault()
     void guarded(async () => {
+      const startedAt = keyVault.epoch()
       const secret = await parseRecoveryKey(value)
       if (!secret) {
         setMessage(E2EE_MESSAGES.recoveryInvalid)
@@ -119,7 +122,7 @@ export function UnlockPanel({
         return
       }
       setValue("")
-      await finish(opened)
+      await finish(opened, startedAt)
     })
   }
 

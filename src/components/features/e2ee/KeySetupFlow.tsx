@@ -47,6 +47,8 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
   const [askLeave, setAskLeave] = useState(false)
   const [passkeyReady, setPasskeyReady] = useState(false)
   const generation = useRef(1)
+  /** 準備を始めたときの keyVault.epoch() */
+  const openedAt = useRef(-1)
   const recoverySecret = useRef<Bytes | null>(null)
   /** 送る内容。送れたか分からないときは、同じ内容を送り直す（サーバーは同じ準備の送り直しに成功を返す） */
   const prepared = useRef<{ input: E2eeSetupInput; dataKey: CryptoKey } | null>(null)
@@ -91,6 +93,7 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
         onExisting(keySet)
         return
       }
+      openedAt.current = keyVault.epoch()
       generation.current = keySet?.generation ?? 1
       const { secret, text } = await generateRecoveryKey()
       recoverySecret.current = secret
@@ -104,7 +107,11 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
   }
 
   function afterConfirm() {
-    const pending = keyVault.getSnapshot().pendingPrfs.filter((prf) => ownPasskeyIds.includes(prf.credentialId))
+    const pending: PasskeyPrf[] = []
+    for (const prf of keyVault.takePendingPrfs()) {
+      if (ownPasskeyIds.includes(prf.credentialId)) pending.push(prf)
+      else prf.output.fill(0)
+    }
     if (pending.length > 0) void prepareAndSend(pending)
     else if (isPasskeyEnabled() && supportsWebAuthn() && ownPasskeyIds.length > 0) setStep("passkey")
     else void prepareAndSend([])
@@ -122,7 +129,10 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
 
   async function prepareAndSend(passkeys: readonly PasskeyPrf[]) {
     const secret = recoverySecret.current
-    if (!secret) return
+    if (!secret) {
+      for (const prf of passkeys) prf.output.fill(0)
+      return
+    }
     setStep("saving")
     try {
       prepared.current = await createKeySet({
@@ -135,6 +145,8 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
       setError(E2EE_MESSAGES.network)
       setStep("passkey")
       return
+    } finally {
+      for (const prf of passkeys) prf.output.fill(0)
     }
     await send()
   }
@@ -165,7 +177,7 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
       return
     }
     setPasskeyReady(current.input.passkeyWraps.length > 0)
-    keyVault.setOpen({ userId, generation: current.input.generation, dataKey: current.dataKey })
+    keyVault.setOpen({ userId, generation: current.input.generation, dataKey: current.dataKey }, openedAt.current)
     prepared.current = null
     discardSecrets()
     setStep("done")
@@ -292,6 +304,9 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
             <>
               <StepHeading>準備を送れませんでした</StepHeading>
               {error && <ErrorText>{error}</ErrorText>}
+              <p className="mt-3 text-sm leading-relaxed text-gray-700">
+                「あとで」を選んだ後に、もう一度準備の画面で新しい復旧キーが表示されたら、いまの控えは使えません。新しいほうを控えてください。
+              </p>
               <StepActions>
                 <Button size="lg" className="w-full" onClick={() => void send()} data-testid="key-setup-retry-send">
                   もう一度送る
