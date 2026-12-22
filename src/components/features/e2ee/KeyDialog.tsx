@@ -14,15 +14,19 @@ interface KeyDialogProps {
 /** 暗号化の鍵の画面の枠。画面全体を覆い、後ろの画面には触れさせない */
 export function KeyDialog({ title, onClose, closeLabel = "閉じる", testId, children }: KeyDialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  /** 画面を片づけるために閉じているところか */
+  const closing = useRef(false)
 
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
+    closing.current = false
     if (!dialog.open) dialog.showModal()
     const { overflow } = document.body.style
     document.body.style.overflow = "hidden"
     return () => {
       document.body.style.overflow = overflow
+      closing.current = true
       dialog.close()
     }
   }, [])
@@ -37,6 +41,11 @@ export function KeyDialog({ title, onClose, closeLabel = "閉じる", testId, ch
       onCancel={(event) => {
         event.preventDefault()
         onClose?.()
+      }}
+      // Esc や「戻る」が続くと、ブラウザは preventDefault を無視して閉じる。まだ使っている画面なら開き直す
+      onClose={() => {
+        const dialog = ref.current
+        if (!closing.current && dialog && !dialog.open) dialog.showModal()
       }}
     >
       <div className="mx-auto flex min-h-full w-full max-w-md flex-col px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-[calc(0.75rem+env(safe-area-inset-top))]">

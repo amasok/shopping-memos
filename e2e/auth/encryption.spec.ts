@@ -165,6 +165,20 @@ test("PRF のないパスキーなら復旧キーの包みだけで、ログイ�
   await shot(page, "10-reset-request")
 })
 
+test("Esc を続けて押しても、閉じられない手順の画面は開いたままになる", async ({ page }) => {
+  await loginWithOtp(page, uniqueEmail("esc"), { showKeySetup: true })
+  await page.goto("/")
+  await expect(page.getByTestId("key-setup-intro")).toBeVisible()
+  await page.getByTestId("key-setup-start").click()
+  await expect(page.getByTestId("recovery-key")).toBeVisible()
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Escape")
+  await expect(page.getByTestId("key-setup-continue")).toBeVisible()
+  await expect(page.getByTestId("key-setup")).toHaveAttribute("open", "")
+  await page.getByTestId("key-setup-leave").click()
+  await expect(page.getByTestId("key-setup")).toHaveCount(0)
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("")
+})
+
 test("鍵の準備は「あとで」にでき、今までどおり使える", async ({ page }) => {
   await loginWithOtp(page, uniqueEmail("later"), { showKeySetup: true })
   await page.goto("/")
