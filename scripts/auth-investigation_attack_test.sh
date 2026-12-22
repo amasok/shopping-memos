@@ -50,13 +50,16 @@ first() { printf '200 {"found":true,"logins":%s,"sessions":%s,"otpEvents":%s,"vi
 MORE='{"items":[],"nextCursor":"c1~a"}'
 
 # --- 失敗する応答（最初と続きの両方）は、止まって本文を出さない
+# 本文が正しい形でも、200 以外なら中身を出さない
+LEAK='{"items":[{"at":"2026-12-01","method":"secret-body","ip":"x","userAgent":"x"}],"nextCursor":null}'
+ok="$(first "$LEAK" "$E" "$E" "$E")"
 for status in 204 301 307 429 502 503 504 000; do
-  reset "$status secret-body"
+  reset "$status ${ok#200 }"
   run
   [ "$code" -eq 1 ] || fail "HTTP $status で止まらない: $code"
   [[ "$out" != *secret-body* ]] || fail "HTTP $status の本文が出ている"
 
-  reset "$(first "$MORE" "$E" "$E" "$E")" "$status secret-body"
+  reset "$(first "$MORE" "$E" "$E" "$E")" "$status ${ok#200 }"
   run
   [ "$code" -eq 1 ] || fail "続きの HTTP $status で止まらない: $code"
   [ "$(calls)" = "2" ] || fail "続きの失敗のあとも呼んだ: $(calls)"
