@@ -6,6 +6,7 @@ import {
   boundedRecordSchema,
   isWithinRecordBytes,
 } from "./limits"
+import { TEXT_BYTE_LIMITS, encryptedTextSchema } from "./e2ee"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
 export { MERGE_LIMITS }
@@ -54,7 +55,14 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
  * 確かめ、30 日を待たずに外した（2026-12-22）
  */
 export const SYNC_PROTOCOL_VERSION = 2
-export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2]
+export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3]
+/**
+ * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。
+ * 暗号化を始めた利用者には、この版より前の同期を CLIENT_TOO_OLD で断る（端末が送るのは #299 の段階 3 から）
+ */
+export const E2EE_SYNC_PROTOCOL_VERSION = 3
+/** 受け付ける一番古い版。sync.merge で版を省略したとき（#299 の段階 2 までの端末）は、この版とみなす */
+export const OLDEST_SYNC_PROTOCOL_VERSION = 2
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"
 
@@ -166,6 +174,8 @@ export const syncPushOutputSchema = z.object({
   /** サーバーの時刻（クライアントは時計のずれの補正に使う） */
   serverTime: z.string(),
   results: z.array(syncPushResultSchema),
+  /** 利用者の今の鍵の世代（#299。鍵の組がなければ null）。端末は、自分の鍵の世代と違えば作り直しに気づく。前の版のサーバーは返さない */
+  e2eeGeneration: z.number().int().nullish(),
 })
 
 export type SyncPushOutput = z.infer<typeof syncPushOutputSchema>
@@ -194,6 +204,8 @@ const pulledRowsSchema = z.array(z.record(z.string(), z.unknown()))
  */
 export const syncPullOutputSchema = z.object({
   serverTime: z.string(),
+  /** 利用者の今の鍵の世代（#299。push と同じ） */
+  e2eeGeneration: z.number().int().nullish(),
   changes: z.object({
     tags: pulledRowsSchema,
     items: pulledRowsSchema,
@@ -231,13 +243,13 @@ const mergeDate = z.coerce.date()
 const mergeId = z.string().uuid()
 const mergeTagIds = z.array(mergeId).max(MERGE_LIMITS.tagIdsPerEntity)
 const mergeQuantity = z.number().int().min(1).max(TEXT_LIMITS.quantityMax)
-const mergeMemo = z.string().max(TEXT_LIMITS.memo).nullish()
+const mergeMemo = encryptedTextSchema(TEXT_BYTE_LIMITS.memo).nullish()
 
-// 文字数の上限は、各エンティティの作成スキーマ（item / tag / list）に合わせる。
+// 名前・メモ・購入場所の上限は sync.push と同じ（UTF-8 のバイト数か `e1.` の形。#299）。
 // 未知のキーは取り除かれる（クライアントが余分な項目を送っても受け付ける）
 export const mergeItemSchema = z.object({
   id: mergeId,
-  name: z.string().min(1).max(TEXT_LIMITS.itemName),
+  name: encryptedTextSchema(TEXT_BYTE_LIMITS.itemName).min(1),
   quantity: mergeQuantity,
   memo: mergeMemo,
   tagIds: mergeTagIds,
@@ -247,24 +259,24 @@ export const mergeItemSchema = z.object({
 
 export const mergeTagSchema = z.object({
   id: mergeId,
-  name: z.string().min(1).max(TEXT_LIMITS.tagName),
+  name: encryptedTextSchema(TEXT_BYTE_LIMITS.tagName).min(1),
   createdAt: mergeDate,
 })
 
 export const mergeListSchema = z.object({
   id: mergeId,
-  name: z.string().min(1).max(TEXT_LIMITS.listName),
+  name: encryptedTextSchema(TEXT_BYTE_LIMITS.listName).min(1),
   status: z.enum(["in_progress", "completed"]),
   createdAt: mergeDate,
   completedAt: mergeDate.nullish(),
   purchasedAt: mergeDate.nullish(),
-  location: z.string().max(TEXT_LIMITS.location).nullish(),
+  location: encryptedTextSchema(TEXT_BYTE_LIMITS.location).nullish(),
 })
 
 export const mergeListItemSchema = z.object({
   id: mergeId,
   listId: mergeId,
-  name: z.string().min(1).max(TEXT_LIMITS.listItemName),
+  name: encryptedTextSchema(TEXT_BYTE_LIMITS.listItemName).min(1),
   quantity: mergeQuantity,
   memo: mergeMemo,
   tagIds: mergeTagIds,
@@ -275,7 +287,7 @@ export const mergeListItemSchema = z.object({
 export const mergeHistorySchema = z.object({
   id: mergeId,
   listId: mergeId,
-  location: z.string().max(TEXT_LIMITS.location).nullish(),
+  location: encryptedTextSchema(TEXT_BYTE_LIMITS.location).nullish(),
   purchasedAt: mergeDate,
 })
 
@@ -298,6 +310,7 @@ export type MergeData = z.infer<typeof syncMergeDataSchema>
  * 形式が不正な 1 件（UUID でないなど）のために、ほかの正しいデータまで取り込めなくならないようにする
  */
 export const syncMergeInputSchema = z.object({
+  protocolVersion: z.number().int().default(OLDEST_SYNC_PROTOCOL_VERSION),
   data: z.object({
     items: z.array(z.unknown()).max(MERGE_LIMITS.items),
     tags: z.array(z.unknown()).max(MERGE_LIMITS.tags),

@@ -10,7 +10,9 @@ import {
 } from "@/infrastructure/db/drizzle/schema"
 import { ownedOrInGroups, type DbExecutor } from "@/infrastructure/db/ownership"
 import { z } from "@/shared/schemas/z"
-import type { SyncPullEntity, SyncPullOutput } from "@/shared/schemas/sync"
+import { OLDEST_SYNC_PROTOCOL_VERSION, type SyncPullEntity, type SyncPullOutput } from "@/shared/schemas/sync"
+import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { assertClientVersion } from "../e2eeRules"
 
 /**
  * sync.pull（#62 O5）: 前回からの差分を、カーソルで少しずつ返す
@@ -154,7 +156,11 @@ async function withTagIds(tx: DbExecutor, rows: Record<string, unknown>[]): Prom
 }
 
 export class SyncPullService {
-  async pull(userId: string, cursorValue: string | undefined): Promise<SyncPullOutput> {
+  async pull(
+    userId: string,
+    cursorValue: string | undefined,
+    protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION
+  ): Promise<SyncPullOutput> {
     const cursor = decodeCursor(cursorValue)
     return db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
@@ -196,9 +202,15 @@ export class SyncPullService {
         }
       }
 
+      // 鍵の状態は行を読んだ後に読む（#299）。読んでいる間に暗号化や作り直しが始まっても、`e1.` の値を古い端末に
+      // 返したり、新しい世代の行に古い世代を付けて返したりしない
+      const keySet = await readKeySet(tx, userId)
+      assertClientVersion(keySet, protocolVersion)
+
       const [{ now }] = (await tx.execute(sql`SELECT now() AS now`)) as unknown as [{ now: Date | string }]
       return {
         serverTime: new Date(now).toISOString(),
+        e2eeGeneration: keySet?.generation ?? null,
         changes,
         memberships: { groupIds },
         nextCursor: encodeCursor(next),

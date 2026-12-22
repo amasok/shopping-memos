@@ -135,12 +135,14 @@ describe("登録の確認", () => {
   })
 
   it("件数の数え直しが失敗しても、登録の応答は変えずに本人へ通知する", async () => {
-    deps.removeIfOverLimit.mockRejectedValue(new Error("db down"))
+    deps.removeIfOverLimit.mockRejectedValue(new Error("Failed query: select 1\nparams: secret-user"))
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned: { id: "pk1", userId: "u1" } } }))
       expect(deps.notify).toHaveBeenCalledWith("taro@example.com", { kind: "passkey-added", passkeyName: undefined })
-      expect(errorLog).toHaveBeenCalled()
+      expect(errorLog).toHaveBeenCalledTimes(1)
+      // DB のエラーの中身（SQL・params）は出さない（#313）
+      expect(errorLog.mock.calls[0].every((v) => typeof v === "string" && !v.includes("secret-user"))).toBe(true)
     } finally {
       errorLog.mockRestore()
     }

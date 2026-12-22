@@ -1,4 +1,5 @@
 import { isSameOriginRequest, crossOriginResponse } from "@/lib/security/origin"
+import { writeAuthLog } from "./safeLogger"
 import { SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./server"
 
 /**
@@ -63,6 +64,12 @@ export function createAuthRouteHandler({ handle, trustedOrigins, passkeyEnabled 
         }
       }
     }
-    return handle(request)
+    try {
+      return await handle(request)
+    } catch (error) {
+      // Better Auth の予期しないエラー（onAPIError.throw）。DB のエラーは値を含むので、要約だけを出す（#313）
+      writeAuthLog("error", `${request.method} ${path} に失敗しました:`, error)
+      return new Response(null, { status: 500 })
+    }
   }
 }

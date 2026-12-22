@@ -471,6 +471,217 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
     })
   })
 
+  describe("暗号化の鍵の包みと最後に使った日時（#299）", () => {
+    const wrapsOf = (userId: string) =>
+      db.select().from(schema.e2eeKeyWraps).where(drizzle.eq(schema.e2eeKeyWraps.userId, userId))
+    const insertWrap = (userId: string, kind: string, ref: string) =>
+      db
+        .insert(schema.e2eeKeyWraps)
+        .values({ id: crypto.randomUUID(), userId, kind, ref, target: "account", targetVersion: 1, wrapped: "w1.x" })
+    const credentialOf = async (passkeyId: string) =>
+      (await db.select().from(schema.passkeys).where(drizzle.eq(schema.passkeys.id, passkeyId)))[0].credentialID
+
+    it("パスキーを削除すると暗号化の鍵の包みも論理削除される（ほかのパスキー・復旧キー・ほかの人の包みは残る）", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      const other = await t.login()
+      const [id, keptId] = [await insertPasskey(userId, "iPhone"), await insertPasskey(userId, "Mac")]
+      const [ref, keptRef] = [await credentialOf(id), await credentialOf(keptId)]
+      await insertWrap(userId, "passkey", ref)
+      await insertWrap(userId, "passkey", keptRef)
+      await insertWrap(userId, "recovery", "recovery")
+      await insertWrap(other.userId, "passkey", ref)
+
+      expect((await t.call("POST", "/passkey/delete-passkey", { cookie, body: { id } })).status).toBe(200)
+
+      const wraps = await wrapsOf(userId)
+      expect(wraps).toHaveLength(3)
+      expect(wraps.filter((w) => w.deletedAt).map((w) => w.ref)).toEqual([ref])
+      expect((await wrapsOf(other.userId))[0].deletedAt).toBeNull()
+    })
+
+    it("パスキーの削除が断られたら、包みは残る", async () => {
+      const t = setup()
+      const a = await t.login()
+      const b = await t.login()
+      const id = await insertPasskey(b.userId, "B")
+      await insertWrap(b.userId, "passkey", await credentialOf(id))
+      await insertWrap(a.userId, "passkey", await credentialOf(id))
+      expect((await t.call("POST", "/passkey/delete-passkey", { cookie: a.cookie, body: { id } })).status).toBe(404)
+      expect((await wrapsOf(b.userId))[0].deletedAt).toBeNull()
+      expect((await wrapsOf(a.userId))[0].deletedAt).toBeNull()
+    })
+
+    it("ログインすると最後に使った日時が進む（コードでもパスキーでも。updated_at は変えない）", async () => {
+      const t = setup()
+      const { cookie, userId, email } = await t.login()
+      const userOf = async () => (await db.select().from(schema.users).where(drizzle.eq(schema.users.id, userId)))[0]
+      const { authenticator } = await t.register(cookie, undefined, { name: "iPhone" })
+      const old = new Date(Date.now() - 10 * 24 * 60 * MIN)
+      const makeOld = () =>
+        db.update(schema.users).set({ lastSeenAt: old, updatedAt: old }).where(drizzle.eq(schema.users.id, userId))
+
+      await makeOld()
+      t.advance(2 * MIN) // コードの送り直しの間隔をあける
+      await t.login(email)
+      expect(Math.abs(Date.now() - (await userOf()).lastSeenAt.getTime())).toBeLessThan(3 * MIN)
+      expect((await userOf()).updatedAt).toEqual(old)
+
+      await makeOld()
+      expect((await t.authenticate("", authenticator)).res.status).toBe(200)
+      expect(Math.abs(Date.now() - (await userOf()).lastSeenAt.getTime())).toBeLessThan(3 * MIN)
+    })
+  })
+
+  describe("暗号化の鍵の包みの競合と失敗（攻撃。#299）", () => {
+    const WRAP = `w1.${Buffer.alloc(60, 7).toString("base64url")}`
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    async function prepare() {
+      const t = setup()
+      const user = await t.login()
+      const passkeyId = await insertPasskey(user.userId, "iPhone")
+      const [{ credentialID: credentialId }] = await db
+        .select()
+        .from(schema.passkeys)
+        .where(drizzle.eq(schema.passkeys.id, passkeyId))
+      const e2ee = await import("@/modules/e2ee/domain/crypto")
+      const { KeySetService } = await import("@/modules/e2ee/application/services/KeySetService")
+      const { DrizzleKeySetRepository } = await import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")
+      const service = new KeySetService({ repository: new DrizzleKeySetRepository(db), canStartEncryption: () => true })
+      const authKey = await e2ee.deriveAuthKey(e2ee.generateAccountKey(), user.userId)
+      const input = {
+        generation: 1,
+        authKeyHash: await e2ee.hashAuthKey(authKey),
+        recoveryWrap: WRAP,
+        accountWrap: WRAP,
+        passkeyWraps: [{ credentialId, wrapped: WRAP }],
+      }
+      const remove = () => t.call("POST", "/passkey/delete-passkey", { cookie: user.cookie, body: { id: passkeyId } })
+      const add = () => service.addPasskeyWrap(user.userId, { authKey, credentialId, wrapped: WRAP }, async () => {})
+      const activePasskeyWraps = async () =>
+        (await db.select().from(schema.e2eeKeyWraps).where(drizzle.eq(schema.e2eeKeyWraps.userId, user.userId))).filter(
+          (w) => w.kind === "passkey" && w.deletedAt === null
+        )
+      const passkeysLeft = async () =>
+        (await db.select().from(schema.passkeys).where(drizzle.eq(schema.passkeys.id, passkeyId))).length
+      return { t, user, service, input, remove, add, activePasskeyWraps, passkeysLeft }
+    }
+
+    /** lock の行を別の接続で押さえ、first・second をこの順で待たせてから放す */
+    async function inOrder(
+      lock: ReturnType<typeof import("drizzle-orm").sql>,
+      first: () => Promise<unknown>,
+      second: () => Promise<unknown>
+    ) {
+      let results!: Promise<PromiseSettledResult<unknown>[]>
+      await db.transaction(async (tx) => {
+        await tx.execute(lock)
+        const a = first()
+        a.catch(() => {})
+        await sleep(200)
+        const b = second()
+        b.catch(() => {})
+        await sleep(200)
+        results = Promise.allSettled([a, b])
+      })
+      return results
+    }
+
+    it.each(["削除が先", "追加が先"])("包みの追加とパスキーの削除が並んでも、消えたパスキーの包みは残らない（%s）", async (order) => {
+      const c = await prepare()
+      await c.service.setup(c.user.userId, { ...c.input, passkeyWraps: [] })
+      const lock = drizzle.sql`select 1 from e2ee_key_sets where user_id = ${c.user.userId} for update`
+      const deleteFirst = order === "削除が先"
+      const results = await inOrder(lock, deleteFirst ? c.remove : c.add, deleteFirst ? c.add : c.remove)
+      const [removed, added] = deleteFirst ? results : [results[1], results[0]]
+      expect(removed).toMatchObject({ status: "fulfilled", value: { status: 200 } })
+      if (deleteFirst) expect(added).toMatchObject({ status: "rejected", reason: { code: "E2EE_PASSKEY_NOT_FOUND" } })
+      else expect(added.status).toBe("fulfilled")
+      expect(await c.passkeysLeft()).toBe(0)
+      expect(await c.activePasskeyWraps()).toEqual([])
+    })
+
+    it.each(["削除が先", "準備が先"])(
+      "鍵の組のない利用者の準備とパスキーの削除が並んでも、デッドロックせず、包みは残らない（%s）",
+      async (order) => {
+        const c = await prepare()
+        const lock = drizzle.sql`select 1 from passkeys where user_id = ${c.user.userId} for update`
+        const run = () => c.service.setup(c.user.userId, c.input)
+        const deleteFirst = order === "削除が先"
+        const results = await inOrder(lock, deleteFirst ? c.remove : run, deleteFirst ? run : c.remove)
+        const [removed, prepared] = deleteFirst ? results : [results[1], results[0]]
+        expect(removed).toMatchObject({ status: "fulfilled", value: { status: 200 } })
+        if (deleteFirst) expect(prepared).toMatchObject({ status: "rejected", reason: { code: "E2EE_PASSKEY_NOT_FOUND" } })
+        else expect(prepared.status).toBe("fulfilled")
+        expect(await c.passkeysLeft()).toBe(0)
+        expect(await c.activePasskeyWraps()).toEqual([])
+      }
+    )
+
+    it("準備がパスキーを確かめた後に削除が来ても、削除は準備の終わりを待ち、包みは残らない", async () => {
+      const c = await prepare()
+      // この利用者のパスキーの包みを入れる直前で待たせて、その間に削除を送る
+      const name = `attack_slow_${c.user.userId.replace(/[^A-Za-z0-9]/g, "")}`
+      await client.unsafe(
+        `create function ${name}() returns trigger language plpgsql as $$ begin perform pg_sleep(0.4); return new; end $$`
+      )
+      await client.unsafe(
+        `create trigger ${name} before insert on e2ee_key_wraps for each row when (new.user_id = '${c.user.userId}' and new.kind = 'passkey') execute function ${name}()`
+      )
+      try {
+        const prepared = c.service.setup(c.user.userId, c.input)
+        await sleep(200)
+        const [, removed] = await Promise.all([prepared, c.remove()])
+        expect(removed.status).toBe(200)
+      } finally {
+        await client.unsafe(`drop function ${name}() cascade`)
+      }
+      expect(await c.passkeysLeft()).toBe(0)
+      expect(await c.activePasskeyWraps()).toEqual([])
+    })
+
+    /** この利用者の行の更新だけを失敗させるトリガー（ほかのテストのファイルに影響しない） */
+    async function failing(table: "users" | "e2ee_key_wraps", column: "id" | "user_id", userId: string, work: () => Promise<void>) {
+      const name = `attack_${userId.replace(/[^A-Za-z0-9]/g, "")}`
+      await client.unsafe(`create function ${name}() returns trigger language plpgsql as $$ begin raise exception 'attack'; end $$`)
+      await client.unsafe(
+        `create trigger ${name} before update on ${table} for each row when (old.${column} = '${userId}') execute function ${name}()`
+      )
+      try {
+        await work()
+      } finally {
+        await client.unsafe(`drop function ${name}() cascade`)
+      }
+    }
+
+    it("包みの論理削除に失敗したら、パスキーも消さない（1 つのトランザクション）", async () => {
+      const c = await prepare()
+      await c.service.setup(c.user.userId, c.input)
+      const log = vi.spyOn(console, "error").mockImplementation(() => {})
+      await failing("e2ee_key_wraps", "user_id", c.user.userId, async () => {
+        expect((await c.remove()).status).toBeGreaterThanOrEqual(500)
+      })
+      log.mockRestore()
+      expect(await c.passkeysLeft()).toBe(1)
+      expect(await c.activePasskeyWraps()).toHaveLength(1)
+    })
+
+    it("最後に使った日時の記録に失敗しても、ログインできる", async () => {
+      const t = setup()
+      const { userId, email } = await t.login()
+      const old = new Date(Date.now() - 10 * 24 * 60 * MIN)
+      await db.update(schema.users).set({ lastSeenAt: old }).where(drizzle.eq(schema.users.id, userId))
+      const log = vi.spyOn(console, "error").mockImplementation(() => {})
+      await failing("users", "id", userId, async () => {
+        t.advance(2 * MIN)
+        await t.login(email) // 中で 200 を確かめる
+      })
+      expect(log.mock.calls.flat().join("\n")).toContain("最後に使った日時の記録に失敗しました")
+      log.mockRestore()
+    })
+  })
+
   describe("通知（3.4）", () => {
     it("パスキーを登録すると本人に通知が届く", async () => {
       const t = setup()

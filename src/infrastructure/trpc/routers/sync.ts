@@ -12,10 +12,32 @@ import {
   type NotImportedRecordRef,
 } from "@/shared/schemas/sync"
 import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
+import { db } from "@/infrastructure/db/drizzle/client"
+import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
+import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { InvalidCursorError, syncPullService } from "@/modules/sync/application/services/SyncPullService"
+
+function clientTooOld(): TRPCError {
+  return new TRPCError({ code: "PRECONDITION_FAILED", message: CLIENT_TOO_OLD })
+}
+
+/** 対応外の版を断る（利用者によらない） */
+function assertSupportedVersion(protocolVersion: number): void {
+  if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(protocolVersion)) throw clientTooOld()
+}
+
+/** 暗号化を始めた利用者の古い版（ClientTooOldError。#299）を CLIENT_TOO_OLD にする */
+async function withClientVersion<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work
+  } catch (error) {
+    if (error instanceof ClientTooOldError) throw clientTooOld()
+    throw error
+  }
+}
 
 /**
  * Sync コンテキストのルーター
@@ -26,16 +48,14 @@ export const syncRouter = router({
    * ローカルの操作をサーバーの実データに反映する（#62 O4）
    * - 操作ごとに認可・検証し、フィールド単位の LWW と削除優先で適用する
    * - opId で冪等（再送は duplicate）
-   * - 対応外の protocolVersion は CLIENT_TOO_OLD（クライアントは強制更新に進む）
+   * - 対応外の protocolVersion と、暗号化を始めた利用者の版 2 以下は CLIENT_TOO_OLD（クライアントは強制更新に進む）
    */
   push: protectedProcedure
     .use(rateLimit(policies.syncPush, "user")) // #239
     .input(syncPushInputSchema)
     .mutation(async ({ input, ctx }) => {
-      if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(input.protocolVersion)) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: CLIENT_TOO_OLD })
-      }
-      return syncPushService.push(ctx.userId, input.operations)
+      assertSupportedVersion(input.protocolVersion)
+      return withClientVersion(syncPushService.push(ctx.userId, input.operations, input.protocolVersion))
     }),
 
   /**
@@ -46,11 +66,11 @@ export const syncRouter = router({
   pull: protectedProcedure
     .input(syncPullInputSchema)
     .query(async ({ input, ctx }) => {
-      if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(input.protocolVersion)) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: CLIENT_TOO_OLD })
-      }
+      assertSupportedVersion(input.protocolVersion)
+      // 最後に使った日時（1 日に 1 回まで。#299）。失敗しても pull は止めない
+      await recordUserSeen(db, ctx.userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
       try {
-        return await syncPullService.pull(ctx.userId, input.cursor)
+        return await withClientVersion(syncPullService.pull(ctx.userId, input.cursor, input.protocolVersion))
       } catch (error) {
         if (error instanceof InvalidCursorError) {
           throw new TRPCError({ code: "BAD_REQUEST", message: error.message })
@@ -64,17 +84,19 @@ export const syncRouter = router({
    * - ローカルデータをサーバーにアップロード
    * - IDの重複があればマッピングを返す
    * - サーバーのデータを返す
+   * - 対応外の protocolVersion（省略したら版 2）は CLIENT_TOO_OLD
    */
   merge: protectedProcedure
     .use(rateLimit(policies.syncMerge, "user")) // #239
     .input(syncMergeInputSchema)
     .mutation(async ({ input, ctx }) => {
+      assertSupportedVersion(input.protocolVersion)
       const { data } = input
 
       // 入力は Zod で検証・変換する（型キャストや ?? による補完はしない）
       // 形式が不正な要素は 1 件ずつスキップし、ほかのデータは取り込む
       const { data: validData, errors: validationErrors, skipped, requestIndexOf } = parseMergeData(data)
-      const serviceResult = await dataMergeService.merge(ctx.userId, validData)
+      const serviceResult = await withClientVersion(dataMergeService.merge(ctx.userId, validData, undefined, input.protocolVersion))
       // トランザクション全体が失敗したときは何も取り込まれていない。
       // 完了扱いにせず、クライアントに再試行させる（#116）
       if (serviceResult.fatal) {

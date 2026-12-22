@@ -6,19 +6,20 @@
 
 ## 段階 1: サーバーの expand（リリース A）
 
-- [ ] 1.1 #298 が archive されていることを確かめ、`openspec/specs/sync/spec.md` の「同期のプロトコルの版」と、`openspec/specs/data-protection/spec.md` の「名前で比べる処理は暗号化しても同じ結果になる」を、この change の specs に MODIFIED で足す（版 3 と利用者ごとの `CLIENT_TOO_OLD`。個人の行の名前はサーバーで比べないこと）。`npm run spec:validate` を通す
-- [ ] 1.2 `src/modules/e2ee/domain/crypto/` に、HKDF・AES-256-GCM の値の暗号化と復号（`e1.`）・包みと解き（`w1.`）・AAD の作り方・AK からの `wrapKey` と `authKey` の導き方（AK は HKDF の入力にだけ使う）・復旧キーの生成と検査（Crockford の base32）を作る。既知の値の試験と取り違えの試験を jsdom と Node の両方で流す（「別の行の暗号文に付け替えられた値は解けない」「同じ値を 2 回暗号化すると違う暗号文になる」「ほかの利用者の包みに差し替えると解けない」「復旧キーは打ち間違いを見つける」）
-- [ ] 1.3 `src/shared/schemas/e2ee.ts` に `isE1Envelope`・列の上限のバイト数を作る。`pushPatches.ts` と `src/shared/schemas/sync.ts` の完了の patch の `location` の検証を、文字数からバイト数と `e1.` の形に替える（「上限の文字数の日本語の名前は平文でも通る」「上限のバイト数を超える平文は断る」「本体が大きすぎる e1 の値は断る」）
-- [ ] 1.4 `schema.ts` に `e2ee_key_sets`（`auth_key_hash` を含む）・`e2ee_key_wraps`（`deleted_at` を含む）を足し、`npm run db:generate` で migration を作る（expand）。`DrizzleKeySetRepository` を作り、状態を読むときは鍵の組の行を `FOR UPDATE` で取る
-- [ ] 1.5 `src/infrastructure/trpc/routers/e2ee.ts` に `getKeySet`・`setup`（1 つのトランザクション、復旧キーと `account` の包みが必須）・`addWrap`（insert だけ）・`replaceRecovery`・`deleteWrap`（論理削除）・`startEncryption`（`E2EE_START_ENCRYPTION=off` のときは、まだ始めていない利用者だけを断る）を作る。すべて `protectedProcedure` で本人の分だけ。包みの変更は `authKey` を定数時間で確かめ（`authKey` をログとエラーに出さない）、メールで知らせる（「鍵の準備でサーバーに届くのは包みだけ」「2 台で同時に鍵を準備するとサーバーの鍵は 1 組」のサーバーの分「復旧キーの包みのない鍵の組は作れない」「鍵の包みは本人の分だけ読める」「鍵を持たない人は復旧キーの包みを差し替えられない」「復旧キーを作り直すと古い包みは論理削除される」「同じパスキーの包みを上書きできない」「暗号化を止めるスイッチは始めていない利用者だけを止める」）
-- [ ] 1.6 `passkeyHooks.ts` のパスキーの削除で、同じ credentialId の包みも論理削除する（「パスキーを消すとその包みも消える」、auth「パスキーを削除すると暗号化の鍵の包みも論理削除される」）
-- [ ] 1.7 `SyncPushService`・`DataMergeService`・sync の router に、利用者の状態ごとの受け付けを入れる。`SUPPORTED_SYNC_PROTOCOL_VERSIONS = [2, 3]`、sync.merge に `protocolVersion`、pull と push の応答に `e2eeGeneration`（「グループの行の e1 の値は断る」「今の世代でない e1 の値は断る」「暗号化を始めた利用者の古いアプリは更新に進む」「鍵を準備しただけの利用者は版 2 でも同期できる」「移行済みの利用者の個人の行に平文は書けない」「移行済みでもグループの行には平文を書ける」、data-protection「端末で暗号化した値は s1 で包んで保存し e1 のまま返す」）
-- [ ] 1.8 `e2ee.pendingRows`・`reencrypt`・`completeMigration` を作る。`list_items` の個人の判定は親のリストで（「読んだ後に書き換えられた行は上書きしない」「暗号化し直しでは LWW の時刻を変えない」「ほかの利用者の行は暗号化し直せない」「暗号化し直しは個人の行で今の世代の値だけを書く」「平文が残っていると移行済みにならない」「移行済みになると古い操作の記録が消える」「移行済みの判定と同時に届いた平文は残らない」）
-- [ ] 1.9 `DrizzleGroupRepository.delete` で、`list_items.group_id` を NULL にし、関係する行の `updated_at` を進め、持ち主の `migrated_at` を戻す（「グループを消すとその行は個人の行として移行される」のサーバーの分）
-- [ ] 1.10 `e2ee.requestReset`・`cancelReset`（`authKey`）・`executeReset` を作る。申し込みは 1 人に 1 つで 7 日後から 7 日の間だけ実行でき、取り消しから 30 日は申し込めず、実行は取り消されていないことを確かめ直してから、個人の行と `sync_operations` の削除・包みの論理削除・世代の更新を 1 つのトランザクションで行う。申し込み・取り消し・実行のメール（「実行できる期間を過ぎた申し込みは無効になる」「取り消しから 30 日は申し込めない」「作り直しを申し込んでもすぐには消えない」「7 日たつ前には作り直しを実行できない」「申し込みの間に鍵を開けば取り消せる」「authKey がなければ申し込みを取り消せない」「申し込みの間の申し込みは期限を延ばさない」「作り直すと個人のデータだけが消える」「10 分を過ぎたセッションでは作り直せない」）
-- [ ] 1.11 保守用の API の `status` に、E2EE の件数と人数を足す（「status は E2EE の件数と人数だけを返す」）。`/api/ogp` が URL をログに出さないことのテストを足す（「/api/ogp は URL をログに出さない」）
-- [ ] 1.12 `users.last_seen_at` を足し（同じ migration。既存の行は当てた時刻）、ログインと sync.pull（1 日に 1 回まで）で進める（「ログインすると最後に使った日時が進む」「sync.pull は 1 日に 1 回だけ書く」）
-- [ ] 1.13 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 1.1 #298 が archive されていることを確かめ、`openspec/specs/sync/spec.md` の「同期のプロトコルの版」と、`openspec/specs/data-protection/spec.md` の「名前で比べる処理は暗号化しても同じ結果になる」を、この change の specs に MODIFIED で足す（版 3 と利用者ごとの `CLIENT_TOO_OLD`。個人の行の名前はサーバーで比べないこと）。`npm run spec:validate` を通す
+- [x] 1.2 `src/modules/e2ee/domain/crypto/` に、HKDF・AES-256-GCM の値の暗号化と復号（`e1.`）・包みと解き（`w1.`）・AAD の作り方・AK からの `wrapKey` と `authKey` の導き方（AK は HKDF の入力にだけ使う）・復旧キーの生成と検査（Crockford の base32）を作る。既知の値の試験と取り違えの試験を jsdom と Node の両方で流す（「別の行の暗号文に付け替えられた値は解けない」「同じ値を 2 回暗号化すると違う暗号文になる」「ほかの利用者の包みに差し替えると解けない」「復旧キーは打ち間違いを見つける」）
+- [x] 1.3 `src/shared/schemas/e2ee.ts` に `isE1Envelope`・列の上限のバイト数を作る。`pushPatches.ts` と `src/shared/schemas/sync.ts` の完了の patch の `location` の検証を、文字数からバイト数と `e1.` の形に替える（「上限の文字数の日本語の名前は平文でも通る」「上限のバイト数を超える平文は断る」「本体が大きすぎる e1 の値は断る」）
+- [x] 1.4 `schema.ts` に `e2ee_key_sets`（`auth_key_hash` を含む）・`e2ee_key_wraps`（`deleted_at` を含む）を足し、`npm run db:generate` で migration を作る（expand）。`DrizzleKeySetRepository` を作り、状態を読むときは鍵の組の行を `FOR UPDATE` で取る
+- [x] 1.5 `src/infrastructure/trpc/routers/e2ee.ts` に `getKeySet`・`setup`（1 つのトランザクション、復旧キーと `account` の包みが必須）・`addWrap`（insert だけ）・`replaceRecovery`・`deleteWrap`（論理削除）・`startEncryption`（`E2EE_START_ENCRYPTION=off` のときは、まだ始めていない利用者だけを断る）を作る。すべて `protectedProcedure` で本人の分だけ。包みの変更は `authKey` を定数時間で確かめ（`authKey` をログとエラーに出さない）、メールで知らせる（「鍵の準備でサーバーに届くのは包みだけ」「2 台で同時に鍵を準備するとサーバーの鍵は 1 組」のサーバーの分「復旧キーの包みのない鍵の組は作れない」「鍵の包みは本人の分だけ読める」「鍵を持たない人は復旧キーの包みを差し替えられない」「復旧キーを作り直すと古い包みは論理削除される」「同じパスキーの包みを上書きできない」「暗号化を止めるスイッチは始めていない利用者だけを止める」）
+- [x] 1.6 `passkeyHooks.ts` のパスキーの削除で、同じ credentialId の包みも論理削除する（「パスキーを消すとその包みも消える」、auth「パスキーを削除すると暗号化の鍵の包みも論理削除される」）
+- [x] 1.7 `SyncPushService`・`DataMergeService`・sync の router に、利用者の状態ごとの受け付けを入れる。`SUPPORTED_SYNC_PROTOCOL_VERSIONS = [2, 3]`、sync.merge に `protocolVersion`、pull と push の応答に `e2eeGeneration`（「グループの行の e1 の値は断る」「今の世代でない e1 の値は断る」「暗号化を始めた利用者の古いアプリは更新に進む」「鍵を準備しただけの利用者は版 2 でも同期できる」「移行済みの利用者の個人の行に平文は書けない」「移行済みでもグループの行には平文を書ける」、data-protection「端末で暗号化した値は s1 で包んで保存し e1 のまま返す」）
+- [x] 1.8 `e2ee.pendingRows`・`reencrypt`・`completeMigration` を作る。`list_items` の個人の判定は親のリストで（「読んだ後に書き換えられた行は上書きしない」「暗号化し直しでは LWW の時刻を変えない」「ほかの利用者の行は暗号化し直せない」「暗号化し直しは個人の行で今の世代の値だけを書く」「平文が残っていると移行済みにならない」「移行済みになると古い操作の記録が消える」「移行済みの判定と同時に届いた平文は残らない」）
+- [x] 1.9 `DrizzleGroupRepository.delete` で、`list_items.group_id` を NULL にし、関係する行の `updated_at` を進め、持ち主の `migrated_at` を戻す（「グループを消すとその行は個人の行として移行される」のサーバーの分）
+- [x] 1.10 `e2ee.requestReset`・`cancelReset`（`authKey`）・`executeReset` を作る。申し込みは 1 人に 1 つで 7 日後から 7 日の間だけ実行でき、取り消しから 30 日は申し込めず、実行は取り消されていないことを確かめ直してから、個人の行と `sync_operations` の削除・包みの論理削除・世代の更新を 1 つのトランザクションで行う。申し込み・取り消し・実行のメール（「実行できる期間を過ぎた申し込みは無効になる」「取り消しから 30 日は申し込めない」「作り直しを申し込んでもすぐには消えない」「7 日たつ前には作り直しを実行できない」「申し込みの間に鍵を開けば取り消せる」「authKey がなければ申し込みを取り消せない」「申し込みの間の申し込みは期限を延ばさない」「作り直すと個人のデータだけが消える」「10 分を過ぎたセッションでは作り直せない」）
+- [x] 1.11 保守用の API の `status` に、E2EE の件数と人数を足す（「status は E2EE の件数と人数だけを返す」）。`/api/ogp` が URL をログに出さないことのテストを足す（「/api/ogp は URL をログに出さない」）
+- [x] 1.12 `users.last_seen_at` を足し（同じ migration。既存の行は当てた時刻）、ログインと sync.pull（1 日に 1 回まで）で進める（「ログインすると最後に使った日時が進む」「sync.pull は 1 日に 1 回だけ書く」）
+- [x] 1.14 段階 1 の前半のレビューの残り: `setup` で新しい鍵の組ができたときのメール（「新しい鍵の組ができると本人に知らせる」）、論理削除から 30 日たった包みの掃除（ログインのときに 1 日 1 回まで。「論理削除から 30 日たった包みだけを消す」）、回数の上限の表（rate-limit「作り直しの申し込みは 1 時間に 20 回を超えると断り、取り消しは断らない」「違う authKey の包みの変更は回数に数えない」）
+- [x] 1.13 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 2: 鍵の準備・PRF・メモリだけの解除（リリース B。A が本番に出てから）
 
@@ -39,6 +40,7 @@
 - [ ] 3.5 ゲストのデータの取り込みを、鍵の組があれば鍵が開くまで待たせ、送る前に暗号化する（「鍵が開くまでゲストのデータの取り込みを待つ」「鍵のない利用者は平文で取り込む」）
 - [ ] 3.6 移行の流れ（`pendingRows`・送る前に解いて確かめる・`reencrypt` の繰り返し → `completeMigration`。鍵を開くたびに状態を見て、暗号化中なら流す）を作る（「平文の商品が暗号化し直される」「論理削除された行も暗号化し直される」「途中で閉じても続きから移行する」「グループを消すとその行は個人の行として移行される」の端末の分）
 - [ ] 3.7 作り直しの端末の流れ（申し込みの時に手元のデータを端末だけの鍵で写す → 7 日後に実行 → 鍵の準備 → 新しい鍵で書き戻す → 写しを消す）、写しがある間のログアウトの確認と DB を消さない扱い、鍵を開いたときの申し込みの全画面の知らせと取り消し（「鍵を開いた端末に申し込みが出る」「作り直しの待ちの写しがある端末はログアウトの前に確かめる」「違うユーザーでログインしても写しのある DB は消さない」）と、ほかの端末が `e2eeGeneration` の違いで気づく流れを作る（「鍵の開いた端末で作り直すと手元のデータを新しい鍵で書き戻す」「ほかの端末は世代の違いで作り直しに気づく」）
+- [ ] 3.11 完了（finishShopping）のサーバーの処理で、リストの商品の名前を読まない形にする（`readListEntries` の `name` と `planFinishShopping` の `purchaseNames`。使うのは「商品があるか」だけなので、`e1.` でも結果は変わらないが、個人の行の値をサーバーで比べない決まりに合わせる）
 - [ ] 3.8 `docs/operations/rollback.md` に、リリース C の後は段階 2 に戻さないことと `E2EE_START_ENCRYPTION=off` を書く
 - [ ] 3.9 E2E: 平文のデータのある利用者で、鍵の準備から移行の後まで、画面の名前が変わらず DB の値が `e1.` になること
 - [ ] 3.10 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run test:db`・`npm run build`・`npm run test:e2e:local`

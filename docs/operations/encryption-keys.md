@@ -92,6 +92,7 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
 - リリース A のコードの `encrypt` は `FIELD_ENCRYPTION_WRITE` が off なら断る（409）。段階 4 のコードはいつも暗号化して書くので断らない
 - 段階 4 の後も `encrypt` は残してある。アプリが平文を書かないので、ふつうは 0 件で何もしない（書き戻す前のバックアップやブランチを戻したときの直しに使う）。`email-hash` は段階 4 で外した（`email_hash` が NOT NULL になり、埋める行がないため）。`email_hash` が NULL の行のある DB は、段階 4 の migration の前に、リリース A のコードで `email-hash` を流す
 - 失敗したら API は中身のない 500 を返し、Vercel のログにはエラーの種類とテーブル・列の名前だけが出る（値は出ない）
+- `status` の `e2ee` は、端末での暗号化（#299）の件数。`columns` は個人の行の `e1.`（`encrypted`）・平文（`plaintext`）・鍵の世代ごと（`versions`）の件数、`users` は鍵なし（`noKeys`）・鍵あり（`ready`）・暗号化中（`encrypting`）・移行済み（`migrated`）の人数
 - `status` の `undecryptable`（暗号文の形だが復号できない）が 0 でないとき: 鍵の版が `FIELD_ENCRYPTION_KEYS` から消えている、別の鍵の環境の DB につないでいる、のどちらかが多い。どちらでもなければ、暗号化の前から「`s1.<数字>.<base64url の 38 文字以上>`」の形の平文が入っていた行の見込み（書き戻しは暗号文と区別できないので、暗号化しない。アプリでも読めない）。件数を Issue に書いて相談する
 
 ### 問題が出たとき

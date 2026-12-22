@@ -57,6 +57,8 @@ export const users = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
+    // 最後に使った日時（ログインと sync.pull。1 日に 1 回まで）。移行しない利用者のデータを期限で消すときの起点（#299 の段階 6）
+    lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("users_email_hash_idx").on(table.emailHash)]
 )
@@ -454,6 +456,61 @@ export const listItems = pgTable(
 
 // purchase_history テーブルは廃止
 // 購入履歴は shopping_lists.purchased_at が入っているレコードとして表示
+
+// ============================================================
+// E2EE コンテキスト（#299）
+// ============================================================
+
+/**
+ * 利用者の個人の鍵の組。利用者ごとに 1 行。鍵そのものは置かない（端末が作った包みは e2ee_key_wraps）。
+ * 利用者の状態（鍵なし・鍵あり・暗号化中・移行済み）は、この行の時刻で決まる
+ */
+export const e2eeKeySets = pgTable("e2ee_key_sets", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  // 鍵の世代。準備で 1、作り直しで 1 つ上げる。AK・DK の版と同じ
+  generation: integer("generation").notNull().default(1),
+  // SHA-256(authKey) の base64url。作り直しの後、次の準備までは NULL（鍵なしと同じ扱い）
+  authKeyHash: text("auth_key_hash"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  encryptionStartedAt: timestamp("encryption_started_at"),
+  migratedAt: timestamp("migrated_at"),
+  // 「個人のデータを消して作り直す」の申し込み
+  resetRequestedAt: timestamp("reset_requested_at"),
+  resetExecuteAfter: timestamp("reset_execute_after"),
+  resetCancelledAt: timestamp("reset_cancelled_at"),
+})
+
+/**
+ * 鍵の包み（`w1.`）。サーバーは中身を読めない
+ * - kind: 包む鍵の種類（passkey・recovery・account。#304 で mcp）
+ * - ref: credentialId・`recovery`・`account`
+ * - target: 中身（account = アカウントの鍵、data = 個人のデータの鍵）
+ * 上書きせず、消すときは deletedAt を入れる（30 日残す）
+ */
+export const e2eeKeyWraps = pgTable(
+  "e2ee_key_wraps",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    ref: text("ref").notNull(),
+    target: text("target").notNull(),
+    targetVersion: integer("target_version").notNull(),
+    wrapped: text("wrapped").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    deletedAt: timestamp("deleted_at"),
+  },
+  (table) => [
+    index("e2ee_key_wraps_user_idx").on(table.userId),
+    uniqueIndex("e2ee_key_wraps_active_idx")
+      .on(table.userId, table.kind, table.ref, table.target, table.targetVersion)
+      .where(sql`${table.deletedAt} is null`),
+  ]
+)
 
 // ============================================================
 // 同期エンジン

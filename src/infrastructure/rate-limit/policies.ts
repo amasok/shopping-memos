@@ -14,6 +14,23 @@ export const policies = {
   syncMerge: createLimiter({ name: "syncMerge", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
   /** sync.push: ユーザーごとに 1 分 60 回 */
   syncPush: createLimiter({ name: "syncPush", limit: 60, windowSec: 60, store: "redis-or-memory" }),
+  /** e2ee.setup: ユーザーごとに 1 時間 20 回（#299） */
+  e2eeSetup: createLimiter({ name: "e2eeSetup", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
+  /**
+   * e2ee の包みの追加と復旧キーの差し替え: ユーザーごと・送信元 IP ごとに 24 時間 10 回（合わせて数える。#299）。
+   * 変更のたびに通知のメールを送るので、送信サービスの 1 日の上限（ログインのコードと共用）を使い切らせない。
+   * authKey が合った要求だけを数える（セッションだけを持つ他人に、本人の枠を使い切らせない）。
+   * 包みの削除は数えない（足した分しか消せず、本人が身に覚えのない包みを消すのを止めない）
+   */
+  e2eeWrapChangePerUser: createLimiter({ name: "e2eeWrapUser", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
+  e2eeWrapChangePerIp: createLimiter({ name: "e2eeWrapIp", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
+  /** e2ee の移行（pendingRows・reencrypt・completeMigration を合わせて）: ユーザーごとに 1 分 120 回（#299） */
+  e2eeMigration: createLimiter({ name: "e2eeMigration", limit: 120, windowSec: 60, store: "redis-or-memory" }),
+  /**
+   * e2ee の作り直しの申し込みと実行（合わせて数える）: ユーザーごとに 1 時間 20 回（#299）。
+   * 取り消しは数えない（セッションだけを持つ他人が枠を使い切って、本人の取り消しを止められないように）
+   */
+  e2eeReset: createLimiter({ name: "e2eeReset", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

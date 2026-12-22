@@ -6,7 +6,12 @@ import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import { createdFieldTimes, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
 import { findEntityScope, findListScope } from "@/modules/sync/infrastructure/entityAccess"
 import type { SyncEntity } from "@/modules/sync/domain/entities/SyncOperation"
-import type { MergeEntityName } from "@/shared/schemas/sync"
+import { OLDEST_SYNC_PROTOCOL_VERSION, type MergeEntityName } from "@/shared/schemas/sync"
+import { parseE1Envelope } from "@/shared/schemas/e2ee"
+import type { OwnerScope } from "@/shared/domain/ownerScope"
+import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
+import { lockKeySetForWrite } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { ClientTooOldError, assertClientVersion, rejectEncryptedColumns } from "../e2eeRules"
 import {
   items,
   tags,
@@ -136,12 +141,14 @@ export class DataMergeService {
    * ローカルデータをサーバーにマージ
    * @param userId ログインユーザーID
    * @param data ローカルデータ
-   * @param targetGroupId マージ先のグループID（省略時はユーザーのデフォルトグループ）
+   * @param targetGroupId マージ先のグループID（省略時は個人のデータ）
+   * @param protocolVersion 端末の同期の版。暗号化を始めた利用者の古い版なら ClientTooOldError（#299）
    */
   async merge(
     userId: string,
     data: MergeData,
-    targetGroupId?: string
+    targetGroupId?: string,
+    protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION
   ): Promise<MergeResult> {
     const errors: string[] = []
     const idMappings: MergeResult["idMappings"] = []
@@ -170,13 +177,16 @@ export class DataMergeService {
     // 今回のマージで作成したリストID（履歴・リストアイテムの紐付け先として常に許可）
     const mergedListIds = new Set<string>()
 
-    // リストへの書き込み可否（今回作成したリスト、または自分がアクセスできる既存リストのみ）
-    const canWriteList = async (executor: DbExecutor, listId: string): Promise<boolean> => {
+    // 利用者の鍵の組（トランザクションの最初にロックして読む。#299）
+    let keySet: KeySet | null = null
+
+    // 書き込めるリスト（今回作成したリスト、または自分がアクセスできる既存リストのみ）のスコープ。書き込めなければ null
+    const writableListScope = async (executor: DbExecutor, listId: string): Promise<OwnerScope | null> => {
       if (mergedListIds.has(listId)) {
-        return true
+        return { userId, groupId: groupId ?? null }
       }
       const scope = await findListScope(executor, listId)
-      return scope !== null && (await canAccessScope(executor, scope, userId))
+      return scope !== null && (await canAccessScope(executor, scope, userId)) ? scope : null
     }
 
     /**
@@ -218,6 +228,23 @@ export class DataMergeService {
     const recordFailure = (ref: MergeResult["failedRecords"][number], message: string) => {
       failedRecords.push(ref)
       errors.push(message)
+    }
+
+    /**
+     * 利用者の状態では書けない値（#299）なら、書かずに記録して true を返す。
+     * 前に平文で取り込んだものの送り直しは、取り込み済みとして数える
+     */
+    const isDenied = async (
+      executor: DbExecutor,
+      target: { entity: SyncEntity; id: string; groupId: string | null | undefined; values: readonly unknown[] },
+      ref: MergeResult["failedRecords"][number],
+      label: string
+    ): Promise<boolean> => {
+      const reason = rejectEncryptedColumns(keySet, target.groupId, target.values)
+      if (!reason) return false
+      if (ref.entity !== "history" && (await isAlreadyMerged(executor, target.entity, target.id))) alreadyMergedCount++
+      else recordFailure(ref, `${label} のマージに失敗（${reason}）`)
+      return true
     }
 
     /** タグを 1 件 INSERT する（同期ログも記録する） */
@@ -271,9 +298,16 @@ export class DataMergeService {
     // トランザクションでまとめて実行
     try {
       await db.transaction(async (tx) => {
+        // 同じ利用者の書き込みと移行済みの判定を順に並べる（sync.push と同じ）
+        keySet = await lockKeySetForWrite(tx, userId)
+        assertClientVersion(keySet, protocolVersion)
+
         // 1. タグをマージ（アイテムより先に）
         // 名前ではまとめない。同じ名前の自分のタグへの付け替えは、端末が送る前にする（planGuestTagMerge。#298）
         for (const [index, tag] of data.tags.entries()) {
+          const label = `タグ ${tag.id}`
+          const target = { entity: "tag" as const, id: tag.id, groupId, values: [tag.name] }
+          if (await isDenied(tx, target, { entity: "tags", index }, label)) continue
           const result = await insertTag(tx, tag, tag.id)
           if (result.ok) {
             // ロールバックされた場合に残らないよう、成功してから記録する
@@ -286,8 +320,10 @@ export class DataMergeService {
             alreadyMergedCount++
             continue
           }
-          // ID がほかのユーザーのタグと重なった（主キーの重複で、その ID の行がある）なら、付け替える
+          // ID がほかのユーザーのタグと重なった（主キーの重複で、その ID の行がある）なら、付け替える。
+          // 端末が暗号化した名前は行の ID に結び付いていて（AAD）、付け替えると解けなくなるので、失敗にする（#299）
           const isForeignId =
+            parseE1Envelope(tag.name) === null &&
             result.error.code === "23505" && (await findEntityScope(tx, "tag", tag.id, { includeDeleted: true }).catch(() => null)) !== null
           if (isForeignId && (await createTagWithNewId(tx, tag))) continue
 
@@ -296,7 +332,7 @@ export class DataMergeService {
             "tag",
             tag.id,
             { entity: "tags", index },
-            `タグ "${tag.name}" のマージに失敗`,
+            `${label} のマージに失敗`,
             result.error
           )
         }
@@ -305,6 +341,9 @@ export class DataMergeService {
         for (const [index, item] of data.items.entries()) {
           // ID を付け替えたタグを参照していれば、付け替え後の ID にする
           const itemTagIds = item.tagIds.map(resolveTagId)
+          const label = `アイテム ${item.id}`
+          const target = { entity: "item" as const, id: item.id, groupId, values: [item.name, item.memo] }
+          if (await isDenied(tx, target, { entity: "items", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(items).values({
               id: item.id,
@@ -329,7 +368,7 @@ export class DataMergeService {
               if (allowed) {
                 allowedTagIds.push(tagId)
               } else {
-                errors.push(`アイテム "${item.name}" のタグの関連付けをスキップ（タグにアクセスできません）`)
+                errors.push(`${label} のタグの関連付けをスキップ（タグにアクセスできません）`)
               }
             }
             for (const tagId of allowedTagIds) {
@@ -361,7 +400,7 @@ export class DataMergeService {
               "item",
               item.id,
               { entity: "items", index },
-              `アイテム "${item.name}" のマージに失敗`,
+              `${label} のマージに失敗`,
               result.error
             )
           }
@@ -369,6 +408,9 @@ export class DataMergeService {
 
         // 3. リストをマージ
         for (const [index, list] of data.lists.entries()) {
+          const label = `リスト ${list.id}`
+          const target = { entity: "list" as const, id: list.id, groupId, values: [list.name, list.location] }
+          if (await isDenied(tx, target, { entity: "lists", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(shoppingLists).values({
               id: list.id,
@@ -402,7 +444,7 @@ export class DataMergeService {
               "list",
               list.id,
               { entity: "lists", index },
-              `リスト "${list.name}" のマージに失敗`,
+              `${label} のマージに失敗`,
               result.error
             )
           }
@@ -410,13 +452,23 @@ export class DataMergeService {
 
         // 4. リストアイテムをマージ
         for (const [index, listItem] of data.listItems.entries()) {
-          if (!(await canWriteList(tx, listItem.listId))) {
+          const label = `リストアイテム ${listItem.id}`
+          const scope = await writableListScope(tx, listItem.listId)
+          if (!scope) {
             recordFailure(
               { entity: "listItems", index },
-              `リストアイテム "${listItem.name}" のマージに失敗（リストにアクセスできません）`
+              `${label} のマージに失敗（リストにアクセスできません）`
             )
             continue
           }
+          // 個人の行かどうかは、親のリストで決まる
+          const target = {
+            entity: "listItem" as const,
+            id: listItem.id,
+            groupId: scope.groupId,
+            values: [listItem.name, listItem.memo],
+          }
+          if (await isDenied(tx, target, { entity: "listItems", index }, label)) continue
           const listItemTagIds = listItem.tagIds.map(resolveTagId)
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(listItems).values({
@@ -451,7 +503,7 @@ export class DataMergeService {
               "listItem",
               listItem.id,
               { entity: "listItems", index },
-              `リストアイテム "${listItem.name}" のマージに失敗`,
+              `${label} のマージに失敗`,
               result.error
             )
           }
@@ -459,10 +511,18 @@ export class DataMergeService {
 
         // 5. 履歴をマージ（リストのpurchasedAtを更新）
         for (const [index, history] of data.history.entries()) {
-          if (!(await canWriteList(tx, history.listId))) {
+          const scope = await writableListScope(tx, history.listId)
+          if (!scope) {
             recordFailure({ entity: "history", index }, `履歴のマージに失敗（リストにアクセスできません）`)
             continue
           }
+          const target = {
+            entity: "list" as const,
+            id: history.listId,
+            groupId: scope.groupId,
+            values: [history.location],
+          }
+          if (await isDenied(tx, target, { entity: "history", index }, "履歴")) continue
           let notFound = false
           const result = await inSavepoint(tx, async (sp) => {
             // 履歴データをリストのpurchasedAt/locationとして反映
@@ -526,6 +586,7 @@ export class DataMergeService {
         errors,
       }
     } catch (error) {
+      if (error instanceof ClientTooOldError) throw error
       // トランザクションごとロールバックされ、何も取り込まれていない
       return {
         success: false,
@@ -535,7 +596,8 @@ export class DataMergeService {
         alreadyMergedCount: 0,
         fatal: true,
         idMappings: [],
-        errors: [`マージ処理に失敗しました: ${error}`],
+        // DB のエラーのメッセージには値が入りうるので、種類だけを出す（ルーターがログに出す）
+        errors: [`マージ処理に失敗しました (${formatDbErrorKind(describeDbError(error))})`],
       }
     }
   }

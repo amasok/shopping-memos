@@ -165,7 +165,7 @@ describe("SyncPushService: 冪等化と結果の記録", () => {
   it("serverTime を返し、操作を sync_operations に状態つきで記録する", async () => {
     const create = op({ entity: "tag", type: "create", patch: { name: "食品" } })
     const out = await syncPushService.push(ME, [create])
-    expect(out).toEqual({ serverTime: SERVER, results: [{ opId: create.opId, status: "applied" }] })
+    expect(out).toEqual({ serverTime: SERVER, results: [{ opId: create.opId, status: "applied" }], e2eeGeneration: null })
     const log = rows("sync_operations").get(create.opId)!
     expect(log).toMatchObject({ userId: ME, entity: "tag", operation: "create" })
     expect(JSON.parse(String(log.payload))).toMatchObject({ status: "applied", patch: { name: "食品" } })

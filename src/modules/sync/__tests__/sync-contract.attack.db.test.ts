@@ -122,7 +122,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       return { user, operations }
     }
 
-    it.each([1, 0, 3])("版 %i の sync.push は CLIENT_TOO_OLD で、行も操作の記録も変わらない", async (version) => {
+    it.each([1, 0, 4])("版 %i の sync.push は CLIENT_TOO_OLD で、行も操作の記録も変わらない", async (version) => {
       const { user, operations } = await setup()
       const before = await snapshot(user)
       const error = await caller(user)
