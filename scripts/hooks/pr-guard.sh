@@ -19,7 +19,7 @@
 set -u
 
 input=$(cat)
-reason=$(printf '%s' "$input" | python3 -c '
+reason=$(printf '%s' "$input" | python3 -I -c '
 import json, re, sys
 try:
     d = json.load(sys.stdin)
@@ -48,28 +48,30 @@ if hit:
 #   - 今のフォルダのリポジトリに remote があり、どれも shopping-memos を指していない
 #   - コマンドに、フォルダやリポジトリを変えるもの (cd・pushd・-C・--git-dir・--work-tree・-R・--repo・GIT_*=・GH_*= など) も、
 #     パスや URL としての shopping-memos も、createPullRequest (リポジトリを ID で指す) もない
-cwd=$(printf '%s' "$input" | python3 -c '
+cwd=$(printf '%s' "$input" | python3 -I -c '
 import json, re, sys
 d = json.load(sys.stdin)
 cwd = d.get("cwd")
 n = re.sub(r"[\"'"'"'`\\(){};&|]", " ", d["tool_input"]["command"])
-moves = (r"(?<![\w.-])(cd|pushd|popd|chdir)(?![\w-])"
+moves = (r"(?<![\w.-])(cd|pushd|popd|chdir|z|zi)(?![\w-])"
          r"|(?<!\S)-[A-Za-z]*[CR]"
-         r"|--(git-dir|work-tree|repo|repository|chdir)(?![\w-])"
+         r"|--(git-dir|work-tree|repo|repository|chdir|cd|directory)(?![\w-])"
          r"|(?<!\w)(GIT|GH)_\w+="
          r"|(?i:[/:]shopping-memos)"
          r"|createPullRequest")
 if isinstance(cwd, str) and cwd.startswith("/") and not re.search(moves, n):
     print(cwd)
 ' 2>/dev/null)
-if [ -n "$cwd" ]; then
-	urls=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$cwd" config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
-	if [ -n "$urls" ] && ! grep -qi 'shopping-memos' <<<"$urls"; then
+if [ -n "$cwd" ] && [ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}${GH_REPO:-}" ]; then
+	# url は remote があることの確かめ。向き先は、branch.*.pushRemote や url.*.insteadOf に書いた URL も見る
+	urls=$(git -C "$cwd" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+	targets=$(git -C "$cwd" config --get-regexp '^(remote|branch|url)\.' 2>/dev/null)
+	if [ -n "$urls" ] && ! grep -qi '[/:]shopping-memos' <<<"$targets"; then
 		exit 0
 	fi
 fi
 
-python3 -c 'import json,sys
+python3 -I -c 'import json,sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",

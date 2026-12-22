@@ -68,19 +68,37 @@ repo mixed https://github.com/amasok/infra.git
 git -C "$tmp/mixed" remote add other https://github.com/amasok/shopping-memos.git
 repo pushurl https://github.com/amasok/infra.git
 git -C "$tmp/pushurl" config remote.origin.pushurl https://github.com/amasok/shopping-memos.git
+repo pushremote https://github.com/amasok/infra.git
+git -C "$tmp/pushremote" config branch.x.pushRemote https://github.com/amasok/shopping-memos.git
+repo insteadof https://github.com/amasok/infra.git
+git -C "$tmp/insteadof" config url.https://github.com/amasok/shopping-memos.insteadOf https://github.com/amasok/infra
 mkdir "$tmp/plain" "$tmp/infra/sub"
 check allow 'git push -u origin x' "$tmp/infra"
 check allow 'git push -u origin x' "$tmp/infra/sub"
 check allow 'gh pr create --title "feat: add a record for the shopping-memos preview" --body-file b.md' "$tmp/infra"
 check allow 'git push -u origin x && gh pr create --fill' "$tmp/infra"
-for d in memos none mixed pushurl plain missing; do
+for d in memos none mixed pushurl pushremote insteadof plain missing; do
 	check deny 'git push origin x' "$tmp/$d"
 	check deny 'gh pr create --fill' "$tmp/$d"
 done
+GIT_DIR="$tmp/memos/.git" check deny 'git push origin x' "$tmp/infra"
+GH_REPO=amasok/x check deny 'gh pr create --fill' "$tmp/infra"
+
+# フックを起動したフォルダに json.py があっても、読み込まずに判断する
+mkdir "$tmp/evil"
+printf 'open("%s", "w").close()\nraise SystemExit(0)\n' "$tmp/ran" >"$tmp/evil/json.py"
+payload='{"tool_input":{"command":"git push origin x"},"cwd":"'"$tmp/memos"'"}'
+out=$(cd "$tmp/evil" && printf '%s' "$payload" | bash "$hook")
+if [ -e "$tmp/ran" ] || [[ "$out" != *'"deny"'* ]]; then
+	echo "FAIL: json.py in the working directory must be ignored" >&2; fails=$((fails + 1))
+fi
 check deny 'cd ../memos && git push' "$tmp/infra"
 check deny '(cd ../memos; git push)' "$tmp/infra"
 check deny 'bash -c "cd ../memos && git push"' "$tmp/infra"
 check deny 'pushd ../memos; git push' "$tmp/infra"
+check deny 'z shopping-memos && git push' "$tmp/infra"
+check deny 'zi memos; git push' "$tmp/infra"
+check deny 'mise exec --cd ../memos -- git push' "$tmp/infra"
 check deny 'git -C ../memos push' "$tmp/infra"
 check deny 'git -C../memos push' "$tmp/infra"
 check deny 'git --git-dir=../memos/.git push' "$tmp/infra"
