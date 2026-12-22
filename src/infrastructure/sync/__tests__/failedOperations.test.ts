@@ -3,6 +3,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { getMeta, setMeta } from "@/lib/db/meta"
+import { encryptValue, generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import {
   UNKNOWN_REASON_TEXT,
   describeFailureReason,
@@ -71,18 +72,67 @@ describe("describeOperation", () => {
     ["delete", "牛乳 を削除"],
     ["finishShopping", "牛乳 の買い物の完了"],
     ["revertHistory", "牛乳 の取り消し"],
-  ] as const)("%s は「%s」", (type, label) => {
-    expect(describeOperation(op(1, { type, patch: { name: "牛乳" } }))).toBe(label)
+  ] as const)("%s は「%s」", async (type, label) => {
+    expect(await describeOperation(op(1, { type, patch: { name: "牛乳" } }))).toBe(label)
   })
 
-  it("パッチに名前がなければ端末の行の名前、それもなければ（名前なし）", () => {
-    expect(describeOperation(op(1, { patch: { quantity: 2 } }), "卵")).toBe("卵 を変更")
-    expect(describeOperation(op(1, { type: "delete" }))).toBe("（名前なし） を削除")
+  it("パッチに名前がなければ端末の行の名前、それもなければ（名前なし）", async () => {
+    expect(await describeOperation(op(1, { patch: { quantity: 2 } }), "卵")).toBe("卵 を変更")
+    expect(await describeOperation(op(1, { type: "delete" }))).toBe("（名前なし） を削除")
   })
 
-  it("リストの商品のチェックだけの更新は「のチェック」", () => {
-    expect(describeOperation(op(1, { entity: "listItem", patch: { checked: true } }), "パン")).toBe("パン のチェック")
-    expect(describeOperation(op(1, { entity: "listItem", patch: { checked: true, name: "パン" } }))).toBe("パン を変更")
+  it("リストの商品のチェックだけの更新は「のチェック」", async () => {
+    expect(await describeOperation(op(1, { entity: "listItem", patch: { checked: true } }), "パン")).toBe("パン のチェック")
+    expect(await describeOperation(op(1, { entity: "listItem", patch: { checked: true, name: "パン" } }))).toBe("パン を変更")
+  })
+})
+
+describe("暗号化した名前（#299 の 3.4）", () => {
+  const newKey = async (version = 1): Promise<ValueKey> => ({ version, key: await importAesKey(generateDataKey()) })
+
+  it.each([
+    ["item", "items"],
+    ["tag", "tags"],
+    ["list", "shopping_lists"],
+    ["listItem", "list_items"],
+  ] as const)("%s の e1 の名前は、鍵が開いていれば解いて出す", async (entity, table) => {
+    const key = await newKey()
+    const name = await encryptValue(key, { table, column: "name", rowId: uuid(1001) }, "牛乳")
+    await db.syncQueue.add(op(1, { entity, type: "create", status: "failed", patch: { name }, lastError: "forbidden" }))
+    expect(await listFailedOperations(db, key)).toEqual([{ opId: uuid(1), label: "牛乳 を追加", reason: "権限がありません" }])
+  })
+
+  it("鍵が閉じている・世代が違う・別の行の値・壊れた値は「（読めない値）」になり、e1 の文字列は出ない", async () => {
+    const key = await newKey()
+    const name = await encryptValue(key, { table: "items", column: "name", rowId: uuid(1001) }, "牛乳")
+    await db.syncQueue.bulkAdd([
+      op(1, { type: "create", status: "failed", patch: { name } }),
+      op(2, { type: "create", status: "failed", patch: { name } }),
+      op(3, { type: "create", status: "failed", patch: { name: "e1.壊れた値" } }),
+    ])
+    const labels = async (k: ValueKey | null) => (await listFailedOperations(db, k)).map((view) => view.label)
+    const unreadable = "（読めない値） を追加"
+    expect(await labels(null)).toEqual([unreadable, unreadable, unreadable])
+    expect(await labels({ ...key, version: 2 })).toEqual([unreadable, unreadable, unreadable])
+    expect(await labels(key)).toEqual(["牛乳 を追加", unreadable, unreadable])
+  })
+
+  it("パッチに名前がなければ、端末の行の e1 の名前を解いて出す", async () => {
+    const key = await newKey()
+    await db.items.add(item(uuid(1001), await encryptValue(key, { table: "items", column: "name", rowId: uuid(1001) }, "卵")))
+    await db.syncQueue.add(op(1, { status: "failed", patch: { quantity: 2 } }))
+    expect((await listFailedOperations(db, key))[0].label).toBe("卵 を変更")
+    expect((await listFailedOperations(db))[0].label).toBe("（読めない値） を変更")
+  })
+
+  it.each([
+    ["E2EE_KEY_OUTDATED", "暗号化の鍵が新しくなりました。この変更は送れません"],
+    ["rejected:E2EE_KEY_OUTDATED", "暗号化の鍵が新しくなりました。この変更は送れません"],
+    ["E2EE_NOT_ALLOWED_IN_GROUP", "グループのデータは暗号化して送れません"],
+    ["E2EE_NO_KEYS", "暗号化の鍵が準備されていません"],
+    ["E2EE_PLAINTEXT_REJECTED", "暗号化されていない変更は送れません"],
+  ])("%s の理由は「%s」", (lastError, text) => {
+    expect(describeFailureReason(lastError)).toBe(text)
   })
 })
 

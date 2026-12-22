@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { BottomSheet } from "@/components/ui/BottomSheet"
 import { useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
 import type { FailedOperationView } from "@/infrastructure/sync/failedOperations"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 
 const EMPTY: FailedOperationView[] = []
 
@@ -19,12 +20,15 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
   const [discarding, setDiscarding] = useState<string | null>(null)
   const [operations, setOperations] = useState<FailedOperationView[]>(EMPTY)
 
-  // 開いている間、件数が変わるたびに読み直す（破棄・同期で failed が増減したとき）
+  // 暗号化した名前を解く個人の鍵（閉じていれば「（読めない値）」と出る。#299）
+  const openKey = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot).open
+
+  // 開いている間、件数が変わるたびに読み直す（破棄・同期で failed が増減したとき）。鍵が開閉したときも読み直す
   useEffect(() => {
     if (!engine || !isOpen) return
     let cancelled = false
     engine
-      .listFailed()
+      .listFailed(openKey && { version: openKey.generation, key: openKey.dataKey })
       .then((list) => {
         if (!cancelled) setOperations(list)
       })
@@ -32,7 +36,7 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
     return () => {
       cancelled = true
     }
-  }, [engine, isOpen, failedCount])
+  }, [engine, isOpen, failedCount, openKey])
 
   const handleDiscard = async (opId: string) => {
     setDiscarding(opId)
