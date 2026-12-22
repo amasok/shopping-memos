@@ -144,8 +144,11 @@ reset \
   "$(next logins "$(login 3)" '"c2~a"')" \
   "$(next logins "$(login 2)" null)" \
   "$(next views '{"at":"2026-12-01","reason":"前の理由","ip":"198.51.100.1"}' null)"
+export first="exported" body="exported" response="exported" cursor="exported"
 run "https://example.com"
+unset first body response cursor
 [ "$code" -eq 0 ] || fail "続きの取得に失敗: $out"
+! grep -q '203\.0\.113\.' "$tmp/env.log" || fail "応答が子のプロセスの環境変数に出ている"
 [ "$(calls)" = "4" ] || fail "呼んだ回数が 4 でない: $(calls)"
 body_of 2 | grep -qF '"section":"logins","cursor":"c1~a"' || fail "2 回目の本文が違う: $(body_of 2)"
 body_of 3 | grep -qF '"section":"logins","cursor":"c2~a"' || fail "3 回目の本文が違う: $(body_of 3)"

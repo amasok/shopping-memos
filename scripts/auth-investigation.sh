@@ -13,7 +13,7 @@
 # - 手順は docs/operations/auth-investigation.md
 set -euo pipefail
 # 同じ名前の環境変数があっても、値を子のプロセスの環境に出さない
-unset token email reason request response body cursor
+unset token email reason response status body first cursor previous entry
 
 die() {
   echo "auth-investigation.sh: $1" >&2
