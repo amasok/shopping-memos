@@ -20,6 +20,15 @@ afterEach(() => {
 })
 
 describe("FailedOperationsSheet と個人の鍵", () => {
+  it("24 時間の期限が切れた鍵では解かない", async () => {
+    const dataKey = await importAesKey(generateDataKey())
+    const lastUsedAt = Date.now() - 24 * 60 * 60 * 1000 - 60 * 1000
+    keyVault.setOpen({ userId: "u1", generation: 2, method: "prf", dataKey, lastUsedAt }, keyVault.epoch())
+    render(<FailedOperationsSheet isOpen onClose={vi.fn()} />)
+    expect(await screen.findByText("（読めない値） を追加")).toBeInTheDocument()
+    expect(engine.listFailed).toHaveBeenLastCalledWith(null)
+  })
+
   it("シートを開いたまま鍵が開くと名前が読めるようになり、閉じると読めない値に戻る", async () => {
     render(<FailedOperationsSheet isOpen onClose={vi.fn()} />)
     expect(await screen.findByText("（読めない値） を追加")).toBeInTheDocument()

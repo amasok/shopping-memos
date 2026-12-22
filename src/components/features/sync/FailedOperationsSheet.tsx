@@ -6,6 +6,7 @@ import { useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
 import type { FailedOperationView } from "@/infrastructure/sync/failedOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 
 const EMPTY: FailedOperationView[] = []
 
@@ -28,7 +29,7 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
     if (!engine || !isOpen) return
     let cancelled = false
     engine
-      .listFailed(openKey && { version: openKey.generation, key: openKey.dataKey })
+      .listFailed(openKey && deviceKeys.currentKey(openKey.userId))
       .then((list) => {
         if (!cancelled) setOperations(list)
       })

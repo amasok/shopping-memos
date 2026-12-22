@@ -210,6 +210,23 @@ describe("端末の決め方", () => {
     expect(openVault()).toBeNull()
   })
 
+  it("包みを送っている間に画面を閉じたら、鍵を開かない", async () => {
+    state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
+    const key = await server.prepare()
+    await renderApp()
+    await screen.findByTestId("recovery-key-input")
+    await openByRecoveryKey(key)
+    state.evaluatePrf.mockResolvedValue({ status: "ok", prf: prfOf(PASSKEY_A, 3) })
+    let sent!: () => void
+    server.api.addWrap.mockImplementationOnce(() => new Promise<never>((resolve) => (sent = () => resolve(undefined as never))))
+    await click("unlock-offer-passkey")
+    await waitFor(() => expect(server.api.addWrap).toHaveBeenCalled())
+    await click("key-dialog-close")
+    await act(async () => sent())
+    expect(openVault()).toBeNull()
+    expect(await deviceKeyStore.read(USER)).toBeNull()
+  })
+
   it.each([
     ["パスキーの包みあり", true, "prf"],
     ["復旧キーだけ", false, "persistent"],

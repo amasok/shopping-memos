@@ -87,13 +87,15 @@ export function UnlockPanel({
   const [offer, setOffer] = useState<Offer | null>(null)
   /** 確かめの途中で画面を閉じたら消す、アカウントの鍵 */
   const held = useRef<OpenedKeys | null>(null)
-  useEffect(
-    () => () => {
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
       held.current?.accountKey.fill(0)
       held.current = null
-    },
-    []
-  )
+    }
+  }, [])
 
   async function guarded(work: () => Promise<void>) {
     if (busy) return
@@ -127,7 +129,9 @@ export function UnlockPanel({
     if (byPasskey || added > 0) await complete(opened, startedAt, "prf", allAdded)
     // もう開いている端末（復旧キーの作り直しなど）は、今の決め方のまま
     else if (current) await complete(opened, startedAt, current.method, allAdded)
-    else if (webauthn && prfs.length === 0 && !prfUnsupported.current && offerable.length > 0) {
+    else if (webauthn && !prfUnsupported.current && offerable.length > 0) {
+      // 包みを送れなかったときも、知らせずに期限なしで置かず、もう一度確かめるかを選んでもらう
+      if (prfs.length > 0) setMessage(E2EE_MESSAGES.network)
       held.current = opened
       setOffer({ opened, startedAt, allAdded })
     } else await complete(opened, startedAt, "persistent", allAdded)
@@ -148,7 +152,11 @@ export function UnlockPanel({
       held.current = null
       const works = !closed && (await ensurePasskeyWrap(api, { userId, keySet, opened, prf: result.prf }))
       result.prf.output.fill(0)
-      if (closed) return
+      // 送っている間に閉じていたときも、開かずに鍵を消す
+      if (closed || !mounted.current) {
+        opened.accountKey.fill(0)
+        return
+      }
       if (works) await complete(opened, startedAt, "prf", allAdded)
       else {
         held.current = opened
