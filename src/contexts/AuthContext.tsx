@@ -8,8 +8,10 @@ import {
   cleanupUserDevice,
   countQueue,
   forgetPendingUserDbDeletion,
+  hasResetCopy,
   lockUserDevice,
   readPendingUserDbDeletion,
+  ResetCopyLeftError,
   retryPendingUserDbDeletion,
   UnsentChangesError,
   userDbExists,
@@ -42,6 +44,8 @@ export { UnsentChangesError }
 export interface LogoutOptions {
   /** 送っていない変更を捨ててログアウトする（後始末でユーザー DB ごと消える） */
   discard?: boolean
+  /** 作り直しの待ちのデータ（端末の写し。#299）が消えてよいと、利用者が確かめた */
+  discardResetCopy?: boolean
 }
 
 interface AuthContextType {
@@ -60,6 +64,7 @@ interface AuthContextType {
   login: () => Promise<void>
   /**
    * ログアウトする。成功したら端末の後始末（ユーザー DB・ランタイムキャッシュ・lastKnownUser）をしてホームを読み込み直す。
+   * 作り直しの待ちのデータがあり discardResetCopy が true でなければ ResetCopyLeftError、
    * 送っていない変更があり discard が true でなければ UnsentChangesError、サーバーのログアウトに失敗したら例外（#62 O9 の D3）
    */
   logout: (options?: LogoutOptions) => Promise<void>
@@ -265,7 +270,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * キューの確かめ → loggingOut → ログイン中だけの状態の消去 → サーバー → 端末の後始末 → ホームを読み込み直す
    */
   const signOutWith = useCallback(
-    async (serverSignOut: () => Promise<unknown>, failure: string, { discard = false }: LogoutOptions = {}) => {
+    async (
+      serverSignOut: () => Promise<unknown>,
+      failure: string,
+      { discard = false, discardResetCopy = false }: LogoutOptions = {}
+    ) => {
+      if (userId && !discardResetCopy && (await hasResetCopy(userId))) throw new ResetCopyLeftError()
       if (userId && !discard) {
         const count = await countQueue(userId)
         if (count > 0) throw new UnsentChangesError(count)
@@ -284,7 +294,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // 後始末を待ってから移る（途中で閉じても、lastKnownUser が残るので次の起動でセッション切れとして片付く）
       try {
-        if (userId) await cleanupUserDevice(userId)
+        if (userId) await cleanupUserDevice(userId, { discardResetCopy })
         else clearLastKnownUser()
       } catch (cause) {
         // サーバーではログアウトしたが、端末の後始末に失敗した。次の起動で消し直す記録を残し、判定を止めたままにしない

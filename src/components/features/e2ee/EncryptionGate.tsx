@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { ONBOARDING_PATH } from "@/components/auth/OnboardingGate"
 import { useAuth } from "@/contexts/AuthContext"
 import { useDataMerge } from "@/contexts/DataMergeContext"
+import { settleResetCopyWithin } from "@/infrastructure/sync/resetCopy"
 import { keySetCopyOf } from "@/modules/e2ee/application/client/e2eeSession"
 import { openWithPasskey, passkeyWrapOf, type KeySetWraps } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
@@ -13,8 +14,11 @@ import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { KeyDialog, SettingsLink } from "./KeyDialog"
 import { KeySetupFlow } from "./KeySetupFlow"
 import { E2EE_MESSAGES } from "./messages"
+import { ResetCopyDialog, RetireFailedDialog } from "./ResetCopyNotice"
+import { ResetAlertDialog, resetState } from "./ResetSection"
 import { UnlockPanel } from "./UnlockPanel"
 import { useE2eeApi, useKeySet, type KeySet } from "./useE2eeApi"
+import { useResetCopy, useRetiredData } from "./useResetCopy"
 
 /** 出さないパス（ログイン・表示名の設定・オフラインのフォールバック・説明の文書） */
 const SKIP_PATHS = ["/login", ONBOARDING_PATH, "/~offline", "/privacy", "/terms"]
@@ -31,6 +35,7 @@ type Flow =
  * - 鍵のない利用者には、鍵の準備を出す
  * - 鍵のある利用者は、ログインで返った PRF の値があればそのまま開く。開けなければ、解除の画面を出す
  * - 起動したら、端末に残した鍵を読み戻す。操作したとき・前に出たときに、24 時間の期限を確かめる（design-local.md）
+ * - 鍵が開いた端末に、作り直しの申し込みの知らせと、作り直しの前のデータを書き戻すかの確認を出す（3.7）
  * - ユーザーが替わったら（ログアウトを含む）、メモリの鍵を捨てる
  *
  * canStart は、ほかの案内（パスキーの登録の勧め）が片づいていて、新しく画面を出してよいか
@@ -44,6 +49,9 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   const [flow, setFlow] = useState<Flow | null>(null)
   /** ログインの PRF の値で開けなかった鍵の組と、その案内 */
   const [failed, setFailed] = useState<{ keySet: KeySet; message: string } | null>(null)
+
+  /** この起動で閉じた知らせ（次の起動でまた出す） */
+  const [dismissed, setDismissed] = useState<{ copy?: string; request?: string }>({})
 
   /** オフラインの表示（status が "offline"）でも、前のユーザーのまま */
   const userId = user?.id ?? null
@@ -85,15 +93,32 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
     }
   }, [userId])
 
+  // 作り直しで世代が変わっていたら、前の鍵を捨てる前に、端末に残った前のデータを片づける
+  const retired = useRetiredData(userId, isRestored ? keySet : undefined)
+  const isRetired = isRestored && retired.status === "done"
+
   // オフラインでも開けるように、サーバーの包みの写しを端末に置く（鍵を開いて端末の DB ができた後にも、もう一度置く）
   useEffect(() => {
-    if (!isRestored || userId === null || !keySet) return
+    if (!isRestored || !isRetired || userId === null || !keySet) return
     void deviceKeys.rememberKeySet(userId, keySet.generation, keySet.ready ? keySetCopyOf(keySet) : null)
-  }, [isRestored, userId, keySet, isOpen])
+  }, [isRestored, isRetired, userId, keySet, isOpen])
+
+  // 申し込みが取り消されていれば、待っていた写しを片づける（鍵が閉じていて同期しない端末でも）
+  const copy = useResetCopy(userId)
+  const maySettle =
+    (copy?.phase === "waiting" || copy?.phase === "preparing") &&
+    keySet?.generation === copy.generation &&
+    keySet.resetExecuteAfter === null
+  useEffect(() => {
+    if (!maySettle || userId === null) return
+    settleResetCopyWithin(userId, api).catch(() => {
+      // 確かめられなければ、写しは残る（次に開いたときにやり直す）
+    })
+  }, [maySettle, userId, api])
 
   // パスキーのログインで PRF の値が返っていれば、もう一度確かめずに開く
   const shouldTry =
-    isRestored && ready && isSuccess && !!keySet?.ready && !isOpen && hasPending && failed?.keySet !== keySet
+    isRestored && isRetired && ready && isSuccess && !!keySet?.ready && !isOpen && hasPending && failed?.keySet !== keySet
   /** PRF の値で開けるかもしれないので、鍵の組が読めるまで解除の画面を出さない */
   const mayTry = hasPending && status === "authenticated" && keySet === undefined && !isError
 
@@ -129,7 +154,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   }, [shouldTry, keySet, userId])
 
   function wantedFlow(): Flow | null {
-    if (userId === null || !isRestored || !usable || pathname === SETTINGS_PATH) return null
+    if (userId === null || !isRestored || !isRetired || !usable || pathname === SETTINGS_PATH) return null
     // オフラインでは、ほかの案内は出ない（片づいたかも決まらない）
     if (!canStart && status !== "offline") return null
     if (current) {
@@ -151,7 +176,39 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
     if (wanted) setFlow(wanted)
   }
 
-  if (flow === null || flow.userId !== userId) return null
+  if (userId === null) return null
+
+  if (flow === null || flow.userId !== userId) {
+    if (!canStart || !ready || pathname === SETTINGS_PATH) return null
+    if (retired.status === "failed") return <RetireFailedDialog onRetry={retired.retry} />
+    // 書き戻すかを聞くのも、申し込みの知らせも、鍵を開いた後に出す
+    if (!isOpen || !isRetired) return null
+    if (copy?.phase === "ask" || (copy?.phase === "failed" && dismissed.copy !== copy.revision)) {
+      return (
+        <ResetCopyDialog
+          key={copy.revision}
+          userId={userId}
+          copy={copy}
+          onLater={() => setDismissed((d) => ({ ...d, copy: copy.revision }))}
+        />
+      )
+    }
+    if (keySet && resetState(keySet) !== "none") {
+      const request = String(new Date(keySet.resetExecuteAfter!).getTime())
+      if (dismissed.request !== request) {
+        return (
+          <ResetAlertDialog
+            key={request}
+            userId={userId}
+            keySet={keySet}
+            api={api}
+            onClose={() => setDismissed((d) => ({ ...d, request }))}
+          />
+        )
+      }
+    }
+    return null
+  }
 
   if (flow.kind === "setup") {
     return (

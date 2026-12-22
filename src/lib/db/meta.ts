@@ -15,6 +15,11 @@ export interface MetaValues {
    * 動いている pull は、始めと値が違えばカーソルを書かずに最初から取り直す（古いカーソルを書き戻さないため。別のタブでも効く）
    */
   cursorEpoch: string
+  /**
+   * 端末の個人の行が、どの世代の鍵のときのものか（#299）。サーバーの世代がこれより進んでいたら、
+   * ほかの端末で作り直されていて、端末の個人の行はサーバーにない（retirePersonalData が片づける）
+   */
+  dataGeneration: number
 }
 
 export type MetaKey = keyof MetaValues

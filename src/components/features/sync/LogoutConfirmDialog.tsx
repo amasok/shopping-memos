@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { useAuth, type LogoutOptions } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
-import { countQueue, UnsentChangesError } from "@/lib/auth/deviceCleanup"
+import { countQueue, hasResetCopy, ResetCopyLeftError, UnsentChangesError } from "@/lib/auth/deviceCleanup"
 import { cn } from "@/lib/utils"
 
+export const RESET_COPY_TITLE = "作り直しの待ちのデータがあります"
+export const RESET_COPY_MESSAGE = "作り直しの待ちのデータがこの端末にあります。ログアウトすると消え、戻せません"
 export const UNSENT_TITLE = "送っていない変更があります"
 export const unsentMessage = (count: number) => `送っていない変更が ${count} 件あります。ログアウトすると失われます。`
 export const remainingMessage = (count: number) => `送れなかった変更が ${count} 件あります`
@@ -165,14 +167,34 @@ interface LogoutFlowProps {
 }
 
 /**
- * ログアウトのボタンを押したあとの流れ（D4）。ユーザー DB のキューを直接数え、0 なら今の確認、1 以上なら LogoutConfirmDialog
+ * ログアウトのボタンを押したあとの流れ（D4）。作り直しの待ちのデータがあれば、先に消えてよいかを確かめる（#299）。ユーザー DB のキューを直接数え、0 なら今の確認、1 以上なら LogoutConfirmDialog
  */
 export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout, onError }: LogoutFlowProps) {
   const { user } = useAuth()
   const [plainOpen, setPlainOpen] = useState(false)
   const [unsentCount, setUnsentCount] = useState<number | null>(null)
+  const [copyOpen, setCopyOpen] = useState(false)
+  /** 作り直しの待ちのデータが消えてよいと、この流れの中で確かめた */
+  const copyConfirmed = useRef(false)
+
+  const logoutWith = (options: LogoutOptions) =>
+    onLogout(copyConfirmed.current ? { ...options, discardResetCopy: true } : options)
 
   const start = async () => {
+    copyConfirmed.current = false
+    try {
+      if (user && (await hasResetCopy(user.id))) {
+        setCopyOpen(true)
+        return
+      }
+    } catch {
+      onError()
+      return
+    }
+    await confirmChanges()
+  }
+
+  const confirmChanges = async () => {
     let count = 0
     try {
       count = user ? await countQueue(user.id) : 0
@@ -186,15 +208,29 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
   }
 
   const confirmPlain = () => {
-    onLogout({ discard: false }).catch((error: unknown) => {
-      // 確かめたあとに変更が増えた
+    logoutWith({ discard: false }).catch((error: unknown) => {
+      // 確かめたあとに変更が増えた・作り直しを申し込んだ
       if (error instanceof UnsentChangesError) setUnsentCount(error.count)
+      else if (error instanceof ResetCopyLeftError) setCopyOpen(true)
       else onError()
     })
   }
 
   const dialogs = (
     <>
+      <ConfirmDialog
+        isOpen={copyOpen && !disabled}
+        onClose={() => setCopyOpen(false)}
+        onConfirm={() => {
+          copyConfirmed.current = true
+          void confirmChanges()
+        }}
+        title={RESET_COPY_TITLE}
+        message={RESET_COPY_MESSAGE}
+        confirmLabel="消してログアウトに進む"
+        cancelLabel="キャンセル"
+        confirmVariant="danger"
+      />
       <ConfirmDialog
         isOpen={plainOpen && !disabled}
         onClose={() => setPlainOpen(false)}
@@ -209,7 +245,7 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
         isOpen={unsentCount !== null && !disabled}
         count={unsentCount ?? 0}
         onClose={() => setUnsentCount(null)}
-        onLogout={onLogout}
+        onLogout={logoutWith}
         onError={onError}
       />
     </>

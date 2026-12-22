@@ -19,8 +19,10 @@ export function useKeySet(userId: string | null) {
   const { client } = trpc.useUtils()
   return useQuery({
     queryKey: keySetKey(userId),
-    queryFn: () => client.e2ee.getKeySet.query(),
+    queryFn: () => client.e2ee.getKeySet.query({ expectedUserId: userId ?? undefined }),
     enabled: userId !== null,
+    // 開いたままの画面でも、作り直しの申し込みと、ほかの端末での作り直しに気づけるように
+    refetchOnWindowFocus: true,
   })
 }
 
@@ -44,14 +46,19 @@ export function useE2eeApi(userId: string | null) {
     }
     return {
       /** キャッシュを使わずに読む */
-      getKeySet: () => queryClient.fetchQuery({ queryKey, queryFn: () => e2ee.getKeySet.query(), staleTime: 0 }),
+      getKeySet: async () => {
+        // 前に始まった読み込みの答え（申し込みの前など）を使い回さない
+        await queryClient.cancelQueries({ queryKey }, { revert: true })
+        return queryClient.fetchQuery({ queryKey, queryFn: () => e2ee.getKeySet.query({ expectedUserId }), staleTime: 0 })
+      },
       setup: (input: Inputs["setup"]) => thenRefresh(e2ee.setup.mutate(input)),
       addWrap: (input: Inputs["addWrap"]) => thenRefresh(e2ee.addWrap.mutate(input)),
       deleteWrap: (input: Inputs["deleteWrap"]) => thenRefresh(e2ee.deleteWrap.mutate(input)),
       replaceRecovery: (input: Inputs["replaceRecovery"]) => thenRefresh(e2ee.replaceRecovery.mutate(input)),
-      requestReset: (input: Inputs["requestReset"]) => thenRefresh(e2ee.requestReset.mutate(input)),
+      requestReset: (input: Inputs["requestReset"]) =>
+        thenRefresh(e2ee.requestReset.mutate({ ...input, expectedUserId })),
       cancelReset: (input: Inputs["cancelReset"]) => thenRefresh(e2ee.cancelReset.mutate(input)),
-      executeReset: () => thenRefresh(e2ee.executeReset.mutate()),
+      executeReset: () => thenRefresh(e2ee.executeReset.mutate({ expectedUserId })),
       // データの暗号化と移行（e2eeSession）。別のタブで利用者が替わっていたら、サーバーが断る
       startEncryption: () => thenRefresh(e2ee.startEncryption.mutate({ expectedUserId })),
       pendingRows: (input: { limit: number }) => e2ee.pendingRows.query({ ...input, expectedUserId }),

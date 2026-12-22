@@ -13,7 +13,7 @@ import {
   type,
   USER,
 } from "@/components/features/e2ee/__tests__/fakeE2ee"
-import { UnsentChangesError } from "@/lib/auth/deviceCleanup"
+import { ResetCopySaveError } from "@/infrastructure/sync/resetCopy"
 import { openWithPasskey, openWithRecoveryKey } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { parseRecoveryKey } from "@/modules/e2ee/domain/crypto"
@@ -244,14 +244,14 @@ describe("消して作り直す", () => {
     expect(assign).toHaveBeenCalledWith("/")
   })
 
-  it("送っていない変更があれば、サーバーに頼まずに止める", async () => {
+  it("端末のデータを写せなければ、サーバーに頼まずに止めて理由を出す", async () => {
     await server.prepare()
     requested(Date.now() - DAY)
-    state.resetUserDbAfter.mockRejectedValue(new UnsentChangesError(2))
+    state.resetUserDbAfter.mockRejectedValue(new ResetCopySaveError())
     await renderSection()
     await click("reset-execute")
     await act(async () => screen.getByRole("button", { name: "消して作り直す" }).click())
-    expect(screen.getByTestId("e2ee-error")).toHaveTextContent("まだ送っていない変更が 2 件あります")
+    expect(screen.getByTestId("e2ee-error")).toHaveTextContent("この端末にデータの写しを残せませんでした")
     expect(assign).not.toHaveBeenCalled()
   })
 })

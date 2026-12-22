@@ -15,6 +15,11 @@ export function valueAad({ table, column, rowId }: E2eeCell): Bytes {
   return join("shopping-memos:e1", [`${table}.${column}`, rowId])
 }
 
+/** 作り直しの写しの AAD: `shopping-memos:copy:<利用者 ID>` */
+export function deviceCopyAad(userId: string): Bytes {
+  return join("shopping-memos:copy", [userId])
+}
+
 /** 包みの持ち主・包む鍵・中身 */
 export interface WrapContext {
   userId: string

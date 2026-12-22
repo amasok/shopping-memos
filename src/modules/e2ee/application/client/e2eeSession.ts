@@ -87,8 +87,13 @@ export function createE2eeSession(params: {
   userId: string
   api: E2eeSessionApi
   keys: Pick<DeviceKeys, "currentKey" | "readKeySet" | "rememberKeySet" | "discard">
+  /**
+   * サーバーの世代を知ったとき、鍵を捨てる前に呼ぶ。端末に残った前の世代の個人の行を片づける（resetCopy.ts の
+   * retirePersonalData）。readable は、今その行を読めるか
+   */
+  retire?: (generation: number, readable: boolean) => Promise<void>
 }) {
-  const { userId, api, keys } = params
+  const { userId, api, keys, retire } = params
   /** 暗号化が始まっていると知っている世代 */
   let startedGeneration: number | null = null
   let migrated = false
@@ -100,6 +105,8 @@ export function createE2eeSession(params: {
   /** サーバーの鍵の組を読み、今の鍵が使えるかを確かめる。使えなければ鍵を捨てて null */
   async function check(key: ValueKey): Promise<ServerKeySet | null> {
     const keySet = await api.getKeySet()
+    // 失敗したら例外にして、鍵を捨てない（まだ読める行を、読めなくしないため。次の同期でやり直す）
+    if (keySet) await retire?.(keySet.generation, true)
     if (keySet?.ready && keySet.generation === key.version) {
       if (keySet.encryptionStartedAt !== null) startedGeneration = keySet.generation
       migrated = keySet.migratedAt !== null

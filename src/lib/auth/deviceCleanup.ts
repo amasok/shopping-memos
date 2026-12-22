@@ -1,9 +1,14 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
+import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
+import { defaultLocks, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { deviceKeyStore, hasResetCopy, removeResetCopy } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { clearLastKnownUser, isValidUserId, readLastKnownUser } from "./lastKnownUser"
+
+export { hasResetCopy, syncLockName }
 
 /**
  * 端末の後始末（#62 O9 の D3）。ログアウト・すべての端末からのログアウト・違うユーザーのログイン・
@@ -31,13 +36,15 @@ export const USER_DB_DELETE_TIMEOUT_MS = 3_000
 /** 記録に残す ID の上限（壊れた値で localStorage を膨らませない） */
 const MAX_PENDING_IDS = 20
 
-interface LockManagerLike {
-  request(name: string, callback: () => Promise<void>): Promise<unknown>
-}
-
-/** 同期エンジンと同じ Web Lock の名前（src/contexts/SyncContext.tsx） */
-export function syncLockName(userId: string): string {
-  return `shopping-memos-sync-${userId}`
+/**
+ * ログアウトの前に、作り直しの写しがあった（#299）。消えると確かめる（discardResetCopy: true）までは、
+ * サーバーのログアウトも端末の後始末もせずに止まる
+ */
+export class ResetCopyLeftError extends Error {
+  constructor() {
+    super("作り直しの待ちのデータがこの端末にあります")
+    this.name = "ResetCopyLeftError"
+  }
 }
 
 function storage(): Storage | null {
@@ -131,11 +138,24 @@ function deleteUserDbWithin(userId: string, timeoutMs: number): Promise<boolean>
   return finishedWithin(deleteUserDb(userId), timeoutMs)
 }
 
-function defaultLocks(): LockManagerLike | null {
-  return typeof navigator !== "undefined" && navigator.locks ? (navigator.locks as unknown as LockManagerLike) : null
+/**
+ * 作り直しの写しがあるか（#299）。鍵をなくした人の唯一の写しになりうるので、
+ * 確かめられないとき（読めない・時間切れ）も、あるものとして DB を残す（次の起動で確かめ直す）
+ */
+async function mayHaveResetCopy(userId: string, timeoutMs: number): Promise<boolean> {
+  let found = true
+  const checked = await finishedWithin(
+    hasResetCopy(userId).then((has) => {
+      found = has
+    }),
+    timeoutMs
+  )
+  return !checked || found
 }
 
 export interface CleanupOptions {
+  /** 作り直しの写しも消す（利用者が、消えると確かめたときだけ） */
+  discardResetCopy?: boolean
   /** 既定は navigator.locks（null で使わない） */
   locks?: LockManagerLike | null
   timeoutMs?: number
@@ -150,7 +170,8 @@ export interface CleanupOptions {
  * ユーザーの端末の後始末（D3）。
  * 1. 同期エンジンと同じ Web Lock を取り、同期の途中（ほかのタブを含む）が終わるのを待つ
  * 2. ロックの中で暗号化の鍵を空にしてから、ユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
- *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）
+ *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）。
+ *    作り直しの写しがある DB は、消してよいと利用者が確かめた（discardResetCopy）とき以外は消さない（#299）
  * 3. ランタイムキャッシュ（pages・rsc・images）を消す
  * 4. lastKnownUser がこの ID なら消す
  */
@@ -165,7 +186,10 @@ export async function cleanupUserDevice(userId: string, options: CleanupOptions 
       // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
       aborted = options.abortIf?.() ?? false
       if (aborted) return
-      const deleted = await deleteUserDbWithin(userId, timeoutMs)
+      // DB を消せずに残るときも、確かめたとおり写しは消す
+      if (options.discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
+      const keep = !options.discardResetCopy && (await mayHaveResetCopy(userId, timeoutMs))
+      const deleted = !keep && (await deleteUserDbWithin(userId, timeoutMs))
       if (deleted) forgetPendingUserDbDeletion(userId)
       else addPendingUserDbDeletion(userId)
     }
@@ -200,32 +224,42 @@ export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DEL
   for (const id of ids) {
     if (id === keep) continue
     await dropKeys(id, timeoutMs)
+    if (await mayHaveResetCopy(id, timeoutMs)) continue
     if (await deleteUserDbWithin(id, timeoutMs)) forgetPendingUserDbDeletion(id)
   }
 }
 
 /**
- * 個人のデータを消して作り直すとき（#299）: 同期を止めてサーバーの作業をし、成功したらユーザー DB の中身を空にする。
- * 次の同期は最初から読み直すので、サーバーに残ったデータ（グループなど）だけが戻る。
- * 送っていない変更があれば、何もせずに UnsentChangesError（グループの変更まで失わないように）
+ * 個人のデータを消して作り直すとき（#299）: 同期を止めてサーバーの作業（新しい世代を返す）をし、成功したら端末の個人の行を片づける。
+ * 鍵が開いていれば、先に端末のデータを写す（写せなければ、サーバーに頼まずに失敗する）。
+ * 個人の未送信の変更は写しに入り、グループの行と未送信の変更は端末に残る
  */
 export async function resetUserDbAfter(
   userId: string,
-  serverWork: () => Promise<unknown>,
+  serverWork: () => Promise<number>,
   locks: LockManagerLike | null = defaultLocks()
 ): Promise<void> {
-  const work = async () => {
-    const count = await countQueue(userId)
-    if (count > 0) throw new UnsentChangesError(count)
-    await serverWork()
-    if (!(await userDbExists(userId))) return
-    const db = getUserDb(userId)
-    // サーバーの作業の間に積まれた変更（グループの商品など）は、次の同期で送れるように残す
-    const tables = db.tables.filter((table) => table.name !== db.syncQueue.name)
-    await db.transaction("rw", tables, () => Promise.all(tables.map((table) => table.clear())))
-  }
-  if (locks) await locks.request(syncLockName(userId), work)
-  else await work()
+  await withSyncLock(
+    userId,
+    async () => {
+      const generation = deviceKeys.currentKey(userId)?.version ?? null
+      if (generation !== null && (await userDbExists(userId))) {
+        try {
+          await saveResetCopy(getUserDb(userId), userId, generation)
+        } catch (cause) {
+          throw new ResetCopySaveError({ cause })
+        }
+      }
+      const nextGeneration = await serverWork()
+      // 前の世代の鍵は、ほかのタブも含めて使わせない
+      keyVault.revoke(userId)
+      if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
+      if (await userDbExists(userId)) {
+        await retirePersonalData(getUserDb(userId), userId, nextGeneration, generation !== null)
+      }
+    },
+    locks
+  )
 }
 
 /**

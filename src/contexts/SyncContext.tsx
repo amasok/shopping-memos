@@ -8,7 +8,10 @@ import { trpc } from "@/infrastructure/trpc/client"
 import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastructure/sync/SyncEngine"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import type { LocalStore } from "@/infrastructure/local/repository"
+import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
+import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
+import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
@@ -71,7 +74,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   // エンジンの作成は副作用がない（DB を開くのも通信も start / sync から）。動かすのは effect で行う
   const running = useMemo(() => {
     if (!userId || !isMergeCompleted) return null
-    const session = createE2eeSession({ userId, api: e2eeApi, keys: deviceKeys })
+    const session = createE2eeSession({
+      userId,
+      api: e2eeApi,
+      keys: deviceKeys,
+      // エンジンの同期の中（ロックを取った後）で呼ばれるので、ロックを取らないほうを使う
+      retire: (generation, readable) => retirePersonalData(getUserDb(userId), userId, generation, readable),
+    })
     const transport: SyncTransport = {
       // 別のタブで利用者が替わっていたら、サーバーが断る（この利用者の変更と鍵を、別の利用者に使わない）
       push: (input) => utils.client.sync.push.mutate({ ...input, expectedUserId: userId }),
@@ -83,7 +92,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       db: getUserDb(userId),
       transport,
       e2ee: session,
-      lockName: `shopping-memos-sync-${userId}`,
+      resetCopy: {
+        restore: (key) =>
+          restoreResetCopy(getUserDb(userId), userId, key, session.isMigrated(), {
+            getKeySet: e2eeApi.getKeySet,
+            getTags: () => utils.client.catalog.getTags.query({}),
+            merge: (data) =>
+              utils.client.sync.merge.mutate({
+                protocolVersion: SYNC_PROTOCOL_VERSION,
+                expectedUserId: userId,
+                data,
+              }),
+          }),
+        refresh: (key) => refreshResetCopy(getUserDb(userId), userId, key, e2eeApi),
+      },
+      lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
     return { engine, session }
@@ -111,6 +134,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       if (key && key !== openedKey) void instance.sync()
       openedKey = key
     })
+    const unsubscribeRestore = onRestoreRequested(() => void instance.sync())
 
     const handleOnline = () => {
       instance.setOnline(true)
@@ -128,6 +152,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return () => {
       disposed = true
       unsubscribeKey()
+      unsubscribeRestore()
       window.removeEventListener("online", handleOnline)
       window.removeEventListener("offline", handleOffline)
       document.removeEventListener("visibilitychange", handleVisibility)

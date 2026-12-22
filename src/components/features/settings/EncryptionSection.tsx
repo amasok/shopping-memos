@@ -8,7 +8,9 @@ import { KeySetupFlow } from "@/components/features/e2ee/KeySetupFlow"
 import { DEVICE_PROTECTION, E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
 import { RecreateRecoveryFlow } from "@/components/features/e2ee/RecreateRecoveryFlow"
 import { ResetPendingNotice, ResetRequest, resetState } from "@/components/features/e2ee/ResetSection"
+import { ResetCopyChoice } from "@/components/features/e2ee/ResetCopyNotice"
 import { UnlockPanel } from "@/components/features/e2ee/UnlockPanel"
+import { useResetCopy, useRetiredData } from "@/components/features/e2ee/useResetCopy"
 import { useE2eeApi, useKeySet, type KeySet } from "@/components/features/e2ee/useE2eeApi"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useAuth } from "@/contexts/AuthContext"
@@ -60,7 +62,13 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
   const passkeys = Array.isArray(passkeyData) ? passkeyData : []
   const ready = keySet?.ready ? keySet : null
   const open = vault.open?.userId === userId ? vault.open : null
-  const disabled = onlineOnly.disabled || busy
+  // 作り直しの後、端末に残った前のデータが片づくまで、新しい鍵を置かせない
+  const retired = useRetiredData(userId, keySet)
+  const disabled = onlineOnly.disabled || busy || retired.status !== "done"
+  const copy = useResetCopy(userId)
+  /** 申し込みが期限切れになったのに、写しが残っている（取り消しなら、申し込みの日付も写しも消える） */
+  const copyExpired =
+    ready !== null && copy?.phase === "waiting" && ready.resetExecuteAfter !== null && resetState(ready) === "none"
   const hintId = onlineOnly.disabled ? HINT_ID : undefined
 
   function close(message: string | null = null) {
@@ -120,6 +128,16 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
   return (
     <>
       <OnlineOnlyHint id={HINT_ID} hint={onlineOnly.hint} className="mt-2" />
+      {retired.status === "failed" && (
+        <div className="mt-3 rounded-lg bg-amber-50 p-3" data-testid="retire-failed-notice">
+          <p className="text-sm leading-relaxed text-gray-800">
+            この端末に残ったデータを片づけられませんでした。端末の空き容量を確かめて、もう一度お試しください
+          </p>
+          <Button size="sm" variant="secondary" className="mt-2" onClick={retired.retry}>
+            もう一度試す
+          </Button>
+        </div>
+      )}
 
       <p className="mt-3 text-sm font-semibold text-gray-900" data-testid="encryption-status">
         {ready ? "暗号化の鍵を準備しました" : "暗号化の鍵は、まだ準備していません"}
@@ -160,6 +178,28 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
           disabled={disabled}
           onDeviceDataLeft={() => setNotice(E2EE_MESSAGES.deviceDataLeft)}
         />
+      )}
+
+      {copy && (
+        <div className="mt-3 rounded-lg bg-amber-50 p-3" data-testid="reset-copy">
+          <p className="text-sm leading-relaxed text-gray-800">
+            {copyExpired
+              ? E2EE_MESSAGES.copyExpired
+              : copy.phase === "ask"
+                ? E2EE_MESSAGES.copyAsk
+                : copy.phase === "failed"
+                  ? E2EE_MESSAGES.copyFailed(copy.failedCount ?? copy.rowCount)
+                  : copy.phase === "restore"
+                    ? E2EE_MESSAGES.copyRestoring
+                    : E2EE_MESSAGES.copyWaiting(copy.rowCount)}
+          </p>
+          {copyExpired && <ResetRequest userId={userId} api={api} disabled={disabled} again />}
+          {(copy.phase === "ask" || copy.phase === "failed") && (
+            <div className="mt-3 space-y-2">
+              <ResetCopyChoice userId={userId} copy={copy} disabled={busy} />
+            </div>
+          )}
+        </div>
       )}
 
       {ready && passkeys.length > 0 && (
@@ -263,7 +303,9 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
         </ul>
       </details>
 
-      {ready && resetState(ready) === "none" && <ResetRequest api={api} disabled={disabled} />}
+      {ready && resetState(ready) === "none" && !copyExpired && (
+        <ResetRequest userId={userId} api={api} disabled={disabled} />
+      )}
 
       {flow?.kind === "setup" && (
         <KeySetupFlow

@@ -18,7 +18,7 @@ import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
-import { hasPersonalPlaintext, hasPlainValues, needsSealing, openServerChanges, sealQueue } from "./personalValues"
+import { hasOutdatedValues, hasPersonalPlaintext, hasPlainValues, needsSealing, openServerChanges, sealQueue } from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -75,6 +75,8 @@ export interface SyncEngineOptions {
   transport: SyncTransport
   /** 暗号化しないのは、テストで null を渡したときだけ（渡し忘れて平文を送らないよう、省略できない） */
   e2ee: SyncE2ee | null
+  /** 作り直しの写しの書き戻しと更新（resetCopy.ts。#299 の 3.7）。同期のロックの中で呼ぶ */
+  resetCopy?: { restore(key: ValueKey): Promise<void>; refresh(key: ValueKey): Promise<void> }
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -248,13 +250,22 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     if (this.stopped || this.state.sessionExpired || this.state.clientTooOld) return
     this.clearTimer("retryTimer")
-    const { e2ee } = this.options
+    const { e2ee, resetCopy } = this.options
     try {
       const cipher = e2ee ? await e2ee.begin() : null
       if (e2ee && !cipher) return
+      // 写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
+      // 前の写しは残っているので、最後に再試行を予約する
+      let copyError: unknown = null
+      const keepCopyError = (error: unknown) => {
+        copyError ??= error
+      }
+      if (cipher?.sealing && !this.stopped) await resetCopy?.restore(cipher.key).catch(keepCopyError)
       await this.push(cipher)
       await this.pull(cipher)
+      if (cipher && !this.stopped) await resetCopy?.refresh(cipher.key).catch(keepCopyError)
       if (e2ee && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
+      if (copyError !== null) throw copyError
       this.attempt = 0
       this.setState({ isOnline: true })
     } catch (error) {
@@ -326,6 +337,7 @@ export class SyncEngine {
         // 書き換えた後に、ほかのタブが平文を積んだ。送らずに、書き換えからやり直す
         // （平文のない操作では待たない。Dexie の要求を挟まない await が続くとトランザクションが閉じる）
         if (sealing) {
+          if (cipher && pending.some((op) => hasOutdatedValues(op, cipher.key))) return null
           for (const op of pending) if (hasPlainValues(op) && (await needsSealing(db, op))) return null
         }
         // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）

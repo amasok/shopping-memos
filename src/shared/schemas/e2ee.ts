@@ -159,7 +159,7 @@ const E1_MAX_LENGTH = 8192
 export const expectedUserIdSchema = z.string().max(100).optional()
 export const SESSION_USER_CHANGED = "SESSION_USER_CHANGED"
 
-/** startEncryption と completeMigration の入力 */
+/** getKeySet・startEncryption・completeMigration・executeReset の入力 */
 export const e2eeExpectedUserInputSchema = z.object({ expectedUserId: expectedUserIdSchema }).strict().optional()
 
 export const e2eePendingRowsInputSchema = z
@@ -208,7 +208,9 @@ export type E2eeReencryptRow = z.infer<typeof e2eeReencryptInputSchema>["rows"][
 
 /** 作り直しの申し込みで打つ確認の文字 */
 export const E2EE_RESET_CONFIRMATION = "削除"
-export const e2eeRequestResetInputSchema = z.object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION) }).strict()
+export const e2eeRequestResetInputSchema = z
+  .object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION), expectedUserId: expectedUserIdSchema })
+  .strict()
 export const e2eeCancelResetInputSchema = z.object({ authKey: authKeySchema }).strict()
 
 /** 暗号化する列の値を断る理由（sync.push の rejected の reason） */

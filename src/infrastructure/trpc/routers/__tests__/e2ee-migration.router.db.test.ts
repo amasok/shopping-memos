@@ -143,6 +143,9 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーターの移行と作り直し（実 D
       await expect(caller(current).pendingRows(expected)).rejects.toMatchObject(refused)
       await expect(caller(current).reencrypt({ rows: encrypted(rows), ...expected })).rejects.toMatchObject(refused)
       await expect(caller(current).completeMigration(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).getKeySet(expected)).rejects.toMatchObject(refused)
+      await expect(caller(current).requestReset({ confirmation: "削除", ...expected })).rejects.toMatchObject(refused)
+      await expect(caller(current).executeReset(expected)).rejects.toMatchObject(refused)
       expect(await itemOf(item)).toMatchObject({ name: PLAIN })
     })
 

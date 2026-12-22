@@ -11,10 +11,13 @@ import {
   fromBase64Url,
   generateAccountKey,
   generateDataKey,
+  generateDeviceCopyKey,
   generateRecoveryKey,
   hashAuthKey,
   importAesKey,
+  openDeviceCopy,
   parseRecoveryKey,
+  sealDeviceCopy,
   toBase64Url,
   unwrapKeyBytes,
   wrapKeyBytes,
@@ -248,6 +251,19 @@ export function cryptoSuite(environment: string) {
           expect(await parseRecoveryKey(input)).toBeNull()
         }
       )
+    })
+
+    it("作り直しの写しは、その端末の鍵と同じ利用者でだけ解け、鍵は取り出せない", async () => {
+      const key = await generateDeviceCopyKey()
+      const sealed = await sealDeviceCopy(key, USER, "{\"name\":\"牛乳\"}")
+      expect(new TextDecoder().decode(sealed)).not.toContain("牛乳")
+      expect(await openDeviceCopy(key, USER, sealed)).toBe("{\"name\":\"牛乳\"}")
+      await expect(openDeviceCopy(key, OTHER_USER, sealed)).rejects.toMatchObject(decryptFailure)
+      await expect(openDeviceCopy(await generateDeviceCopyKey(), USER, sealed)).rejects.toMatchObject(decryptFailure)
+      const broken = sealed.slice()
+      broken[broken.length - 1] ^= 1
+      await expect(openDeviceCopy(key, USER, broken)).rejects.toMatchObject(decryptFailure)
+      expect(key.extractable).toBe(false)
     })
 
     it("エラーに値や鍵が入らない", async () => {

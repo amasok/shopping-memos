@@ -323,7 +323,8 @@ describe("設定画面", () => {
     await waitFor(async () => expect((await deviceKeyStore.read(USER))?.accountKey).toBeDefined())
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
     await reopenAfter(MINUTE)
-    await screen.findByTestId("encryption-protect")
+    // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+    await waitFor(() => expect(screen.getByTestId("encryption-protect")).toBeEnabled())
   }
 
   it("「パスキーで守る」と、パスキーの包みを作り、端末に置いたアカウントの鍵を消す", async () => {

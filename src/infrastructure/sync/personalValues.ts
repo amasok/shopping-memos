@@ -1,7 +1,8 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
-import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
@@ -25,7 +26,7 @@ const E2EE_TABLE_OF_ROWS: Record<SyncPullEntity, E2eeTable> = {
   listItems: "list_items",
 }
 
-const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
+export const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
 
 /** 操作のパッチに、暗号化する列の平文があるか（個人の行かは見ない） */
 export const hasPlainValues = (op: SyncQueueItem) => op.patch !== undefined && hasPlaintext(E2EE_TABLE_OF[op.entity], op.patch)
@@ -34,7 +35,7 @@ export const hasPlainValues = (op: SyncQueueItem) => op.patch !== undefined && h
  * 個人の行への操作か。端末の行 → 積んだときの印 → 作成のパッチ → キューに残った作成、の順に見る。
  * わからなければ個人とみなす（グループの行ならサーバーが断るだけで、平文は漏れない）
  */
-async function isPersonalOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<boolean> {
+export async function isPersonalOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<boolean> {
   let entityId: unknown = op.entityId
   let row: { groupId?: string } | undefined
   if (op.entity === "listItem") {
@@ -56,10 +57,56 @@ export async function needsSealing(db: ShoppingMemosDB, op: SyncQueueItem): Prom
 }
 
 /**
+ * 前の世代の鍵で暗号化した値がある、これから送る操作か。作り直しに気づく前のほかのタブが積んだもので、
+ * そのままではサーバーに断られる
+ */
+export function hasOutdatedValues(op: SyncQueueItem, key: ValueKey): boolean {
+  if (op.status === "failed" && !op.lastError?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated)) return false
+  return E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]].some((column) => {
+    const value = op.patch?.[column]
+    return typeof value === "string" && (parseE1Envelope(value)?.version ?? key.version) < key.version
+  })
+}
+
+/**
+ * 前の世代の値を、端末の行の今の値（平文）に置き換えて積み直す。サーバーは断った操作を ID で覚えているので、ID も替える。
+ * 端末に行がないか、読めない値なら、送れない変更（failed）として残す
+ */
+async function requeueOutdated(db: ShoppingMemosDB, key: ValueKey): Promise<void> {
+  await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems], async () => {
+    for (const op of await db.syncQueue.filter((candidate) => hasOutdatedValues(candidate, key)).toArray()) {
+      const row = await db.table<Record<string, unknown>>(TABLE_OF[op.entity]).get(op.entityId)
+      const patch = { ...op.patch }
+      let readable = row !== undefined
+      for (const column of E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]]) {
+        if (typeof patch[column] !== "string") continue
+        const value = row?.[column]
+        if (value === UNREADABLE_TEXT) readable = false
+        else patch[column] = value ?? null
+      }
+      if (!readable) {
+        await db.syncQueue.update(op.id, { status: "failed", lastError: E2EE_WRITE_REJECTIONS.keyOutdated })
+        continue
+      }
+      await db.syncQueue.delete(op.id)
+      await db.syncQueue.add({
+        ...op,
+        id: crypto.randomUUID(),
+        patch,
+        status: "pending",
+        attempted: false,
+        lastError: undefined,
+      })
+    }
+  })
+}
+
+/**
  * キューの未送信・送信できなかった操作のうち、個人の行の平文をすべて `e1.` に書き換える。
  * 暗号化はトランザクションの外でするので、その間に値が変わった操作は書き戻さず、もう一度見る
  */
 export async function sealQueue(db: ShoppingMemosDB, key: ValueKey): Promise<void> {
+  await requeueOutdated(db, key)
   for (;;) {
     const candidates = await db.syncQueue.filter(hasPlainValues).toArray()
     const targets: SyncQueueItem[] = []

@@ -117,7 +117,7 @@ export const server = {
       server.patch({ resetRequestedAt: null, resetExecuteAfter: null, resetExpiresAt: null })
       return undefined as never
     })
-    api.executeReset.mockReset().mockImplementation(async () => undefined as never)
+    api.executeReset.mockReset().mockImplementation(async () => ({ generation: (current?.generation ?? 0) + 1 }))
   },
   /** 準備の済んだ利用者にする。復旧キーを返す */
   async prepare(passkeys: PasskeyPrf[] = [], generation = 1): Promise<string> {

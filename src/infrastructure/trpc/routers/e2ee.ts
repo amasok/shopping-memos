@@ -86,7 +86,10 @@ const RESET_NOTICE_LABEL = "作り直しの通知"
  */
 export const e2eeRouter = router({
   /** 自分の鍵の組と包み。準備の前は null */
-  getKeySet: protectedProcedure.query(({ ctx }) => keySetService.getKeySet(ctx.userId)),
+  getKeySet: protectedProcedure.input(e2eeExpectedUserInputSchema).query(({ input, ctx }) => {
+    assertExpectedUser(ctx, input)
+    return keySetService.getKeySet(ctx.userId)
+  }),
 
   /** 鍵の準備。先に鍵の組があれば E2EE_KEYS_EXIST */
   setup: protectedProcedure
@@ -154,7 +157,8 @@ export const e2eeRouter = router({
   requestReset: freshSessionProcedure
     .use(rateLimit(policies.e2eeReset, "user"))
     .input(e2eeRequestResetInputSchema)
-    .mutation(async ({ ctx }) => {
+    .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx, input)
       const { created, ...request } = await withClientErrors(keyResetService.request(ctx.userId))
       if (created) {
         await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, {
@@ -172,9 +176,14 @@ export const e2eeRouter = router({
   }),
 
   /** 作り直しの実行。個人のデータを消し、世代を 1 つ上げる。直近のログインが要る */
-  executeReset: freshSessionProcedure.use(rateLimit(policies.e2eeReset, "user")).mutation(async ({ ctx }) => {
-    const result = await withClientErrors(keyResetService.execute(ctx.userId))
-    await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, { kind: "e2ee-reset-executed" })
-    return result
-  }),
+  executeReset: freshSessionProcedure
+    .use(rateLimit(policies.e2eeReset, "user"))
+    .input(e2eeExpectedUserInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      // 別のタブで利用者が替わったのに気づいていない画面が、今の利用者のデータを消さないように
+      assertExpectedUser(ctx, input)
+      const result = await withClientErrors(keyResetService.execute(ctx.userId))
+      await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, { kind: "e2ee-reset-executed" })
+      return result
+    }),
 })
