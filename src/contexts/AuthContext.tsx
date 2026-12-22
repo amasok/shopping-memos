@@ -20,6 +20,7 @@ import {
   readOfflineUser,
   saveLastKnownUser,
 } from "@/lib/auth/lastKnownUser"
+import { recordSignIn } from "@/lib/auth/pageSession"
 import { clearLoginScopedState, ensureGuestDataMigrated } from "@/lib/db/guestData"
 
 export interface User {
@@ -252,6 +253,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refetch])
 
   const userId = user?.id ?? null
+  useEffect(() => {
+    if (userId !== null) recordSignIn(userId)
+  }, [userId])
 
   /**
    * ログアウトとすべての端末からのログアウトの共通の流れ（D3）。

@@ -286,7 +286,7 @@ describe("登録を勧めるボトムシート: 登録の失敗", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("passkey-prompt-register"));
     });
-    expect(state.addPasskey).toHaveBeenCalledWith({ name: "iPad" });
+    expect(state.addPasskey).toHaveBeenCalledWith(expect.objectContaining({ name: "iPad" }));
     Object.defineProperty(navigator, "maxTouchPoints", {
       configurable: true,
       value: 0,

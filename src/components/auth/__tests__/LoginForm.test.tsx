@@ -36,6 +36,7 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ ...state.auth, sessionKnown: state.auth.sessionKnown ?? state.auth.status !== "loading" }),
 }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({ containerRef: { current: null }, getToken: state.getToken }),
 }))
@@ -387,7 +388,7 @@ describe("ログイン画面のパスキー（#61 A5b 5.1。design の D7）", (
     await act(async () => {
       fireEvent.click(screen.getByTestId("passkey-login"))
     })
-    expect(state.signInPasskey).toHaveBeenLastCalledWith()
+    expect(state.signInPasskey).toHaveBeenLastCalledWith(expect.not.objectContaining({ autoFill: true }))
     expect(assign).toHaveBeenCalledWith("/groups/g1")
   })
 

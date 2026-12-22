@@ -30,6 +30,7 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({
   supportsConditionalUI: async () => true,
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("../useTurnstile", () => ({
   useTurnstile: () => ({ containerRef: { current: null }, getToken: async () => "t" }),
 }))

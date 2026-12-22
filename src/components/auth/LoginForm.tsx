@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
+import { useRouter } from "next/navigation"
 import { KeyRound } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
@@ -8,8 +9,13 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineStatus } from "@/hooks/useOnlineStatus"
 import { authClient } from "@/infrastructure/auth/client"
 import { safeCallbackPath } from "@/lib/auth/callbackUrl"
+import { signInsOnThisPage } from "@/lib/auth/pageSession"
 import { supportsConditionalUI, supportsWebAuthn } from "@/lib/auth/webauthnSupport"
+import { hasGuestDataToMerge, loadGuestDataForMerge } from "@/lib/db/guestData"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import type { PasskeyPrf } from "@/modules/e2ee/application/client/keyOperations"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { signInWithPasskey } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { LOGIN_MESSAGES, otpErrorMessage, passkeyLoginErrorMessage } from "./otpMessages"
 import { TurnstileChallenge } from "./TurnstileChallenge"
@@ -22,7 +28,15 @@ const TURNSTILE_TOKEN_HEADER = "x-turnstile-token"
 const TURNSTILE_WIDGET_HEADER = "x-turnstile-widget"
 
 type Step = { kind: "email" } | { kind: "code"; email: string }
-type PasskeyResult = { error?: { status?: number; code?: string } | null } | null | undefined
+
+/** ログインの後に取り込むゲストのデータがあるか。確かめられなければ、あるものとして扱う */
+async function hasGuestData(userId: string): Promise<boolean> {
+  try {
+    return hasGuestDataToMerge(await loadGuestDataForMerge(userId))
+  } catch {
+    return true
+  }
+}
 
 /** WebAuthn の対応は途中で変わらないので、購読するものはない */
 function subscribeNothing(): () => void {
@@ -42,7 +56,8 @@ function subscribeNothing(): () => void {
  */
 export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string | null; reauth?: boolean }) {
   const online = useOnlineStatus()
-  const { user, status, sessionKnown } = useAuth()
+  const router = useRouter()
+  const { user, status, sessionKnown, refresh } = useAuth()
   // ログインし直すモードでは、ログインの状態が分かるまで（取得のエラーを含む）アドレスを固定できないので、送信もさせない（#266）
   const reauthUnknown = reauth && !sessionKnown
   // ログインし直すモードでは、ログインしていないと分かるまでパスキーを出さない
@@ -71,6 +86,37 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     return () => clearTimeout(timer)
   }, [cooldown])
 
+  /**
+   * パスキーでログインした後に、戻り先へ移る。
+   * PRF の値が返ったら、読み込み直さずに移る（値はメモリだけに置くので、読み込み直すと消え、もう一度パスキーを求めることになる。#299）。
+   * 取り込むゲストのデータがあるときは、取り込みの後に画面を読み込み直すので、いつもどおり読み込み直して移る。
+   * この画面で前にログイン中だった（セッションが切れた・別の人だった）ときも、前の状態を残さないよう読み込み直す
+   */
+  async function finishPasskeySignIn(
+    { userId, prf }: { userId: string | null; prf: PasskeyPrf | null },
+    signInsBefore: number
+  ) {
+    const path = safeCallbackPath(callbackUrl, window.location.origin)
+    const firstSignIn =
+      signInsBefore === 0 && signInsOnThisPage().length <= 1 && signInsOnThisPage().every((id) => id === userId)
+    if (prf && userId !== null && firstSignIn && !(await hasGuestData(userId))) {
+      try {
+        keyVault.addPendingPrf(prf)
+        await refresh()
+        router.replace(path)
+        return
+      } catch {
+        keyVault.clearPendingPrfs()
+      }
+    }
+    prf?.output.fill(0)
+    window.location.assign(path)
+  }
+  const finishRef = useRef(finishPasskeySignIn)
+  useEffect(() => {
+    finishRef.current = finishPasskeySignIn
+  })
+
   // Conditional UI: マウントの後に 1 回だけ、メールアドレスの入力欄の候補の要求を始める。
   // 「パスキーでログイン」は進んでいる要求を中止するので、ボタンでの認証が終わったら（autoFillRound が進んだら）始め直す
   useEffect(() => {
@@ -78,29 +124,31 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
     autoFillStartedRound.current = autoFillRound
     void (async () => {
       if (!(await supportsConditionalUI())) return
-      const result = (await authClient.signIn.passkey({ autoFill: true })) as PasskeyResult
-      if (result?.error) {
+      const signInsBefore = signInsOnThisPage().length
+      const result = await signInWithPasskey({ autoFill: true })
+      if (result.error) {
         // 候補から選んだパスキーがサーバーにない（削除済み）ときだけ案内する。
         // 候補を選ばずにメールで進めた・取り消した・ボタンで中止された・429 などは、何も出さない
         if (result.error.code === "PASSKEY_NOT_FOUND") setError(passkeyLoginErrorMessage(result.error))
         return
       }
-      window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
+      await finishRef.current(result, signInsBefore)
     })().catch(() => {})
-  }, [passkeyAvailable, callbackUrl, autoFillRound])
+  }, [passkeyAvailable, autoFillRound])
 
   async function handlePasskeySignIn() {
     setBusy(true)
     setError(null)
     try {
       // 進んでいる自動の候補の要求は、@simplewebauthn/browser が中止してから始める
-      const result = (await authClient.signIn.passkey()) as PasskeyResult
-      if (result?.error) {
+      const signInsBefore = signInsOnThisPage().length
+      const result = await signInWithPasskey()
+      if (result.error) {
         setError(passkeyLoginErrorMessage(result.error))
         setAutoFillRound((r) => r + 1)
         return
       }
-      window.location.assign(safeCallbackPath(callbackUrl, window.location.origin))
+      await finishPasskeySignIn(result, signInsBefore)
     } catch {
       setError(LOGIN_MESSAGES.passkeyCancelled)
       setAutoFillRound((r) => r + 1)

@@ -1,0 +1,66 @@
+"use client"
+
+import { useMemo } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server"
+import { trpc } from "@/infrastructure/trpc/client"
+import type { AppRouter } from "@/infrastructure/trpc/routers"
+
+type Inputs = inferRouterInputs<AppRouter>["e2ee"]
+
+/** サーバーの鍵の組（準備の前は null） */
+export type KeySet = NonNullable<inferRouterOutputs<AppRouter>["e2ee"]["getKeySet"]>
+
+/** 利用者ごとに分ける（読み込み直さずに利用者が替わっても、前の人の鍵の組を使わないように） */
+const keySetKey = (userId: string | null) => ["e2ee", "keySet", userId] as const
+
+/** 自分の鍵の組を読む（userId が null なら読まない）。読めていない間は data が undefined で、「まだない」は null */
+export function useKeySet(userId: string | null) {
+  const { client } = trpc.useUtils()
+  return useQuery({
+    queryKey: keySetKey(userId),
+    queryFn: () => client.e2ee.getKeySet.query(),
+    enabled: userId !== null,
+  })
+}
+
+/**
+ * 鍵の API。useMutation は使わない（入力の authKey が React Query のキャッシュに残るため）。
+ * 変えた後は、鍵の組を読み直す
+ */
+export function useE2eeApi(userId: string | null) {
+  const { client } = trpc.useUtils()
+  const queryClient = useQueryClient()
+  return useMemo(() => {
+    const { e2ee } = client
+    const queryKey = keySetKey(userId)
+    const thenRefresh = async <T>(work: Promise<T>): Promise<T> => {
+      try {
+        return await work
+      } finally {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    }
+    return {
+      /** キャッシュを使わずに読む */
+      getKeySet: () => queryClient.fetchQuery({ queryKey, queryFn: () => e2ee.getKeySet.query(), staleTime: 0 }),
+      setup: (input: Inputs["setup"]) => thenRefresh(e2ee.setup.mutate(input)),
+      addWrap: (input: Inputs["addWrap"]) => thenRefresh(e2ee.addWrap.mutate(input)),
+      deleteWrap: (input: Inputs["deleteWrap"]) => thenRefresh(e2ee.deleteWrap.mutate(input)),
+      replaceRecovery: (input: Inputs["replaceRecovery"]) => thenRefresh(e2ee.replaceRecovery.mutate(input)),
+      requestReset: (input: Inputs["requestReset"]) => thenRefresh(e2ee.requestReset.mutate(input)),
+      cancelReset: (input: Inputs["cancelReset"]) => thenRefresh(e2ee.cancelReset.mutate(input)),
+      executeReset: () => thenRefresh(e2ee.executeReset.mutate()),
+    }
+  }, [client, queryClient, userId])
+}
+
+export type E2eeApi = ReturnType<typeof useE2eeApi>
+
+/** サーバーが返したエラーの符号（通信の失敗など、サーバーの答えでなければ null） */
+export function serverErrorCode(error: unknown): string | null {
+  const candidate = error as { message?: unknown; data?: { code?: unknown } | null } | null
+  if (!candidate?.data?.code) return null
+  if (candidate.data.code === "TOO_MANY_REQUESTS") return "TOO_MANY_REQUESTS"
+  return typeof candidate.message === "string" ? candidate.message : null
+}

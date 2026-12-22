@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
+import { dismissKeySetup } from "./fixtures/auth-helpers"
 import { e2eHeaders } from "./fixtures/db-helpers"
 import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
@@ -85,6 +86,7 @@ async function sessionEmail(page: Page): Promise<string | null> {
 
 test.beforeEach(async ({ page }) => {
   await useOwnIp(page)
+  await dismissKeySetup(page)
 })
 
 test("ログイン画面に Google のボタンがなく、移行の案内が出る", async ({ page }) => {

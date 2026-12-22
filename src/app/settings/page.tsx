@@ -5,6 +5,8 @@ import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { Button, PageContainer } from "@/components/ui"
 import { ACCOUNT_ONLINE_ONLY_HINT_ID, AccountActions } from "@/components/features/settings/AccountActions"
+import { EncryptionSection } from "@/components/features/settings/EncryptionSection"
+import { OgpPreviewSetting } from "@/components/features/settings/OgpPreviewSetting"
 import { PasskeySection } from "@/components/features/settings/PasskeySection"
 import { useLogoutFlow } from "@/components/features/sync/LogoutConfirmDialog"
 import { useAuth } from "@/contexts/AuthContext"
@@ -154,6 +156,11 @@ export default function SettingsPage() {
 
           {/* パスキー（#61 A5。ログイン中で、機能が有効なときだけ） */}
           {!isLoading && user && <PasskeySection />}
+
+          {/* 暗号化の鍵（#299。ログイン中だけ） */}
+          {!isLoading && user && <EncryptionSection />}
+
+          <OgpPreviewSetting />
 
           {/* アプリインストール */}
           <InstallPrompt />

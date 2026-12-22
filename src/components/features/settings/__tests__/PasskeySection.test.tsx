@@ -119,7 +119,7 @@ describe("設定画面のパスキーの欄", () => {
   it("追加の名前は端末の種類から付く（iPhone）", async () => {
     render(<PasskeySection />)
     await click(screen.getByTestId("add-passkey-button"))
-    expect(state.addPasskey).toHaveBeenCalledWith({ name: "iPhone" })
+    expect(state.addPasskey).toHaveBeenCalledWith(expect.objectContaining({ name: "iPhone" }))
     expect(screen.getByRole("status")).toHaveTextContent("パスキーを登録しました")
   })
 

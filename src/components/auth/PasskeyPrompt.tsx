@@ -11,6 +11,8 @@ import { authClient } from "@/infrastructure/auth/client"
 import { isSessionFresh, passkeyNameFromUserAgent } from "@/lib/auth/passkey"
 import { hasPlatformAuthenticator } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { registerPasskey } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { ONBOARDING_PATH } from "./OnboardingGate"
 import { PASSKEY_MESSAGES, passkeyAddErrorMessage } from "./otpMessages"
 
@@ -38,13 +40,17 @@ function isDismissed(userId: string): boolean {
  * 有効・ログイン中で表示名がある・ゲストのデータの取り込みが片づいている・ログインから 10 分以内・
  * プラットフォームの認証器がある・この端末でそのユーザーが「あとで」を押していない・パスキーが 0 件、のときだけ出す。
  * パスキーの一覧は、ほかの条件がそろってから取りにいく（ゲストや無効なときに API を呼ばない）
+ *
+ * onSettledChange には、このユーザーに勧めないと決まったか・勧め終わったかを渡す（後に続く案内を重ねないため。#299）
  */
-export function PasskeyPrompt() {
+export function PasskeyPrompt({ onSettledChange }: { onSettledChange?: (settled: boolean) => void } = {}) {
   const { user, status, sessionCreatedAt } = useAuth()
   const { isMergeCompleted, error: mergeError } = useDataMerge()
   const pathname = usePathname()
   /** 端末の判定（時刻・あとで・プラットフォームの認証器）を通ったユーザー */
   const [eligibleUserId, setEligibleUserId] = useState<string | null>(null)
+  /** 端末の判定が済んだユーザー（通らなかったときも） */
+  const [checkedUserId, setCheckedUserId] = useState<string | null>(null)
   /** この画面で閉じた（あとで・閉じる・登録した）ユーザー */
   const [closedUserId, setClosedUserId] = useState<string | null>(null)
   const [registeredNotice, setRegisteredNotice] = useState(false)
@@ -62,10 +68,13 @@ export function PasskeyPrompt() {
 
   useEffect(() => {
     if (!baseReady || userId === null) return
-    if (!isSessionFresh(sessionCreatedAtMs === null ? null : new Date(sessionCreatedAtMs)) || isDismissed(userId)) return
+    const skip =
+      !isSessionFresh(sessionCreatedAtMs === null ? null : new Date(sessionCreatedAtMs)) || isDismissed(userId)
     let cancelled = false
-    void hasPlatformAuthenticator().then((ok) => {
-      if (!cancelled && ok) setEligibleUserId(userId)
+    void (skip ? Promise.resolve(false) : hasPlatformAuthenticator()).then((ok) => {
+      if (cancelled) return
+      if (ok) setEligibleUserId(userId)
+      setCheckedUserId(userId)
     })
     return () => {
       cancelled = true
@@ -79,6 +88,11 @@ export function PasskeyPrompt() {
   }, [registeredNotice])
 
   const show = baseReady && userId !== null && eligibleUserId === userId && closedUserId !== userId
+  const settled = !isPasskeyEnabled() || (baseReady && checkedUserId === userId && !show)
+
+  useEffect(() => {
+    onSettledChange?.(settled)
+  }, [settled, onSettledChange])
 
   return (
     <>
@@ -131,10 +145,9 @@ function PasskeyPromptSheet({
     setBusy(true)
     setError(null)
     try {
-      const result = await authClient.passkey.addPasskey({
-        name: passkeyNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints ?? 0),
-      })
-      const addError = (result as { error?: { code?: string } | null } | undefined)?.error
+      const { error: addError, prf } = await registerPasskey(
+        passkeyNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints ?? 0)
+      )
       if (addError) {
         // 10 分を過ぎていたら、ここでは確かめ直せないので、ログインし直して設定画面で追加するよう案内する
         setError(
@@ -144,6 +157,8 @@ function PasskeyPromptSheet({
         )
         return
       }
+      // 続く鍵の準備か解除で、このパスキーでも開けるようにする（#299）
+      if (prf) keyVault.addPendingPrf(prf)
       onRegistered()
     } catch {
       setError(PASSKEY_MESSAGES.addCancelled)

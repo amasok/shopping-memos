@@ -13,4 +13,9 @@ export {
 } from "./keys"
 export { decryptValue, encryptValue, type ValueKey } from "./value"
 export { unwrapKeyBytes, wrapKeyBytes } from "./wrap"
-export { generateRecoveryKey, parseRecoveryKey } from "./recoveryKey"
+export {
+  generateRecoveryKey,
+  matchesRecoveryKeyEnd,
+  parseRecoveryKey,
+  RECOVERY_CONFIRM_CHARS,
+} from "./recoveryKey"

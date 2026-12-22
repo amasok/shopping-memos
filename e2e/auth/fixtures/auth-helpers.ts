@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../../ports"
 import { e2eHeaders, getUser } from "./db-helpers"
+import { trpcMutationStatus } from "./trpc-helpers"
 
 /** E2Eテスト用のユーザーメールアドレス */
 export const USER_A_EMAIL = "user-a@e2e-test.local"
@@ -49,13 +50,15 @@ async function readOtp(page: Page, email: string, origin: string): Promise<OtpSt
  * 2. テスト用のルート（GET /api/test/otp）から、送ったコードを読む（TestMailboxEmailSender が持つ）
  * 3. コードでログインする（POST /api/auth/sign-in/email-otp）
  * 同じアドレスに 60 秒以内に送ると、サーバーは黙って送らない（再送の間隔）。そのときは残りの時間だけ待ってから送る。
- * merge 済みの印は付けないので、次に画面を開くと DataMergeContext がゲストのデータを merge する
+ * merge 済みの印は付けないので、次に画面を開くと DataMergeContext がゲストのデータを merge する。
+ * 暗号化の鍵の準備（#299）は「あとで」を押したことにして出さない（鍵の画面を確かめるテストは showKeySetup: true）。
+ * ログインしたユーザーの ID を返す
  */
 export async function loginWithOtp(
   page: Page,
   email: string,
-  options: { displayName?: string | null; origin?: string } = {}
-): Promise<void> {
+  options: { displayName?: string | null; origin?: string; showKeySetup?: boolean } = {}
+): Promise<string> {
   // offline のプロジェクト（別のポートの本番ビルド）では、そのサーバーでログインする（コードはサーバーごとのメモリに入る）
   const origin = options.origin ?? E2E_ORIGIN
   const ip = nextTestIp()
@@ -101,6 +104,42 @@ export async function loginWithOtp(
     })
     if (!res.ok()) throw new Error(`表示名の保存に失敗しました: ${res.status()} ${await res.text()}`)
   }
+
+  const { user } = (await signIn.json()) as { user: { id: string } }
+  if (!options.showKeySetup) {
+    await page.addInitScript((id) => sessionStorage.setItem(`e2ee-setup-later:${id}`, "1"), user.id)
+  }
+  return user.id
+}
+
+/** 画面からログインするテストで、暗号化の鍵の準備（#299）が出たら「あとで」を押す */
+export async function dismissKeySetup(page: Page): Promise<void> {
+  const setup = page.getByTestId("key-setup")
+  await page.addLocatorHandler(setup, () => setup.getByTestId("key-dialog-close").click())
+}
+
+/**
+ * 暗号化の鍵の準備を済ませたことにして、画面を出さないようにする（保存したログインの状態を使うテスト用。#299）。
+ * 包みは形だけ正しい値なので、鍵は開けない
+ */
+async function skipKeyPrompts(page: Page, userId: string): Promise<void> {
+  const wrapped = `w1.${"A".repeat(80)}`
+  const status = await trpcMutationStatus(page.request, "e2ee.setup", {
+    generation: 1,
+    authKeyHash: "A".repeat(43),
+    recoveryWrap: wrapped,
+    accountWrap: wrapped,
+    passkeyWraps: [],
+  })
+  // 409 は、前の実行で準備が済んでいる
+  if (status !== 200 && status !== 409) throw new Error(`鍵の準備に失敗しました: ${status}`)
+  const { session } = (await page.request.get(`${E2E_ORIGIN}/api/auth/get-session`).then((r) => r.json())) as {
+    session: { createdAt: string }
+  }
+  await page.evaluate(([id, at]) => localStorage.setItem(`e2ee-unlock-handled:${id}`, at), [
+    userId,
+    String(new Date(session.createdAt).getTime()),
+  ])
 }
 
 export async function loginAndSaveState(
@@ -124,6 +163,8 @@ export async function loginAndSaveState(
   await page.evaluate((uid) => {
     localStorage.setItem(`data-merge-completed-${uid}`, "true")
   }, userId)
+
+  await skipKeyPrompts(page, userId)
 
   // 6. storageState を保存
   await page.context().storageState({ path: storagePath })
