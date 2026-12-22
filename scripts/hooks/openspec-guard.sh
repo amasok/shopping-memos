@@ -30,7 +30,7 @@ input=$(cat)
 #   - 先頭の // を / にし、.. を字面で畳む (まだ無いディレクトリを .. でまたいですり抜けないように)
 #   - ある所までのシンボリックリンクを、ファイルそのものを含めて解決する
 #   - 大文字小文字を区別しないファイルシステム (macOS) でも、実際の名前の綴りにそろえる
-file=$(printf '%s' "$input" | python3 -c 'import json, os, sys
+file=$(printf '%s' "$input" | python3 -I -c 'import json, os, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -70,7 +70,7 @@ top=$(cd "$top" 2>/dev/null && pwd -P) || exit 0
 case "$file" in "$top"/*) rel=${file:${#top}+1} ;; *) exit 0 ;; esac
 
 deny() {
-	python3 -c 'import json,sys
+	python3 -I -c 'import json,sys
 print(json.dumps({"hookSpecificOutput": {
     "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
