@@ -6,7 +6,7 @@ import {
   boundedRecordSchema,
   isWithinRecordBytes,
 } from "./limits"
-import { TEXT_BYTE_LIMITS, encryptedTextSchema } from "./e2ee"
+import { TEXT_BYTE_LIMITS, encryptedTextSchema, expectedUserIdSchema } from "./e2ee"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
 export { MERGE_LIMITS }
@@ -54,11 +54,11 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
  * サーバーは名前で照合せずに ID で当てる。版 1（名前で照合）は、全員がログインし直して版 2 の端末になったことを
  * 確かめ、30 日を待たずに外した（2026-12-22）
  */
-export const SYNC_PROTOCOL_VERSION = 2
+export const SYNC_PROTOCOL_VERSION = 3
 export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3]
 /**
  * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。
- * 暗号化を始めた利用者には、この版より前の同期を CLIENT_TOO_OLD で断る（端末が送るのは #299 の段階 3 から）
+ * 暗号化を始めた利用者には、この版より前の同期を CLIENT_TOO_OLD で断る
  */
 export const E2EE_SYNC_PROTOCOL_VERSION = 3
 /** 受け付ける一番古い版。sync.merge で版を省略したとき（#299 の段階 2 までの端末）は、この版とみなす */
@@ -141,6 +141,7 @@ export type SyncPushOperation = z.infer<typeof syncPushOperationSchema>
 export const syncPushInputSchema = z.object({
   protocolVersion: z.number().int(),
   operations: z.array(syncPushOperationSchema).max(REQUEST_LIMITS.pushOperations),
+  expectedUserId: expectedUserIdSchema,
 })
 
 export type SyncPushInput = z.infer<typeof syncPushInputSchema>
@@ -187,6 +188,7 @@ export type SyncPushOutput = z.infer<typeof syncPushOutputSchema>
 export const syncPullInputSchema = z.object({
   cursor: z.string().max(REQUEST_LIMITS.pullCursor).optional(),
   protocolVersion: z.number().int(),
+  expectedUserId: expectedUserIdSchema,
 })
 
 export type SyncPullInput = z.infer<typeof syncPullInputSchema>
@@ -311,6 +313,7 @@ export type MergeData = z.infer<typeof syncMergeDataSchema>
  */
 export const syncMergeInputSchema = z.object({
   protocolVersion: z.number().int().default(OLDEST_SYNC_PROTOCOL_VERSION),
+  expectedUserId: expectedUserIdSchema,
   data: z.object({
     items: z.array(z.unknown()).max(MERGE_LIMITS.items),
     tags: z.array(z.unknown()).max(MERGE_LIMITS.tags),

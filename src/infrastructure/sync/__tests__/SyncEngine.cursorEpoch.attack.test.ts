@@ -53,6 +53,7 @@ function engine(pull: (input: SyncPullInput) => Promise<SyncPullOutput>, db = da
   const instance = new SyncEngine({
     db,
     transport: { push: vi.fn(applyAll), pull: vi.fn(pull) },
+    e2ee: null,
     lockName: `epoch-${crypto.randomUUID()}`,
     locks: null,
     setTimer: () => 0,

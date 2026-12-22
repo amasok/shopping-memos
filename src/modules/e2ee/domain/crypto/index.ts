@@ -1,6 +1,7 @@
 /** 個人のデータの E2EE の暗号の部品（#299）。WebCrypto だけを使い、ブラウザと Node の両方で動く */
 export { E2eeCryptoError, fromBase64Url, toBase64Url, type Bytes } from "./bytes"
 export type { WrapContext } from "./aad"
+export { generateDeviceCopyKey, openDeviceCopy, sealDeviceCopy } from "./deviceCopy"
 export {
   deriveAuthKey,
   derivePasskeyKek,

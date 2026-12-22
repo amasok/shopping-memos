@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, type ReactNode } from "react"
+import Link from "next/link"
 
 interface KeyDialogProps {
   title: string
@@ -84,6 +85,19 @@ export function StepHeading({ children }: { children: ReactNode }) {
 /** 手順の下に置くボタンの並び */
 export function StepActions({ children }: { children: ReactNode }) {
   return <div className="mt-auto space-y-2 pt-6">{children}</div>
+}
+
+/** 閉じられない画面から設定へ行くリンク（ログアウトや作り直しができるように） */
+export function SettingsLink({ testId, children }: { testId: string; children: ReactNode }) {
+  return (
+    <Link
+      href="/settings"
+      className="mt-2 flex min-h-11 items-center justify-center text-sm text-gray-600 underline"
+      data-testid={testId}
+    >
+      {children}
+    </Link>
+  )
 }
 
 /** なくすと戻せないことの注意。ほかの文より目立たせる */

@@ -1,13 +1,24 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { openWithPasskey } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { click, openByRecoveryKey, PASSKEY_A, PASSKEY_B, polyfillDialog, prfOf, server, USER } from "./fakeE2ee"
+import {
+  click,
+  confirmRecoveryKey,
+  openByRecoveryKey,
+  PASSKEY_A,
+  PASSKEY_B,
+  polyfillDialog,
+  prfOf,
+  server,
+  type,
+  USER,
+} from "./fakeE2ee"
 
 /** ログインの後の鍵の準備と解除（#299 の 2.2・2.3） */
 const state = vi.hoisted(() => ({
   auth: {} as Record<string, unknown>,
-  merge: { isMergeCompleted: true, error: null as unknown },
+  merge: { isMergeCompleted: true, error: null } as Record<string, unknown>,
   pathname: "/",
   evaluatePrf: vi.fn(),
 }))
@@ -58,19 +69,30 @@ afterEach(() => {
 })
 
 describe("鍵のない利用者", () => {
-  it("ログインの後に鍵の準備を出す。「あとで」にすると、この起動では出さない", async () => {
-    const { unmount } = await renderGate()
-    expect(screen.getByTestId("key-setup")).toBeInTheDocument()
+  it("鍵の準備を終えるまでログイン中のデータを使えない（閉じられず、途中でやめても最初に戻る）", async () => {
+    await renderGate()
+    expect(screen.queryByTestId("key-dialog-close")).toBeNull()
+    fireEvent(screen.getByTestId("key-setup"), new Event("cancel", { cancelable: true }))
+    expect(screen.getByTestId("key-setup")).toHaveAttribute("open")
+    expect(screen.getByTestId("setup-to-settings")).toHaveAttribute("href", "/settings")
+
+    await click("key-setup-start")
     await click("key-dialog-close")
+    await click("key-setup-leave")
+    expect(screen.getByTestId("key-setup-intro")).toBeInTheDocument()
+
+    await click("key-setup-start")
+    await confirmRecoveryKey()
+    await click("key-setup-done-close")
     expect(screen.queryByTestId("key-setup")).toBeNull()
-    unmount()
+    expect(screen.queryByTestId("key-unlock")).toBeNull()
+    expect(isOpen()).toBe(true)
+  })
+
+  it("設定画面では出さない（ログアウトできるように）", async () => {
+    state.pathname = "/settings"
     await renderGate()
     expect(screen.queryByTestId("key-setup")).toBeNull()
-    // 次の起動（sessionStorage が空）ではまた出る
-    cleanup()
-    sessionStorage.clear()
-    await renderGate()
-    expect(screen.getByTestId("key-setup")).toBeInTheDocument()
   })
 
   it.each([
@@ -170,17 +192,52 @@ describe("鍵のある利用者", () => {
     expect(isOpen()).toBe(false)
   })
 
-  it("「あとで」にしたら、同じログインの間は出さない。ログインから 10 分を過ぎていても出さない", async () => {
+  it("解除の画面は、ログインから時間がたっていても出て、閉じられない。設定画面では出ない", async () => {
     await server.prepare()
-    const { unmount } = await renderGate()
-    await click("key-dialog-close")
-    unmount()
-    await renderGate()
+    signIn(new Date(Date.now() - 24 * 60 * 60 * 1000))
+    const view = await renderGate()
+    expect(screen.getByTestId("key-unlock")).toBeInTheDocument()
+    expect(screen.queryByTestId("key-dialog-close")).toBeNull()
+    state.pathname = "/settings"
+    await act(async () => view.rerender(<EncryptionGate />))
     expect(screen.queryByTestId("key-unlock")).toBeNull()
-    cleanup()
-    signIn(new Date(Date.now() - 11 * 60 * 1000))
+  })
+
+  it("ゲストのデータの取り込みが鍵を待っているときも、解除の画面を出す", async () => {
+    await server.prepare()
+    state.merge = { isMergeCompleted: false, isWaitingForKey: true, error: null }
     await renderGate()
+    expect(screen.getByTestId("key-unlock")).toBeInTheDocument()
+  })
+
+  it("ほかの端末で鍵を作り直して世代が変わったら、新しい鍵の組で解除できる", async () => {
+    await server.prepare()
+    await renderGate()
+    type("recovery-key-input", "ABCD")
+    const newKey = await server.prepare([], 2)
+    await waitFor(() => expect(screen.getByTestId("recovery-key-input")).toHaveValue(""))
+    await openByRecoveryKey(newKey)
+    await waitFor(() => expect(keyVault.getSnapshot().open).toMatchObject({ userId: USER, generation: 2 }))
     expect(screen.queryByTestId("key-unlock")).toBeNull()
+  })
+
+  it("開けなかったときは鍵の組を読み直す（作り直されたことに気づけるように）", async () => {
+    await server.prepare()
+    await renderGate()
+    const other = await server.prepare()
+    await server.prepare()
+    server.api.getKeySet.mockClear()
+    await openByRecoveryKey(other)
+    await screen.findByText(/この復旧キーでは開けません/)
+    expect(server.api.getKeySet).toHaveBeenCalledTimes(1)
+  })
+
+  it("鍵が消された（作り直しの後の）組になったら、鍵の準備に替わる", async () => {
+    await server.prepare()
+    await renderGate()
+    await act(async () => server.patch({ generation: 2, ready: false, wraps: [] }))
+    expect(screen.queryByTestId("key-unlock")).toBeNull()
+    expect(screen.getByTestId("key-setup")).toBeInTheDocument()
   })
 
   it("ログアウトすると、メモリの鍵を捨てる", async () => {

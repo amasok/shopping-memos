@@ -25,15 +25,15 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
     return open?.userId === userId ? open : null
   }
 
-  function adopt(userId: string, key: DeviceKey, lastUsedAt: number, startedAt: number): void {
+  function adopt(userId: string, key: DeviceKey, lastUsedAt: number, startedAt: string): void {
     const { generation, method, dataKey } = key
     keyVault.setOpen({ userId, generation, method, dataKey, lastUsedAt }, startedAt)
   }
 
   return {
     /** 開いた鍵をメモリに持ち、端末にも置く。startedAt は、鍵を開き始めたときの keyVault.epoch() */
-    async hold(userId: string, opened: OpenedKeys, method: UnlockMethod, startedAt: number): Promise<void> {
-      if (startedAt !== keyVault.epoch()) return
+    async hold(userId: string, opened: OpenedKeys, method: UnlockMethod, startedAt: string): Promise<void> {
+      if (startedAt !== keyVault.epoch(userId)) return
       const { generation, dataKey } = opened
       const at = now()
       stored = false
@@ -42,26 +42,29 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
         const accountKey = method === "persistent" ? importAccountKey(opened.accountKey) : null
         keyVault.setOpen({ userId, generation, method, dataKey, lastUsedAt: at }, startedAt)
         if (accountKey) key.accountKey = await accountKey
-        if (startedAt !== keyVault.epoch()) return
-        await store.write(userId, key)
-        // 書いている間にログアウトしていたら、残さない
-        if (startedAt !== keyVault.epoch()) await store.remove(userId)
-        else {
+        if (startedAt === keyVault.epoch(userId)) await store.write(userId, key)
+        // 書いている間にログアウトしていたら（ほかのタブも）、端末にもメモリにも残さない
+        if (startedAt !== keyVault.epoch(userId)) {
+          if (openOf(userId)?.dataKey === dataKey) keyVault.close()
+          await store.remove(userId)
+        } else {
           stored = true
           savedAt = at
         }
       } catch {
+        // ほかのタブのログアウトで DB が消えて書けなかったときは、メモリにも残さない
+        if (startedAt !== keyVault.epoch(userId) && openOf(userId)?.dataKey === dataKey) keyVault.close()
         // 前の鍵（ほかの決め方で置いた AK など）を残さない
         await store.remove(userId).catch(() => {})
       }
     },
 
     /** 起動したとき、端末に残した鍵を読み戻す。期限が切れていれば消す */
-    async restore(userId: string, startedAt: number): Promise<void> {
+    async restore(userId: string, startedAt: string): Promise<void> {
       try {
         const at = now()
         const kept = await store.expire(userId, at)
-        if (!kept || startedAt !== keyVault.epoch() || openOf(userId)) return
+        if (!kept || startedAt !== keyVault.epoch(userId) || openOf(userId)) return
         adopt(userId, kept, at, startedAt)
         stored = true
         savedAt = at
@@ -84,7 +87,7 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
         keyVault.touch(at)
         if (!stored || Math.abs(at - savedAt) < TOUCH_INTERVAL_MS) return
       }
-      const startedAt = keyVault.epoch()
+      const startedAt = keyVault.epoch(userId)
       savedAt = at
       let kept: DeviceKey | null
       try {
@@ -94,8 +97,8 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
         if (expired && openOf(userId) === open) keyVault.close()
         return
       }
-      if (startedAt !== keyVault.epoch() || openOf(userId) !== open) return
-      if (!kept) keyVault.close()
+      if (openOf(userId) !== open) return
+      if (!kept || startedAt !== keyVault.epoch(userId)) keyVault.close()
       else if (expired || kept.method !== open.method || kept.generation !== open.generation) {
         adopt(userId, kept, at, startedAt)
       }
@@ -106,6 +109,12 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
       const open = openOf(userId)
       if (!open || isUnlockExpired(open, now())) return null
       return { version: open.generation, key: open.dataKey }
+    },
+
+    /** サーバーの鍵の組と合わなくなった鍵を、メモリからも端末からも捨てる（解除の画面に戻る） */
+    async discard(userId: string): Promise<void> {
+      if (openOf(userId)) keyVault.close()
+      await store.remove(userId).catch(() => {})
     },
 
     /** パスキーで開けない端末に置いた鍵で開く（包みを変える操作のため）。なければ null */

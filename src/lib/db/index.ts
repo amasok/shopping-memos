@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type Table } from "dexie"
 import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
+import type { ResetCopy } from "@/modules/e2ee/domain/resetCopy"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
 import { attachVersionHandlers } from "./versionEvents"
 
@@ -97,6 +98,8 @@ export interface SyncQueueItem {
    * 圧縮しない（まとめると、再送が duplicate になって後の変更が届かない）
    */
   attempted?: boolean
+  /** グループの行への操作（値を暗号化しない）。端末の行が消えた後でも見分けるため、積むときに付ける（#299） */
+  groupScoped?: boolean
   lastError?: string
 }
 
@@ -121,8 +124,14 @@ export interface PendingMergeRecord {
   createdAt: Date
 }
 
-/** この端末の暗号化の鍵と、サーバーの包みの写し（v11。ユーザー DB だけ）。読み書きは deviceKeyStore.ts */
-export type KeyStoreRecord = ({ id: "key" } & DeviceKey) | ({ id: "keySet" } & KeySetCopy)
+/**
+ * この端末の暗号化の鍵と、サーバーの包みの写し（v11。ユーザー DB だけ。読み書きは deviceKeyStore.ts）と、
+ * 作り直しの写し（読み書きは resetCopy.ts）
+ */
+export type KeyStoreRecord =
+  | ({ id: "key" } & DeviceKey)
+  | ({ id: "keySet" } & KeySetCopy)
+  | ({ id: "resetCopy" } & ResetCopy)
 
 /** ゲストの DB の名前（ログイン中はユーザーごとの DB。userDb.ts） */
 export const GUEST_DB_NAME = "ShoppingMemosDB"

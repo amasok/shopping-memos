@@ -37,6 +37,29 @@ async function changeKey(
   })
 }
 
+/** 後始末のとき、画面の使っている接続が閉じられていても読み書きできるように、別の接続を使う。DB がなければ missing */
+async function withOwnConnection<T>(
+  userId: string,
+  work: (db: ShoppingMemosDB) => PromiseLike<T>,
+  missing: T
+): Promise<T> {
+  if (!(await hasDb(userId))) return missing
+  const db = new ShoppingMemosDB(userDbName(userId))
+  try {
+    return await work(db)
+  } finally {
+    db.close()
+  }
+}
+
+/** 作り直しの写し（resetCopy.ts）が、この端末にあるか。読めなければ例外 */
+export const hasResetCopy = (userId: string): Promise<boolean> =>
+  withOwnConnection(userId, async (db) => (await db.keyStore.get("resetCopy")) !== undefined, false)
+
+/** 作り直しの写しを消す（利用者が、消えると確かめてログアウトしたときだけ） */
+export const removeResetCopy = (userId: string): Promise<void> =>
+  withOwnConnection(userId, (db) => db.keyStore.delete("resetCopy"), undefined)
+
 /** 端末の鍵を、ユーザーごとの DB の keyStore に置く（#299 の段階 3） */
 export const deviceKeyStore: DeviceKeyStore = {
   async read(userId) {
@@ -69,19 +92,16 @@ export const deviceKeyStore: DeviceKeyStore = {
     await db.transaction("rw", db.keyStore, async () => {
       const key = keyOf(await db.keyStore.get("key"))
       if (key && key.generation < generation) await db.keyStore.delete("key")
-      if (keySet) await db.keyStore.put({ ...keySet, id: "keySet" })
-      else await db.keyStore.delete("keySet")
+      if (!keySet) {
+        await db.keyStore.delete("keySet")
+        return
+      }
+      // 同じ世代の暗号化は、始めたら戻らない。始める前に読んだ鍵の組で、始めた印を消さない
+      const before = await db.keyStore.get("keySet")
+      const started = before?.id === "keySet" && before.generation === generation && before.encryptionStarted
+      await db.keyStore.put({ ...keySet, encryptionStarted: keySet.encryptionStarted || started, id: "keySet" })
     })
   },
 
-  async clear(userId) {
-    if (!(await hasDb(userId))) return
-    // 画面の使っている接続が閉じられていても消せるように、別の接続で消す
-    const db = new ShoppingMemosDB(userDbName(userId))
-    try {
-      await db.keyStore.clear()
-    } finally {
-      db.close()
-    }
-  },
+  clear: (userId) => withOwnConnection(userId, (db) => db.keyStore.bulkDelete(["key", "keySet"]), undefined),
 }

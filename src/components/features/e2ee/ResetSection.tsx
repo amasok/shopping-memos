@@ -1,12 +1,14 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useState, useSyncExternalStore, type FormEvent } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { Input } from "@/components/ui/Input"
 import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
-import { resetUserDbAfter, UnsentChangesError } from "@/lib/auth/deviceCleanup"
+import { requestResetWithCopy, ResetCopySaveError, ResetCopyUnresolvedError } from "@/infrastructure/sync/resetCopy"
+import { resetUserDbAfter } from "@/lib/auth/deviceCleanup"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deriveAuthKey } from "@/modules/e2ee/domain/crypto"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { E2EE_ERRORS, E2EE_RESET_CONFIRMATION } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES, formatDateTime } from "./messages"
@@ -23,9 +25,8 @@ export function resetState(keySet: KeySet, now: number = Date.now()): "none" | "
 }
 
 function resetErrorMessage(error: unknown): string {
-  if (error instanceof UnsentChangesError) {
-    return `まだ送っていない変更が ${error.count} 件あります。同期が終わるのを待つか、送信できなかった変更を破棄してから、もう一度お試しください`
-  }
+  if (error instanceof ResetCopySaveError) return E2EE_MESSAGES.copySaveFailed
+  if (error instanceof ResetCopyUnresolvedError) return E2EE_MESSAGES.copyUnresolved
   switch (serverErrorCode(error)) {
     case null:
       return E2EE_MESSAGES.network
@@ -71,6 +72,89 @@ interface ResetProps {
   disabled: boolean
 }
 
+/** 鍵を開いてもらって、申し込みを取り消す画面 */
+function CancelResetDialog({
+  userId,
+  keySet,
+  api,
+  onClose,
+  onError,
+}: Omit<ResetProps, "disabled"> & { onClose: () => void; onError: (message: string) => void }) {
+  return (
+    <KeyDialog title="申し込みの取り消し" testId="reset-cancel-dialog" onClose={onClose} closeLabel="やめる">
+      <UnlockPanel
+        userId={userId}
+        keySet={keySet}
+        api={api}
+        heading="鍵を開いて、申し込みを取り消します"
+        onOpened={async ({ accountKey }) => {
+          try {
+            await api.cancelReset({ authKey: await deriveAuthKey(accountKey, userId) })
+          } catch (cause) {
+            onError(resetErrorMessage(cause))
+          } finally {
+            accountKey.fill(0)
+            onClose()
+          }
+        }}
+      />
+    </KeyDialog>
+  )
+}
+
+/** 鍵を開いた端末に、申し込みがあることを全画面で知らせる（他人が申し込んだときに、本人が気づいて取り消せるように） */
+export function ResetAlertDialog({
+  userId,
+  keySet,
+  api,
+  onClose,
+}: Omit<ResetProps, "disabled"> & { onClose: () => void }) {
+  const [cancelling, setCancelling] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (cancelling) {
+    return (
+      <CancelResetDialog
+        userId={userId}
+        keySet={keySet}
+        api={api}
+        onClose={() => setCancelling(false)}
+        onError={setError}
+      />
+    )
+  }
+  return (
+    <KeyDialog title="作り直しの申し込み" testId="reset-alert" onClose={onClose}>
+      <div className="flex flex-1 flex-col">
+        <StepHeading>個人のデータを消す申し込みがあります</StepHeading>
+        <LossWarning>
+          {formatDateTime(keySet.resetExecuteAfter!)} に消えます。心当たりがなければ取り消してください
+        </LossWarning>
+        <p className="mt-4 text-sm leading-relaxed text-gray-700">
+          この日から {formatDateTime(keySet.resetExpiresAt!)}{" "}
+          までの間に、あなたのアカウントでログインしている人が、個人の商品・タグ・リスト・購入履歴を消せるようになります。心当たりがなければ、取り消してから、設定画面ですべての端末からログアウトしてください。
+        </p>
+        {error && <ErrorText>{error}</ErrorText>}
+        <StepActions>
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={() => {
+              setError(null)
+              setCancelling(true)
+            }}
+            data-testid="reset-alert-cancel"
+          >
+            取り消す
+          </Button>
+          <Button variant="ghost" size="lg" className="w-full" onClick={onClose} data-testid="reset-alert-close">
+            閉じる
+          </Button>
+        </StepActions>
+      </div>
+    </KeyDialog>
+  )
+}
+
 /** 申し込みがあるときの知らせ（日付・取り消し・実行） */
 export function ResetPendingNotice({
   userId,
@@ -87,42 +171,55 @@ export function ResetPendingNotice({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reauth, setReauth] = useState(false)
+  /** 写しを残せなかったので、残さずに実行するかを選んでもらう */
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [confirmingWithoutCopy, setConfirmingWithoutCopy] = useState(false)
   const state = resetState(keySet)
   if (state === "none" || !keySet.resetExecuteAfter || !keySet.resetExpiresAt) return null
 
-  /** 応答だけが届かなかったときは、世代が上がったかで、実行されたかを確かめる */
-  async function executeOnServer() {
+  /** 新しい世代を返す。応答だけが届かなかったときは、世代が上がったかで、実行されたかを確かめる */
+  async function executeOnServer(): Promise<number> {
     try {
-      await api.executeReset()
+      return (await api.executeReset()).generation
     } catch (cause) {
       // 前に押したときの応答が届いていなければ、もう一度押したときは「申し込みがない」と返る
       const code = serverErrorCode(cause)
       if (code !== null && code !== E2EE_ERRORS.resetNotRequested) throw cause
       const current = await api.getKeySet()
       if (!current || current.generation === keySet.generation) throw cause
+      return current.generation
     }
   }
 
-  async function execute() {
+  async function execute(withoutCopy: boolean) {
     if (busy) return
     setBusy(true)
     setError(null)
     setReauth(false)
+    setCopyFailed(false)
     let executed = false
     try {
-      await resetUserDbAfter(userId, async () => {
-        await executeOnServer()
-        executed = true
-      })
+      await resetUserDbAfter(
+        userId,
+        async () => {
+          const generation = await executeOnServer()
+          executed = true
+          return generation
+        },
+        { withoutCopy }
+      )
       keyVault.clear()
-      // 端末のデータを空にしたので、読み込み直して最初から同期する
+      // 端末の個人のデータを片づけたので、読み込み直して最初から同期する（写しは、新しい鍵を準備した後に書き戻す）
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/")
     } catch (cause) {
       if (executed) {
         onDeviceDataLeft()
       } else if (serverErrorCode(cause) === SESSION_NOT_FRESH) setReauth(true)
-      else setError(resetErrorMessage(cause))
+      else {
+        setCopyFailed(cause instanceof ResetCopySaveError)
+        setError(resetErrorMessage(cause))
+      }
     } finally {
       setBusy(false)
     }
@@ -158,47 +255,62 @@ export function ResetPendingNotice({
           個人のデータを消して作り直す
         </Button>
       )}
+      {state === "executable" && copyFailed && (
+        <Button
+          size="md"
+          variant="ghost"
+          className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+          disabled={disabled || busy}
+          onClick={() => setConfirmingWithoutCopy(true)}
+          data-testid="reset-execute-without-copy"
+        >
+          写しを残さずに作り直す
+        </Button>
+      )}
+      <ConfirmDialog
+        isOpen={confirmingWithoutCopy}
+        onClose={() => setConfirmingWithoutCopy(false)}
+        onConfirm={() => void execute(true)}
+        title="写しを残さずに作り直す"
+        message="この端末の個人のデータのうち、まだ写していないものは消え、運営にも戻せません。前に写したデータがあれば、それだけを書き戻します"
+        confirmLabel="写さずに消す"
+        confirmVariant="danger"
+      />
       <ConfirmDialog
         isOpen={confirming}
         onClose={() => setConfirming(false)}
-        onConfirm={() => void execute()}
+        onConfirm={() => void execute(false)}
         title="個人のデータを消して作り直す"
-        message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。グループのデータは残ります。ほかの端末でも使っているときは、その端末でいちどログアウトしてください"
+        message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。この端末に写したデータがあれば、新しい鍵を準備した後に書き戻します。グループのデータは残ります"
         confirmLabel="消して作り直す"
         confirmVariant="danger"
       />
       {cancelling && (
-        <KeyDialog
-          title="申し込みの取り消し"
-          testId="reset-cancel-dialog"
+        <CancelResetDialog
+          userId={userId}
+          keySet={keySet}
+          api={api}
           onClose={() => setCancelling(false)}
-          closeLabel="やめる"
-        >
-          <UnlockPanel
-            userId={userId}
-            keySet={keySet}
-            api={api}
-            heading="鍵を開いて、申し込みを取り消します"
-            onOpened={async ({ accountKey }) => {
-              try {
-                await api.cancelReset({ authKey: await deriveAuthKey(accountKey, userId) })
-              } catch (cause) {
-                setError(resetErrorMessage(cause))
-              } finally {
-                accountKey.fill(0)
-                setCancelling(false)
-              }
-            }}
-          />
-        </KeyDialog>
+          onError={setError}
+        />
       )}
     </div>
   )
 }
 
-/** 作り直しの申し込みの入口。確認の文字を打たせる */
-export function ResetRequest({ api, disabled }: Pick<ResetProps, "api" | "disabled">) {
+/** 作り直しの申し込みの入口。確認の文字を打たせる。again は、写しを残したまま申し込みが期限切れになったとき */
+export function ResetRequest({
+  userId,
+  api,
+  disabled,
+  again = false,
+}: Pick<ResetProps, "userId" | "api" | "disabled"> & { again?: boolean }) {
   const [open, setOpen] = useState(false)
+  /** 写しを残せなかったので、残さずに申し込むかを選んでもらう */
+  const [copyFailed, setCopyFailed] = useState(false)
+  /** 申し込む端末の鍵が開いているか（開いていれば、端末のデータを写せる） */
+  const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
+  const isKeyOpen = vault.open?.userId === userId
   const [value, setValue] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -209,18 +321,29 @@ export function ResetRequest({ api, disabled }: Pick<ResetProps, "api" | "disabl
     setValue("")
     setError(null)
     setReauth(false)
+    setCopyFailed(false)
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function submit(withoutCopy: boolean) {
     if (busy || value.trim() !== E2EE_RESET_CONFIRMATION) return
     setBusy(true)
     setError(null)
     setReauth(false)
+    setCopyFailed(false)
     try {
-      await api.requestReset({ confirmation: E2EE_RESET_CONFIRMATION })
+      await requestResetWithCopy(
+        userId,
+        {
+          generation: deviceKeys.currentKey(userId)?.version ?? null,
+          withoutCopy,
+          request: () => api.requestReset({ confirmation: E2EE_RESET_CONFIRMATION }),
+          isRefused: (cause) => serverErrorCode(cause) !== null,
+        },
+        api
+      )
       close()
     } catch (cause) {
+      if (cause instanceof ResetCopySaveError) setCopyFailed(true)
       if (serverErrorCode(cause) === SESSION_NOT_FRESH) setReauth(true)
       else setError(resetErrorMessage(cause))
     } finally {
@@ -228,27 +351,47 @@ export function ResetRequest({ api, disabled }: Pick<ResetProps, "api" | "disabl
     }
   }
 
+  const opener = (
+    <Button
+      variant={again ? "secondary" : "ghost"}
+      className={again ? "mt-3 w-full" : "mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"}
+      disabled={disabled}
+      onClick={() => setOpen(true)}
+      data-testid="reset-open"
+    >
+      {again ? "もう一度申し込む" : "個人のデータを消して作り直す"}
+    </Button>
+  )
+
   return (
-    <details className="mt-4 border-t border-gray-100 pt-3">
-      <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-gray-700" data-testid="reset-details">
-        パスキーと復旧キーを両方なくしたとき
-      </summary>
-      <p className="text-sm leading-relaxed text-gray-700">
-        個人のデータを消して、新しい鍵で始め直せます。申し込んでから 7
-        日後に実行できるようになります。いまは、鍵を開けなくても個人のデータを使えるので、急いで作り直す必要はありません。
-      </p>
-      <Button
-        variant="ghost"
-        className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-        data-testid="reset-open"
-      >
-        個人のデータを消して作り直す
-      </Button>
+    <>
+      {again ? (
+        opener
+      ) : (
+        <details className="mt-4 border-t border-gray-100 pt-3">
+          <summary
+            className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-gray-700"
+            data-testid="reset-details"
+          >
+            パスキーと復旧キーを両方なくしたとき
+          </summary>
+          <p className="text-sm leading-relaxed text-gray-700">
+            個人のデータを消して、新しい鍵で始め直せます。申し込んでから 7
+            日後に実行できるようになります。鍵が開いている端末があれば、その端末で申し込むと、手元のデータを新しい鍵で書き戻せます。
+          </p>
+          {opener}
+        </details>
+      )}
       {open && (
         <KeyDialog title="作り直しの申し込み" testId="reset-request" onClose={busy ? undefined : close} closeLabel="やめる">
-          <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
+          <form
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault()
+              void submit(false)
+            }}
+            className="flex flex-1 flex-col"
+            noValidate
+          >
             <StepHeading>個人のデータを消して作り直します</StepHeading>
             <LossWarning>消したデータは、運営にも戻せません</LossWarning>
             <h3 className="mt-4 text-sm font-bold text-gray-900">消えるもの</h3>
@@ -257,6 +400,14 @@ export function ResetRequest({ api, disabled }: Pick<ResetProps, "api" | "disabl
             </p>
             <h3 className="mt-3 text-sm font-bold text-gray-900">残るもの</h3>
             <p className="mt-1 text-sm leading-relaxed text-gray-700">グループのデータとアカウント</p>
+            <h3 className="mt-3 text-sm font-bold text-gray-900">この端末のデータ</h3>
+            <p className="mt-1 text-sm leading-relaxed text-gray-700" data-testid="reset-copy-plan">
+              {again
+                ? "前の申し込みのときに写したデータを、作り直した後に新しい鍵で書き戻します"
+                : isKeyOpen
+                  ? "鍵が開いているので、個人のデータをこの端末に写しておき、作り直した後に新しい鍵で書き戻します"
+                  : "鍵が閉じているので、個人のデータを書き戻せません。鍵が開いている端末があれば、その端末で申し込んでください"}
+            </p>
             <p className="mb-4 mt-3 text-sm leading-relaxed text-gray-700">
               申し込んでも、すぐには消えません。7 日後から 7
               日の間に、この設定画面で実行します。それまでは、鍵を開けば取り消せます。
@@ -282,10 +433,23 @@ export function ResetRequest({ api, disabled }: Pick<ResetProps, "api" | "disabl
               >
                 作り直しを申し込む
               </Button>
+              {copyFailed && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="lg"
+                  className="w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+                  disabled={busy}
+                  onClick={() => void submit(true)}
+                  data-testid="reset-submit-without-copy"
+                >
+                  写しを残さずに申し込む
+                </Button>
+              )}
             </StepActions>
           </form>
         </KeyDialog>
       )}
-    </details>
+    </>
   )
 }

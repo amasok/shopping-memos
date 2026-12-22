@@ -50,7 +50,7 @@ describe("鍵の準備", () => {
     expect(screen.getByTestId("e2ee-loss-warning")).toHaveTextContent(
       "パスキーと復旧キーを両方なくすと、個人のデータは運営にも戻せません"
     )
-    expect(screen.getByTestId("key-setup-intro")).toHaveTextContent("いまは準備だけです")
+    expect(screen.getByTestId("key-setup-intro")).toHaveTextContent("準備が終わると、個人のデータの暗号化が始まります")
   })
 
   it("復旧キーの最後の 4 文字を打たないと鍵の準備を終えられない", async () => {

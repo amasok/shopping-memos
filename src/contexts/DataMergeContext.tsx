@@ -23,37 +23,19 @@ import {
   watchGuestWrites,
 } from "@/lib/db/guestData"
 import { trpc } from "@/infrastructure/trpc/client"
-import { MERGE_LIMITS } from "@/shared/schemas/sync"
-import { REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/schemas/limits"
-import { hasMergeData, splitMergeData } from "@/lib/merge/splitMergeData"
+import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
+import { openOwnTags, sealMergePayload } from "@/lib/merge/mergeCipher"
+import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
+import { retireUserData } from "@/infrastructure/sync/resetCopy"
 import { applyTagIdMappings } from "@/lib/merge/applyTagIdMappings"
 import { buildMergeOutcome, collectFailedIds, emptyFailedIds } from "@/lib/merge/mergeOutcome"
-import { planGuestTagMerge } from "@/modules/sync/domain/services/planGuestTagMerge"
-
-const clipNullable = (value: string | null | undefined, max: number) =>
-  value == null ? null : clipText(value, max)
-
-/**
- * Dexie の日付を ISO 文字列にする。アプリは Date で保存するが、古いデータや別の経路で文字列が入っていても、
- * merge 全体を例外で止めない。不正な値はそのまま送り、サーバーの検証でその 1 件だけがスキップされる（#86）
- */
-function toIso(value: unknown): string {
-  if (!(value instanceof Date)) return value as string
-  // 中身が不正な Date（new Date("x")）は toISOString() が RangeError を投げる。null にすると、null を許す項目
-  // （purchasedAt など）で意味が黙って変わるので、"Invalid Date" として送り、サーバーの検証でその 1 件だけをスキップさせる
-  return Number.isNaN(value.getTime()) ? String(value) : value.toISOString()
-}
-function toIsoNullable(value: unknown): string | null {
-  return value == null ? null : toIso(value)
-}
+import { buildMergePayload, splitMergeInput } from "@/lib/merge/mergePayload"
 
 /** 取り込めなかった件数（リロードをまたいで表示するため localStorage に保存する） */
 const MERGE_SKIPPED_KEY = "data-merge-skipped"
-/**
- * 1 回の sync.merge のボディの目安。サーバーの上限（sync.merge 単独で 4MB）より少し小さくして、
- * 見積もりの誤差があっても 413 にならないようにする（#116）
- */
-const MERGE_CHUNK_MAX_BYTES = Math.floor(REQUEST_LIMITS.mergeBodyBytes * 0.875)
 
 interface MergedCounts {
   items: number
@@ -68,6 +50,8 @@ interface DataMergeContextValue {
   isMerging: boolean
   /** マージが完了したか */
   isMergeCompleted: boolean
+  /** ゲストのデータを取り込むのに、暗号化の鍵が開くのを待っているか（#299）。鍵が開いたら自動で続ける */
+  isWaitingForKey: boolean
   /** エラーメッセージ */
   error: string | null
   /** マージされたデータの件数 */
@@ -92,6 +76,8 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
   const { user, isLoading: isAuthLoading, sessionKnown, status: authStatus } = useAuth()
   const [isMerging, setIsMerging] = useState(false)
   const [isMergeCompleted, setIsMergeCompleted] = useState(false)
+  /** 鍵が開くのを待っているユーザー */
+  const [waitingUserId, setWaitingUserId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [mergedCounts, setMergedCounts] = useState<MergedCounts | null>(null)
   const [skippedCount, setSkippedCount] = useState(0)
@@ -101,6 +87,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
 
   const mergeMutation = trpc.sync.merge.useMutation()
   const utils = trpc.useUtils()
+  const e2eeApi = useE2eeApi(user?.id ?? null)
 
   // 初期化時にlocalStorageからマージ完了状態を読み込む
   useEffect(() => {
@@ -172,6 +159,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
     mergeInFlight.current = true
 
     setIsMerging(true)
+    setWaitingUserId(null)
     setError(null)
 
     try {
@@ -179,9 +167,6 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
       // ほかのアカウントの分は送らない（#144）
       const guest = await loadGuestDataForMerge(user.id)
       const { items: localItems, tags: localTags, lists: localLists, listItems: localListItems } = guest
-
-      // 履歴はlistsのpurchasedAtが設定されているもの
-      const localHistory = localLists.filter((list) => !!list.purchasedAt)
 
       // 送るデータがなければマージ不要（初期タグだけのゲストも送らない）
       if (
@@ -199,74 +184,47 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      // 取り込みの直前に、自分の個人のタグを読む（#298 の D5）。読めなければ何も送らずに失敗にする
-      // （ゲストのデータは消さず、次の機会にやり直す）
-      const ownTags = await utils.client.catalog.getTags.query({})
-
-      const allPayload = {
-        items: localItems.map((item) => ({
-          id: item.id,
-          name: clipText(item.name, TEXT_LIMITS.itemName),
-          quantity: clampQuantity(item.quantity),
-          memo: clipNullable(item.memo, TEXT_LIMITS.memo),
-          tagIds: item.tagIds.slice(0, MERGE_LIMITS.tagIdsPerEntity),
-          purchasedAt: toIsoNullable(item.purchasedAt),
-          createdAt: toIso(item.createdAt),
-        })),
-        tags: localTags.map((tag) => ({
-          id: tag.id,
-          name: clipText(tag.name, TEXT_LIMITS.tagName),
-          createdAt: toIso(tag.createdAt),
-        })),
-        lists: localLists.map((list) => ({
-          id: list.id,
-          name: clipText(list.name, TEXT_LIMITS.listName),
-          status: list.status,
-          createdAt: toIso(list.createdAt),
-          completedAt: toIsoNullable(list.completedAt),
-          purchasedAt: toIsoNullable(list.purchasedAt),
-          location: clipNullable(list.location, TEXT_LIMITS.location),
-        })),
-        listItems: localListItems.map((listItem) => ({
-          id: listItem.id,
-          listId: listItem.listId,
-          name: clipText(listItem.name, TEXT_LIMITS.listItemName),
-          quantity: clampQuantity(listItem.quantity),
-          memo: clipNullable(listItem.memo, TEXT_LIMITS.memo),
-          tagIds: listItem.tagIds.slice(0, MERGE_LIMITS.tagIdsPerEntity),
-          checked: listItem.checked,
-          createdAt: toIso(listItem.createdAt),
-        })),
-        // 履歴はlistsのpurchasedAtが設定されているもの（listId = list.id）
-        history: localHistory.map((list) => ({
-          id: list.id,
-          listId: list.id,
-          location: clipNullable(list.location, TEXT_LIMITS.location),
-          purchasedAt: toIso(list.purchasedAt),
-        })),
+      // 鍵の組のある利用者のデータは、鍵が開くまで送らない（ゲストの DB に残したまま待つ。#299）。
+      // 鍵の組のない利用者は平文で送り、鍵を準備した後の移行で暗号化される
+      const session = createE2eeSession({
+        userId: user.id,
+        api: e2eeApi,
+        keys: deviceKeys,
+        // ほかの端末で作り直されていたら、端末に残った個人の行を先に片づける（同期のロックを取る）
+        retire: (generation, readable) => retireUserData(user.id, generation, readable),
+      })
+      const hasKeySet = (await e2eeApi.getKeySet()) !== null
+      const cipher = hasKeySet ? await session.begin() : null
+      if (hasKeySet && !cipher) {
+        setIsMerging(false)
+        setWaitingUserId(user.id)
+        return
       }
 
-      // ゲストのタグを自分のタグと名前で突き合わせる。同じ名前のタグは送らず、商品・リストの商品のタグをその ID に付け替える
-      // （サーバーは名前を読まない。#298 の D5）
-      const tagPlan = planGuestTagMerge(allPayload.tags, ownTags)
-      const payload = applyTagIdMappings({ ...allPayload, tags: tagPlan.tagsToSend }, tagPlan.tagIdMap)
+      // 取り込みの直前に、自分の個人のタグを読む（#298 の D5）。読めなければ何も送らずに失敗にする
+      // （ゲストのデータは消さず、次の機会にやり直す）
+      const receivedTags = await utils.client.catalog.getTags.query({})
+      const ownTags = cipher
+        ? await openOwnTags(cipher.key, receivedTags, session.isMigrated())
+        : receivedTags
 
-      // 件数とボディの上限に収まるように分け、参照される側（タグ → … → 履歴）から順に送る（#116）。
+      const { payload: plainPayload, tagIdMap: ownTagIds } = buildMergePayload(guest, ownTags)
+      const payload = cipher?.sealing ? await sealMergePayload(cipher.key, plainPayload) : plainPayload
+
       // 途中で失敗したら、完了の印を付けずにエラーにする。再試行では最初から送り直すが、
       // サーバーは取り込み済みのレコードを失敗に数えないので、件数が重複しない
-      const chunks = hasMergeData(payload)
-        ? splitMergeData(payload, {
-            limits: MERGE_LIMITS,
-            maxBytes: MERGE_CHUNK_MAX_BYTES,
-          })
-        : []
+      const chunks = splitMergeInput(payload)
       let skipped = 0
       // 取り込めなかったレコードの ID（ゲストの DB に残すもの。#144）
       const failed = emptyFailedIds()
       // サーバーが付け替えたタグの ID（ほかのユーザーのタグと ID が重なった場合）。後から送る分に反映する
       const tagIdMap = new Map<string, string>()
       for (const [index, chunk] of chunks.entries()) {
-        const result = await mergeMutation.mutateAsync({ data: applyTagIdMappings(chunk, tagIdMap) })
+        const result = await mergeMutation.mutateAsync({
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          expectedUserId: user.id,
+          data: applyTagIdMappings(chunk, tagIdMap),
+        })
         for (const mapping of result.idMappings ?? []) {
           if (mapping.entity === "tag") tagIdMap.set(mapping.localId, mapping.serverId)
         }
@@ -283,7 +241,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
       // 取り込めた分と取り込み済みの分はゲストの DB から消し、取り込めなかったものだけを、このアカウントの分として
       // pendingMerge に移す（ゲストの画面には出さず、このアカウントの次の merge でだけ送り直す。#144）
       // 送らなかったタグは取り込めたものと同じに扱って消し、残す商品は付け替えた後の tagIds で残す（#298 の D5）
-      await applyMergeOutcome(user.id, buildMergeOutcome(applyTagIdMappings(guest, tagPlan.tagIdMap), failed))
+      await applyMergeOutcome(user.id, buildMergeOutcome(applyTagIdMappings(guest, ownTagIds), failed))
 
       if (skipped > 0) {
         // 取り込めなかったデータがあれば、リロード後に件数を通知する（「破棄する」で消せる）
@@ -309,7 +267,18 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
     } finally {
       mergeInFlight.current = false
     }
-  }, [user, mergeMutation, utils.client])
+  }, [user, mergeMutation, utils.client, e2eeApi])
+
+  // 鍵が開いたら、待っていた取り込みを続ける
+  const isWaitingForKey = waitingUserId !== null && waitingUserId === user?.id
+  useEffect(() => {
+    if (!isWaitingForKey || !user) return
+    const continueIfOpen = () => {
+      if (deviceKeys.currentKey(user.id) !== null) void executeMerge()
+    }
+    continueIfOpen()
+    return keyVault.subscribe(continueIfOpen)
+  }, [isWaitingForKey, user, executeMerge])
 
   // ログイン後に自動でマージを実行
   // "offline"（#62 O9 の D1）の間は始めず、試みの印も立てない（authenticated に戻ったら merge する）
@@ -336,6 +305,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
       value={{
         isMerging,
         isMergeCompleted,
+        isWaitingForKey,
         error,
         mergedCounts,
         retryMerge,
