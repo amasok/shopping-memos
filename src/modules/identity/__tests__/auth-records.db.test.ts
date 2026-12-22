@@ -1,0 +1,350 @@
+// @vitest-environment node
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { withEmailHash } from "@/test/userRows"
+
+/**
+ * 調査用の API（#306 の段階 3。design D7）を、route を通して実 DB で確かめる
+ *
+ * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
+ */
+const TEST_DB_URL = process.env.DB_TEST_URL
+
+if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hostname)) {
+  throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
+}
+
+type Schema = typeof import("@/infrastructure/db/drizzle/schema")
+type Db = typeof import("@/infrastructure/db/drizzle/client").db
+
+const TOKEN = "investigation-token-for-tests-0123456789"
+const REASON = "不正ログインの問い合わせ"
+const DAY = 24 * 60 * 60 * 1000
+const SECRET_SESSION_TOKEN = "session-token-for-tests"
+
+describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
+  let db: Db
+  let schema: Schema
+  let drizzle: typeof import("drizzle-orm")
+  let POST: typeof import("@/app/api/maintenance/auth-records/route").POST
+  let otp: import("@/modules/identity/infrastructure/OtpEventRepository").OtpEventRepository
+  const userIds: string[] = []
+  const emailHashes: string[] = []
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = TEST_DB_URL
+    db = (await import("@/infrastructure/db/drizzle/client")).db
+    schema = await import("@/infrastructure/db/drizzle/schema")
+    drizzle = await import("drizzle-orm")
+    POST = (await import("@/app/api/maintenance/auth-records/route")).POST
+    const { OtpEventRepository } = await import("@/modules/identity/infrastructure/OtpEventRepository")
+    const { resolveAuthEnv } = await import("@/infrastructure/auth/env")
+    otp = new OtpEventRepository(db, resolveAuthEnv(process.env).otpEventHmacKey)
+  })
+
+  beforeEach(() => {
+    vi.stubEnv("AUTH_INVESTIGATION_TOKEN", TOKEN)
+    vi.stubEnv("MAINTENANCE_TOKEN", undefined)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  afterAll(async () => {
+    if (!db) return
+    if (userIds.length) await db.delete(schema.users).where(drizzle.inArray(schema.users.id, userIds))
+    if (emailHashes.length) {
+      await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.emailHash, emailHashes))
+    }
+    await db.$client.end()
+  })
+
+  async function newUser() {
+    const id = crypto.randomUUID()
+    const email = `${id}@example.com`
+    await db.insert(schema.users).values(withEmailHash({ id, email, name: "太郎" }))
+    userIds.push(id)
+    emailHashes.push(otp.hashEmail(email))
+    return { id, email }
+  }
+
+  function login(userId: string, at: Date, ip = "203.0.113.5", id: string = crypto.randomUUID()) {
+    return { id, userId, method: "email-otp", ip, userAgent: "TestBrowser/1.0", createdAt: at }
+  }
+
+  async function call(body: Record<string, unknown>, { ip = "198.51.100.7", token = TOKEN } = {}) {
+    const res = await POST(
+      new Request("http://localhost/api/maintenance/auth-records", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "x-real-ip": ip },
+        body: JSON.stringify({ reason: REASON, ...body }),
+      })
+    )
+    const text = await res.text()
+    return { status: res.status, text, json: text ? JSON.parse(text) : null }
+  }
+
+  const viewsOf = (userId: string) =>
+    db.select().from(schema.authRecordViews).where(drizzle.eq(schema.authRecordViews.userId, userId))
+
+  it("利用者の認証の記録を復号して返し、トークン・アドレス・ハッシュ・ほかの人の記録は入れない", async () => {
+    const user = await newUser()
+    const other = await newUser()
+    const now = Date.now()
+    await db.insert(schema.loginEvents).values([
+      login(user.id, new Date(now - 2000), "203.0.113.5"),
+      { ...login(user.id, new Date(now - 1000), "203.0.113.6"), method: "passkey" },
+      login(other.id, new Date(now - 500), "192.0.2.99"),
+    ])
+    await db.insert(schema.authSessions).values([
+      {
+        id: crypto.randomUUID(),
+        token: `${SECRET_SESSION_TOKEN}-${user.id}`,
+        userId: user.id,
+        expiresAt: new Date(now + DAY),
+        ipAddress: "203.0.113.6",
+        userAgent: "Session\u001b[31m/1.0",
+      },
+      {
+        id: crypto.randomUUID(),
+        token: `${SECRET_SESSION_TOKEN}-${other.id}`,
+        userId: other.id,
+        expiresAt: new Date(now + DAY),
+        ipAddress: "192.0.2.99",
+      },
+    ])
+    await otp.guardSend(user.email, "203.0.113.5", new Date(now - 3000))
+    await otp.guardVerify(user.email, "203.0.113.5", new Date(now - 2000))
+    await otp.guardSend(other.email, "192.0.2.99", new Date(now - 3000))
+
+    const { status, json, text } = await call({ email: user.email })
+    expect(status).toBe(200)
+    expect(json.found).toBe(true)
+    expect(json.logins).toEqual({
+      items: [
+        { at: new Date(now - 1000).toISOString(), method: "passkey", ip: "203.0.113.6", userAgent: "TestBrowser/1.0" },
+        { at: new Date(now - 2000).toISOString(), method: "email-otp", ip: "203.0.113.5", userAgent: "TestBrowser/1.0" },
+      ],
+      nextCursor: null,
+    })
+    expect(json.sessions.items).toEqual([
+      {
+        at: expect.any(String),
+        expiresAt: new Date(now + DAY).toISOString(),
+        ip: "203.0.113.6",
+        userAgent: "Session\u001b[31m/1.0",
+      },
+    ])
+    expect(json.otpEvents.items).toEqual([
+      { at: new Date(now - 2000).toISOString(), kind: "attempted", ip: "203.0.113.5" },
+      { at: new Date(now - 3000).toISOString(), kind: "sent", ip: "203.0.113.5" },
+    ])
+    expect(json.views.items).toEqual([])
+    for (const secret of [
+      SECRET_SESSION_TOKEN,
+      user.email,
+      other.email,
+      otp.hashEmail(user.email),
+      otp.hashIp("203.0.113.5"),
+      "192.0.2.99",
+    ]) {
+      expect(text).not.toContain(secret)
+    }
+  })
+
+  it("見たことが記録に残り、2 回目には 1 回目の閲覧と全利用者の件数が入る", async () => {
+    const user = await newUser()
+    const other = await newUser()
+    await call({ email: other.email })
+    await call({ email: user.email, reason: "1 回目の理由" }, { ip: "198.51.100.1" })
+    const second = await call({ email: user.email, reason: "2 回目の理由" }, { ip: "198.51.100.2" })
+
+    const rows = await viewsOf(user.id)
+    expect(rows.map((r) => [r.reason, r.ip]).sort()).toEqual([
+      ["1 回目の理由", "198.51.100.1"],
+      ["2 回目の理由", "198.51.100.2"],
+    ])
+    const [first] = rows.filter((r) => r.reason === "1 回目の理由")
+    expect(second.json.views.items).toEqual([
+      { at: first.createdAt.toISOString(), reason: "1 回目の理由", ip: "198.51.100.1" },
+    ])
+    // ほかの利用者の閲覧も数える（ほかのテストの分もあるので、下限だけを見る）
+    expect(second.json.recentViews.count).toBeGreaterThanOrEqual(2)
+    expect(new Date(second.json.recentViews.lastAt).getTime()).toBeGreaterThanOrEqual(first.createdAt.getTime())
+
+    // DB の値は暗号文
+    const raw = await db.execute(
+      drizzle.sql`SELECT reason, ip FROM auth_record_views WHERE user_id = ${user.id}`
+    )
+    for (const row of raw) {
+      expect(row.reason).toMatch(/^s1\./)
+      expect(row.ip).toMatch(/^s1\./)
+    }
+  })
+
+  it("500 件を超える記録も最初の 1 件まで見られ、続きの要求も閲覧として記録する", async () => {
+    const user = await newUser()
+    const base = Date.now() - DAY
+    await db
+      .insert(schema.loginEvents)
+      .values(Array.from({ length: 501 }, (_, i) => login(user.id, new Date(base + i * 1000), `10.0.${i >> 8}.${i & 255}`)))
+
+    const first = await call({ email: user.email })
+    expect(first.json.logins.items).toHaveLength(500)
+    expect(first.json.logins.items[0].ip).toBe("10.0.1.244")
+    expect(first.json.logins.items[499].ip).toBe("10.0.0.1")
+
+    const second = await call({ email: user.email, section: "logins", cursor: first.json.logins.nextCursor })
+    expect(second.json.logins).toEqual({
+      items: [expect.objectContaining({ ip: "10.0.0.0" })],
+      nextCursor: null,
+    })
+    expect(second.json).not.toHaveProperty("sessions")
+    expect(await viewsOf(user.id)).toHaveLength(2)
+  })
+
+  it("同じミリ秒の中でマイクロ秒だけが違う記録も、続きの境目で落とさない", async () => {
+    const user = await newUser()
+    const hash = otp.hashEmail(user.email)
+    const { encodeEncryptedValue } = await import("@/infrastructure/db/drizzle/encryptedText")
+    const ip = encodeEncryptedValue("203.0.113.5", { table: "otp_events", column: "ip" })
+    await db.execute(drizzle.sql`
+      INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind, created_at)
+      SELECT gen_random_uuid()::text, ${hash}, ${ip}, 'h', 'attempted',
+        date_trunc('second', now() AT TIME ZONE 'UTC') - interval '1 hour' + n * interval '1 microsecond'
+      FROM generate_series(1, 600) AS n`)
+    const first = await call({ email: user.email, section: "otpEvents" })
+    const second = await call({ email: user.email, section: "otpEvents", cursor: first.json.otpEvents.nextCursor })
+    expect(first.json.otpEvents.items).toHaveLength(500)
+    expect(second.json.otpEvents.items).toHaveLength(100)
+    expect(second.json.otpEvents.nextCursor).toBeNull()
+  })
+
+  it("別の利用者の続きの値を渡しても、その人の記録は混ざらない", async () => {
+    const user = await newUser()
+    const other = await newUser()
+    await db.insert(schema.loginEvents).values(login(other.id, new Date(Date.now() - 5000), "192.0.2.99", `o-${other.id}`))
+    const cursor = `${new Date(Date.now() - 1000).toISOString().slice(0, -1)}000~o-${other.id}`
+    const { json } = await call({ email: user.email, section: "logins", cursor })
+    expect(json.logins).toEqual({ items: [], nextCursor: null })
+  })
+
+  it("期限を過ぎた記録は返さない", async () => {
+    const user = await newUser()
+    const ago = (days: number) => new Date(Date.now() - days * DAY)
+    await db.insert(schema.loginEvents).values([login(user.id, ago(91), "10.1.0.91"), login(user.id, ago(89), "10.1.0.89")])
+    await db.insert(schema.authSessions).values({
+      id: crypto.randomUUID(),
+      token: crypto.randomUUID(),
+      userId: user.id,
+      expiresAt: new Date(Date.now() - 1000),
+      ipAddress: "10.1.0.1",
+    })
+    const event = (days: number, ip: string) => ({
+      id: crypto.randomUUID(),
+      emailHash: otp.hashEmail(user.email),
+      ip,
+      ipHash: otp.hashIp(ip),
+      kind: "sent",
+      createdAt: ago(days),
+    })
+    await db.insert(schema.otpEvents).values([event(31, "10.1.0.31"), event(29, "10.1.0.29")])
+    const view = (days: number, reason: string) => ({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      reason,
+      ip: "unknown",
+      createdAt: ago(days),
+    })
+    await db.insert(schema.authRecordViews).values([view(366, "古い"), view(364, "新しい")])
+
+    const { json } = await call({ email: user.email })
+    expect(json.logins.items.map((r: { ip: string }) => r.ip)).toEqual(["10.1.0.89"])
+    expect(json.sessions.items).toEqual([])
+    expect(json.otpEvents.items.map((r: { ip: string }) => r.ip)).toEqual(["10.1.0.29"])
+    expect(json.views.items.map((r: { reason: string }) => r.reason)).toEqual(["新しい"])
+  })
+
+  it("閲覧を記録できなければ何も返さず、ログに値を出さない", async () => {
+    const user = await newUser()
+    await db.insert(schema.loginEvents).values(login(user.id, new Date()))
+    // この利用者の閲覧の書き込みだけを、DB のエラーにする
+    const name = `fail_view_${user.id.replaceAll("-", "")}`
+    await db.execute(
+      drizzle.sql.raw(`
+        CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused %', NEW.reason; END $$;
+        CREATE TRIGGER ${name} BEFORE INSERT ON auth_record_views FOR EACH ROW
+          WHEN (NEW.user_id = '${user.id}') EXECUTE FUNCTION ${name}();`)
+    )
+    const logs = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}))
+    try {
+      const { status, text } = await call({ email: user.email })
+      expect(status).toBe(500)
+      expect(text).toBe("")
+      expect(await viewsOf(user.id)).toHaveLength(0)
+      // console.log は、開発用の SQL の記録（本番では出ない）なので見ない
+      const [, warn, error] = logs
+      const output = JSON.stringify([...warn.mock.calls, ...error.mock.calls])
+      expect(output).toContain("認証の記録を返せませんでした")
+      for (const value of [user.email, REASON, "198.51.100.7", "203.0.113.5", "TestBrowser"]) {
+        expect(output).not.toContain(value)
+      }
+    } finally {
+      await db.execute(drizzle.sql.raw(`DROP TRIGGER ${name} ON auth_record_views; DROP FUNCTION ${name}();`))
+    }
+  })
+
+  it("いない利用者なら見つからないと返し、閲覧の記録は増えない", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const reason = `いない利用者 ${crypto.randomUUID()}`
+    const { status, json } = await call({ email: `${crypto.randomUUID()}@example.com`, reason })
+    expect(status).toBe(200)
+    expect(json).toEqual({ found: false })
+    const reasons = (await db.select({ reason: schema.authRecordViews.reason }).from(schema.authRecordViews)).map(
+      (r) => r.reason
+    )
+    expect(reasons).not.toContain(reason)
+  })
+
+  it("復号できない値は「読めない」印になり、ほかの値と記録は返る", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const user = await newUser()
+    const now = Date.now()
+    const broken = crypto.randomUUID()
+    await db
+      .insert(schema.loginEvents)
+      .values([login(user.id, new Date(now - 1000), "203.0.113.5", broken), login(user.id, new Date(now - 2000), "203.0.113.6")])
+    await db.execute(
+      drizzle.sql`UPDATE login_events SET ip = ${`s1.1.${"A".repeat(60)}`} WHERE id = ${broken}`
+    )
+    const { status, json } = await call({ email: user.email })
+    expect(status).toBe(200)
+    expect(json.logins.items).toEqual([
+      expect.objectContaining({ ip: { unreadable: true }, userAgent: "TestBrowser/1.0" }),
+      expect.objectContaining({ ip: "203.0.113.6", userAgent: "TestBrowser/1.0" }),
+    ])
+  })
+
+  it("移行の間の平文のセッションと otp_events も読め、長い User-Agent は 512 文字で切る", async () => {
+    const user = await newUser()
+    const id = crypto.randomUUID()
+    await db.execute(drizzle.sql`
+      INSERT INTO auth_sessions (id, token, user_id, expires_at, ip_address, user_agent)
+      VALUES (${id}, ${id}, ${user.id}, now() + interval '2 days', '203.0.113.8', ${"u".repeat(5000)})`)
+    await db.execute(drizzle.sql`
+      INSERT INTO otp_events (id, email_hash, ip, kind, created_at)
+      VALUES (${id}, ${otp.hashEmail(user.email)}, '203.0.113.8', 'sent', now() - interval '1 day')`)
+    const { json } = await call({ email: user.email })
+    expect(json.sessions.items[0]).toMatchObject({ ip: "203.0.113.8", userAgent: "u".repeat(512) })
+    expect(json.otpEvents.items[0]).toMatchObject({ ip: "203.0.113.8" })
+  })
+
+  it("トークンが違えば 404 で、閲覧の記録は増えない", async () => {
+    const user = await newUser()
+    const { status, text } = await call({ email: user.email }, { token: "wrong-token-wrong-token-wrong-token-00" })
+    expect(status).toBe(404)
+    expect(text).toBe("")
+    expect(await viewsOf(user.id)).toHaveLength(0)
+  })
+})

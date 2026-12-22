@@ -1,6 +1,5 @@
-import { customType } from "drizzle-orm/pg-core"
-import { is } from "drizzle-orm"
-import { PgCustomColumn } from "drizzle-orm/pg-core"
+import { is, sql, type SQL } from "drizzle-orm"
+import { customType, PgCustomColumn, type PgColumn } from "drizzle-orm/pg-core"
 import { decryptField, encryptField, fieldAad, isEnvelope } from "@/infrastructure/crypto/fieldCipher"
 import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
 
@@ -90,6 +89,20 @@ export function encryptedText(table: string, column: string, options: EncryptedR
     toDriver: (value) => encodeEncryptedValue(value, info),
     fromDriver: (value) => decodeEncryptedValue(value, info, options),
   })(column, fieldConfig)
+}
+
+/**
+ * 暗号化する列を、DB の値（暗号文）のまま select する式。1 行でも復号できないと select の全体が例外になるのを避けて、
+ * 値ごとに readEncryptedValue で復号するときに使う（#306 の D7）。比較・並びには使わない
+ */
+export function rawEncryptedValue(column: PgColumn): SQL<string | null> {
+  return sql<string | null>`${column}`
+}
+
+/** rawEncryptedValue で読んだ値を、その列の読み方（acceptPlaintext を含む）で復号する。読めなければ EncryptedValueError */
+export function readEncryptedValue(column: PgColumn, raw: string): string {
+  if (!encryptedColumnInfo(column)) throw new Error("暗号化する列ではありません")
+  return column.mapFromDriverValue(raw) as string
 }
 
 /** schema の列が暗号化する列なら、AAD に使うテーブル名と列名を返す */

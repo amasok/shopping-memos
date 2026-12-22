@@ -1,0 +1,251 @@
+import { randomUUID } from "node:crypto"
+import { and, count, desc, eq, gt, gte, max, ne, sql, type SQL } from "drizzle-orm"
+import type { PgColumn } from "drizzle-orm/pg-core"
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
+import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { EncryptedValueError, rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
+import type * as schema from "@/infrastructure/db/drizzle/schema"
+import { authRecordViews, authSessions, loginEvents, otpEvents } from "@/infrastructure/db/drizzle/schema"
+import { AUTH_RECORD_VIEW_RETENTION_MS, LOGIN_HISTORY_POLICY } from "../domain/services/loginHistoryPolicy"
+import { OTP_POLICY } from "../domain/services/otpAbusePolicy"
+
+type Db = PostgresJsDatabase<typeof schema>
+
+/**
+ * 不正ログインの調査のために、1 人の利用者の認証の記録を復号して読む（#306 の design D7）
+ *
+ * - 読む前に、必ず auth_record_views に閲覧を記録する。記録できなければ例外になり、何も返さない
+ * - 種類ごとに新しい順に AUTH_RECORD_PAGE_SIZE 件まで。続きは nextCursor を section と一緒に渡して取る
+ * - 残す期間を過ぎた記録（掃除の前の行）は返さない
+ * - 復号できない値は { unreadable: true } にする。1 つの値のために全体を失敗にしない
+ * - セッションのトークン・メールアドレス・ハッシュの値は、select もしない
+ */
+
+export const AUTH_RECORD_PAGE_SIZE = 500
+export const AUTH_RECORD_SECTIONS = ["logins", "sessions", "otpEvents", "views"] as const
+export type AuthRecordSection = (typeof AUTH_RECORD_SECTIONS)[number]
+
+/** 全利用者の閲覧の件数を数える期間 */
+const RECENT_VIEWS_MS = 30 * 24 * 60 * 60 * 1000
+
+/** 復号できない値の印。User-Agent などの文字列と取り違えないよう、文字列にしない */
+export type AuthRecordValue = string | { unreadable: true } | null
+
+export interface AuthRecordCursor {
+  /** created_at（UTC、マイクロ秒まで） */
+  at: string
+  id: string
+}
+
+export interface AuthRecordPage<T> {
+  items: T[]
+  nextCursor: string | null
+}
+
+export interface AuthRecords {
+  logins?: AuthRecordPage<{ at: Date; method: string; ip: AuthRecordValue; userAgent: AuthRecordValue }>
+  sessions?: AuthRecordPage<{ at: Date; expiresAt: Date; ip: AuthRecordValue; userAgent: AuthRecordValue }>
+  otpEvents?: AuthRecordPage<{ at: Date; kind: string; ip: AuthRecordValue }>
+  views?: AuthRecordPage<{ at: Date; reason: AuthRecordValue; ip: AuthRecordValue }>
+  /** 全利用者の直近 30 日の閲覧（この閲覧を除く）。身に覚えのない閲覧に気づくため */
+  recentViews: { count: number; lastAt: Date | null }
+}
+
+export interface AuthRecordRequest {
+  /** 正規化したアドレス */
+  email: string
+  /** otp_events.email_hash の値（OtpEventRepository.hashEmail） */
+  emailHash: string
+  reason: string
+  /** 要求元の IP */
+  ip: string
+  section?: AuthRecordSection
+  cursor?: AuthRecordCursor
+}
+
+const CURSOR_PATTERN = /^(20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})(\d{3})~([A-Za-z0-9_-]{1,128})$/
+
+/** nextCursor の文字列を読む。形が違うか、ない日時なら null */
+export function parseAuthRecordCursor(value: string): AuthRecordCursor | null {
+  const match = CURSOR_PATTERN.exec(value)
+  if (!match) return null
+  const [, millis, micros, id] = match
+  const date = new Date(`${millis}Z`)
+  // 2 月 30 日などは、別の日に繰り上がるか Invalid Date になる
+  if (Number.isNaN(date.getTime()) || date.toISOString() !== `${millis}Z`) return null
+  return { at: `${millis}${micros}`, id }
+}
+
+/** created_at をマイクロ秒まで文字にする（Date はミリ秒までで、続きの境目の行を落とすため） */
+function cursorTime(createdAt: PgColumn): SQL<string> {
+  return sql<string>`to_char(${createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`
+}
+
+/** cursor の行より古い行（並びは created_at・id の降順） */
+function olderThan(createdAt: PgColumn, id: PgColumn, cursor: AuthRecordCursor | undefined): SQL | undefined {
+  return cursor && sql`(${createdAt}, ${id}) < (${cursor.at}::timestamp, ${cursor.id})`
+}
+
+function toPage<Row extends { id: string; cursorAt: string }, T>(rows: Row[], toItem: (row: Row) => T): AuthRecordPage<T> {
+  const page = rows.slice(0, AUTH_RECORD_PAGE_SIZE)
+  const last = page.at(-1)
+  return {
+    items: page.map(toItem),
+    nextCursor: last && rows.length > page.length ? `${last.cursorAt}~${last.id}` : null,
+  }
+}
+
+function reveal(column: PgColumn, raw: string | null): AuthRecordValue {
+  if (raw === null) return null
+  try {
+    return readEncryptedValue(column, raw)
+  } catch (error) {
+    if (error instanceof EncryptedValueError) return { unreadable: true }
+    throw error
+  }
+}
+
+/** セッションの User-Agent は整形せずに保存しているので、長さだけをログイン履歴とそろえる（応答が大きくなりすぎないように） */
+function clip(value: AuthRecordValue): AuthRecordValue {
+  return typeof value === "string" ? value.slice(0, LOGIN_HISTORY_POLICY.userAgentMaxLength) : value
+}
+
+async function readLogins(db: Db, userId: string, now: Date, cursor?: AuthRecordCursor) {
+  const { id, createdAt } = loginEvents
+  const rows = await db
+    .select({
+      id,
+      createdAt,
+      cursorAt: cursorTime(createdAt),
+      method: loginEvents.method,
+      ip: rawEncryptedValue(loginEvents.ip),
+      userAgent: rawEncryptedValue(loginEvents.userAgent),
+    })
+    .from(loginEvents)
+    .where(
+      and(
+        eq(loginEvents.userId, userId),
+        gte(createdAt, new Date(now.getTime() - LOGIN_HISTORY_POLICY.retentionMs)),
+        olderThan(createdAt, id, cursor)
+      )
+    )
+    .orderBy(desc(createdAt), desc(id))
+    .limit(AUTH_RECORD_PAGE_SIZE + 1)
+  return toPage(rows, (row) => ({
+    at: row.createdAt,
+    method: row.method,
+    ip: reveal(loginEvents.ip, row.ip),
+    userAgent: reveal(loginEvents.userAgent, row.userAgent),
+  }))
+}
+
+async function readSessions(db: Db, userId: string, now: Date, cursor?: AuthRecordCursor) {
+  const { id, createdAt, expiresAt } = authSessions
+  const rows = await db
+    .select({
+      id,
+      createdAt,
+      expiresAt,
+      cursorAt: cursorTime(createdAt),
+      ip: rawEncryptedValue(authSessions.ipAddress),
+      userAgent: rawEncryptedValue(authSessions.userAgent),
+    })
+    .from(authSessions)
+    .where(and(eq(authSessions.userId, userId), gt(expiresAt, now), olderThan(createdAt, id, cursor)))
+    .orderBy(desc(createdAt), desc(id))
+    .limit(AUTH_RECORD_PAGE_SIZE + 1)
+  return toPage(rows, (row) => ({
+    at: row.createdAt,
+    expiresAt: row.expiresAt,
+    ip: reveal(authSessions.ipAddress, row.ip),
+    userAgent: clip(reveal(authSessions.userAgent, row.userAgent)),
+  }))
+}
+
+async function readOtpEvents(db: Db, emailHash: string, now: Date, cursor?: AuthRecordCursor) {
+  const { id, createdAt } = otpEvents
+  const rows = await db
+    .select({
+      id,
+      createdAt,
+      cursorAt: cursorTime(createdAt),
+      kind: otpEvents.kind,
+      ip: rawEncryptedValue(otpEvents.ip),
+    })
+    .from(otpEvents)
+    .where(
+      and(
+        eq(otpEvents.emailHash, emailHash),
+        gte(createdAt, new Date(now.getTime() - OTP_POLICY.retentionMs)),
+        olderThan(createdAt, id, cursor)
+      )
+    )
+    .orderBy(desc(createdAt), desc(id))
+    .limit(AUTH_RECORD_PAGE_SIZE + 1)
+  return toPage(rows, (row) => ({ at: row.createdAt, kind: row.kind, ip: reveal(otpEvents.ip, row.ip) }))
+}
+
+async function readViews(db: Db, userId: string, viewId: string, now: Date, cursor?: AuthRecordCursor) {
+  const { id, createdAt } = authRecordViews
+  const rows = await db
+    .select({
+      id,
+      createdAt,
+      cursorAt: cursorTime(createdAt),
+      reason: rawEncryptedValue(authRecordViews.reason),
+      ip: rawEncryptedValue(authRecordViews.ip),
+    })
+    .from(authRecordViews)
+    .where(
+      and(
+        eq(authRecordViews.userId, userId),
+        ne(id, viewId),
+        gte(createdAt, new Date(now.getTime() - AUTH_RECORD_VIEW_RETENTION_MS)),
+        olderThan(createdAt, id, cursor)
+      )
+    )
+    .orderBy(desc(createdAt), desc(id))
+    .limit(AUTH_RECORD_PAGE_SIZE + 1)
+  return toPage(rows, (row) => ({
+    at: row.createdAt,
+    reason: reveal(authRecordViews.reason, row.reason),
+    ip: reveal(authRecordViews.ip, row.ip),
+  }))
+}
+
+async function readRecentViews(db: Db, viewId: string, now: Date): Promise<AuthRecords["recentViews"]> {
+  const [row] = await db
+    .select({ count: count(), lastAt: max(authRecordViews.createdAt) })
+    .from(authRecordViews)
+    .where(
+      and(ne(authRecordViews.id, viewId), gte(authRecordViews.createdAt, new Date(now.getTime() - RECENT_VIEWS_MS)))
+    )
+  return { count: row?.count ?? 0, lastAt: row?.lastAt ?? null }
+}
+
+/** 閲覧を記録する。失敗したら例外（呼ぶ側は何も返さない） */
+async function recordView(db: Db, userId: string, { reason, ip }: AuthRecordRequest, now: Date): Promise<string> {
+  const id = randomUUID()
+  await db.insert(authRecordViews).values({ id, userId, reason, ip, createdAt: now })
+  return id
+}
+
+/**
+ * 閲覧を記録してから、認証の記録を読む。その利用者がいなければ null（閲覧も記録しない）。
+ * section を渡すと、その種類だけ（cursor があればその続き）を返す
+ */
+export async function viewAuthRecords(db: Db, request: AuthRecordRequest, now: Date): Promise<AuthRecords | null> {
+  const { email, emailHash, section, cursor } = request
+  const userId = await findUserIdByEmail(db, email)
+  if (userId === null) return null
+  const viewId = await recordView(db, userId, request, now)
+
+  const wants = (name: AuthRecordSection) => section === undefined || section === name
+  return {
+    ...(wants("logins") && { logins: await readLogins(db, userId, now, cursor) }),
+    ...(wants("sessions") && { sessions: await readSessions(db, userId, now, cursor) }),
+    ...(wants("otpEvents") && { otpEvents: await readOtpEvents(db, emailHash, now, cursor) }),
+    ...(wants("views") && { views: await readViews(db, userId, viewId, now, cursor) }),
+    recentViews: await readRecentViews(db, viewId, now),
+  }
+}
