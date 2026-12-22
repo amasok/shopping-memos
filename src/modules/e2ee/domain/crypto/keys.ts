@@ -30,6 +30,20 @@ export async function importAesKey(raw: Bytes): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"])
 }
 
+/**
+ * アカウントの鍵（AK）を、端末の DB に置ける取り出せる CryptoKey にする。
+ * パスキーで開けない端末だけで使う（design-local.md）。置くための形で、この鍵で暗号化はしない
+ */
+export async function importAccountKey(accountKey: Bytes): Promise<CryptoKey> {
+  assertKeyBytes(accountKey)
+  return crypto.subtle.importKey("raw", accountKey, "AES-GCM", true, ["encrypt"])
+}
+
+/** importAccountKey の逆 */
+export async function exportAccountKey(key: CryptoKey): Promise<Bytes> {
+  return new Uint8Array(await crypto.subtle.exportKey("raw", key))
+}
+
 /** アカウントの鍵（AK）を作る */
 export function generateAccountKey(): Bytes {
   return randomBytes(KEY_BYTES)

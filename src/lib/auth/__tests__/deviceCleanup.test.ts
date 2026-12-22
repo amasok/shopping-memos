@@ -3,6 +3,9 @@ import Dexie from "dexie"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { GUEST_DB_NAME, ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { readLastKnownUser, saveLastKnownUser } from "../lastKnownUser"
 import {
   PENDING_USER_DB_DELETION_KEY,
@@ -133,6 +136,75 @@ describe("cleanupUserDevice", () => {
     expect(deletedCaches).toHaveLength(3)
     expect(readLastKnownUser()).toBeNull()
     other.close()
+  })
+
+  describe("暗号化の鍵（#299）", () => {
+    async function holdKey(userId: string) {
+      const dataKey = await importAesKey(generateDataKey())
+      const opened = { generation: 1, accountKey: new Uint8Array(32).fill(3), dataKey }
+      await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch())
+    }
+    /** 画面の接続とは別に、鍵の残りを数える */
+    async function countKeys(userId: string) {
+      const db = new ShoppingMemosDB(userDbName(userId))
+      try {
+        return await db.keyStore.count()
+      } finally {
+        db.close()
+      }
+    }
+    afterEach(() => keyVault.clear())
+
+    it("ログアウトすると鍵も消える", async () => {
+      await holdKey(A)
+      expect(await getUserDb(A).keyStore.count()).toBe(1)
+
+      await cleanupUserDevice(A, { locks: null })
+
+      expect(await Dexie.exists(userDbName(A))).toBe(false)
+      expect(keyVault.getSnapshot().open).toBeNull()
+    })
+
+    it("ログアウトでユーザーの DB を消せなくても鍵は消える", async () => {
+      await holdKey(A)
+      const other = await openBlockingConnection(userDbName(A))
+
+      await cleanupUserDevice(A, { locks: null, timeoutMs: 300 })
+
+      expect(readPendingUserDbDeletion()).toEqual([A])
+      expect(keyVault.getSnapshot().open).toBeNull()
+      const store = other.transaction("keyStore").objectStore("keyStore")
+      const left = await new Promise((resolve) => {
+        const request = store.count()
+        request.onsuccess = () => resolve(request.result)
+      })
+      expect(left).toBe(0)
+      other.close()
+    })
+
+    it("ロックを取れず DB を消せないときも、鍵は消す", async () => {
+      await holdKey(A)
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      await cleanupUserDevice(A, { locks: { request: () => Promise.reject(new Error("x")) } })
+      expect(await Dexie.exists(userDbName(A))).toBe(true)
+      expect(await countKeys(A)).toBe(0)
+      expect(keyVault.getSnapshot().open).toBeNull()
+    })
+
+    it("前のユーザーの後始末では、今のユーザーの鍵を捨てない", async () => {
+      await getUserDb(A).syncQueue.add(op("q1"))
+      await holdKey(B)
+      await cleanupUserDevice(A, { locks: null })
+      expect(keyVault.getSnapshot().open?.userId).toBe(B)
+      expect(await countKeys(B)).toBe(1)
+    })
+
+    it("後始末をやめたとき（入り直したとき）は、鍵を消さない", async () => {
+      await holdKey(A)
+      await cleanupUserDevice(A, { locks: null, abortIf: () => true })
+      expect(await countKeys(A)).toBe(1)
+      expect(keyVault.getSnapshot().open?.userId).toBe(A)
+    })
   })
 
   it("形の合わない ID では DB に触れない", async () => {

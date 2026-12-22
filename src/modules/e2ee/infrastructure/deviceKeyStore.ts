@@ -1,0 +1,87 @@
+import Dexie from "dexie"
+import { ShoppingMemosDB, type KeyStoreRecord } from "@/lib/db"
+import { getUserDb, userDbName } from "@/lib/db/userDb"
+import { isUnlockExpired, type DeviceKey, type DeviceKeyStore } from "../domain/deviceKey"
+
+/**
+ * ユーザーの DB があるか。Dexie.exists は使わない。DB がないと一度作ってから消すので、
+ * 起動のときに画面が同時に作った DB まで消してしまう
+ */
+async function hasDb(userId: string): Promise<boolean> {
+  return typeof indexedDB !== "undefined" && (await Dexie.getDatabaseNames()).includes(userDbName(userId))
+}
+
+/** ユーザーの DB があるときだけ開く（読む・消すだけのために、DB を作らない） */
+async function existingDb(userId: string): Promise<ShoppingMemosDB | null> {
+  return (await hasDb(userId)) ? getUserDb(userId) : null
+}
+
+function keyOf(record: KeyStoreRecord | undefined): DeviceKey | null {
+  return record?.id === "key" ? record : null
+}
+
+/** 今の鍵を読んで、変えるか消すかを 1 つのトランザクションで決める（ほかのタブと行き違わないように） */
+async function changeKey(
+  userId: string,
+  change: (key: DeviceKey) => DeviceKey | null
+): Promise<DeviceKey | null> {
+  const db = await existingDb(userId)
+  if (!db) return null
+  return db.transaction("rw", db.keyStore, async () => {
+    const current = keyOf(await db.keyStore.get("key"))
+    if (!current) return null
+    const next = change(current)
+    if (!next) await db.keyStore.delete("key")
+    else if (next !== current) await db.keyStore.put({ ...next, id: "key" })
+    return next
+  })
+}
+
+/** 端末の鍵を、ユーザーごとの DB の keyStore に置く（#299 の段階 3） */
+export const deviceKeyStore: DeviceKeyStore = {
+  async read(userId) {
+    const db = await existingDb(userId)
+    return db ? keyOf(await db.keyStore.get("key")) : null
+  },
+
+  async write(userId, key) {
+    await getUserDb(userId).keyStore.put({ ...key, id: "key" })
+  },
+
+  touch: (userId, at) => changeKey(userId, (key) => ({ ...key, lastUsedAt: at })),
+
+  expire: (userId, now) => changeKey(userId, (key) => (isUnlockExpired(key, now) ? null : key)),
+
+  async remove(userId) {
+    const db = await existingDb(userId)
+    await db?.keyStore.delete("key")
+  },
+
+  async readKeySet(userId) {
+    const db = await existingDb(userId)
+    const record = await db?.keyStore.get("keySet")
+    return record?.id === "keySet" ? record : null
+  },
+
+  async writeKeySet(userId, generation, keySet) {
+    const db = await existingDb(userId)
+    if (!db) return
+    await db.transaction("rw", db.keyStore, async () => {
+      const key = keyOf(await db.keyStore.get("key"))
+      if (key && key.generation < generation) await db.keyStore.delete("key")
+      if (keySet) await db.keyStore.put({ ...keySet, id: "keySet" })
+      else await db.keyStore.delete("keySet")
+    })
+  },
+
+  async clear(userId) {
+    if (!(await hasDb(userId))) return
+    // 画面の使っている接続が閉じられていても消せるように、別の接続で消す
+    const db = new ShoppingMemosDB(userDbName(userId))
+    try {
+      await db.keyStore.clear()
+    } finally {
+      db.close()
+    }
+  },
+}

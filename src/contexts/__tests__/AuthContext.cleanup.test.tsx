@@ -273,6 +273,8 @@ describe("違うユーザーでのログイン", () => {
     renderProbe()
     act(() => state.setSession({ data: null, isPending: false, error: new TypeError("Failed to fetch") }))
     expect(screen.getByTestId("status")).not.toHaveTextContent("offline")
+    // 後始末を、次のテストに持ち越さない
+    await waitFor(() => expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull())
     vi.unstubAllEnvs()
   })
 

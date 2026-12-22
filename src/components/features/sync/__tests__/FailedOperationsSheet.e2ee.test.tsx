@@ -25,7 +25,8 @@ describe("FailedOperationsSheet と個人の鍵", () => {
     expect(await screen.findByText("（読めない値） を追加")).toBeInTheDocument()
 
     const dataKey = await importAesKey(generateDataKey())
-    act(() => keyVault.setOpen({ userId: "u1", generation: 2, dataKey }, keyVault.epoch()))
+    const open = { userId: "u1", generation: 2, method: "prf" as const, dataKey, lastUsedAt: Date.now() }
+    act(() => keyVault.setOpen(open, keyVault.epoch()))
     expect(await screen.findByText("牛乳 を追加")).toBeInTheDocument()
     expect(engine.listFailed).toHaveBeenLastCalledWith({ version: 2, key: dataKey })
 

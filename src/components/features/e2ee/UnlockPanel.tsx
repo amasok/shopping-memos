@@ -1,31 +1,44 @@
 "use client"
 
-import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { KeyRound } from "lucide-react"
 import { Button } from "@/components/ui/Button"
 import { Input } from "@/components/ui/Input"
+import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
+import { isPasskeyEnabled } from "@/lib/featureFlags"
 import {
   openablePasskeys,
   openWithPasskey,
   openWithRecoveryKey,
+  type KeySetWraps,
   type OpenedKeys,
 } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { ensurePasskeyWrap } from "@/modules/e2ee/application/client/passkeyWraps"
 import { parseRecoveryKey } from "@/modules/e2ee/domain/crypto"
+import type { UnlockMethod } from "@/modules/e2ee/domain/deviceKey"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { evaluatePrf } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { ErrorText, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES } from "./messages"
-import type { E2eeApi, KeySet } from "./useE2eeApi"
+import type { E2eeApi } from "./useE2eeApi"
 
 function subscribeNothing(): () => void {
   return () => {}
 }
 
+/** 復旧キーで開き、パスキーで確かめるのを待っている鍵 */
+interface Offer {
+  opened: OpenedKeys
+  startedAt: number
+  allAdded: boolean
+}
+
 export interface UnlockPanelProps {
   userId: string
-  keySet: KeySet
+  /** サーバーの鍵の組か、端末に置いた写し */
+  keySet: KeySetWraps
   api: E2eeApi
   heading?: string
   description?: string
@@ -39,7 +52,7 @@ export interface UnlockPanelProps {
 }
 
 /**
- * 鍵を開く画面（パスキーか復旧キー）。開いた鍵はメモリ（keyVault）だけに置く。
+ * 鍵を開く画面（パスキーか復旧キー）。開いた鍵は、メモリとこの端末に置く（deviceKeys。design-local.md）。
  * まだ使っていない PRF の値（ログイン・登録で返ったもの、包みが解けなかったもの）があれば、
  * 開いた後に、そのパスキーの包みを作る・作り直す
  */
@@ -61,6 +74,27 @@ export function UnlockPanel({
   const [busy, setBusy] = useState(false)
   const showRecovery = recovery || !canUsePasskey
 
+  const { open } = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
+  const current = open?.userId === userId && open.generation === keySet.generation ? open : null
+  /** パスキーで開けない端末が開いているときは、置いてある鍵で続ける（画面を出したときに決め、途中で替えない） */
+  const [byStoredKey, setByStoredKey] = useState(current?.method === "persistent")
+
+  // 復旧キーで開いた後に試すパスキー（包みのあるもの、なければログインに使えるもの）
+  const { data: passkeyList } = authClient.useListPasskeys()
+  const own = isPasskeyEnabled() && Array.isArray(passkeyList) ? passkeyList.map((p) => p.credentialID) : []
+  const offerable = passkeys.length > 0 ? passkeys : own
+  const prfUnsupported = useRef(false)
+  const [offer, setOffer] = useState<Offer | null>(null)
+  /** 確かめの途中で画面を閉じたら消す、アカウントの鍵 */
+  const held = useRef<OpenedKeys | null>(null)
+  useEffect(
+    () => () => {
+      held.current?.accountKey.fill(0)
+      held.current = null
+    },
+    []
+  )
+
   async function guarded(work: () => Promise<void>) {
     if (busy) return
     setBusy(true)
@@ -75,16 +109,65 @@ export function UnlockPanel({
     }
   }
 
-  async function finish(opened: OpenedKeys, startedAt: number) {
+  async function complete(opened: OpenedKeys, startedAt: number, method: UnlockMethod, addedPasskeys: boolean) {
+    held.current = null
+    await deviceKeys.hold(userId, opened, method, startedAt)
+    await onOpened(opened, addedPasskeys)
+  }
+
+  /** 開けた後、パスキーで開ける端末か（prf）、そうでないか（persistent）を決めて持つ */
+  async function finish(opened: OpenedKeys, startedAt: number, byPasskey: boolean) {
     const prfs = keyVault.takePendingPrfs()
-    let allAdded = prfs.length > 0
+    let added = 0
     for (const prf of prfs) {
-      if (!(await ensurePasskeyWrap(api, { userId, keySet, opened, prf }))) allAdded = false
+      if (await ensurePasskeyWrap(api, { userId, keySet, opened, prf })) added++
       prf.output.fill(0)
     }
-    keyVault.setOpen({ userId, generation: opened.generation, dataKey: opened.dataKey }, startedAt)
-    await onOpened(opened, allAdded)
+    const allAdded = prfs.length > 0 && added === prfs.length
+    if (byPasskey || added > 0) await complete(opened, startedAt, "prf", allAdded)
+    // もう開いている端末（復旧キーの作り直しなど）は、今の決め方のまま
+    else if (current) await complete(opened, startedAt, current.method, allAdded)
+    else if (webauthn && prfs.length === 0 && !prfUnsupported.current && offerable.length > 0) {
+      held.current = opened
+      setOffer({ opened, startedAt, allAdded })
+    } else await complete(opened, startedAt, "persistent", allAdded)
   }
+
+  /** 復旧キーで開いた後、この端末のパスキーで開けるかを確かめる */
+  const acceptOffer = ({ opened, startedAt, allAdded }: Offer) =>
+    guarded(async () => {
+      const result = await evaluatePrf(offerable)
+      if (result.status !== "ok") {
+        setMessage(
+          result.status === "cancelled" ? E2EE_MESSAGES.passkeyCancelled : E2EE_MESSAGES.passkeyUnsupported
+        )
+        return
+      }
+      // 確かめている間に画面を閉じていたら、鍵はもう消してある
+      const closed = held.current !== opened
+      held.current = null
+      const works = !closed && (await ensurePasskeyWrap(api, { userId, keySet, opened, prf: result.prf }))
+      result.prf.output.fill(0)
+      if (closed) return
+      if (works) await complete(opened, startedAt, "prf", allAdded)
+      else {
+        held.current = opened
+        setMessage(E2EE_MESSAGES.network)
+      }
+    })
+
+  const openByStoredKey = () =>
+    guarded(async () => {
+      const startedAt = keyVault.epoch()
+      const opened = await deviceKeys.openStored(userId)
+      if (opened?.generation === keySet.generation) await finish(opened, startedAt, false)
+      else {
+        opened?.accountKey.fill(0)
+        setByStoredKey(false)
+        setRecovery(true)
+        setMessage(E2EE_MESSAGES.storedKeyMissing)
+      }
+    })
 
   const openByPasskey = () =>
     guarded(async () => {
@@ -97,11 +180,12 @@ export function UnlockPanel({
       const opened = result.status === "ok" ? await openWithPasskey(userId, keySet, result.prf) : null
       if (opened) {
         if (result.status === "ok") result.prf.output.fill(0)
-        await finish(opened, startedAt)
+        await finish(opened, startedAt, true)
         return
       }
       // 値が返ったのに解けないときは、復旧キーで開いた後に包みを作り直す
       if (result.status === "ok") keyVault.addPendingPrf(result.prf)
+      else prfUnsupported.current = true
       setRecovery(true)
       setMessage(E2EE_MESSAGES.passkeyCannotOpen)
     })
@@ -122,8 +206,65 @@ export function UnlockPanel({
         return
       }
       setValue("")
-      await finish(opened, startedAt)
+      await finish(opened, startedAt, false)
     })
+  }
+
+  if (offer) {
+    return (
+      <div className="flex flex-1 flex-col" key="offer" data-testid="unlock-offer">
+        <StepHeading>パスキーでも開けるようにします</StepHeading>
+        <p className="mt-2 text-sm leading-relaxed text-gray-700">
+          いつものパスキーで確かめると、次から復旧キーを入力せずに鍵を開けます。パスキーを使わないときは、この端末に鍵を置いたままにします。
+        </p>
+        {message && <ErrorText>{message}</ErrorText>}
+        <StepActions>
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={busy}
+            onClick={() => void acceptOffer(offer)}
+            data-testid="unlock-offer-passkey"
+          >
+            <KeyRound className="mr-2 h-5 w-5" />
+            パスキーで確かめる
+          </Button>
+          <Button
+            variant="ghost"
+            size="lg"
+            className="w-full"
+            disabled={busy}
+            onClick={() =>
+              void guarded(() => complete(offer.opened, offer.startedAt, "persistent", offer.allAdded))
+            }
+            data-testid="unlock-offer-skip"
+          >
+            パスキーを使わずに続ける
+          </Button>
+        </StepActions>
+      </div>
+    )
+  }
+
+  if (byStoredKey) {
+    return (
+      <div className="flex flex-1 flex-col" key="stored" data-testid="unlock-panel">
+        <StepHeading>{heading}</StepHeading>
+        {description && <p className="mt-2 text-sm leading-relaxed text-gray-700">{description}</p>}
+        {message && <ErrorText>{message}</ErrorText>}
+        <StepActions>
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={busy}
+            onClick={() => void openByStoredKey()}
+            data-testid="unlock-stored"
+          >
+            この端末の鍵で続ける
+          </Button>
+        </StepActions>
+      </div>
+    )
   }
 
   return (

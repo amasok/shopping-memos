@@ -1,6 +1,8 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
+import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { clearLastKnownUser, isValidUserId, readLastKnownUser } from "./lastKnownUser"
 
 /**
@@ -85,18 +87,15 @@ export function forgetPendingUserDbDeletion(userId: string): void {
   if (ids.includes(userId)) writePendingUserDbDeletion(ids.filter((id) => id !== userId))
 }
 
-/**
- * ユーザー DB を消す。ほかのタブが開いていて（blocked）3 秒を過ぎたら、待つのをやめて false を返す。
- * 消す要求そのものは残るので、ほかのタブが閉じたあとに消えることもある
- */
-async function deleteUserDbWithin(userId: string, timeoutMs: number): Promise<boolean> {
+/** 終わったら true、失敗したか timeoutMs を過ぎたら、待つのをやめて false */
+async function finishedWithin(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs)
   })
   try {
     return await Promise.race([
-      deleteUserDb(userId).then(
+      work.then(
         () => true,
         () => false
       ),
@@ -105,6 +104,20 @@ async function deleteUserDbWithin(userId: string, timeoutMs: number): Promise<bo
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** 暗号化の鍵を捨てる（#299）。ユーザー DB を消せずに残るときも、鍵は残さない */
+async function dropKeys(userId: string, timeoutMs: number): Promise<void> {
+  if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
+  await finishedWithin(deviceKeyStore.clear(userId), timeoutMs)
+}
+
+/**
+ * ユーザー DB を消す（先に dropKeys で鍵を空にしておく）。ほかのタブが開いていて（blocked）3 秒を過ぎたら、待つのをやめて false を返す。
+ * 消す要求そのものは残るので、ほかのタブが閉じたあとに消えることもある
+ */
+function deleteUserDbWithin(userId: string, timeoutMs: number): Promise<boolean> {
+  return finishedWithin(deleteUserDb(userId), timeoutMs)
 }
 
 function defaultLocks(): LockManagerLike | null {
@@ -125,7 +138,7 @@ export interface CleanupOptions {
 /**
  * ユーザーの端末の後始末（D3）。
  * 1. 同期エンジンと同じ Web Lock を取り、同期の途中（ほかのタブを含む）が終わるのを待つ
- * 2. ロックの中でユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
+ * 2. ロックの中で暗号化の鍵を空にしてから、ユーザー DB を消す。3 秒で消せなければ pendingUserDbDeletion に残す。
  *    ロックを取れなかったときも、消さずに pendingUserDbDeletion に残す（次の起動で消し直す）
  * 3. ランタイムキャッシュ（pages・rsc・images）を消す
  * 4. lastKnownUser がこの ID なら消す
@@ -135,10 +148,12 @@ export async function cleanupUserDevice(userId: string, options: CleanupOptions 
   if (isValidUserId(userId)) {
     const timeoutMs = options.timeoutMs ?? USER_DB_DELETE_TIMEOUT_MS
     const deleteDb = async () => {
-      if (options.abortIf?.()) {
-        aborted = true
-        return
-      }
+      aborted = options.abortIf?.() ?? false
+      if (aborted) return
+      await dropKeys(userId, timeoutMs)
+      // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
+      aborted = options.abortIf?.() ?? false
+      if (aborted) return
       const deleted = await deleteUserDbWithin(userId, timeoutMs)
       if (deleted) forgetPendingUserDbDeletion(userId)
       else addPendingUserDbDeletion(userId)
@@ -149,6 +164,7 @@ export async function cleanupUserDevice(userId: string, options: CleanupOptions 
         await locks.request(syncLockName(userId), deleteDb)
       } catch (cause) {
         console.error("Failed to lock the user DB for cleanup:", cause)
+        if (!options.abortIf?.()) await dropKeys(userId, timeoutMs)
         addPendingUserDbDeletion(userId)
       }
     } else {
@@ -172,6 +188,7 @@ export async function retryPendingUserDbDeletion(timeoutMs: number = USER_DB_DEL
   const keep = readLastKnownUser()?.id
   for (const id of ids) {
     if (id === keep) continue
+    await dropKeys(id, timeoutMs)
     if (await deleteUserDbWithin(id, timeoutMs)) forgetPendingUserDbDeletion(id)
   }
 }

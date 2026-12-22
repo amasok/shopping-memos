@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/Button"
 import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
-import { createKeySet, type PasskeyPrf } from "@/modules/e2ee/application/client/keyOperations"
+import { createKeySet, type OpenedKeys, type PasskeyPrf } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { generateRecoveryKey, type Bytes } from "@/modules/e2ee/domain/crypto"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { evaluatePrf } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { E2EE_ERRORS, type E2eeSetupInput } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, StepActions, StepHeading } from "./KeyDialog"
@@ -51,13 +52,15 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
   const openedAt = useRef(-1)
   const recoverySecret = useRef<Bytes | null>(null)
   /** 送る内容。送れたか分からないときは、同じ内容を送り直す（サーバーは同じ準備の送り直しに成功を返す） */
-  const prepared = useRef<{ input: E2eeSetupInput; dataKey: CryptoKey } | null>(null)
+  const prepared = useRef<{ input: E2eeSetupInput; opened: OpenedKeys } | null>(null)
 
   const ownPasskeyIds = (Array.isArray(passkeyList) ? passkeyList : []).map((p) => p.credentialID)
 
   function discardSecrets() {
     recoverySecret.current?.fill(0)
     recoverySecret.current = null
+    prepared.current?.opened.accountKey.fill(0)
+    prepared.current = null
     keyVault.clearPendingPrfs()
     setRecoveryKey("")
   }
@@ -161,7 +164,6 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
     } catch (cause) {
       const code = serverErrorCode(cause)
       if (code === E2EE_ERRORS.keysExist || code === E2EE_ERRORS.keyOutdated) {
-        prepared.current = null
         discardSecrets()
         setStep("lost")
         return
@@ -176,9 +178,9 @@ export function KeySetupFlow({ userId, api, onClose, onExisting }: KeySetupFlowP
       setStep("retry")
       return
     }
-    setPasskeyReady(current.input.passkeyWraps.length > 0)
-    keyVault.setOpen({ userId, generation: current.input.generation, dataKey: current.dataKey }, openedAt.current)
-    prepared.current = null
+    const byPasskey = current.input.passkeyWraps.length > 0
+    setPasskeyReady(byPasskey)
+    await deviceKeys.hold(userId, current.opened, byPasskey ? "prf" : "persistent", openedAt.current)
     discardSecrets()
     setStep("done")
   }
