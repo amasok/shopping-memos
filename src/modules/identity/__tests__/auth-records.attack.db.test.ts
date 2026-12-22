@@ -110,7 +110,16 @@ describe.skipIf(!TEST_DB_URL)("調査用の API への攻撃（実 DB）", () =>
     } else if (section === "otpEvents") {
       await db
         .insert(schema.otpEvents)
-        .values(rows.map((r) => ({ id: r.id, emailHash: user.hash, ip: r.label, kind: "sent", createdAt: r.at })))
+        .values(
+          rows.map((r) => ({
+            id: r.id,
+            emailHash: user.hash,
+            ip: r.label,
+            ipHash: otp.hashIp(r.label),
+            kind: "sent",
+            createdAt: r.at,
+          }))
+        )
     } else {
       await db
         .insert(schema.authRecordViews)

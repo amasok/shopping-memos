@@ -121,7 +121,8 @@ export const verificationTokens = pgTable(
 
 /**
  * Better Auth のセッション（データベースセッション）。
- * IP と User-Agent は暗号文（#306）。移行の間は平文の行も読む（読めないと、そのセッションの要求が全部失敗するため）
+ * IP と User-Agent は暗号文（#306）。読めない値が入っていると、そのセッションの要求が全部失敗する。
+ * 平文で残っていた値は 0013 の migration で NULL にした
  */
 export const authSessions = pgTable(
   "auth_sessions",
@@ -131,8 +132,8 @@ export const authSessions = pgTable(
     token: text("token").notNull().unique(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-    ipAddress: encryptedText("auth_sessions", "ip_address", { acceptPlaintext: true }),
-    userAgent: encryptedText("auth_sessions", "user_agent", { acceptPlaintext: true }),
+    ipAddress: encryptedText("auth_sessions", "ip_address"),
+    userAgent: encryptedText("auth_sessions", "user_agent"),
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -173,7 +174,7 @@ export const authVerifications = pgTable(
   {
     id: text("id").primaryKey(),
     identifier: text("identifier").notNull(),
-    value: encryptedText("auth_verifications", "value", { acceptPlaintext: true }).notNull(),
+    value: encryptedText("auth_verifications", "value").notNull(),
     expiresAt: timestamp("expires_at").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -217,8 +218,8 @@ export const rateLimits = pgTable("rate_limits", {
  * OTP の送信・照合・制限の記録（#72。設計書「#### OTP 送信の乱用対策」、61-a3 の design の D4）
  * - email_hash: OTP_EVENT_HMAC_KEY を鍵にした HMAC-SHA256。管理者への知らせ（alerted）だけは特定のアドレスに結びつかないので NULL
  * - ip: 暗号文（#306。不正ログインの調査で見るためだけに持つ）。IP が取れないときは固定の値 'unknown' を暗号化する
- * - ip_hash: ip の HMAC（crypto/keyedHash.ts）。回数の計算・照合はこの列で行う。
- *   NULL は、切り替えの前のコードが書いた行だけ（ip は平文）。#306 の段階 4 で NOT NULL にする
+ * - ip_hash: ip の HMAC（crypto/keyedHash.ts）。回数の計算・照合はこの列だけで行い、ip は読まない。
+ *   'legacy' は、暗号化の切り替えの前の行（0013 の migration で入れた。30 日で消える）
  * - kind: sent（送信）/ attempted（照合の前に記録）/ locked / unlocked / notified（本人への制限の通知）/ alerted（管理者への知らせ）
  * 判定には直近 24 時間、保持は 30 日
  */
@@ -227,14 +228,14 @@ export const otpEvents = pgTable(
   {
     id: text("id").primaryKey(),
     emailHash: text("email_hash"),
-    ip: encryptedText("otp_events", "ip", { acceptPlaintext: true }).notNull(),
-    ipHash: text("ip_hash"),
+    ip: encryptedText("otp_events", "ip").notNull(),
+    ipHash: text("ip_hash").notNull(),
     kind: text("kind").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("otp_events_email_kind_created_idx").on(table.emailHash, table.kind, table.createdAt),
-    // 切り替えの前の平文の行を引くためのもの。暗号文には効かない（消すのは #306 の後の別の Issue）
+    // もう使わない（ip は暗号文で、条件に使わない）。消すのは #306 の後の別の Issue
     index("otp_events_email_ip_kind_created_idx").on(
       table.emailHash,
       table.ip,

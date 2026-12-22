@@ -8,6 +8,7 @@ import {
   encryptedColumnInfo,
   encryptedText,
 } from "../encryptedText"
+import { authSessions, authVerifications, otpEvents } from "../schema"
 import { decryptField, encryptField, fieldAad, isEnvelope } from "@/infrastructure/crypto/fieldCipher"
 import { FieldEncryptionConfigError, resolveFieldKeyring } from "@/infrastructure/crypto/keyring"
 
@@ -162,46 +163,33 @@ describe("encryptedText の列", () => {
   })
 })
 
-describe("移行の間だけ平文も読む列（acceptPlaintext。#306）", () => {
-  const table = pgTable("otp_events", {
-    ip: encryptedText("otp_events", "ip", { acceptPlaintext: true }),
-    strict: encryptedText("otp_events", "strict"),
+describe("認証の記録の列（#306。schema の列そのもの）", () => {
+  const columns = [
+    ["auth_sessions.ip_address", authSessions.ipAddress],
+    ["auth_sessions.user_agent", authSessions.userAgent],
+    ["auth_verifications.value", authVerifications.value],
+    ["otp_events.ip", otpEvents.ip],
+  ] as const
+
+  it.each(columns)("%s は平文を断り、例外に値を入れない（段階 4）", (_name, column) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    for (const value of ["203.0.113.5", "", "s1.", "s1.1.abc", `s2.1.${"A".repeat(40)}`]) {
+      let caught: unknown
+      try {
+        column.mapFromDriverValue(value)
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(EncryptedValueError)
+      if (value) expect(String(caught)).not.toContain(value)
+    }
   })
 
-  it.each(["203.0.113.5", "", "s1.", "s1.1.abc", `s2.1.${"A".repeat(40)}`])(
-    "暗号文の形でない値（%s）はそのまま返す",
-    (value) => {
-      expect(table.ip.mapFromDriverValue(value)).toBe(value)
-    }
-  )
-
-  it("書き込みはいつも暗号化し、読むと元に戻る（空文字も）", () => {
+  it.each(columns)("%s は書くときに暗号化し、読むと元に戻る（空文字・暗号文の形の入力も）", (_name, column) => {
     for (const value of ["203.0.113.5", "", `s1.1.${"A".repeat(38)}`]) {
-      const stored = table.ip.mapToDriverValue(value) as string
+      const stored = column.mapToDriverValue(value) as string
       expect(isEnvelope(stored)).toBe(true)
-      expect(table.ip.mapFromDriverValue(stored)).toBe(value)
+      expect(column.mapFromDriverValue(stored)).toBe(value)
     }
-  })
-
-  it("暗号文の形で復号できない値（鍵の版がない・別の列の暗号文）は例外にする", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const other = table.strict.mapToDriverValue("203.0.113.5") as string
-    for (const value of [`s1.1.${"A".repeat(40)}`, `s1.9.${"A".repeat(40)}`, other]) {
-      expect(() => table.ip.mapFromDriverValue(value)).toThrow(EncryptedValueError)
-    }
-  })
-
-  it("鍵の設定がおかしければ、平文でも読まない", () => {
-    setEnv({ FIELD_ENCRYPTION_ACTIVE_KEY: "2" })
-    expect(() => table.ip.mapFromDriverValue("203.0.113.5")).toThrow(FieldEncryptionConfigError)
-  })
-
-  it("付けていない列は、平文を断る", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    expect(() => table.strict.mapFromDriverValue("203.0.113.5")).toThrow(EncryptedValueError)
-  })
-
-  it("書き戻しの対象に入る（encryptedColumnInfo が列を返す）", () => {
-    expect(encryptedColumnInfo(table.ip)).toEqual({ table: "otp_events", column: "ip" })
   })
 })

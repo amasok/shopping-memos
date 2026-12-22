@@ -31,4 +31,10 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("ログインコードの送信と入力・パスキーの登録の記録は 30 日")
     expect(container).toHaveTextContent("ログアウトするか期限が切れるまで残し")
   })
+
+  it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent("以前 Google でログインしていた場合は、 そのときに取得した名前・メールアドレス）")
+    expect(container).not.toHaveTextContent("プロフィール画像")
+  })
 })
