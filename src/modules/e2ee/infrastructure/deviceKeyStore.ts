@@ -69,8 +69,14 @@ export const deviceKeyStore: DeviceKeyStore = {
     await db.transaction("rw", db.keyStore, async () => {
       const key = keyOf(await db.keyStore.get("key"))
       if (key && key.generation < generation) await db.keyStore.delete("key")
-      if (keySet) await db.keyStore.put({ ...keySet, id: "keySet" })
-      else await db.keyStore.delete("keySet")
+      if (!keySet) {
+        await db.keyStore.delete("keySet")
+        return
+      }
+      // 同じ世代の暗号化は、始めたら戻らない。始める前に読んだ鍵の組で、始めた印を消さない
+      const before = await db.keyStore.get("keySet")
+      const started = before?.id === "keySet" && before.generation === generation && before.encryptionStarted
+      await db.keyStore.put({ ...keySet, encryptionStarted: keySet.encryptionStarted || started, id: "keySet" })
     })
   },
 

@@ -108,8 +108,19 @@ async function finishedWithin(work: Promise<unknown>, timeoutMs: number): Promis
 
 /** 暗号化の鍵を捨てる（#299）。ユーザー DB を消せずに残るときも、鍵は残さない */
 async function dropKeys(userId: string, timeoutMs: number): Promise<void> {
+  keyVault.revoke(userId)
   if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
   await finishedWithin(deviceKeyStore.clear(userId), timeoutMs)
+}
+
+/**
+ * 送っていない変更を残したままセッションが切れたとき、鍵だけを消す（#299）。変更は `e1.` で積まれているので、
+ * ログインし直して鍵を開けば続きから送れる。包みの写しは残す（オフラインの解除と、暗号化が始まった印のため）
+ */
+export async function lockUserDevice(userId: string, timeoutMs: number = USER_DB_DELETE_TIMEOUT_MS): Promise<void> {
+  keyVault.revoke(userId)
+  if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
+  await finishedWithin(deviceKeyStore.remove(userId), timeoutMs)
 }
 
 /**
@@ -217,10 +228,13 @@ export async function resetUserDbAfter(
   else await work()
 }
 
-/** ユーザー DB があるか（無ければ作らずに false。IndexedDB のない環境では DB もないので false） */
+/**
+ * ユーザー DB があるか（無ければ作らずに false。IndexedDB のない環境では DB もないので false）。
+ * Dexie.exists は、無いと一度作ってから消すので、同時に作っている DB まで消しうる。名前の一覧で確かめる
+ */
 export async function userDbExists(userId: string): Promise<boolean> {
   if (!isValidUserId(userId) || typeof indexedDB === "undefined") return false
-  return Dexie.exists(userDbName(userId))
+  return (await Dexie.getDatabaseNames()).includes(userDbName(userId))
 }
 
 /**

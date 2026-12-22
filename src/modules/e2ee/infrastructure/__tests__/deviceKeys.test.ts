@@ -29,14 +29,14 @@ async function opened(generation = 1): Promise<OpenedKeys> {
 }
 const hold = async (method: "prf" | "persistent", generation = 1) => {
   const value = await opened(generation)
-  await keys.hold(USER, value, method, keyVault.epoch())
+  await keys.hold(USER, value, method, keyVault.epoch(USER))
   return value
 }
 const isOpen = () => keyVault.getSnapshot().open?.userId === USER
 /** 画面を読み込み直す（メモリの鍵が消え、端末の DB から読み戻す） */
 async function reopen(): Promise<void> {
   keyVault.clear()
-  await keys.restore(USER, keyVault.epoch())
+  await keys.restore(USER, keyVault.epoch(USER))
 }
 
 beforeEach(() => {
@@ -74,7 +74,7 @@ describe("端末に残した鍵", () => {
   it("パスキーで開けない端末は、置いたアカウントの鍵で開ける。パスキーで守ると消える", async () => {
     const value = await hold("persistent")
     expect((await keys.openStored(USER))?.accountKey).toEqual(new Uint8Array(32).fill(7))
-    await keys.hold(USER, value, "prf", keyVault.epoch())
+    await keys.hold(USER, value, "prf", keyVault.epoch(USER))
     expect(await keys.openStored(USER)).toBeNull()
     expect((await deviceKeyStore.read(USER))?.accountKey).toBeUndefined()
   })
@@ -189,10 +189,39 @@ describe("ほかのタブとの行き違い", () => {
     expect(await deviceKeyStore.read(USER)).toBeNull()
   })
 
+  /** ほかのタブの revoke。このタブのメモリの clear は起きず、共有の localStorage の印だけが変わる */
+  const revokeInOtherTab = () => keyVault.revoke(USER)
+
+  it("ほかのタブでログアウトした後に解除が終わっても、DB を作り直さず、鍵も開かない", async () => {
+    const startedAt = keyVault.epoch(USER)
+    revokeInOtherTab()
+    await keys.hold(USER, await opened(), "persistent", startedAt)
+    expect(isOpen()).toBe(false)
+    expect(await Dexie.getDatabaseNames()).not.toContain(userDbName(USER))
+  })
+
+  it("鍵を端末に書いている間にほかのタブでログアウトしたら、メモリにも端末にも残さない", async () => {
+    const write = deviceKeyStore.write
+    vi.spyOn(deviceKeyStore, "write").mockImplementation(async (userId, key) => {
+      revokeInOtherTab()
+      await write(userId, key)
+    })
+    await hold("persistent")
+    expect(isOpen()).toBe(false)
+    expect(await deviceKeyStore.read(USER)).toBeNull()
+  })
+
+  it("ほかのユーザーのログアウトでは、開いている途中の鍵を捨てない", async () => {
+    const startedAt = keyVault.epoch(USER)
+    keyVault.revoke("22222222-2222-4222-8222-222222222222")
+    await keys.hold(USER, await opened(), "persistent", startedAt)
+    expect(isOpen()).toBe(true)
+  })
+
   it("読み戻している途中でログアウトしたら、開かない", async () => {
     await hold("prf")
     keyVault.clear()
-    const startedAt = keyVault.epoch()
+    const startedAt = keyVault.epoch(USER)
     const restoring = keys.restore(USER, startedAt)
     keyVault.clear()
     await restoring
@@ -214,7 +243,7 @@ describe("端末に置けないとき", () => {
   it("替えるときに置けなければ、前に置いたアカウントの鍵も残さない", async () => {
     const value = await hold("persistent")
     vi.spyOn(deviceKeyStore, "write").mockRejectedValue(new Error("x"))
-    await keys.hold(USER, value, "prf", keyVault.epoch())
+    await keys.hold(USER, value, "prf", keyVault.epoch(USER))
     expect(await deviceKeyStore.read(USER)).toBeNull()
   })
 
@@ -241,15 +270,24 @@ describe("包みの写し", () => {
     expect(await deviceKeyStore.read(USER)).toBeNull()
   })
 
+  it("暗号化が始まった印は、始める前に読んだ同じ世代の鍵の組では消えず、世代が上がると消える", async () => {
+    await hold("prf")
+    await deviceKeyStore.writeKeySet(USER, 1, { ...copy(1), encryptionStarted: true })
+    await deviceKeyStore.writeKeySet(USER, 1, copy(1))
+    expect(await keys.readKeySet(USER)).toMatchObject({ encryptionStarted: true })
+    await deviceKeyStore.writeKeySet(USER, 2, copy(2))
+    expect(await keys.readKeySet(USER)).toMatchObject({ generation: 2, encryptionStarted: false })
+  })
+
   it("ユーザーの DB がなければ、作らない", async () => {
     await keys.rememberKeySet(USER, 1, copy(1))
-    await keys.restore(USER, keyVault.epoch())
+    await keys.restore(USER, keyVault.epoch(USER))
     expect(await Dexie.exists(userDbName(USER))).toBe(false)
   })
 })
 
 it("起動の読み戻しと同時にユーザーの DB が作られても、その DB を消さない", async () => {
-  const restoring = keys.restore(USER, keyVault.epoch())
+  const restoring = keys.restore(USER, keyVault.epoch(USER))
   const reading = keys.readKeySet(USER)
   await getUserDb(USER).items.put({ id: "i1", name: "牛乳" } as never)
   await Promise.all([restoring, reading])

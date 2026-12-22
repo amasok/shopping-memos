@@ -8,6 +8,7 @@ import {
   cleanupUserDevice,
   countQueue,
   forgetPendingUserDbDeletion,
+  lockUserDevice,
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
   UnsentChangesError,
@@ -216,6 +217,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         // 変更は残すが、そのユーザーをもう "offline" で出さない（機内モードにして開き直しても前の人のデータを見せない）
         markSessionEnded(prev.id)
+        // 鍵も残さない（ログインし直して鍵を開くと、残した変更の続きから送れる。#299）
+        await lockUserDevice(prev.id)
         setExpiredId(prev.id)
       }
     })

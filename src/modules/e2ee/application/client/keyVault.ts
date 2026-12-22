@@ -32,6 +32,17 @@ let epoch = 0
 let expiry: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
 
+/** そのユーザーの鍵をこの端末から消した印。ほかのタブの、開いている途中の処理が気づくために localStorage に置く（鍵の値は入れない） */
+const revokedKey = (userId: string) => `e2ee-keys-revoked:${userId}`
+
+function revokedMark(userId: string): string {
+  try {
+    return localStorage.getItem(revokedKey(userId)) ?? ""
+  } catch {
+    return ""
+  }
+}
+
 function update(next: VaultState): void {
   state = next
   for (const listener of listeners) listener()
@@ -45,9 +56,9 @@ export const keyVault = {
   getSnapshot: (): VaultState => state,
   getServerSnapshot: (): VaultState => EMPTY,
 
-  /** startedAt は、鍵を開き始めたときの epoch()。その後に clear されていたら、前のユーザーの鍵なので持たない */
-  setOpen(open: OpenVault, startedAt: number): void {
-    if (startedAt === epoch) update({ ...state, open })
+  /** startedAt は、鍵を開き始めたときの epoch()。その後に clear・revoke されていたら、使ってはいけない鍵なので持たない */
+  setOpen(open: OpenVault, startedAt: string): void {
+    if (startedAt === keyVault.epoch(open.userId)) update({ ...state, open })
   },
 
   /** 最後に使った時刻を進める。画面には出ない値なので、知らせない */
@@ -82,8 +93,17 @@ export const keyVault = {
     return taken
   },
 
-  /** 途中で clear された（ログアウト・ユーザーの切り替え）かを見分ける番号 */
-  epoch: (): number => epoch,
+  /** 途中で clear された（このタブのログアウト・ユーザーの切り替え）か、ほかのタブでログアウトしたかを見分ける値 */
+  epoch: (userId: string): string => `${epoch}:${revokedMark(userId)}`,
+
+  /** このユーザーの鍵を端末から消すとき、消す前に呼ぶ。どのタブでも、開いている途中の鍵を置けなくする */
+  revoke(userId: string): void {
+    try {
+      localStorage.setItem(revokedKey(userId), crypto.randomUUID())
+    } catch {
+      // 保存できない端末では、このタブの clear だけで見分ける
+    }
+  },
 
   clearPendingPrfs(): void {
     clearTimeout(expiry)

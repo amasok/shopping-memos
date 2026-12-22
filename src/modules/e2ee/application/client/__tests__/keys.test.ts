@@ -103,7 +103,39 @@ describe("鍵の組の作成と解除", () => {
 })
 
 describe("パスキーの包みを足す", () => {
-  const fakeApi = () => ({ addWrap: vi.fn(async () => {}), deleteWrap: vi.fn(async () => {}) })
+  const fakeApi = (latest: (KeySetWraps & { ready: boolean }) | null = null) => ({
+    addWrap: vi.fn(async () => {}),
+    deleteWrap: vi.fn(async () => {}),
+    getKeySet: vi.fn(async () => latest),
+  })
+  const refuse = (code: string) => async () => Promise.reject(new Error(code))
+
+  it("古い包みを消した後の追加だけ失敗しても、同じ鍵の組でもう一度流せば追加できる", async () => {
+    const { keySet, recovery } = await setup()
+    const opened = (await openWithRecoveryKey(USER, keySet, recovery.secret))!
+    const api = { ...fakeApi(), deleteWrap: vi.fn(refuse("E2EE_WRAP_NOT_FOUND")) }
+    expect(await ensurePasskeyWrap(api, { userId: USER, keySet, opened, prf: prf(9) })).toBe(true)
+    expect(api.addWrap).toHaveBeenCalledTimes(1)
+  })
+
+  it("前に送った包みが届いていたら、読み直して開けることを確かめ、できたものとする", async () => {
+    const { keySet, recovery } = await setup()
+    const opened = (await openWithRecoveryKey(USER, keySet, recovery.secret))!
+    const before = { ...keySet, wraps: keySet.wraps.filter((w) => w.kind !== "passkey") }
+    const api = { ...fakeApi({ ...keySet, ready: true }), addWrap: vi.fn(refuse("E2EE_WRAP_EXISTS")) }
+    expect(await ensurePasskeyWrap(api, { userId: USER, keySet: before, opened, prf: prf(1) })).toBe(true)
+    expect(api.deleteWrap).not.toHaveBeenCalled()
+  })
+
+  it("読み直した鍵の組の世代が変わっていたら、包みを足さない", async () => {
+    const { keySet, recovery } = await setup()
+    const opened = (await openWithRecoveryKey(USER, keySet, recovery.secret))!
+    const before = { ...keySet, wraps: keySet.wraps.filter((w) => w.kind !== "passkey") }
+    const latest = { ...keySet, generation: keySet.generation + 1, ready: true }
+    const api = { ...fakeApi(latest), addWrap: vi.fn(refuse("E2EE_WRAP_EXISTS")) }
+    expect(await ensurePasskeyWrap(api, { userId: USER, keySet: before, opened, prf: prf(1) })).toBe(false)
+    expect(api.addWrap).toHaveBeenCalledTimes(1)
+  })
 
   it("包みがあって開けるパスキーなら、何も送らない", async () => {
     const { keySet, recovery } = await setup()
@@ -148,7 +180,7 @@ describe("メモリの置き場", () => {
     sessionStorage.clear()
     const { dataKey } = await setup()
     keyVault.addPendingPrf(prf(5))
-    keyVault.setOpen(openVault(dataKey), keyVault.epoch())
+    keyVault.setOpen(openVault(dataKey), keyVault.epoch(USER))
     expect(keyVault.getSnapshot().open).not.toBeNull()
     expect(localStorage).toHaveLength(0)
     expect(sessionStorage).toHaveLength(0)
@@ -175,7 +207,7 @@ describe("使っている途中で捨てたとき", () => {
 
   it("開いている途中でログアウトしたら、前のユーザーの鍵を持たない", async () => {
     const { dataKey } = await setup()
-    const startedAt = keyVault.epoch()
+    const startedAt = keyVault.epoch(USER)
     keyVault.clear()
     keyVault.setOpen(openVault(dataKey), startedAt)
     expect(keyVault.getSnapshot().open).toBeNull()
