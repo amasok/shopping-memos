@@ -27,3 +27,35 @@
 #### Scenario: パスキーを削除すると暗号化の鍵の包みも論理削除される
 - **WHEN** 暗号化の鍵の包みのあるパスキーを、10 分以内のセッションで削除する
 - **THEN** 同じ credentialId の包みに `deleted_at` が入り、ほかのパスキーと復旧キーの包みは残る
+
+### Requirement: ログアウトのときの端末の後始末
+
+システムは、ログアウトとすべての端末からのログアウトが成功したら、ログイン中だけの状態に加えて、そのユーザーの DB（`ShoppingMemosDB-u-<userId>`）・SW のランタイムキャッシュ（`sm-v2-pages`・`sm-v2-rsc`・`sm-v2-images`）・`lastKnownUser` を消してから、ゲストに戻さなければならない（MUST）。プリキャッシュ（アプリシェル）とフォントのキャッシュは残す。ゲスト DB と、ほかのアカウントの `pendingMerge` には触れない。サーバーのログアウトが失敗したら、端末の後始末をしない。ユーザー DB を消せなかったとき（ほかのタブが開いているなど）は、ID を `pendingUserDbDeletion` に残し、次の起動で消し直す。ただし `lastKnownUser` のユーザーの DB は消し直さず、そのユーザーがログインを確かめたら記録から外す。
+
+#### Scenario: ログアウトするとユーザー DB とランタイムキャッシュと lastKnownUser を消す
+- **WHEN** ユーザー A でログイン中に、ログアウトする
+- **THEN** A のユーザー DB、`sm-v2-pages`・`sm-v2-rsc`・`sm-v2-images` のキャッシュ、`lastKnownUser` が消えている
+
+#### Scenario: ログアウトしてもプリキャッシュとフォントとゲスト DB は残る
+- **WHEN** ログアウトする
+- **THEN** プリキャッシュとフォントのキャッシュ、ゲスト DB、ほかのアカウントの `pendingMerge` は残る
+
+#### Scenario: すべての端末からログアウトしても端末の後始末をする
+- **WHEN** ユーザー A でログイン中に、すべての端末からログアウトする
+- **THEN** A のユーザー DB、ランタイムキャッシュ、`lastKnownUser` が消えている
+
+#### Scenario: サーバーのログアウトに失敗したら端末の後始末をしない
+- **WHEN** すべての端末からのログアウトの API が失敗する
+- **THEN** ユーザー DB と `lastKnownUser` は残り、失敗を知らせる
+
+#### Scenario: ログアウトの API が失敗したら端末の後始末をしない
+- **WHEN** ログアウトで `signOut()` が失敗する
+- **THEN** ユーザー DB と `lastKnownUser` は残り、失敗を知らせる
+
+#### Scenario: 消せなかったユーザー DB を次の起動で消し直す
+- **WHEN** `pendingUserDbDeletion` にユーザー A の ID が残り、`lastKnownUser` がないか別のユーザーの状態で起動する
+- **THEN** A のユーザー DB が消え、記録から A が外れる
+
+#### Scenario: 再ログインしたユーザーの DB は消し直さない
+- **WHEN** `pendingUserDbDeletion` にユーザー A の ID が残ったまま、A でログインを確かめる
+- **THEN** 記録から A が外れ、A のユーザー DB は消されない
