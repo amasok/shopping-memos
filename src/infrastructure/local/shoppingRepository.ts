@@ -13,6 +13,7 @@ import {
 import { snapshotListItem } from "@/modules/shopping/domain/services/snapshot"
 import { uniqueNames, type ListStateValues } from "@/modules/shopping/domain/services/listState"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
+import { assertField, fieldError } from "@/modules/e2ee/domain/fieldRules"
 
 /**
  * 買い物（リスト・リストの商品・履歴）の端末の DB のリポジトリ（#62 O8。openspec の shopping の「端末の DB の…」）
@@ -91,6 +92,7 @@ async function addSnapshot(store: LocalStore, list: ShoppingList, item: Pick<Sho
 }
 
 export async function createList(store: LocalStore, input: CreateListInput): Promise<ShoppingList> {
+  assertField("listName", input.name)
   return store.db.transaction("rw", tables(store), async () => {
     const now = store.clock.now()
     const groupId = input.groupId ?? undefined
@@ -124,6 +126,7 @@ export async function createList(store: LocalStore, input: CreateListInput): Pro
 }
 
 export async function updateList(store: LocalStore, input: { id: string; name: string }): Promise<void> {
+  assertField("listName", input.name)
   await updateRecord<ShoppingList>(store, "lists", input.id, { name: input.name }, { name: input.name })
 }
 
@@ -228,13 +231,15 @@ async function writeListState(store: LocalStore, listId: string, state: ListStat
  * ゲストもローカルファーストも、サーバーと同じ規則（チェック 0 件はエラー、照合は未購入だけ。179b）。
  * ローカルファーストはキューに finishShopping を 1 つ積む。patch には、場所と、端末で購入済みにした商品の ID（itemIds）と、
  * 照合に使ったチェック済みのリストの商品の ID（checkedEntryIds）を入れる（sync の版 2。#298）。
- * どちらかが REQUEST_LIMITS.compoundItemIds を超えると、送れない操作になるので完了を断る（ゲストは今のまま）
+ * どちらかが REQUEST_LIMITS.compoundItemIds を超えると、送れない操作になるので完了を断る（ゲストは今のまま）。
+ * 場所（画面はリストの名前を渡す）が決まりに合わないときは、完了を止めずに場所だけ付けない（#299。前からある名前のリストのため）
  */
 export async function finishShopping(
   store: LocalStore,
   listId: string,
-  location: string | null | undefined
+  requestedLocation: string | null | undefined
 ): Promise<{ historyId: string }> {
+  const location = requestedLocation && fieldError("location", requestedLocation) === null ? requestedLocation : null
   await store.db.transaction("rw", tables(store), async () => {
     const list = await getList(store, listId)
     const entries = await store.db.listItems.where("listId").equals(listId).toArray()

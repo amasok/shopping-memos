@@ -8,11 +8,12 @@ import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
-import { BottomSheet, Button, Checkbox, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
+import { BottomSheet, Button, Checkbox, FieldError, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { submitInOrder } from "@/lib/submitInOrder"
 import {
   ArrowLeft,
@@ -55,6 +56,8 @@ function ShoppingListContent() {
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false)
   const [isEditingName, setIsEditingName] = useState(false)
   const [editName, setEditName] = useState("")
+  // 書けないリスト名の理由（#299）
+  const nameRule = useFieldRule("listName")
   const [showMenu, setShowMenu] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
@@ -256,7 +259,15 @@ function ShoppingListContent() {
 
   const handleSaveName = async () => {
     if (!editName.trim()) return
-    await updateList({ id: listId, name: editName.trim() })
+    if (!nameRule.check(editName.trim())) return
+    try {
+      await updateList({ id: listId, name: editName.trim() })
+    } catch (error) {
+      // 入力欄は残し、押し直せるようにする
+      console.error("Failed to update list name:", error)
+      showError("保存できませんでした")
+      return
+    }
     refetchList()
     setIsEditingName(false)
   }
@@ -414,13 +425,17 @@ function ShoppingListContent() {
                 type="text"
                 value={editName}
                 maxLength={TEXT_LIMITS.listName}
-                onChange={(e) => setEditName(e.target.value)}
+                onChange={(e) => {
+                  setEditName(e.target.value)
+                  nameRule.clear()
+                }}
                 autoFocus
                 data-testid="list-name-input"
+                {...nameRule.inputProps}
                 className={cn(
                   "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
                   "text-base font-semibold text-gray-900",
-                  "focus:outline-none"
+                  "focus:outline-none aria-invalid:border-red-500"
                 )}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -430,6 +445,7 @@ function ShoppingListContent() {
                   if (e.key === "Escape") {
                     setIsEditingName(false)
                     setEditName(list.name)
+                    nameRule.clear()
                   }
                 }}
               />
@@ -483,6 +499,7 @@ function ShoppingListContent() {
             )}
           </div>
         </div>
+        <FieldError id={nameRule.errorId} message={nameRule.error} className="mt-0 bg-red-50 px-4 py-2 text-center text-red-700" />
         {/* バーの下にオフラインの知らせ（#62 O9） */}
         <ConnectionBanner />
       </header>

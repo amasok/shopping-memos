@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   refetch: vi.fn(),
+  updateList: vi.fn(),
   deleteList: vi.fn(),
   finishShopping: vi.fn(),
   checkItem: vi.fn(),
@@ -59,7 +60,7 @@ vi.mock("@/hooks/data", () => ({
     removeItemFromList: state.removeItemFromList,
     addItemToList: state.addItemToList,
     addNewItemToList: state.addNewItemToList,
-    updateList: vi.fn(),
+    updateList: state.updateList,
     deleteList: state.deleteList,
     finishShopping: state.finishShopping,
   }),
@@ -100,6 +101,40 @@ describe("オフラインの知らせの置き場所（#62 O9）", () => {
     await screen.findByTestId("complete-button")
     const header = screen.getByRole("banner")
     expect(header.lastElementChild).toBe(screen.getByTestId("connection-banner-slot"))
+  })
+})
+
+describe("リストの名前の変更（#299）", () => {
+  beforeEach(() => {
+    state.updateList.mockReset().mockResolvedValue(undefined)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("書けない名前は送らず、欄に理由を出す", async () => {
+    render(<ShoppingListPage />)
+    fireEvent.click(await screen.findByTestId("list-name"))
+    const input = screen.getByTestId("list-name-input")
+    fireEvent.change(input, { target: { value: "\u200b" } })
+    fireEvent.click(screen.getByTestId("list-name-save"))
+    expect(input).toHaveAccessibleDescription("見えない文字だけのリスト名は使えません")
+    expect(state.updateList).not.toHaveBeenCalled()
+  })
+
+  it("保存に失敗したら知らせを出し、入力欄を残す", async () => {
+    state.updateList.mockRejectedValue(new Error("internal detail"))
+    render(
+      <ToastProvider>
+        <ShoppingListPage />
+      </ToastProvider>
+    )
+    fireEvent.click(await screen.findByTestId("list-name"))
+    fireEvent.change(screen.getByTestId("list-name-input"), { target: { value: "週末" } })
+    fireEvent.click(screen.getByTestId("list-name-save"))
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存できませんでした")
+    expect(screen.getByTestId("list-name-input")).toHaveValue("週末")
   })
 })
 

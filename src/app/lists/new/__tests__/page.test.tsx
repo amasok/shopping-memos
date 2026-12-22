@@ -108,6 +108,21 @@ describe("リストの作成画面の上限と空のリスト", () => {
     expect(sent).not.toContain("id-500")
   })
 
+  it("見えない文字だけのリスト名では作らず、欄に理由を出す。空白だけなら既定の名前で作る（#299）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    render(<NewListPage />)
+    const name = screen.getByTestId("list-name-input")
+    fireEvent.change(name, { target: { value: "\u200b" } })
+    fireEvent.click(submit())
+    await waitFor(() => expect(name).toHaveAccessibleDescription("見えない文字だけのリスト名は使えません"))
+    expect(h.createList).not.toHaveBeenCalled()
+
+    fireEvent.change(name, { target: { value: "  " } })
+    await waitFor(() => expect(submit()).not.toBeDisabled())
+    fireEvent.click(submit())
+    await waitFor(() => expect(h.createList).toHaveBeenCalledWith({ name: "買い物リスト", groupId: undefined, itemIds: [] }))
+  })
+
   it("何も選ばずに空のリストを作る", async () => {
     render(<NewListPage />)
     expect(submit()).toHaveTextContent("空のリストを作成")

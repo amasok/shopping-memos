@@ -1,11 +1,13 @@
 import type { ShoppingItem, Tag } from "@/lib/db"
+import { assertField } from "@/modules/e2ee/domain/fieldRules"
 import { createRecord, deleteRecord, updateRecord, type LocalStore } from "./repository"
 
 /**
  * カタログ（商品・タグ）の端末の DB のリポジトリ（#62 O7。openspec の catalog「ローカルファーストの書き込みと同期のキュー」）
  *
  * ゲスト（queue: false）とローカルファースト（queue: true）の両方がここを通る。
- * キューのパッチは sync.push の検証（pushPatches.ts）の範囲にする
+ * キューのパッチは sync.push の検証（pushPatches.ts）の範囲にする。
+ * 名前とメモは、書く前に fieldRules で確かめる（#299。断ったときは行もキューも変えない）
  */
 
 export interface CreateItemInput {
@@ -36,6 +38,8 @@ function present<T extends Record<string, unknown>>(values: T): Partial<T> {
 }
 
 export async function createItem(store: LocalStore, input: CreateItemInput): Promise<ShoppingItem> {
+  assertField("itemName", input.name)
+  assertField("memo", input.memo)
   const now = store.clock.now()
   const record: Omit<ShoppingItem, "updatedAt"> = {
     id: crypto.randomUUID(),
@@ -65,6 +69,8 @@ export async function createItem(store: LocalStore, input: CreateItemInput): Pro
  */
 export async function updateItem(store: LocalStore, input: UpdateItemInput): Promise<void> {
   const { id, ...fields } = input
+  assertField("itemName", fields.name)
+  assertField("memo", fields.memo)
   const patch = present({ name: fields.name, quantity: fields.quantity, memo: fields.memo, tagIds: fields.tagIds })
   // ローカルファーストで変えるフィールドがなければ（メモの null だけなど）、行もキューも変えない
   if (store.queue && Object.keys(patch).length === 0) return
@@ -83,6 +89,7 @@ export async function deleteItem(store: LocalStore, id: string): Promise<void> {
 }
 
 export async function createTag(store: LocalStore, input: CreateTagInput): Promise<Tag> {
+  assertField("tagName", input.name)
   const now = store.clock.now()
   const record: Omit<Tag, "updatedAt"> = {
     id: crypto.randomUUID(),
@@ -94,6 +101,7 @@ export async function createTag(store: LocalStore, input: CreateTagInput): Promi
 }
 
 export async function updateTag(store: LocalStore, input: { id: string; name: string }): Promise<void> {
+  assertField("tagName", input.name)
   await updateRecord<Tag>(store, "tags", input.id, { name: input.name }, { name: input.name })
 }
 

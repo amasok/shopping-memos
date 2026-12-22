@@ -1,10 +1,11 @@
 "use client"
 
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
-import { Badge, Button, Checkbox } from "@/components/ui"
+import { Badge, Button, Checkbox, FieldError } from "@/components/ui"
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { useToast } from "@/contexts/ToastContext"
 import { PartialSubmitError } from "./partialSubmit"
 import { Check, Minus, Package, Plus, X } from "lucide-react"
@@ -111,6 +112,15 @@ export function ItemSelector({
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // 書けない名前・メモの理由（#299）
+  const nameRule = useFieldRule("itemName")
+  const memoRule = useFieldRule("memo")
+  const tagRule = useFieldRule("tagName")
+  const closeTagInput = () => {
+    setNewTagName("")
+    setIsAddingTag(false)
+    tagRule.clear()
+  }
 
   // 選んだ商品を一覧に合わせる（#256。shopping「リストの作成画面の初めの選択」）
   // - 一覧が後から届くときは、初めて空でない一覧が届いたときに 1 回だけ初めの選択を当てる。
@@ -211,6 +221,7 @@ export function ItemSelector({
         setSelectedTagIds((prev) => [...prev, existing.id])
       }
     } else {
+      if (!tagRule.check(trimmed)) return
       const groupIdAtCreate = groupId
       let newTag: Awaited<ReturnType<typeof createTag>>
       try {
@@ -227,14 +238,21 @@ export function ItemSelector({
       }
     }
 
-    setNewTagName("")
-    setIsAddingTag(false)
+    closeTagInput()
   }
 
-  // 名前が入っていれば、新規入力のフォームの内容を新しい商品にして新規追加アイテムに移す（フォームは空にする）
-  const commitPendingNewItem = (): KeyedNewItem | undefined => {
+  // 名前が入っていれば、新規入力のフォームの内容を新しい商品にして新規追加アイテムに移す（フォームは空にする）。
+  // 書けない名前・メモなら移さずに欄に理由を出し、"invalid" を返す（#299）
+  const commitPendingNewItem = (): KeyedNewItem | "invalid" | undefined => {
     const trimmed = name.trim()
     if (!trimmed) return undefined
+    const nameOk = nameRule.check(trimmed)
+    const memoOk = memoRule.check(memo.trim())
+    if (!nameOk || !memoOk) {
+      // 理由が見えるように、入力の欄のあるタブに移る
+      chooseMode("new")
+      return "invalid"
+    }
 
     const item: KeyedNewItem = {
       key: nextNewItemKey.current++,
@@ -272,6 +290,7 @@ export function ItemSelector({
     if (isSubmitting) return
     // 名前が入ったままなら、その入力を確定して一緒に送る（#260）
     const pending = commitPendingNewItem()
+    if (pending === "invalid") return
     const sentNewItems = pending ? [...newItems, pending] : newItems
     if (selectedIds.length === 0 && sentNewItems.length === 0 && !canSubmitEmpty) return
 
@@ -467,17 +486,23 @@ export function ItemSelector({
               type="text"
               maxLength={TEXT_LIMITS.itemName}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                nameRule.clear()
+              }}
               placeholder="例: 牛乳"
               autoFocus
               autoComplete="off"
+              {...nameRule.inputProps}
               className={cn(
                 "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
                 "text-lg font-semibold text-gray-900",
                 "placeholder:font-normal placeholder:text-gray-400",
-                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+                "aria-invalid:border-red-500"
               )}
             />
+            <FieldError id={nameRule.errorId} message={nameRule.error} />
           </div>
 
           {/* メモ */}
@@ -492,17 +517,23 @@ export function ItemSelector({
               id={memoInputId}
               maxLength={TEXT_LIMITS.memo}
               value={memo}
-              onChange={(e) => setMemo(e.target.value)}
+              onChange={(e) => {
+                setMemo(e.target.value)
+                memoRule.clear()
+              }}
               placeholder="例: 低脂肪タイプ"
               rows={2}
+              {...memoRule.inputProps}
               className={cn(
                 "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
                 "text-base font-medium text-gray-900",
                 "placeholder:font-normal placeholder:text-gray-400",
                 "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+                "aria-invalid:border-red-500",
                 "resize-none"
               )}
             />
+            <FieldError id={memoRule.errorId} message={memoRule.error} />
           </div>
 
           {/* 数量 */}
@@ -602,23 +633,25 @@ export function ItemSelector({
                   type="text"
                   value={newTagName}
                   maxLength={TEXT_LIMITS.tagName}
-                  onChange={(e) => setNewTagName(e.target.value)}
+                  onChange={(e) => {
+                    setNewTagName(e.target.value)
+                    tagRule.clear()
+                  }}
                   placeholder="新しいタグ名"
                   autoFocus
+                  {...tagRule.inputProps}
                   className={cn(
                     "flex-1 rounded-lg border-2 border-gray-300 px-3 py-2 text-sm",
                     "font-medium text-gray-900",
-                    "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
+                    "aria-invalid:border-red-500"
                   )}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault()
                       handleAddTag()
                     }
-                    if (e.key === "Escape") {
-                      setIsAddingTag(false)
-                      setNewTagName("")
-                    }
+                    if (e.key === "Escape") closeTagInput()
                   }}
                 />
                 <button
@@ -635,10 +668,7 @@ export function ItemSelector({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsAddingTag(false)
-                    setNewTagName("")
-                  }}
+                  onClick={closeTagInput}
                   className="flex h-9 w-9 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
                   aria-label="キャンセル"
                 >
@@ -646,6 +676,7 @@ export function ItemSelector({
                 </button>
               </div>
             )}
+            <FieldError id={tagRule.errorId} message={tagRule.error} />
 
             {selectedTagIds.length > 0 && (
               <div className="mt-2 flex items-center gap-2">
