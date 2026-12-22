@@ -744,6 +744,8 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
           id: crypto.randomUUID(),
           emailHash: t.repo.hashEmail(newEmail()),
           ip: "unknown",
+          // 並列のほかのテストの、IP ごとの送信の数に入らない値
+          ipHash: "filler",
           kind: "sent",
           createdAt: new Date(at - (65 - i) * MIN),
         }))

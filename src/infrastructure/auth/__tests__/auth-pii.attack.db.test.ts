@@ -5,9 +5,9 @@ import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { createSoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
- * #306 段階 1 の移行の間を壊しにいくテスト（認証の route を通して実 DB で確かめる）
- * - 平文の行・復号できない行・書き戻しの後でも、ログアウトできて 500 にならない
- * - 切り替えの前に始めた操作を続けられる
+ * #306 の認証の記録の暗号化を壊しにいくテスト（認証の route を通して実 DB で確かめる）
+ * - migration で IP・User-Agent を消した行・復号できない行があっても、ログアウトできて 500 にならない
+ * - 平文の検証の行は使えない（段階 4）
  * - DB のエラーのログと応答に、メールアドレス・IP・User-Agent が出ない
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
@@ -62,7 +62,7 @@ function captureConsole() {
   }
 }
 
-describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB）", () => {
+describe.skipIf(!TEST_DB_URL)("認証の記録の暗号化への攻撃（実 DB）", () => {
   let client: import("postgres").Sql
   let db: import("drizzle-orm/postgres-js").PostgresJsDatabase<Schema>
   let schema: Schema
@@ -170,23 +170,24 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
     return row.n as number
   }
 
-  const makeSessionsPlain = (userId: string, ip: string) =>
-    client`UPDATE auth_sessions SET ip_address = ${ip}, user_agent = ${USER_AGENT} WHERE user_id = ${userId}`
+  /** 平文だったセッションに 0013 の migration を当てた形 */
+  const clearSessions = (userId: string) =>
+    client`UPDATE auth_sessions SET ip_address = NULL, user_agent = NULL WHERE user_id = ${userId}`
 
   describe("ログアウト", () => {
-    it("切り替えの前の平文のセッションで、ログアウトできる", async () => {
+    it("migration で IP と User-Agent が消えたセッションで、ログアウトできる", async () => {
       const t = setup()
       const { cookie, userId } = await t.login()
-      await makeSessionsPlain(userId, t.ip)
+      await clearSessions(userId)
       expect((await t.call("POST", "/sign-out", { body: {}, cookie })).status).toBe(200)
       expect(await sessionCount(userId)).toBe(0)
       expect(await t.userIdOf(cookie)).toBeFalsy()
     })
 
-    it("平文と暗号文のセッションが混ざる利用者も、すべての端末からログアウトできる", async () => {
+    it("IP の消えたセッションと暗号文のセッションが混ざる利用者も、すべての端末からログアウトできる", async () => {
       const t = setup()
       const a = await t.login()
-      await makeSessionsPlain(a.userId, t.ip)
+      await clearSessions(a.userId)
       // 再送の間隔（60 秒）を超えたことにする
       await client`UPDATE otp_events SET created_at = created_at - interval '2 minutes' WHERE email_hash = ${t.repo.hashEmail(t.email)}`
       const b = await t.login()
@@ -243,35 +244,9 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
     })
   })
 
-  describe("書き戻し（encrypt）の後", () => {
-    it("平文だったセッションと、切り替えの前に送ったコードが、暗号文になった後も使える", async () => {
-      const { decodeEncryptedValue, encodeEncryptedValue } = await import("@/infrastructure/db/drizzle/encryptedText")
-      const t = setup()
-      const { cookie, userId } = await t.login()
-      await makeSessionsPlain(userId, t.ip)
-      await client`UPDATE otp_events SET created_at = created_at - interval '2 minutes' WHERE email_hash = ${t.repo.hashEmail(t.email)}`
-      await t.send()
-      const identifier = createKeyedHasher(t.env.otpEventHmacKey, "authVerificationIdentifier")(`sign-in-otp-${t.email}`)
-      const value = `${await server.createOtpHasher(t.env.secret)(t.lastOtp())}:0`
-      await client`UPDATE auth_verifications SET identifier = ${`sign-in-otp-${t.email}`}, value = ${value} WHERE identifier = ${identifier}`
-
-      // ほかのテストのファイルの行を書き換えないように、この 2 行だけを書き戻しと同じ形にする
-      const enc = (v: string, table: string, column: string) => encodeEncryptedValue(v, { table, column })
-      await client`UPDATE auth_sessions SET ip_address = ${enc(t.ip, "auth_sessions", "ip_address")},
-        user_agent = ${enc(USER_AGENT, "auth_sessions", "user_agent")} WHERE user_id = ${userId}`
-      await client`UPDATE auth_verifications SET value = ${enc(value, "auth_verifications", "value")}
-        WHERE identifier = ${`sign-in-otp-${t.email}`}`
-      const [raw] = await client`SELECT ip_address FROM auth_sessions WHERE user_id = ${userId}`
-      expect(decodeEncryptedValue(raw.ip_address, { table: "auth_sessions", column: "ip_address" })).toBe(t.ip)
-
-      expect((await t.call("GET", "/get-session", { cookie })).status).toBe(200)
-      expect((await t.signIn(t.lastOtp())).status).toBe(200)
-    })
-  })
-
-  describe("切り替えの前に始めたパスキーの操作", () => {
+  describe("平文のパスキーのチャレンジ", () => {
     /** パスキーのチャレンジの行を、切り替えの前の形（平文の identifier と value）にする */
-    async function makeLegacyChallenge(t: ReturnType<typeof setup>, optionsRes: Response) {
+    async function makePlainChallenge(t: ReturnType<typeof setup>, optionsRes: Response) {
       const cookie = optionsRes.headers.getSetCookie().find((c) => c.includes("passkey"))!
       const signed = decodeURIComponent(cookie.split(";")[0].slice(cookie.indexOf("=") + 1))
       const token = signed.slice(0, signed.lastIndexOf("."))
@@ -281,33 +256,31 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
         .from(schema.authVerifications)
         .where(drizzle.eq(schema.authVerifications.identifier, hashed))
       await client`UPDATE auth_verifications SET identifier = ${token}, value = ${row.value} WHERE identifier = ${hashed}`
+      return { token, value: row.value }
     }
 
-    it("平文のチャレンジで、登録とパスキーのログインを完了できる", async () => {
+    it("平文の行では登録を完了できず、応答とログにメールアドレスとチャレンジを出さない", async () => {
       const t = setup()
       const { cookie, userId } = await t.login()
-      const authenticator = createSoftAuthenticator()
-
       const regRes = await t.call("GET", "/passkey/generate-register-options", { cookie })
       expect(regRes.status).toBe(200)
-      const regOptions = await regRes.json()
-      await makeLegacyChallenge(t, regRes)
-      const verified = await t.call("POST", "/passkey/verify-registration", {
-        cookie: mergeCookies(cookie, regRes),
-        body: { response: authenticator.register({ challenge: regOptions.challenge, origin: ORIGIN, rpID: RP_ID }) },
-      })
-      expect(verified.status).toBe(200)
-
-      const authRes = await t.call("GET", "/passkey/generate-authenticate-options")
-      expect(authRes.status).toBe(200)
-      const authOptions = await authRes.json()
-      await makeLegacyChallenge(t, authRes)
-      const signedIn = await t.call("POST", "/passkey/verify-authentication", {
-        cookie: mergeCookies("", authRes),
-        body: { response: authenticator.authenticate({ challenge: authOptions.challenge, origin: ORIGIN, rpID: RP_ID }) },
-      })
-      expect(signedIn.status).toBe(200)
-      expect(await sessionCount(userId)).toBe(2)
+      const { challenge } = await regRes.json()
+      const plain = await makePlainChallenge(t, regRes)
+      expect(plain.value).toContain(t.email)
+      const logs = captureConsole()
+      try {
+        const res = await t.call("POST", "/passkey/verify-registration", {
+          cookie: mergeCookies(cookie, regRes),
+          body: { response: createSoftAuthenticator().register({ challenge, origin: ORIGIN, rpID: RP_ID }) },
+        })
+        expect(res.status).not.toBe(200)
+        expect(await client`SELECT id FROM passkeys WHERE user_id = ${userId}`).toHaveLength(0)
+        const out = `${await res.text()}\n${logs.text()}`
+        for (const secret of [t.email, plain.token, challenge as string]) expect(out).not.toContain(secret)
+      } finally {
+        logs.restore()
+        await client`DELETE FROM auth_verifications WHERE identifier = ${plain.token}`
+      }
     })
   })
 
@@ -324,8 +297,8 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
     })
   })
 
-  describe("切り替えをまたいだ送り直し", () => {
-    it("送り直した新しいコードでログインした後は、切り替えの前の古いコードは使えない", async () => {
+  describe("平文の行が残っているときの送り直し", () => {
+    it("送り直した新しいコードでログインでき、その後も平文の行の古いコードは使えない", async () => {
       const t = setup()
       await t.send()
       const oldOtp = t.lastOtp()
@@ -341,11 +314,12 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
       expect((await t.signIn(newOtp)).status).toBe(200)
       // 同じ数字になった場合も、使ったコードなので通らない
       expect((await t.signIn(oldOtp)).status).not.toBe(200)
+      await client`DELETE FROM auth_verifications WHERE identifier = ${`sign-in-otp-${t.email}`}`
     })
   })
 
   describe("DB のエラー", () => {
-    it("平文の IP を条件に持つ読み出しが失敗しても、応答とログに IP は出ない", async () => {
+    it("照合の記録の読み出しが失敗しても、応答とログに IP は出ない", async () => {
       const postgres = (await import("postgres")).default
       const slow = postgres(TEST_DB_URL!, {
         max: 2,
@@ -361,7 +335,7 @@ describe.skipIf(!TEST_DB_URL)("認証の記録の移行の間の攻撃（実 DB�
       const logs = captureConsole()
       try {
         let res!: Response
-        // 照合の記録の読み出し（移行の間の条件で、平文の IP が params に入る）を時間切れにする
+        // 照合の記録の読み出しを時間切れにする
         await client.begin(async (tx) => {
           await tx`LOCK TABLE otp_events IN ACCESS EXCLUSIVE MODE`
           res = await t.call("POST", server.SIGN_IN_OTP_PATH, { body: { email: ok.email, otp } })

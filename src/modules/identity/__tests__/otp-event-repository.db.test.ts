@@ -83,16 +83,17 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
 
   describe("IP の暗号化と HMAC（#306）", () => {
     type Kind = "sent" | "attempted" | "locked" | "unlocked" | "passkey_registered"
+    const BROKEN = `s1.9.${"A".repeat(60)}`
 
     async function rawRows(emailHash: string) {
-      return ctx.client<{ ip: string; ip_hash: string | null; kind: string }[]>`
+      return ctx.client<{ ip: string; ip_hash: string; kind: string }[]>`
         SELECT ip, ip_hash, kind FROM otp_events WHERE email_hash = ${emailHash} ORDER BY created_at, kind`
     }
 
-    /** 切り替えの前のコードが書いた行（ip は平文、ip_hash は NULL）。ip に暗号文を渡せば、書き戻しの後の行になる */
-    async function legacy(emailHash: string, kind: Kind, ip: string, at: Date) {
-      await ctx.client`INSERT INTO otp_events (id, email_hash, ip, kind, created_at)
-        VALUES (${crypto.randomUUID()}, ${emailHash}, ${ip}, ${kind}, ${at.toISOString().replace("Z", "")})`
+    /** 列の型を通さずに行を入れる。既定は、切り替えの前の行を 0013 の migration が直した形（ip_hash は legacy） */
+    async function insertRaw(emailHash: string, kind: Kind, ip: string, at: Date, ipHash = "legacy") {
+      await ctx.client`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind, created_at)
+        VALUES (${crypto.randomUUID()}, ${emailHash}, ${ip}, ${ipHash}, ${kind}, ${at.toISOString().replace("Z", "")})`
     }
 
     const ago = (ms: number) => new Date(Date.now() - ms)
@@ -121,79 +122,56 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
       expect(raw.ip_hash).toBe(repo.hashIp("unknown"))
     })
 
-    it("切り替えの前の平文の locked だけがあるときもロックされる", async () => {
+    it("ip_hash のない行は入らない（NOT NULL）", async () => {
       const { repo, email } = setup()
-      await legacy(repo.hashEmail(email), "locked", IP, ago(60 * MIN))
-      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "locked" })
-      expect(await repo.guardSend(email, IP)).toEqual({ kind: "silent", reason: "locked" })
-      // ロックは IP ごと
-      expect(await repo.guardSend(email, OTHER_IP)).toEqual({ kind: "send" })
+      await expect(
+        ctx.client`INSERT INTO otp_events (id, email_hash, ip, kind) VALUES (${crypto.randomUUID()}, ${repo.hashEmail(email)}, ${IP}, 'sent')`
+      ).rejects.toMatchObject({ code: "23502" })
     })
 
-    it("切り替えの前の平文の attempted が 9 件あるとき、次の照合でロックされる", async () => {
-      const { repo, email } = setup()
-      for (let i = 0; i < 9; i++) await legacy(repo.hashEmail(email), "attempted", IP, ago((60 - i) * MIN))
-      await repo.guardSend(email, IP)
-      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "verify", locksAfter: true })
-      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "locked" })
-    })
-
-    it("切り替えの前の平文の sent も「アドレス × IP」の上限に数える（最新の sent が平文の行のときも）", async () => {
-      const { repo, email } = setup()
-      for (let i = 0; i < 5; i++) await legacy(repo.hashEmail(email), "sent", IP, ago((50 - i * 10) * MIN))
-      expect(await repo.guardSend(email, IP)).toEqual({ kind: "silent", reason: "address-ip-limit" })
-      expect(await repo.guardSend(email, OTHER_IP)).toEqual({ kind: "send" })
-    })
-
-    it("切り替えの前の平文の行は、IP ごとの 1 日の送信の数にも、新しい行と合わせて数える", async () => {
+    it("切り替えの前の行（legacy）は、同じ IP の平文が ip に残っていても、IP ごとの上限とロックに数えない", async () => {
       const ip = "203.0.113.77"
-      const a = setup()
-      const b = setup()
-      await legacy(a.repo.hashEmail(a.email), "sent", ip, ago(60 * MIN))
-      await legacy(a.repo.hashEmail(a.email), "sent", ip, ago(25 * 60 * MIN))
-      await legacy(a.repo.hashEmail(a.email), "attempted", ip, ago(60 * MIN))
-      await b.repo.guardSend(b.email, ip)
-      expect(await a.repo.sentFromIpLast24h(ip)).toBe(2)
-      expect(await a.repo.sentFromIpLast24h("203.0.113.78")).toBe(0)
-    })
-
-    it("切り替えの前の平文のパスキーの登録も、IP ごとの上限に数える", async () => {
-      const ip = "203.0.113.79"
-      const other = setup()
-      const { repo, email } = setup()
-      for (let i = 0; i < 9; i++) await legacy(repo.hashEmail(other.email), "passkey_registered", ip, ago((60 - i) * MIN))
-      expect(await repo.guardPasskeyRegistration(email, ip)).toEqual({ kind: "allow" })
-      expect((await repo.guardPasskeyRegistration(email, ip)).kind).not.toBe("allow")
-      expect((await repo.checkPasskeyRegistration(email, ip)).kind).not.toBe("allow")
-    })
-
-    it("ip を復号できない行があっても、コードの送信と照合が動く", async () => {
       const { repo, email } = setup()
       const hash = repo.hashEmail(email)
-      const broken = `s1.9.${"A".repeat(60)}`
-      const log = vi.spyOn(console, "error").mockImplementation(() => {})
-      try {
-        // ip_hash のある行と、ない行（最新の sent・unlocked にも当たる）の両方
-        await ctx.client`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind, created_at)
-          VALUES (${crypto.randomUUID()}, ${hash}, ${broken}, ${repo.hashIp(IP)}, 'attempted', ${ago(30 * MIN).toISOString().replace("Z", "")})`
-        await legacy(hash, "unlocked", broken, ago(40 * MIN))
-        await legacy(hash, "sent", broken, ago(20 * MIN))
-        await legacy(hash, "attempted", broken, ago(19 * MIN))
-        expect(await repo.guardVerify(email, IP)).toEqual({ kind: "verify", locksAfter: false })
-        expect(await repo.guardSend(email, IP)).toEqual({ kind: "send" })
-        expect(log.mock.calls.flat().join(" ")).not.toContain(broken)
-      } finally {
-        log.mockRestore()
-      }
+      await insertRaw(hash, "locked", ip, ago(70 * MIN))
+      for (let i = 0; i < 9; i++) await insertRaw(hash, "attempted", ip, ago((60 - i) * MIN))
+      for (let i = 0; i < 5; i++) await insertRaw(hash, "sent", ip, ago((50 - i * 10) * MIN))
+      for (let i = 0; i < 10; i++) await insertRaw(hash, "passkey_registered", ip, ago((60 - i) * MIN))
+      expect(await repo.sentFromIpLast24h(ip)).toBe(0)
+      expect(await repo.guardSend(email, ip)).toEqual({ kind: "send" })
+      expect(await repo.sentFromIpLast24h(ip)).toBe(1)
+      expect(await repo.guardVerify(email, ip)).toEqual({ kind: "verify", locksAfter: false })
+      const other = setup()
+      expect(await other.repo.guardPasskeyRegistration(other.email, ip)).toEqual({ kind: "allow" })
     })
 
-    it("IP を復号できない行も、1 つのコードの 3 回には数える", async () => {
+    it("切り替えの前の行（legacy）も、再送の間隔・1 つのコードの 3 回・アドレス全体の数には数える", async () => {
       const { repo, email } = setup()
-      await repo.guardSend(email, IP, ago(5 * MIN))
+      const hash = repo.hashEmail(email)
+      await insertRaw(hash, "sent", IP, ago(30 * 1000))
+      expect(await repo.guardSend(email, IP)).toEqual({ kind: "silent", reason: "resend-interval" })
+      for (let i = 0; i < 3; i++) await insertRaw(hash, "attempted", IP, ago((20 - i) * 1000))
+      expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "code-attempts-exceeded" })
+      expect(await repo.addressCounts(email)).toEqual({ sentLast24h: 1, failuresSinceUnlockLast24h: 3 })
+    })
+
+    it.each([
+      ["平文", IP],
+      ["復号できない値", BROKEN],
+    ])("ip が%sの行があっても、送信・照合・通知の判定は ip を読まずに動く（ログも出さない）", async (_label, ip) => {
+      const { repo, email } = setup()
+      const hash = repo.hashEmail(email)
       const log = vi.spyOn(console, "error").mockImplementation(() => {})
       try {
-        for (let i = 0; i < 3; i++) await legacy(repo.hashEmail(email), "attempted", `s1.9.${"A".repeat(60)}`, ago((4 - i) * MIN))
-        expect(await repo.guardVerify(email, IP)).toEqual({ kind: "reject", reason: "code-attempts-exceeded" })
+        await insertRaw(hash, "unlocked", ip, ago(40 * MIN))
+        await insertRaw(hash, "attempted", ip, ago(30 * MIN), repo.hashIp(IP))
+        await insertRaw(hash, "sent", ip, ago(20 * MIN))
+        await insertRaw(hash, "attempted", ip, ago(19 * MIN))
+        expect(await repo.guardVerify(email, IP)).toEqual({ kind: "verify", locksAfter: false })
+        expect(await repo.guardSend(email, IP)).toEqual({ kind: "send" })
+        expect(await repo.notifyOnce(email)).toBe(false)
+        expect(await repo.checkPasskeyRegistration(email, IP)).toEqual({ kind: "allow" })
+        expect(log).not.toHaveBeenCalled()
       } finally {
         log.mockRestore()
       }
@@ -289,8 +267,8 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     const old = new Date(now.getTime() - 30 * DAY - MIN)
     const recent = new Date(now.getTime() - 23 * 60 * MIN)
     await ctx.db.insert(ctx.schema.otpEvents).values([
-      { id: crypto.randomUUID(), emailHash: repo.hashEmail(oldEmail), ip: IP, kind: "sent", createdAt: old },
-      { id: crypto.randomUUID(), emailHash: repo.hashEmail(oldEmail), ip: IP, kind: "sent", createdAt: recent },
+      { id: crypto.randomUUID(), emailHash: repo.hashEmail(oldEmail), ip: IP, ipHash: "x", kind: "sent", createdAt: old },
+      { id: crypto.randomUUID(), emailHash: repo.hashEmail(oldEmail), ip: IP, ipHash: "x", kind: "sent", createdAt: recent },
     ])
 
     // 新しいインスタンスの最初の送信のついでに消す
@@ -343,7 +321,7 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     const filler = Array.from({ length: 71 }, (_, i) => {
       const email = `${crypto.randomUUID()}@example.com`
       hashes.push(repo.hashEmail(email))
-      return { id: crypto.randomUUID(), emailHash: repo.hashEmail(email), ip: IP, kind: "sent", createdAt: new Date(now.getTime() - (i + 1) * MIN) }
+      return { id: crypto.randomUUID(), emailHash: repo.hashEmail(email), ip: IP, ipHash: "x", kind: "sent", createdAt: new Date(now.getTime() - (i + 1) * MIN) }
     })
     await ctx.db.insert(ctx.schema.otpEvents).values(filler)
     const results = await Promise.all(Array.from({ length: 5 }, () => repo.checkAlert(now)))
@@ -377,13 +355,17 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     // 攻撃者が別の IP から、ロックの後の時刻の行を 1200 件積む
     const hash = repo.hashEmail(email)
     const base = Date.now() - 5 * MIN
-    const rowsToAdd = Array.from({ length: 1200 }, (_, i) => ({
-      id: crypto.randomUUID(),
-      emailHash: hash,
-      ip: `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`,
-      kind: i % 4 === 0 ? "sent" : "attempted",
-      createdAt: new Date(base + i * 100),
-    }))
+    const rowsToAdd = Array.from({ length: 1200 }, (_, i) => {
+      const ip = `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`
+      return {
+        id: crypto.randomUUID(),
+        emailHash: hash,
+        ip,
+        ipHash: repo.hashIp(ip),
+        kind: i % 4 === 0 ? "sent" : "attempted",
+        createdAt: new Date(base + i * 100),
+      }
+    })
     for (let i = 0; i < rowsToAdd.length; i += 300) {
       await ctx.db.insert(ctx.schema.otpEvents).values(rowsToAdd.slice(i, i + 300))
     }

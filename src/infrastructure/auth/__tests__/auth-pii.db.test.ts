@@ -6,7 +6,8 @@ import { createSoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
  * 認証の記録（セッション・検証・回数制限・otp_events）にメールアドレスと IP の平文が残らないことと、
- * 切り替えの前の平文の行があってもログインが続くこと（#306 の段階 1）を、認証の route を通して実 DB で確かめる
+ * 平文の値を受け付けないこと（#306 の段階 4）を、認証の route を通して実 DB で確かめる。
+ * 平文の行が残った DB に migration を当てた後の動きは auth-pii-contract-migration.db.test.ts
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  * IP が取れない場合は auth-pii-no-ip.db.test.ts（NODE_ENV を変えて流すため、ファイルを分けている）
@@ -179,21 +180,31 @@ describe.skipIf(!TEST_DB_URL)("認証の記録のメールと IP（実 DB）", (
       expect(await t.callProtected(cookie)).toEqual([])
     })
 
-    it("切り替えの前の平文の IP・User-Agent のセッションでも、ログインが続く（期限の延長も）", async () => {
-      const t = setup()
-      const { cookie, userId } = await t.login()
-      await client`UPDATE auth_sessions SET ip_address = ${t.ip}, user_agent = ${USER_AGENT},
-        expires_at = now() + interval '28 days', updated_at = now() - interval '2 days' WHERE user_id = ${userId}`
-      const res = await t.call("GET", "/get-session", { cookie })
-      expect(res.status).toBe(200)
-      expect((await res.json()).session).toMatchObject({ ipAddress: t.ip, userAgent: USER_AGENT })
-      expect(await t.callProtected(cookie)).toEqual([])
-    })
+    it.each(["ip_address", "user_agent"])(
+      "%s に平文が入ったセッションは断り、応答とログに値を出さない",
+      async (column) => {
+        const t = setup()
+        const { cookie, userId } = await t.login()
+        const plain = `plain-${crypto.randomUUID()}`
+        await client`UPDATE auth_sessions SET ${client(column)} = ${plain} WHERE user_id = ${userId}`
+        const log = vi.spyOn(console, "error").mockImplementation(() => {})
+        try {
+          const res = await t.call("GET", "/get-session", { cookie })
+          expect(res.status).toBe(500)
+          expect(await res.text()).not.toContain(plain)
+          await expect(t.callProtected(cookie)).rejects.toThrow()
+          expect(log.mock.calls.flat().map(String).join("\n")).not.toContain(plain)
+        } finally {
+          log.mockRestore()
+        }
+      }
+    )
 
-    it("切り替えの前の、空文字や NULL の IP・User-Agent のセッションでも、ログインが続く", async () => {
+    it("migration で IP・User-Agent が NULL になったセッションでも、ログインが続く（期限の延長も）", async () => {
       const t = setup()
       const { cookie, userId } = await t.login()
-      await client`UPDATE auth_sessions SET ip_address = '', user_agent = NULL WHERE user_id = ${userId}`
+      await client`UPDATE auth_sessions SET ip_address = NULL, user_agent = NULL,
+        expires_at = now() + interval '28 days', updated_at = now() - interval '2 days' WHERE user_id = ${userId}`
       expect((await t.call("GET", "/get-session", { cookie })).status).toBe(200)
       expect(await t.callProtected(cookie)).toEqual([])
     })
@@ -230,7 +241,11 @@ describe.skipIf(!TEST_DB_URL)("認証の記録のメールと IP（実 DB）", (
       const options = await optionsRes.json()
       expect(await dump("auth_verifications")).not.toContain(t.email)
       // 復号すればメールアドレスの入った JSON なので、暗号化していなければ残っていた
-      const values = await db.select({ value: schema.authVerifications.value }).from(schema.authVerifications)
+      // （並列のほかのテストが平文の行を作ることがあるので、暗号文の行だけを復号する）
+      const values = await db
+        .select({ value: schema.authVerifications.value })
+        .from(schema.authVerifications)
+        .where(drizzle.sql`left(auth_verifications.value, 3) = 's1.'`)
       expect(values.some((v) => v.value.includes(t.email))).toBe(true)
 
       const res = await t.call("POST", "/passkey/verify-registration", {
@@ -242,34 +257,29 @@ describe.skipIf(!TEST_DB_URL)("認証の記録のメールと IP（実 DB）", (
       expect(res.status).toBe(200)
     })
 
-    /** いま送ったコードの行を、切り替えの前のコードが書いた形（平文の identifier と value）にする */
-    async function makeLegacyOtp(t: ReturnType<typeof setup>) {
+    it.each([
+      ["平文", false],
+      ["暗号文", true],
+    ])("identifier が平文の行のコード（value は%s）では、期限切れと同じ応答になり、照合に数えない", async (_label, keepValue) => {
+      const t = setup()
+      await t.send()
       const hashed = createKeyedHasher(t.env.otpEventHmacKey, "authVerificationIdentifier")(`sign-in-otp-${t.email}`)
+      const identifier = `sign-in-otp-${t.email}`
       const value = `${await server.createOtpHasher(t.env.secret)(t.lastOtp())}:0`
-      const updated = await client`UPDATE auth_verifications SET identifier = ${`sign-in-otp-${t.email}`}, value = ${value}
-        WHERE identifier = ${hashed} RETURNING id`
+      const updated = keepValue
+        ? await client`UPDATE auth_verifications SET identifier = ${identifier} WHERE identifier = ${hashed} RETURNING id`
+        : await client`UPDATE auth_verifications SET identifier = ${identifier}, value = ${value} WHERE identifier = ${hashed} RETURNING id`
       expect(updated).toHaveLength(1)
-    }
-
-    it("切り替えの前に送ったコードでログインできる", async () => {
-      const t = setup()
-      await t.send()
-      await makeLegacyOtp(t)
-      expect((await t.signIn(t.lastOtp())).status).toBe(200)
-      expect(await dump("auth_verifications")).not.toContain(t.email)
-    })
-
-    it("切り替えの前に送ったコードも 3 回までしか照合できず、書き直した行にメールアドレスは残らない", async () => {
-      const t = setup()
-      await t.send()
-      await makeLegacyOtp(t)
-      const otp = t.lastOtp()
-      const wrong = otp === "000000" ? "111111" : "000000"
-      expect((await t.signIn(wrong)).status).toBe(400)
-      expect(await dump("auth_verifications")).not.toContain(t.email)
-      await t.signIn(wrong)
-      await t.signIn(wrong)
-      expect((await t.signIn(otp)).status).toBe(403)
+      try {
+        const res = await t.signIn(t.lastOtp())
+        expect(res.status).toBe(400)
+        expect((await res.json()).code).toBe("OTP_EXPIRED")
+        const attempts = await client`SELECT id FROM otp_events
+          WHERE email_hash = ${t.repo.hashEmail(t.email)} AND kind = 'attempted'`
+        expect(attempts).toHaveLength(0)
+      } finally {
+        await client`DELETE FROM auth_verifications WHERE identifier = ${identifier}`
+      }
     })
   })
 

@@ -249,22 +249,23 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       expect(result).toMatchObject({ processed: 4, skipped: 0, remaining: 0 })
       for (const value of await rawAuthValues(ids)) expect(value).toMatch(/^s1\.1\./)
       expect(await appAuthValues(ids)).toEqual(AUTH_VALUES)
-      // 書き戻しは ip_hash を埋めない（だから切り替えから 24 時間待って流す。design の「本番の手順」）
+      // 書き戻しは ip_hash を変えない
       const [event] = await ctx.raw`SELECT ip_hash FROM otp_events WHERE id = ${ids.event}`
-      expect(event.ip_hash).toBeNull()
+      expect(event.ip_hash).toBe("legacy")
     })
   })
 
   const AUTH_VALUES = ["203.0.113.5", "TestBrowser/1.0", '{"name":"taro@example.com"}', "203.0.113.5"]
 
-  /** 切り替えの前のコードが書いた、平文の認証の記録 */
+  /** 平文の認証の記録（書き戻す前のバックアップやブランチを戻したとき） */
   async function plainAuthRecords(user: string) {
     const ids = { session: crypto.randomUUID(), verification: crypto.randomUUID(), event: crypto.randomUUID() }
     await ctx.raw`INSERT INTO auth_sessions (id, expires_at, token, ip_address, user_agent, user_id)
       VALUES (${ids.session}, now() + interval '1 day', ${ids.session}, ${AUTH_VALUES[0]}, ${AUTH_VALUES[1]}, ${user})`
     await ctx.raw`INSERT INTO auth_verifications (id, identifier, value, expires_at)
       VALUES (${ids.verification}, 'x', ${AUTH_VALUES[2]}, now() + interval '5 minutes')`
-    await ctx.raw`INSERT INTO otp_events (id, email_hash, ip, kind) VALUES (${ids.event}, 'h', ${AUTH_VALUES[3]}, 'sent')`
+    await ctx.raw`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind)
+      VALUES (${ids.event}, 'h', ${AUTH_VALUES[3]}, 'legacy', 'sent')`
     return ids
   }
 
