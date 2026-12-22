@@ -388,6 +388,79 @@ async function expectNamesOnScreen(page: Page, { names, list }: Awaited<ReturnTy
   await expect(page.getByText(names.bought)).toBeVisible()
 }
 
+/** 端末のユーザーの DB にある、個人の行と送信待ちの、暗号化する列の値（解かないまま）。closeKey なら、置いた鍵を消す */
+async function localValues(page: Page, closeKey = false): Promise<string[]> {
+  return page.evaluate(async (closeKey) => {
+    const done = <T,>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    const name = (await indexedDB.databases()).find((db) => db.name?.startsWith("ShoppingMemosDB-u-"))?.name
+    if (!name) return []
+    const db = await done(indexedDB.open(name))
+    try {
+      type Row = { name?: string; memo?: string; location?: string; patch?: Row }
+      const all = (table: string) => done<Row[]>(db.transaction(table).objectStore(table).getAll())
+      const rows = (await Promise.all(["tags", "items", "lists", "listItems"].map(all))).flat()
+      const queued = (await all("syncQueue")).map((op) => op.patch ?? {})
+      if (closeKey) await done(db.transaction("keyStore", "readwrite").objectStore("keyStore").delete("key"))
+      return [...rows, ...queued].flatMap((row) => [row.name, row.memo, row.location]).filter((value): value is string => !!value)
+    } finally {
+      db.close()
+    }
+  }, closeKey)
+}
+
+test("端末の DB の値も e1 で、鍵が閉じている間に届いた変更は、鍵を開くと読める", async ({ page, browser }) => {
+  await loginWithOtp(page, uniqueEmail("local"), { showKeySetup: true })
+  const data = await pushPlainData(page)
+  await page.goto("/")
+  const recoveryKey = await finishSetup(page)
+  await waitForEncryption(page.request)
+  await expect(page.getByText(data.names.item)).toBeVisible()
+
+  // 論理削除された商品のほかは、端末にもすべてあり、どれも e1
+  const kept = Object.keys(data.names).length - 1
+  await expect.poll(async () => (await localValues(page)).filter((value) => value.startsWith("e1.")).length).toBe(kept)
+  expect(await localValues(page)).toHaveLength(kept)
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  try {
+    await other.addCookies(await page.context().cookies())
+    const second = await other.newPage()
+    await second.goto("/")
+    await second.getByTestId("recovery-key-input").fill(recoveryKey)
+    await second.getByTestId("unlock-recovery-submit").click()
+    await expect(second.getByText(data.names.item)).toBeVisible()
+
+    // 1 台目の鍵を閉じる
+    await localValues(page, true)
+    await page.reload()
+    await expect(page.getByTestId("key-unlock")).toBeVisible()
+    await expect(page.getByText(data.names.item)).toHaveCount(0)
+
+    // 2 台目で商品を足す。名前は、localStorage・sessionStorage に平文で残らない
+    const added = `後からの豆腐${Date.now().toString(36)}`
+    await second.getByTestId("fab-add-item").click()
+    await second.getByTestId("item-name-input").fill(added)
+    await second.getByTestId("item-add-close").click()
+    await expect.poll(async () => (await rawValues(second)).length).toBe(Object.keys(data.names).length + 1)
+    expect(await second.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain(added)
+
+    // 鍵が閉じたままの 1 台目にも e1 のまま届き、解除すると読める
+    await page.reload()
+    await expect.poll(async () => (await localValues(page)).length, { timeout: 30_000 }).toBe(kept + 1)
+    for (const value of await localValues(page)) expect(value).toMatch(/^e1\.p1\./)
+    await expect(page.getByTestId("key-unlock")).toBeVisible()
+    await page.getByTestId("recovery-key-input").fill(recoveryKey)
+    await page.getByTestId("unlock-recovery-submit").click()
+    await expect(page.getByText(added)).toBeVisible()
+  } finally {
+    await other.close()
+  }
+})
+
 test("平文のデータは鍵の準備の後にすべて e1 になり、画面の名前は変わらない", async ({ page }) => {
   await loginWithOtp(page, uniqueEmail("all-tables"), { showKeySetup: true })
   const data = await pushPlainData(page)
