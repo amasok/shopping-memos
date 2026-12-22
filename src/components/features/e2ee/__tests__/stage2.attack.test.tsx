@@ -14,6 +14,7 @@ import {
   serverError,
   USER,
 } from "./fakeE2ee"
+import type { KeySet } from "../useE2eeApi"
 
 /** 鍵の準備と解除を壊しにいくテスト（#299 の段階 2） */
 const state = vi.hoisted(() => ({
@@ -188,7 +189,7 @@ describe("サーバーが返す鍵の組が信用できないとき", () => {
       { id: "r", kind: "recovery", ref: "", target: "account_key", targetVersion: 1, wrapped: input.recoveryWrap },
       { id: "a", kind: "account", ref: "", target: "data_key", targetVersion: 1, wrapped: input.accountWrap },
     ]
-    return { secret, keySet: { ...server.keySet!, wraps: wraps as never } }
+    return { secret, keySet: { ...server.keySet!, wraps: wraps as unknown as KeySet["wraps"] } }
   }
 
   it("ほかの利用者の包みに差し替えると、復旧キーが合っても解けない", async () => {
