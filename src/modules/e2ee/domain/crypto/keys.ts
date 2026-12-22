@@ -1,0 +1,72 @@
+import { KEY_BYTES, assertKeyBytes, fromBase64Url, randomBytes, sha256, toBase64Url, utf8, type Bytes } from "./bytes"
+
+/**
+ * 鍵の階層（#299。design.md の D1）
+ *
+ * PRF・復旧キー ─HKDF→ KEK ─包む→ AK ─HKDF→ wrapKey ─包む→ DK ─暗号化→ 値
+ *
+ * AK そのものは暗号の処理に使わず、HKDF の入力にだけ使う（用途ごとに鍵を分ける）
+ */
+
+const INFO = {
+  kekPasskey: "shopping-memos/e2ee/kek/passkey/v1",
+  kekRecovery: "shopping-memos/e2ee/kek/recovery/v1",
+  wrap: "shopping-memos/e2ee/wrap/v1",
+  auth: "shopping-memos/e2ee/auth/v1",
+} as const
+
+/** 復旧キーの秘密の部分のバイト数（128 ビット） */
+export const RECOVERY_SECRET_BYTES = 16
+
+/** HKDF-SHA256 で 32 バイトを導く。入力は十分な乱数だけ（遅い KDF は使わない） */
+export async function hkdf(secret: Bytes, salt: Bytes, info: Bytes): Promise<Bytes> {
+  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"])
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, base, KEY_BYTES * 8))
+}
+
+/** 取り出せない AES-256-GCM の鍵にする */
+export async function importAesKey(raw: Bytes): Promise<CryptoKey> {
+  assertKeyBytes(raw)
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"])
+}
+
+/** アカウントの鍵（AK）を作る */
+export function generateAccountKey(): Bytes {
+  return randomBytes(KEY_BYTES)
+}
+
+/** 個人のデータの鍵（DK）を作る */
+export function generateDataKey(): Bytes {
+  return randomBytes(KEY_BYTES)
+}
+
+/** パスキーの PRF の出力（32 バイト）から、AK を包む鍵 */
+export async function derivePasskeyKek(prfOutput: Bytes, userId: string): Promise<CryptoKey> {
+  assertKeyBytes(prfOutput)
+  return importAesKey(await hkdf(prfOutput, utf8(userId), utf8(INFO.kekPasskey)))
+}
+
+/** 復旧キーの秘密の部分（parseRecoveryKey の値）から、AK を包む鍵 */
+export async function deriveRecoveryKek(secret: Bytes, userId: string): Promise<CryptoKey> {
+  if (secret.length !== RECOVERY_SECRET_BYTES) throw new Error("復旧キーの長さが違います")
+  return importAesKey(await hkdf(secret, utf8(userId), utf8(INFO.kekRecovery)))
+}
+
+/** AK から、DK を包む鍵 */
+export async function deriveWrapKey(accountKey: Bytes, userId: string): Promise<CryptoKey> {
+  assertKeyBytes(accountKey)
+  return importAesKey(await hkdf(accountKey, utf8(userId), utf8(INFO.wrap)))
+}
+
+/** AK から、鍵を持つことの証し（authKey）。base64url。包みを変える要求にだけ入れ、ログ・エラーに出さない */
+export async function deriveAuthKey(accountKey: Bytes, userId: string): Promise<string> {
+  assertKeyBytes(accountKey)
+  return toBase64Url(await hkdf(accountKey, utf8(userId), utf8(INFO.auth)))
+}
+
+/** サーバーに置く SHA-256(authKey)。base64url。ハッシュの入力は authKey の 32 バイト（文字列ではない） */
+export async function hashAuthKey(authKey: string): Promise<string> {
+  const bytes = fromBase64Url(authKey)
+  assertKeyBytes(bytes)
+  return toBase64Url(await sha256(bytes))
+}
