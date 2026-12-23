@@ -55,13 +55,16 @@ async function withOwnConnection<T>(
   }
 }
 
-/** 作り直しの写し（resetCopy.ts）が、この端末にあるか。読めなければ例外 */
+/** 作り直しの写し。個人の行（resetCopy.ts）と、グループの鍵（groupKeyResetCopy.ts） */
+const RESET_COPIES: KeyStoreRecord["id"][] = ["resetCopy", "groupKeyResetCopy"]
+
+/** 作り直しの写しが、この端末にあるか。読めなければ例外 */
 export const hasResetCopy = (userId: string): Promise<boolean> =>
-  withOwnConnection(userId, async (db) => (await db.keyStore.get("resetCopy")) !== undefined, false)
+  withOwnConnection(userId, async (db) => (await db.keyStore.bulkGet(RESET_COPIES)).some((copy) => copy !== undefined), false)
 
 /** 作り直しの写しを消す（利用者が、消えると確かめてログアウトしたときだけ） */
 export const removeResetCopy = (userId: string): Promise<void> =>
-  withOwnConnection(userId, (db) => db.keyStore.delete("resetCopy"), undefined)
+  withOwnConnection(userId, (db) => db.keyStore.bulkDelete(RESET_COPIES), undefined)
 
 /** 端末の鍵を、ユーザーごとの DB の keyStore に置く（#299 の段階 3） */
 export const deviceKeyStore: DeviceKeyStore = {
