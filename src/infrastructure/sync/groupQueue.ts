@@ -1,6 +1,7 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
+import { sealChecked } from "@/modules/e2ee/application/client/groupHandover"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
-import { decryptValue, encryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { decryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
 import { needsCompoundBackfill } from "./backfillCompoundPatch"
@@ -178,7 +179,7 @@ async function resealPatch(
       if ("keyId" in to && to.keyId === from.keyId) continue
       plain = await decryptValue(from, cell, value)
     }
-    patch[column] = await encryptValue(to, cell, plain)
+    patch[column] = await sealChecked(to, cell, plain)
   }
   return patch
 }
@@ -244,6 +245,29 @@ export async function resealQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise
       })
     }
     if (!isOvertaken) return
+  }
+}
+
+/**
+ * 暗号化を始めたグループの操作に残った平文を、今の鍵で書き換える（切り替えの後）。未送信のものは送り直せる形にし、
+ * 送信できなかった変更は、値だけを替えてそのまま残す（一覧に名前を出し、利用者が破棄するため）
+ */
+export async function sealGroupQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise<void> {
+  const { groups } = keys
+  if (!groups) return
+  await resealQueue(db, keys)
+  for (const op of await db.syncQueue.filter((candidate) => candidate.status === "failed" && hasPlainValues(candidate)).toArray()) {
+    const { groupId } = await scopeOfOperation(db, op)
+    const isMoved = op.groupId !== undefined && op.groupId !== groupId
+    const key = groupId && !isMoved && !groups.isRotating(groupId) ? groups.currentKey(groupId) : null
+    if (!groupId || !key) continue
+    // 平文と一緒に解けない値が入っている操作は、替えずに残す
+    const patch = await resealPatch(op, key, (keyId) => groups.keyOf(groupId, keyId)).catch(() => null)
+    if (!patch) continue
+    await db.transaction("rw", db.syncQueue, async () => {
+      const current = await db.syncQueue.get(op.id)
+      if (JSON.stringify(current) === JSON.stringify(op)) await db.syncQueue.update(op.id, { patch })
+    })
   }
 }
 

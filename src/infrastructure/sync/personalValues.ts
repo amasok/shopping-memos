@@ -3,7 +3,7 @@ import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { getMeta } from "@/lib/db/meta"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
-import type { ValueKey } from "@/modules/e2ee/domain/crypto"
+import type { GroupValueKey, ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
@@ -266,23 +266,32 @@ function plainValuesOf(table: SyncPullEntity, row: ServerRow): Record<string, st
   return Object.keys(values).length > 0 ? values : null
 }
 
-/** 端末の個人の行のうち、平文の値があるもの（limit 件まで） */
-async function plaintextRows(db: ShoppingMemosDB, limit: number) {
-  const groupLists = new Set((await db.lists.filter((list) => Boolean(list.groupId)).primaryKeys()) as string[])
-  const personalLists = new Set((await db.lists.filter((list) => !list.groupId).primaryKeys()) as string[])
-  const isPersonal = (table: SyncPullEntity, row: StoredRow) => {
+/** 行のスコープ（グループの ID。個人の行なら空）の鍵。そのスコープの行を書き換えないなら null */
+type ScopeKeyOf = (groupId: string | undefined) => ValueKey | GroupValueKey | null
+
+interface PlaintextRow {
+  table: SyncPullEntity
+  id: string
+  groupId: string | undefined
+  values: Record<string, string>
+}
+
+/** 端末の、書き換える鍵のあるスコープの行のうち、平文の値があるもの（limit 件まで） */
+async function plaintextRows(db: ShoppingMemosDB, limit: number, keyOf: ScopeKeyOf): Promise<PlaintextRow[]> {
+  const listGroups = new Map<string, string | undefined>()
+  await db.lists.each((list) => void listGroups.set(list.id, list.groupId || undefined))
+  const scopeOf = (table: SyncPullEntity, row: StoredRow) => {
     const listId = String(row.listId)
-    if (table === "listItems" && (groupLists.has(listId) || personalLists.has(listId))) return personalLists.has(listId)
-    return !groupIdOf(row)
+    return table === "listItems" && listGroups.has(listId) ? listGroups.get(listId) : groupIdOf(row) || undefined
   }
-  const found: { table: SyncPullEntity; id: string; values: Record<string, string> }[] = []
+  const found: PlaintextRow[] = []
   for (const table of ROW_TABLES) {
     const rows = await db
       .table<StoredRow>(table)
-      .filter((row) => isPersonal(table, row) && plainValuesOf(table, row) !== null)
+      .filter((row) => keyOf(scopeOf(table, row)) !== null && plainValuesOf(table, row) !== null)
       .limit(limit - found.length)
       .toArray()
-    for (const row of rows) found.push({ table, id: row.id, values: plainValuesOf(table, row)! })
+    for (const row of rows) found.push({ table, id: row.id, groupId: scopeOf(table, row), values: plainValuesOf(table, row)! })
     if (found.length >= limit) break
   }
   return found
@@ -292,18 +301,27 @@ async function plaintextRows(db: ShoppingMemosDB, limit: number) {
 const asUtf8 = (value: string) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(value))
 
 /**
- * 端末の個人の行の平文を `e1.` に書き換える（#299 の段階 4 の、端末の中の移行。サーバーには送らない）。
+ * 端末の行の平文を、行のスコープの鍵で書き換える（サーバーには送らない）。
  * 途中で止まっても、次の同期で残りから続く。暗号化はトランザクションの外でするので、書くときに、値もグループも
- * 読んだときから変わっていないことを確かめる。変わっていた行は、読み直してもう一度見る
+ * 読んだときから変わっていないことを確かめる。変わっていた行は、読み直してもう一度見る。
+ * isRetired は、書くトランザクションの中で、この鍵で書いてはいけなくなったかを確かめる
  */
-export async function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldStop: () => boolean = () => false): Promise<void> {
+async function sealRows(
+  db: ShoppingMemosDB,
+  keyOf: ScopeKeyOf,
+  shouldStop: () => boolean,
+  isRetired: () => Promise<boolean> = async () => false
+): Promise<void> {
   const tables = [db.tags, db.items, db.lists, db.listItems, db.meta]
   for (let round = 0; round < MAX_SEAL_ROUNDS && !shouldStop(); round++) {
-    const rows = await db.transaction("r", tables, () => plaintextRows(db, SEAL_BATCH))
+    const rows = await db.transaction("r", tables, () => plaintextRows(db, SEAL_BATCH, keyOf))
     if (rows.length === 0) return
     const sealed = await Promise.all(
       rows.map(async (row) => {
         const name = E2EE_TABLE_OF_ROWS[row.table]
+        const key = keyOf(row.groupId)
+        // 読んだ後に鍵が閉じた
+        if (!key) return { ...row, sealed: null }
         const values = await sealRecord(key, name, row.id, row.values)
         // 解いて元の値に戻ることを確かめる（戻せない値で、ただ 1 つの値を上書きしないため）
         const opened = await openRecord(key, name, row.id, values, true)
@@ -312,20 +330,35 @@ export async function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldSt
         return { ...row, sealed: values }
       })
     )
-    const isRetired = await db.transaction("rw", tables, async () => {
-      // ほかのタブが、作り直しの後の世代に替えた
-      if (((await getMeta(db, "dataGeneration")) ?? key.version) > key.version) return true
+    const isStopped = await db.transaction("rw", tables, async () => {
+      if (await isRetired()) return true
       const current = await currentRows(db, sealed)
       const groupOf = await rowGroupsOf(db, current)
-      for (const { table, id, values, sealed: next } of sealed) {
+      for (const { table, id, groupId, values, sealed: next } of sealed) {
         const row = current[table]!.find((candidate) => candidate.id === id)
-        if (!row || groupOf.get(row)) continue
+        if (!next || !row || groupOf.get(row) !== groupId) continue
         if (JSON.stringify(plainValuesOf(table, row)) === JSON.stringify(values)) await db.table(table).update(id, next)
       }
       return false
     })
-    if (isRetired) return
+    if (isStopped) return
   }
+}
+
+/** 端末の個人の行の平文を `e1.p` に書き換える（#299 の段階 4 の、端末の中の移行） */
+export function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldStop: () => boolean = () => false): Promise<void> {
+  // ほかのタブが、作り直しの後の世代に替えた
+  const isRetired = async () => ((await getMeta(db, "dataGeneration")) ?? key.version) > key.version
+  return sealRows(db, (groupId) => (groupId ? null : key), shouldStop, isRetired)
+}
+
+/** 暗号化を始めたグループの行に残った平文を、今のグループの鍵で `e1.g` に書き換える（#300 の切り替え） */
+export async function sealGroupRows(
+  db: ShoppingMemosDB,
+  groups: Pick<GroupKeyView, "currentKey" | "isRotating">,
+  shouldStop: () => boolean = () => false
+): Promise<void> {
+  await sealRows(db, (groupId) => (groupId && !groups.isRotating(groupId) ? groups.currentKey(groupId) : null), shouldStop)
 }
 
 /** 同じ行の、端末の今の値 */

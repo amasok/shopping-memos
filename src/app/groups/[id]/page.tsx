@@ -14,8 +14,10 @@ import { type GroupMember } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroup } from "@/hooks/data"
+import { codeOf } from "@/modules/e2ee/application/client/groupHandover"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { isInviteCodeExpired } from "@/modules/identity/domain/entities/InviteCode"
+import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import {
   Check,
   Copy,
@@ -36,17 +38,21 @@ import { useEffect, useState } from "react"
 /** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
 
+const isConflict = (error: unknown) => (error as { data?: { code?: unknown } | null } | null)?.data?.code === "CONFLICT"
+
 export default function GroupDetailPage() {
   const params = useParams()
   const router = useRouter()
   const { user } = useAuth()
-  const { showError } = useToast()
+  const { showError, showToast } = useToast()
   const groupId = params.id as string
 
   const [showMenu, setShowMenu] = useState(false)
   const [isEditingName, setIsEditingName] = useState(false)
   const [editName, setEditName] = useState("")
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  /** 消すと読めなくなるものがあると、サーバーに断られた */
+  const [losesData, setLosesData] = useState(false)
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [showInviteSheet, setShowInviteSheet] = useState(false)
   const [isRegeneratingCode, setIsRegeneratingCode] = useState(false)
@@ -61,7 +67,9 @@ export default function GroupDetailPage() {
   const hintRef = offlineDisabled ? ONLINE_ONLY_HINT_ID : undefined
 
   // サーバーからグループとメンバーを取得
-  const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups, sealName } = useGroup({ groupId })
+  const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups, syncNow, sealName } = useGroup({
+    groupId,
+  })
 
   const isLoading = isGroupLoading
   // メンバー情報からオーナーかどうかを判定
@@ -115,9 +123,17 @@ export default function GroupDetailPage() {
   const handleSaveName = async () => {
     // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
     if (!editName.trim() || offlineDisabled) return
+    // 暗号化したグループなら今の鍵で包んで送る（鍵待ちなら送らない。#300）
+    const send = async () => updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(editName.trim()) })
     try {
-      // 暗号化したグループなら今の鍵で包んで送る（鍵待ちなら送らない。#300）
-      await updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(editName.trim()) })
+      try {
+        await send()
+      } catch (error) {
+        if (!isConflict(error)) throw error
+        // 切り替えか鍵の入れ替えを、この端末がまだ知らなかった。鍵を受け取ってから 1 回だけ送り直す
+        await syncNow()
+        await send()
+      }
       setIsEditingName(false)
     } catch (error) {
       console.error("Failed to update group name:", error)
@@ -180,13 +196,32 @@ export default function GroupDetailPage() {
   const handleDeleteGroup = async () => {
     setIsProcessing(true)
     try {
-      await deleteGroupMutation.mutateAsync({ id: groupId })
+      await deleteGroupMutation.mutateAsync(losesData ? { id: groupId, confirmDataLoss: true } : { id: groupId })
       syncGroups()
       router.push("/groups")
     } catch (error) {
+      setIsProcessing(false)
+      if (codeOf(error) === E2EE_ERRORS.groupDeleteLosesData) {
+        // 鍵待ちのオーナー。失うものを示して、もう一度確かめる（#300）
+        setLosesData(true)
+        return
+      }
       console.error("Failed to delete group:", error)
       showError("削除できませんでした")
-      setIsProcessing(false)
+    }
+  }
+
+  const closeDeleteConfirm = () => {
+    setShowDeleteConfirm(false)
+    setLosesData(false)
+  }
+
+  /** 外す・抜けるの失敗を知らせる */
+  const showRemovalError = (error: unknown, phrase: string) => {
+    if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+      showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
+    } else {
+      showError(phrase)
     }
   }
 
@@ -200,7 +235,7 @@ export default function GroupDetailPage() {
       router.push("/groups")
     } catch (error) {
       console.error("Failed to leave group:", error)
-      showError("退出できませんでした")
+      showRemovalError(error, "退出できませんでした")
       setIsProcessing(false)
     }
   }
@@ -213,7 +248,7 @@ export default function GroupDetailPage() {
       setRemoveMemberTarget(null)
     } catch (error) {
       console.error("Failed to remove member:", error)
-      showError("メンバーを削除できませんでした")
+      showRemovalError(error, "メンバーを削除できませんでした")
     } finally {
       setIsProcessing(false)
     }
@@ -612,7 +647,7 @@ export default function GroupDetailPage() {
       {/* グループ削除確認 */}
       <BottomSheet
         isOpen={showDeleteConfirm}
-        onClose={() => setShowDeleteConfirm(false)}
+        onClose={closeDeleteConfirm}
         title="グループを削除"
       >
         <div className="space-y-4">
@@ -622,11 +657,16 @@ export default function GroupDetailPage() {
           <p className="text-sm text-red-600">
             この操作は取り消せません。すべてのメンバーがグループから削除されます。
           </p>
+          {losesData && (
+            <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
+              先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
+            </p>
+          )}
           <div className="flex gap-2 pt-2">
             <Button
               variant="ghost"
               className="flex-1"
-              onClick={() => setShowDeleteConfirm(false)}
+              onClick={closeDeleteConfirm}
               disabled={isProcessing}
             >
               キャンセル
@@ -638,7 +678,7 @@ export default function GroupDetailPage() {
               disabled={isProcessing || offlineDisabled}
               data-testid="group-delete-confirm"
             >
-              {isProcessing ? "削除中..." : "削除する"}
+              {isProcessing ? "削除中..." : losesData ? "失うことを承知で削除" : "削除する"}
             </Button>
           </div>
         </div>

@@ -234,6 +234,10 @@ describe("グループの名前", () => {
     expect(scopeOf(sealed)).toBe(key.keyId)
     expect((await openGroupNames(keyring.getView(), [{ id: GROUP, name: sealed }]))[0].name).toBe("実家")
     expect(await sealGroupName(keyring.getView(), OTHER_GROUP, "友だち")).toBe("友だち")
+    // 包んだ後はサーバーが文字数を数えられないので、端末で断る
+    await expect(sealGroupName(keyring.getView(), GROUP, "a".repeat(51))).rejects.toThrow("50文字以内")
+    // 元に戻ることの確かめが、先頭の BOM や、対になっていないサロゲートで失敗しない
+    expect(scopeOf(await sealGroupName(keyring.getView(), GROUP, "\uFEFF家\uD83D"))).toBe(key.keyId)
     await engine.stop()
     await db.delete()
     db = new ShoppingMemosDB(`group-rows-${crypto.randomUUID()}`)

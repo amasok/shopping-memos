@@ -24,11 +24,11 @@ vi.mock("@/contexts/AuthContext", () => ({
 }))
 vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: false, refetch: h.refetch }),
+  useCreateGroup: () => h.createGroup,
 }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: {
     identity: {
-      createGroup: { useMutation: () => ({ mutateAsync: h.createGroup }) },
       joinByInviteCode: { useMutation: () => ({ mutateAsync: h.joinByInviteCode }) },
     },
   },

@@ -15,6 +15,7 @@ const at = new Date("2026-12-23T10:00:00.000Z")
 
 const state = vi.hoisted(() => ({
   groupKeys: undefined as unknown,
+  groupKeyring: undefined as unknown,
   serverGroups: [] as unknown[],
   userDb: null as unknown,
   engine: null as unknown,
@@ -26,6 +27,7 @@ vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCo
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({
     engine: state.engine, requestSync: () => {}, sync: async () => {}, lastSyncAt: at, groupKeys: state.groupKeys,
+    groupKeyring: state.groupKeyring,
   }),
 }))
 vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
@@ -72,6 +74,7 @@ beforeEach(async () => {
   state.userDb = db
   state.engine = { getClock: () => createClock(0) }
   state.groupKeys = undefined
+  state.groupKeyring = undefined
   state.serverGroups = []
   state.isMergeCompleted = true
 })
@@ -157,6 +160,18 @@ describe("名前の変更で送る値", () => {
     state.serverGroups = [{ id: GROUP, name: "家族" }]
     const loading = renderHook(useOwnGroup)
     await expect(loading.result.current.sealName("実家")).rejects.toThrow(GroupKeyWaitingError)
+  })
+})
+
+describe("同期の直後の名前の変更", () => {
+  it("描画を待たずに、鍵束が受け取ったばかりの鍵で包む", async () => {
+    state.groupKeys = await viewOf(false)
+    state.serverGroups = [{ id: GROUP, name: await nameValue() }]
+    const fresh = await viewOf(true)
+    state.groupKeyring = { getView: () => fresh }
+    const { result } = renderHook(useOwnGroup)
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(await result.current.sealName("実家")).toMatch(new RegExp(`^e1\\.g${key.keyId}\\.`))
   })
 })
 
