@@ -601,12 +601,6 @@ describe.skipIf(!TEST_DB_URL)("Better Auth のメールのコードでのログ�
           image: "https://lh3.googleusercontent.com/a",
         })
       )
-      await db.insert(schema.accounts).values({
-        userId: id,
-        type: "oauth",
-        provider: "google",
-        providerAccountId: `google-${id}`,
-      })
       await db.insert(schema.groups).values({ id: groupId, name: "家族", inviteCode: groupId.slice(0, 8).toUpperCase() })
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId, userId: id, role: "owner" })
       await db.insert(schema.items).values({ id: crypto.randomUUID(), name: "牛乳", userId: id, groupId })
