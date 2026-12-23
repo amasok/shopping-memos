@@ -28,6 +28,14 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 }
 
 const sendMail = vi.hoisted(() => vi.fn())
+// 開発用の db は接続が 1 本で、トランザクションが直列になる。同時実行を本当に重ねるため、10 本にする
+vi.mock("@/infrastructure/db/drizzle/client", async () => {
+  const postgres = (await import("postgres")).default
+  const { drizzle } = await import("drizzle-orm/postgres-js")
+  const schema = await import("@/infrastructure/db/drizzle/schema")
+  const url = process.env.DB_TEST_URL ?? "postgresql://dummy:dummy@localhost:5432/dummy"
+  return { db: drizzle(postgres(url, { max: 10, prepare: false, onnotice: () => {} }), { schema }) }
+})
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/infrastructure/auth/groupInviteMail", () => ({ sendGroupInviteMail: sendMail }))
 
@@ -134,7 +142,49 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
     return group
   }
 
+  /** ほかの接続でグループの行をつかんだまま work を始め、全員がロックを待ってから放す（重なりを確実に作る） */
+  async function whileGroupLocked(groupId: string, work: () => Promise<unknown>[]) {
+    let release!: () => void
+    let locked!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const acquired = new Promise<void>((resolve) => (locked = resolve))
+    const holder = db.transaction(async (tx) => {
+      await tx.select({ id: schema.groups.id }).from(schema.groups).where(eq(schema.groups.id, groupId)).for("update")
+      locked()
+      await released
+    })
+    await acquired
+    const results = Promise.allSettled(work())
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    release()
+    await holder
+    return results
+  }
+
   describe("同時実行", () => {
+    it("鍵を持つ 2 人の退出が、グループの行を待って並んでも、後の 1 人は断られる", async () => {
+      const { devices, groupId } = await opened(3)
+      const [a, b, c] = devices
+      await runReset(db, a.userId)
+      const results = await whileGroupLocked(groupId, () => [
+        groups(b.userId).removeMember({ groupId, userId: b.userId }),
+        groups(c.userId).removeMember({ groupId, userId: c.userId }),
+      ])
+      expectOnlyKnownFailures(results)
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+    })
+
+    it("19 件ある招待の枠を、行の待ちの後の 2 件が取り合っても、20 件を超えない", async () => {
+      const { devices, groupId } = await encrypted.encrypted(1)
+      const owner = caller(devices[0].userId)
+      for (let i = 0; i < 19; i++) await owner.invite({ groupId, email: `w${i}-${groupId}@example.com` })
+      const results = await whileGroupLocked(groupId, () =>
+        ["x", "y", "z"].map((name) => owner.invite({ groupId, email: `${name}-${groupId}@example.com` }))
+      )
+      expectOnlyKnownFailures(results)
+      expect(await invitesOf(groupId)).toHaveLength(20)
+    })
+
     it("同じ申し込みを同時に何度承認しても、メンバーは 1 人で、当たるのは 1 つ", async () => {
       const { devices, groupId, key } = await encrypted.encrypted(1)
       const jiro = await encrypted.device()
@@ -375,6 +425,16 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
   })
 
   describe("認可", () => {
+    it("入れ替え待ちの間は、前に出した QR でメンバーも鍵を受け取り直せない", async () => {
+      const { devices, groupId, key } = await opened(2)
+      const [owner] = devices
+      const { lookupValue } = await shownQr(owner, key)
+      await db.update(schema.groups).set({ rotationNeededAt: new Date() }).where(eq(schema.groups.id, groupId))
+      await expect(caller(owner.userId).openQr({ lookupValue })).rejects.toMatchObject({
+        message: "E2EE_GROUP_QR_INVALID",
+      })
+    })
+
     it("メンバーでない人・外された人は、どの手続きも使えず、何も変わらない", async () => {
       const { devices, groupId, key } = await opened(3)
       const [owner, removed, applied] = devices

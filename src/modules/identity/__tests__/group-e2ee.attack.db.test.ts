@@ -18,6 +18,14 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
   throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
 }
 
+// 開発用の db は接続が 1 本で、トランザクションが直列になる。同時実行を本当に重ねるため、10 本にする
+vi.mock("@/infrastructure/db/drizzle/client", async () => {
+  const postgres = (await import("postgres")).default
+  const { drizzle } = await import("drizzle-orm/postgres-js")
+  const schema = await import("@/infrastructure/db/drizzle/schema")
+  const url = process.env.DB_TEST_URL ?? "postgresql://dummy:dummy@localhost:5432/dummy"
+  return { db: drizzle(postgres(url, { max: 10, prepare: false, onnotice: () => {} }), { schema }) }
+})
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 
 describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃（実 DB）", () => {
@@ -135,6 +143,21 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     await caller(a.userId).deleteGroup({ id: groupId })
     expect(await listOf(listId)).toMatchObject({ userId: a.userId, groupId: null, deletedAt: null })
     expect(await listItemOf(listItemId)).toMatchObject({ userId: a.userId, groupId: null, deletedAt: null })
+  })
+
+  it("オーナーが鍵待ちのとき、抜けた人のリストはリストの商品ごと論理削除される", async () => {
+    let ofB!: Rows
+    const { devices, groupId, key } = await encrypted.encrypted(3, async (id, [, b]) => {
+      ofB = await fixture.rows(b.userId, id, "米")
+    })
+    const [a, b, c] = devices
+    await encrypted.openApp(c, key)
+    await caller(b.userId).removeMember({ groupId, userId: b.userId })
+    await runReset(db, a.userId)
+    await caller(a.userId).deleteGroup({ id: groupId, confirmDataLoss: true })
+    expect((await listOf(ofB.list)).deletedAt).not.toBeNull()
+    expect(await listItemOf(ofB.listItem)).toMatchObject({ userId: a.userId, groupId: null })
+    expect((await listItemOf(ofB.listItem)).deletedAt).not.toBeNull()
   })
 
   it("削除と、鍵を持つメンバーの push が重なっても、消えたグループに行は残らない", async () => {
