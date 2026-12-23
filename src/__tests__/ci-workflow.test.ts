@@ -822,11 +822,29 @@ describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () 
         ["作り直しの行をコメントにする", lines(drop, `-- ${add("'a', 'b', 'c'")}`)],
         ["同じファイルに列の削除もある", lines(drop, add("'a', 'b', 'c'"), 'ALTER TABLE "events" DROP COLUMN "x";')],
         ["同じ行に列の削除もある", `${drop} ALTER TABLE "events" DROP COLUMN "x";\n${add("'a', 'b', 'c'")}`],
+        ["作り直しがブロックコメントの中にある", `${drop}\n/*\n${add("'a', 'b', 'c'")}\n*/`],
+        ["作り直しが $$ の中にある", `${drop}\nSELECT $$\n${add("'a', 'b', 'c'")}\n$$;`],
+        ["改行と引用符なしの名前でもう一度消す", `${lines(drop, add("'a', 'b', 'c'"))}\nALTER TABLE events DROP\nCONSTRAINT events_kind_check;`],
+        ["作り直しの文を閉じずに次の行へ続ける", `${drop}\n${add("'a', 'b', 'c'").slice(0, -1)}\n, DROP "x";`],
         ["作り直しの行に列の削除を続ける", lines(drop, `${add("'a', 'b', 'c'")} ALTER TABLE "events" DROP COLUMN "x";`)],
       ])("%s ものは止まる", (_label, sql) => {
         const result = execWith(base, { "0003_x.sql": sql })
         expect(result.status, result.stdout + result.stderr).toBe(1)
         expect(result.stdout).toContain("0003_x.sql,title=Not an expand migration::")
+      })
+
+      it.each([
+        ["名前の後で改行している", add("'a', 'b'").replace(" CHECK", "\n CHECK")],
+        ["小文字で引用符がない", "alter table events add constraint events_kind_check check (kind in ('a', 'b'));"],
+        ["後ろに古い一覧のコメントがある", `${add("'a', 'b'")}\n-- ${add("'a'")}`],
+      ])("main の一番新しい一覧が読めない形（%s）なら、古い一覧と比べずに止まる", (_label, latest) => {
+        const main = { ...base, "0002_kinds.sql": `${drop}\n${latest}` }
+        expect(execWith(main, { "0003_x.sql": lines(drop, add("'a', 'c'")) }).status).toBe(1)
+      })
+
+      it("ASCII でない名前のファイルも調べる", () => {
+        const result = execWith({}, { "0003_列の削除.sql": 'ALTER TABLE "items" DROP COLUMN "y";' })
+        expect(result.status, result.stdout + result.stderr).toBe(1)
       })
 
       it("main に元の制約がなければ止まる", () => {

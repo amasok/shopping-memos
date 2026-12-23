@@ -65,7 +65,7 @@ jobs:
           BASE_REF: origin/main
         run: |
           dir=src/infrastructure/db/drizzle/migrations
-          files="$(git diff --name-only --no-renames --diff-filter=AM "${BASE_REF}...HEAD" -- "$dir/*.sql")"
+          files="$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=AM "${BASE_REF}...HEAD" -- "$dir/*.sql")"
           if [ -z "$files" ]; then
             echo "::notice title=No new migrations::main にない migration はありません（適用済みの分は飛ばされるので、流しても何も変わりません）"
             exit 0
@@ -80,14 +80,19 @@ jobs:
           widens_check() {
             [[ "$2" =~ $drop_re ]] || return 1
             local add="ALTER TABLE \"${BASH_REMATCH[1]}\" ADD CONSTRAINT \"${BASH_REMATCH[2]}\" "
-            local name="CONSTRAINT \"${BASH_REMATCH[2]}\" CHECK " new old new_head new_values value
-            # 同じ名前の DROP と ADD が 1 回ずつのときだけ（消し直して終わるものは通さない）
-            [ "$(grep -cF "${name% CHECK }" "$1")" = 2 ] || return 1
+            local bare="${BASH_REMATCH[2]}" new old new_head new_values value
+            local name="CONSTRAINT \"$bare\" CHECK "
+            # ブロックコメントや $$ の中の ADD は実行されないので、どちらかを含むファイルは通さない
+            if grep -qF -e '/*' -e '$' "$1"; then return 1; fi
+            # 名前が出るのは DROP と ADD の 2 行だけのとき（書き方が違っても数える。消し直して終わるものは通さない）
+            [ "$(grep -ciwF "$bare" "$1")" = 2 ] || return 1
             new="$(sed -n "/$(printf '%s' "$2" | cut -d';' -f1)/,\$p" "$1" | grep -F "$add" || true)"
-            old="$(git grep -hF "$name" "$BASE_REF" -- "$dir/*.sql" | tail -n 1 || true)"
+            # 書き方が違っても、名前が出る一番新しい行を取る。読める形でなければ通さない
+            old="$(git grep -hiwF "$bare" "$BASE_REF" -- "$dir/*.sql" | tail -n 1 || true)"
+            [[ "$old" == *"$name"* && ! "$old" =~ ^[[:space:]]*-- ]] || return 1
             new="${new#"$add"}"
             old="CHECK ${old#*"$name"}"
-            [[ "$new" =~ $list_re ]] || return 1
+            [[ "$new" =~ $list_re && "$new" == *";"* ]] || return 1
             new_head="${BASH_REMATCH[1]}" new_values=", ${BASH_REMATCH[2]},"
             [[ "$old" =~ $list_re ]] || return 1
             [ "$new_head" = "${BASH_REMATCH[1]}" ] || return 1
