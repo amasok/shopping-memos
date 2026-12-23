@@ -82,7 +82,7 @@ type Row = Record<string, unknown> & {
 
 type Outcome = Omit<SyncPushResult, "opId">
 
-/** 行のグループを読んでからロックするまでに、行が別のスコープに移った（グループの削除）ときにやり直す回数 */
+/** 行のグループを読んだ後に、そのグループの行ができた（別の端末がリストを作った直後など）ときにやり直す回数 */
 const SCOPE_CHANGE_MAX_ATTEMPTS = 5
 
 /** 行のグループが、ロックしたグループに入っていない。トランザクションごとやり直す */
@@ -319,12 +319,14 @@ export class SyncPushService {
         }
       }
 
-      // 結果を記録する（rejected / conflict の件数を後から数えられるように）
+      // 結果を記録する（rejected / conflict の件数を後から数えられるように）。
+      // 暗号化したグループに入ったことのある人の、行が見つからない操作は、そのグループの平文かもしれないので中身を残さない（#300）
+      const mayBeGroupPlaintext = outcome.reason === "not_found" && !!keySet?.groupEncryptedAt
       await tx
         .update(syncOperations)
         .set({
           payload: JSON.stringify({
-            patch: patchToLog,
+            patch: mayBeGroupPlaintext ? undefined : patchToLog,
             fieldTimes: op.fieldTimes,
             clientTime: op.clientTime,
             status: outcome.status,

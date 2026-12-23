@@ -115,7 +115,6 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
   })
 
   it("切り替えの完了と平文の作成が同時に届いても、切り替え済みのグループに平文は残らない", async () => {
-    const outcomes = new Set<string>()
     for (let i = 0; i < ROUNDS * 2; i++) {
       const { devices, groupId, key } = await startedGroup(2)
       const [a, b] = devices
@@ -142,9 +141,64 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
         expect(pushed.value.results[0]).toMatchObject({ status: "applied" })
         expect((await groupOf(groupId)).migratedAt).toBeNull()
       }
-      outcomes.add(completed.status)
     }
-    expect(outcomes.size).toBeGreaterThan(0)
+  })
+
+  /** 別の接続で work を流し、release を呼ぶまでコミットしない（エラーを渡すと、ロールバックする） */
+  async function heldTransaction(work: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<unknown>) {
+    let release: (error?: Error) => void = () => {}
+    const held = new Promise<void>((resolve, reject) => (release = (error) => (error ? reject(error) : resolve())))
+    let ready = () => {}
+    const working = new Promise<void>((resolve) => (ready = resolve))
+    const done = db.transaction(async (tx) => {
+      await work(tx)
+      ready()
+      await held
+    })
+    await Promise.race([working, done])
+    return { done, release }
+  }
+
+  const createItem = (groupId: string) => ({
+    opId: crypto.randomUUID(), entity: "item" as const, entityId: crypto.randomUUID(), type: "create" as const,
+    patch: { name: PLAIN, groupId }, clientTime: new Date().toISOString(),
+  })
+
+  it("完了がグループの行をつかんでいる間、平文の送信は待ち、終わった後に断られる", async () => {
+    const { devices, groupId } = await startedGroup(1)
+    const [a] = devices
+    const { done, release } = await heldTransaction(async (tx) => {
+      await tx.select().from(schema.groups).where(eq(schema.groups.id, groupId)).for("update")
+      await tx.update(schema.groups).set({ migratedAt: new Date() }).where(eq(schema.groups.id, groupId))
+    })
+    let settled = false
+    const pushed = pushService.push(a.userId, [createItem(groupId)], 4).finally(() => (settled = true))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(settled).toBe(false)
+    release()
+    await done
+    expect((await pushed).results[0]).toMatchObject({ status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" })
+  })
+
+  it("グループを読んだ後に、そのグループのリストができたら、グループをロックし直してから決める", async () => {
+    const { devices, groupId } = await startedGroup(1)
+    const [a] = devices
+    await db.update(schema.groups).set({ migratedAt: new Date() }).where(eq(schema.groups.id, groupId))
+    const listId = crypto.randomUUID()
+    const create = { ...createItem(groupId), entity: "listItem" as const, patch: { name: PLAIN, listId } }
+    // 同じ opId の記録をつかんで、送信を「グループを読んだ後・リストを読む前」で止める
+    const { done, release } = await heldTransaction(async (tx) => {
+      await tx.insert(schema.syncOperations).values({
+        id: create.opId, userId: a.userId, entity: "listItem", entityId: create.entityId, operation: "create", payload: "{}",
+      })
+    })
+    const pushed = pushService.push(a.userId, [create], 4)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await db.insert(schema.shoppingLists).values({ id: listId, name: "e1", groupId, userId: a.userId })
+    release(new Error("rollback"))
+    await expect(done).rejects.toThrow("rollback")
+    expect((await pushed).results[0]).toMatchObject({ status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" })
+    expect(await db.select().from(schema.listItems).where(eq(schema.listItems.listId, listId))).toEqual([])
   })
 
   it("途中の平文の書き込みがグループの行をつかんでいる間、完了は待ち、終わった後に平文を見つける", async () => {

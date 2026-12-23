@@ -479,6 +479,8 @@ describe.skipIf(!TEST_DB_URL)("groupKeys ルーター（実 DB）", () => {
       const again = await rotation(next, a, [b])
       await caller(a.userId).rotate(again.input)
       expect((await groupOf(groupId)).currentKeyId).toBe(again.next.keyId)
+      // 替わった後に届いた前の入れ替えの送り直しに、もう今の鍵でない ID を成功として返さない
+      await expect(caller(a.userId).rotate(input)).rejects.toMatchObject({ message: "E2EE_GROUP_KEY_OUTDATED" })
     })
   })
 

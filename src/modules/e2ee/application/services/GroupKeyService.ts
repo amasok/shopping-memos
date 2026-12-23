@@ -60,8 +60,9 @@ function toWraps(userId: string, { self, others }: Recipients): GroupKeyWrap[] {
   ]
 }
 
-/** 応答を受け取れなかった端末の送り直しか（同じ鍵が、このグループにもう入っている） */
+/** 応答を受け取れなかった端末の送り直しか（同じ鍵が、このグループの今の鍵になっている） */
 async function isInstalled(locked: LockedGroup, keyId: string, version: number, accessHash: string): Promise<boolean> {
+  if (locked.group.currentKeyId !== keyId) return false
   const key = await locked.key(keyId)
   return key !== null && key.version === version && key.accessHash === accessHash
 }
