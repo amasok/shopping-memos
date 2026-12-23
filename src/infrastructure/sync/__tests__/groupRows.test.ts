@@ -1,32 +1,23 @@
 // @vitest-environment node
 import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { queryItems } from "@/hooks/data/catalogQueries"
 import { queryListItems } from "@/hooks/data/shoppingQueries"
 import { createItem, updateItem } from "@/infrastructure/local/catalogRepository"
-import { createClock } from "@/infrastructure/local/clock"
-import type { LocalStore } from "@/infrastructure/local/repository"
 import { openGroupNames, sealGroupName } from "@/infrastructure/local/rowCipher"
 import { addItemToList, addNewItemToList, createList } from "@/infrastructure/local/shoppingRepository"
 import { ShoppingMemosDB } from "@/lib/db"
-import { createFakeKeys, createFakeServer } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
-import { createFakeGroupServer } from "@/modules/e2ee/application/client/__tests__/fakeGroupServer"
-import { createE2eeSession, KeyClosedError } from "@/modules/e2ee/application/client/e2eeSession"
-import { createGroupKeyring, GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
-import { encryptValue, generateGroupKey, type GroupKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { KeyClosedError } from "@/modules/e2ee/application/client/e2eeSession"
+import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
+import { encryptValue, generateGroupKey, type GroupKey } from "@/modules/e2ee/domain/crypto"
 import { UNREADABLE_TEXT, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
-import { createGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
-import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
-import { createDeviceKeys, groupValue } from "@/test/groupKeyDevice"
-import { SyncEngine } from "../SyncEngine"
+import { groupValue } from "@/test/groupKeyDevice"
+import type { SyncEngine } from "../SyncEngine"
+import { createGroupDevice, TIME } from "./groupDevice"
 
 /** 端末の DB と同期での、グループの行の値（#300 の 2.2） */
-const USER = "11111111-1111-4111-8111-111111111111"
 const GROUP = "22222222-2222-4222-8222-222222222222"
 const OTHER_GROUP = "33333333-3333-4333-8333-333333333333"
-const TIME = "2026-12-23T10:00:00.000Z"
-const at = new Date(TIME)
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const ITEM = uuid(1)
 const itemName = (rowId: string): E2eeCell => ({ table: "items", column: "name", rowId })
@@ -37,50 +28,11 @@ let engine: SyncEngine
 const serverItem = (name: string, over: Record<string, unknown> = {}) => ({
   id: ITEM, name, quantity: 1, memo: null, tagIds: [], groupId: null, createdAt: TIME, updatedAt: TIME, deletedAt: null, purchasedAt: null, ...over,
 })
-const applyAll = async (input: SyncPushInput): Promise<SyncPushOutput> => ({
-  serverTime: TIME,
-  results: input.operations.map(({ opId }) => ({ opId, status: "applied" as const })),
-})
 
-/** 鍵を開いた端末と、グループの鍵のサーバーの役 */
 async function setup() {
-  const device = await createDeviceKeys(USER)
-  const personal: ValueKey = { version: 1, key: device.dataKey }
-  const keys = await createFakeKeys()
-  keys.state.key = personal
-  keys.state.started = true
-  const session = createE2eeSession({ userId: USER, api: createFakeServer().api, keys: keys.keys })
-  await session.load()
-  const server = createFakeGroupServer(device)
-  const newKeyring = () =>
-    createGroupKeyring({ userId: USER, api: server.api, keys: keys.keys, store: createGroupKeyStore(async () => db) })
-  const keyring = newKeyring()
-  let changes: Record<string, unknown[]> = {}
-  const pull = vi.fn(async (input: SyncPullInput) => {
-    void input
-    const [groupIds, groupStates] = server.pulled()
-    return {
-      changes: { tags: [], items: [], lists: [], listItems: [], ...changes },
-      nextCursor: "c1", hasMore: false, serverTime: TIME, memberships: { groupIds }, groupStates,
-    } as SyncPullOutput
-  })
-  const push = vi.fn(applyAll)
-  engine = new SyncEngine({
-    db, transport: { push, pull }, e2ee: session, groupKeys: keyring, lockName: "group-rows", locks: null,
-    setTimer: () => 0, clearTimer: () => {},
-  })
-  const store: LocalStore = {
-    db, clock: createClock(0, () => at.getTime()), queue: true,
-    sealingKey: session.sealingKey, openKey: session.currentKey, groupKeys: keyring.getView,
-  }
-  /** サーバーの行を届けて同期する */
-  const receive = async (next: Record<string, unknown[]> = {}) => {
-    changes = next
-    await engine.sync()
-  }
-  const names = async (groupId?: string) => (await queryItems(store, { groupId })).map(({ name }) => name)
-  const close = () => void (keys.state.key = null)
-  return { personal, server, keyring, newKeyring, push, store, receive, names, close }
+  const device = await createGroupDevice(db)
+  engine = device.engine
+  return device
 }
 
 /** 今の鍵を持つ、切り替え済みのグループ */

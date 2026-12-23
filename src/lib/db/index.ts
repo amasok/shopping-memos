@@ -80,6 +80,7 @@ export interface GroupMember {
  * 同期キュー（v10。#62 O6）。ログイン中のユーザー DB だけで使う（ゲストでは積まない）
  * - id は opId（sync.push の冪等キー）。seq は積んだ順（送る順）
  * - pending: 未送信 / inflight: 送信中（圧縮の対象から外す）/ failed: サーバーが拒否した
+ * - waitingForKey: グループの鍵が合わずに送れない（#300）。未送信に数え、鍵がそろったら包み直して pending に戻す
  */
 export interface SyncQueueItem {
   id: string
@@ -93,7 +94,7 @@ export interface SyncQueueItem {
   /** 操作全体の時刻（補正済み ISO） */
   clientTime: string
   retryCount: number
-  status: "pending" | "inflight" | "failed"
+  status: "pending" | "inflight" | "failed" | "waitingForKey"
   /**
    * 一度でも送ったか。送ったがレスポンスが届かずに pending に戻した操作は、サーバーで処理済みかもしれないので
    * 圧縮しない（まとめると、再送が duplicate になって後の変更が届かない）
@@ -309,6 +310,10 @@ export class ShoppingMemosDB extends Dexie {
       tags: "id, groupId, createdAt",
       items: "id, groupId, createdAt, purchasedAt, *tagIds",
     })
+
+    // v13: グループの行に `e1.g` の値、キューに waitingForKey が入る（#300）。表は変えない。
+    // どちらも知らない前の版のアプリに、この DB を開かせないために上げる
+    this.version(13).stores({})
 
     attachVersionHandlers(this)
     // 閉じた後に届いた blocked は、印がないので無視する

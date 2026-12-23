@@ -331,8 +331,12 @@ export function createGroupKeyring(params: {
     })
   }
 
-  /** 1 つのグループの状態と鍵を取り直す */
-  async function refreshGroup(groupId: string, identity: () => Promise<IdentityKey | null>): Promise<void> {
+  /** 1 つのグループの状態と鍵を取り直す。取り直せたら onConfirmed を呼ぶ（抜けていたときは呼ばない） */
+  async function refreshGroup(
+    groupId: string,
+    identity: () => Promise<IdentityKey | null>,
+    onConfirmed: (groupId: string) => void
+  ): Promise<void> {
     let server: Awaited<ReturnType<GroupKeyApi["getState"]>>
     try {
       server = await api.getState({ groupId })
@@ -348,9 +352,11 @@ export function createGroupKeyring(params: {
         const next = withServerState(now, server)
         return isSame(now, next) ? copies : replaceCopy(copies, next)
       })
+      onConfirmed(groupId)
       return
     }
     await receive(key, groupId, server.chain, identity, (copy) => withServerState(copy, server))
+    onConfirmed(groupId)
     await saveWrap(key, groupId)
   }
 
@@ -429,9 +435,9 @@ export function createGroupKeyring(params: {
 
     /**
      * 手元の鍵と合わないグループと、groupIds のグループの、状態と鍵を取り直す。鍵が閉じていれば groupIds の状態だけ。
-     * 1 つのグループの失敗でほかを止めない。最後に、最初の失敗を投げる
+     * 1 つのグループの失敗でほかを止めない。取り直せたグループは onConfirmed で伝え、最後に、最初の失敗を投げる
      */
-    async refresh(groupIds: readonly string[] = []): Promise<void> {
+    async refresh(groupIds: readonly string[] = [], onConfirmed: (groupId: string) => void = () => {}): Promise<void> {
       const key = openKey()
       const wanted = new Set(groupIds)
       if (key) for (const copy of loaded.copies.groups) if (needsRefresh(copy)) wanted.add(copy.groupId)
@@ -441,7 +447,7 @@ export function createGroupKeyring(params: {
       const attempt = (work: Promise<void>) => work.catch((error) => void failures.push(error))
       const readIdentity = key ? identityReader(key) : async () => null
       if (key && shouldReadWraps) await attempt(refreshWraps(key, readIdentity))
-      for (const groupId of wanted) await attempt(refreshGroup(groupId, () => readIdentity()))
+      for (const groupId of wanted) await attempt(refreshGroup(groupId, () => readIdentity(), onConfirmed))
       await load()
       if (failures.length > 0) throw failures[0]
     },

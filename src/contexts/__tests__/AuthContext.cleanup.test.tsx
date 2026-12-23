@@ -199,7 +199,7 @@ describe("ログアウトのときの端末の後始末", () => {
     await waitFor(() => expect(outcomes).toEqual(["logout:ok"]))
 
     expect(await exists(A)).toBe(false)
-    expect(deletedCaches.sort()).toEqual(["sm-v2-images", "sm-v2-pages", "sm-v2-rsc"])
+    expect(deletedCaches.sort()).toEqual(["sm-v3-images", "sm-v3-pages", "sm-v3-rsc"])
     expect(knownId()).toBeNull()
     expect(assign).toHaveBeenCalledWith("/")
   })
