@@ -10,7 +10,8 @@ import type { GroupInviteMailResult } from "@/shared/schemas/groupInvites"
 
 const BY_CODE: Record<string, string> = {
   TOO_MANY_REQUESTS: E2EE_MESSAGES.rateLimited,
-  [E2EE_ERRORS.groupAlreadyMember]: "すでにメンバーです",
+  [E2EE_ERRORS.groupAlreadyMember]:
+    "すでにメンバーです。商品を読めないと言われたら、相手にグループの画面で「鍵を渡してもらう」を押してもらってください",
   [E2EE_ERRORS.groupInviteLimit]: "招待は 20 件までです。使わない招待を取り消してください",
   [E2EE_ERRORS.groupInviteInvalid]: "この招待は使えなくなりました",
   [E2EE_ERRORS.groupRequestNotFound]: "この申し込みはなくなりました",
@@ -37,9 +38,14 @@ export function inviteErrorMessage(error: unknown): string {
 
 /** 自分が申し込む・参加するときの文。自分の公開鍵が替わっていたら、相手ではなく自分の準備を求める */
 export function joinErrorMessage(error: unknown): string {
-  return serverErrorCode(error) === E2EE_ERRORS.identityChanged
-    ? new IdentityNotReadyError().message
-    : inviteErrorMessage(error)
+  switch (serverErrorCode(error)) {
+    case E2EE_ERRORS.identityChanged:
+      return new IdentityNotReadyError().message
+    case E2EE_ERRORS.groupAlreadyMember:
+      return "すでにメンバーです。商品を読めないときは、グループの画面で「鍵を渡してもらう」を押してください"
+    default:
+      return inviteErrorMessage(error)
+  }
 }
 
 export const MAIL_RESULT: Record<GroupInviteMailResult, string> = {

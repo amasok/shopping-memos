@@ -31,7 +31,8 @@ import type { KeySet } from "../domain/repositories/KeySetRepository"
 import { LockedDrizzleGroup, readMemberIds } from "./DrizzleGroupKeyRepository"
 import { lockKeySet } from "./DrizzleKeySetRepository"
 import type { Reader } from "./encryptedRows"
-import { JOIN_REQUEST_TTL_MS, approvableRequestCondition, groupEncryptionColumns } from "./groupEncryptionState"
+import { JOIN_REQUEST_TTL_MS } from "../domain/groupInvite"
+import { approvableRequestCondition, groupEncryptionColumns } from "./groupEncryptionState"
 
 type Db = PostgresJsDatabase<typeof schema>
 

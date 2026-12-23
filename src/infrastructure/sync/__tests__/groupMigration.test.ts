@@ -12,7 +12,7 @@ import {
 } from "@/modules/e2ee/domain/crypto"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys } from "@/test/groupKeyDevice"
-import { createGroupMigration, START_RECHECK_MS, type GroupMigrationApi } from "../groupMigration"
+import { createGroupMigration, MAX_FINISH_ROUNDS, START_RECHECK_MS, type GroupMigrationApi } from "../groupMigration"
 import { createGroupRotation, type GroupRotationApi } from "../groupRotation"
 
 /** 切り替えと入れ替えの、サーバーの答えごとの動き（#300 の 2.4。実 DB を通す確かめは groupSwitch.db.test.ts） */
@@ -148,6 +148,17 @@ describe("サーバーに残った平文を暗号化し直す", () => {
     t.api.reencrypt.mockResolvedValue({ updated: 0, skipped: 1 })
     await expect(t.migration.finishGroups(go, async () => {})).rejects.toThrow("進みませんでした")
     expect(t.api.reencrypt).toHaveBeenCalledTimes(4)
+  })
+
+  it("サーバーが「進んだ」と答え続けても、上限で終わり、次の同期で続ける", async () => {
+    const t = await setup("switching")
+    t.api.pendingRows.mockResolvedValue({ rows: [row("卵")] })
+    await t.migration.finishGroups(go, async () => {})
+    expect(t.api.reencrypt).toHaveBeenCalledTimes(MAX_FINISH_ROUNDS)
+    expect(t.api.complete).not.toHaveBeenCalled()
+    t.api.pendingRows.mockResolvedValue({ rows: [] })
+    await t.migration.finishGroups(go, async () => {})
+    expect(t.api.complete).toHaveBeenCalledTimes(1)
   })
 
   it("鍵が替わったと断られたら、状態を取り直して次の同期に任せる", async () => {

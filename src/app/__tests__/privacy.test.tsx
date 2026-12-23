@@ -20,6 +20,17 @@ describe("プライバシーの説明", () => {
     expect(container).not.toHaveTextContent(/PRF|E2EE/)
   })
 
+  it("グループのデータの暗号化と、招待先のアドレスの扱い（目的・暗号化・7 日の期限・送った記録）が書いてある（#300）", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-encryption")
+    expect(section).toHaveTextContent("グループのデータは、メンバー全員の準備がそろうと、メンバーだけが持つグループの鍵で暗号化します")
+    expect(section).toHaveTextContent("まだ暗号化していないグループのデータ")
+    expect(section).toHaveTextContent("鍵を持つメンバーがだれもいなくなると、運営にも戻せません")
+    expect(container).toHaveTextContent("招待先のメールアドレスは、暗号化して保存し")
+    expect(container).toHaveTextContent("招待は 7 日で期限が切れ、期限を過ぎたものは順に削除します")
+    expect(container).toHaveTextContent("送った記録を 30 日残しますが")
+  })
+
   it("ログインのときに記録する情報・目的・残す期間・暗号化して保存することが書いてある（#306）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent(

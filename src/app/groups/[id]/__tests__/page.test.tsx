@@ -35,6 +35,7 @@ vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
+vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),
@@ -245,6 +246,8 @@ describe("暗号化したグループの操作（#300 の 2.5）", () => {
     fireEvent.click(screen.getByLabelText("メンバーを削除"))
     fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
     expect(await screen.findByRole("alert")).toHaveTextContent("先に、ほかのメンバーに鍵を渡してください")
+    // 知らせだけで終わらず、渡し方の案内を開く
+    expect(await screen.findByTestId("group-key-handover")).toHaveTextContent("「鍵を渡してもらう」を押してもらう")
     unmount()
 
     h.userId = "member-1"

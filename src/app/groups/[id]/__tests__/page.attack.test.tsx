@@ -33,6 +33,7 @@ vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
+vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),

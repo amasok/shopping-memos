@@ -101,6 +101,7 @@ export const server = {
       list: vi.fn<GroupInvitesApi["list"]>(),
       cancel: vi.fn<GroupInvitesApi["cancel"]>(),
       requestJoin: vi.fn<GroupInvitesApi["requestJoin"]>(),
+      requestRekey: vi.fn<GroupInvitesApi["requestRekey"]>(),
       decline: vi.fn<GroupInvitesApi["decline"]>(),
       listRequests: vi.fn<GroupInvitesApi["listRequests"]>(),
       approve: vi.fn<GroupInvitesApi["approve"]>(),

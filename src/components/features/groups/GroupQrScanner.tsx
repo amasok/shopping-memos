@@ -20,21 +20,38 @@ type State =
   | { kind: "scanning" }
   | { kind: "noCamera" }
   | { kind: "opening" }
-  | { kind: "confirm"; group: ScannedGroup; error: string | null; isJoining: boolean }
+  /** isMember は、前からメンバーのグループ（鍵だけを受け取る） */
+  | { kind: "confirm"; group: ScannedGroup; isMember: boolean; error: string | null; isJoining: boolean }
   | { kind: "error"; message: string }
+
+/** 参加のために読むか、メンバーのグループの鍵を渡してもらうために読むか */
+export type QrPurpose = "join" | "rekey"
+
+const TEXTS: Record<QrPurpose, { noCamera: string; guide: string }> = {
+  join: {
+    noCamera: "カメラを使えません。オーナーにメールで招待してもらってください",
+    guide: "オーナーの画面の QR コードを写してください",
+  },
+  rekey: {
+    noCamera: "カメラを使えません。グループの画面の「鍵を渡してもらう」で申し込んでください",
+    guide: "鍵を持っているメンバーの画面の QR コードを写してください",
+  },
+}
 
 /** グループの QR コードを読んで参加する（#300。design-invite.md の「QR コード」）。閉じたらカメラを止める */
 export function GroupQrScanner({
   userId,
   disabled = false,
+  purpose = "join",
   onJoined,
   onClose,
 }: {
   userId: string
   /** 開いている間にオフラインになった */
   disabled?: boolean
-  /** 参加した（参加している間に閉じていても呼ぶ） */
-  onJoined: (groupName: string) => unknown
+  purpose?: QrPurpose
+  /** 参加した（参加している間に閉じていても呼ぶ）。isMember は、前からメンバーで、鍵だけを受け取った */
+  onJoined: (groupName: string, isMember: boolean) => unknown
   /** 参加が済んだので、シートを閉じる */
   onClose: () => void
 }) {
@@ -78,9 +95,10 @@ export function GroupQrScanner({
       try {
         const own = deviceKeys.currentKey(userId)
         const identity = await groupKeyring?.openOwnIdentity()
-        if (!own || !identity) throw new IdentityNotReadyError()
+        if (!own || !identity || !groupKeyring) throw new IdentityNotReadyError()
         const group = await openScannedQr(api.groupInvites, { userId, own, identity }, secret)
-        show({ kind: "confirm", group, error: null, isJoining: false })
+        const isMember = groupKeyring.getView().isMember(group.groupId)
+        show({ kind: "confirm", group, isMember, error: null, isJoining: false })
       } catch (error) {
         show({ kind: "error", message: joinErrorMessage(error) })
       } finally {
@@ -90,8 +108,8 @@ export function GroupQrScanner({
     [api, groupKeyring, show, userId]
   )
 
-  const join = async (group: ScannedGroup) => {
-    show({ kind: "confirm", group, error: null, isJoining: true })
+  const join = async (group: ScannedGroup, isMember: boolean) => {
+    show({ kind: "confirm", group, isMember, error: null, isJoining: true })
     let failure: unknown = null
     try {
       await group.join()
@@ -102,12 +120,12 @@ export function GroupQrScanner({
     await sync().catch(() => {})
     if (isClosed.current && failure) return
     if (!failure || groupKeyring?.getView().currentKey(group.groupId)) {
-      onJoined(group.name)
+      onJoined(group.name, isMember)
       // 参加している間に閉じて、開き直したシートは閉じない
       if (!isClosed.current) onClose()
       return
     }
-    show({ kind: "confirm", group, error: joinErrorMessage(failure), isJoining: false })
+    show({ kind: "confirm", group, isMember, error: joinErrorMessage(failure), isJoining: false })
   }
 
   const rescan = (
@@ -151,11 +169,11 @@ export function GroupQrScanner({
         </div>
       )
     case "scanning":
-      return titled(<CameraView onRead={open} onUnavailable={() => show({ kind: "noCamera" })} />)
+      return titled(<CameraView guide={TEXTS[purpose].guide} onRead={open} onUnavailable={() => show({ kind: "noCamera" })} />)
     case "noCamera":
       return titled(
         <p role="alert" className="py-12 text-center text-base text-gray-900" data-testid="qr-scan-no-camera">
-          カメラを使えません。オーナーにメールで招待してもらってください
+          {TEXTS[purpose].noCamera}
         </p>
       )
     case "error":
@@ -171,7 +189,9 @@ export function GroupQrScanner({
       return (
         <div className="space-y-6" data-testid="qr-scan-confirm">
           <div className="break-words">
-            <StepHeading>「{state.group.name}」に参加しますか？</StepHeading>
+            <StepHeading>
+              {state.isMember ? `「${state.group.name}」の鍵を受け取りますか？` : `「${state.group.name}」に参加しますか？`}
+            </StepHeading>
           </div>
           {state.error && (
             <p role="alert" className="text-sm font-medium text-red-600" data-testid="qr-join-error">
@@ -181,10 +201,12 @@ export function GroupQrScanner({
           <Button
             className="w-full"
             disabled={state.isJoining || disabled}
-            onClick={() => void join(state.group)}
+            onClick={() => void join(state.group, state.isMember)}
             data-testid="qr-join"
           >
-            {state.isJoining ? "参加中..." : "参加する"}
+            {state.isMember
+              ? state.isJoining ? "受け取り中..." : "受け取る"
+              : state.isJoining ? "参加中..." : "参加する"}
           </Button>
           {state.error && rescan}
         </div>
@@ -193,7 +215,15 @@ export function GroupQrScanner({
 }
 
 /** カメラの映像。外したらカメラを止める */
-function CameraView({ onRead, onUnavailable }: { onRead: (secret: Bytes) => unknown; onUnavailable: () => void }) {
+function CameraView({
+  guide,
+  onRead,
+  onUnavailable,
+}: {
+  guide: string
+  onRead: (secret: Bytes) => unknown
+  onUnavailable: () => void
+}) {
   const video = useRef<HTMLVideoElement>(null)
   const [isOtherCode, setIsOtherCode] = useState(false)
   const handlers = useRef({ onRead, onUnavailable })
@@ -229,9 +259,7 @@ function CameraView({ onRead, onUnavailable }: { onRead: (secret: Bytes) => unkn
         data-testid="qr-scan-video"
       />
       <p role="status" className="text-center text-sm text-gray-600">
-        {isOtherCode
-          ? "グループの QR コードではありません。オーナーの画面の QR コードを写してください"
-          : "オーナーの画面の QR コードを写してください"}
+        {isOtherCode ? `グループの QR コードではありません。${guide}` : guide}
       </p>
     </div>
   )

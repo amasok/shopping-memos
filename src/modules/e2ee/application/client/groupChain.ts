@@ -126,10 +126,10 @@ export interface ReceiveOptions {
   local: readonly GroupChainLink[]
   server: readonly ServerChainLink[]
   /**
-   * 鍵を 1 つも持っていないときに、鎖でつながらないこの版を受け取ってよいか（design.md の「偽の鍵を受け取らない」の
-   * 4 と 5。最初の切り替えの版 1 か、この端末から出した申し込みの承認）
+   * 鍵を 1 つも持っていないときに、鎖でつながらないこの鍵を受け取ってよいか（design.md の「偽の鍵を受け取らない」の
+   * 4 と 5。最初の切り替えの版 1 か、この端末から出した申し込みの承認）。publicKey は、解くのに使った自分の公開鍵
    */
-  trustsFirstKey: (version: number) => boolean
+  trustsFirstKey: (offer: { version: number; sealed: string; publicKey: string }) => boolean
   /** 自分の公開鍵の組（sealed を開くときだけ呼ぶ）。なければ null */
   identity: () => Promise<Pick<IdentityKey, "publicKey" | "privateKey"> | null>
 }
@@ -154,7 +154,7 @@ export async function receiveChain(options: ReceiveOptions): Promise<{ chain: Gr
     try {
       const isTrusted = newest
         ? await connectsToHeldKey(candidate, await linksBelow(chain, candidate, newest.version), newest)
-        : trustsFirstKey(version)
+        : trustsFirstKey({ version, sealed, publicKey: identity.publicKey })
       if (!isTrusted) continue
       const selfWrapped = await wrapForSelf(dataKey, userId, candidate)
       chain = chain.map((link) => (link.keyId === keyId && link.version === version ? { ...link, selfWrapped } : link))
