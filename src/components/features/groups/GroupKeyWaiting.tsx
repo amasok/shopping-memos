@@ -57,12 +57,12 @@ export function GroupKeyWaiting({
   const { data: request, refetch } = useQuery({
     queryKey: ["groupKeys", "rekey", userId, groupId],
     queryFn: async () => {
-      const requestedAt = await groupKeyring?.rekeyRequestedAt(groupId)
-      // 期限の切れた申し込みは、ほかのメンバーの画面に出ない
-      if (!requestedAt || Date.now() - requestedAt >= JOIN_REQUEST_TTL_MS) return null
       const identity = await groupKeyring?.openOwnIdentity()
-      const [own] = identity ? await withConfirmationNumbers([{ userId, publicKey: identity.publicKey }]) : []
-      return { confirmation: own?.confirmation ?? null }
+      const requestedAt = identity && (await groupKeyring?.rekeyRequestedAt(groupId, identity.publicKey))
+      // 期限の切れた申し込みは、ほかのメンバーの画面に出ない
+      if (!identity || !requestedAt || Date.now() - requestedAt >= JOIN_REQUEST_TTL_MS) return null
+      const [own] = await withConfirmationNumbers([{ userId, publicKey: identity.publicKey }])
+      return { confirmation: own.confirmation }
     },
     enabled: isShown && groupKeyring !== undefined && !disabled,
     staleTime: 0,

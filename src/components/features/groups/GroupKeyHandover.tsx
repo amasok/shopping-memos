@@ -16,12 +16,15 @@ const GroupQrCode = dynamic(() => import("./GroupQrCode").then((module) => modul
 export function GroupKeyHandover({
   groupId,
   userId,
+  isOwner = false,
   isRequired = false,
   disabled = false,
 }: {
   groupId: string
   userId: string
-  /** 鍵を持つ人がほかにいないので、渡すまで抜けられない（外せない） */
+  /** 自分がオーナー（QR コードで、メンバーでない人も参加できる） */
+  isOwner?: boolean
+  /** 鍵を持つ人がほかにいないので、渡すまで抜けられない */
   isRequired?: boolean
   /** オフラインなど、サーバーに送れないとき */
   disabled?: boolean
@@ -35,6 +38,7 @@ export function GroupKeyHandover({
         groupId={groupId}
         userId={userId}
         purpose="rekey"
+        isOwner={isOwner}
         onClose={() => {
           setIsQrOpen(false)
           // 押したボタンが戻ってから、フォーカスを戻す

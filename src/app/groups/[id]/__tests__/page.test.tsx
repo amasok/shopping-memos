@@ -240,22 +240,16 @@ describe("暗号化したグループの操作（#300 の 2.5）", () => {
     expect(h.deleteGroup).toHaveBeenLastCalledWith({ id: "g1" })
   })
 
-  it("鍵を持つ最後の人は、外すことも抜けることもできず、先に鍵を渡すよう案内する", async () => {
+  it("鍵を持つ最後の人は抜けられず、先に鍵を渡すよう案内する", async () => {
     h.removeMember.mockImplementation(() => Promise.reject(refusal("PRECONDITION_FAILED", "E2EE_GROUP_LAST_KEY_HOLDER")))
-    const { unmount } = renderPage()
-    fireEvent.click(screen.getByLabelText("メンバーを削除"))
-    fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
-    expect(await screen.findByRole("alert")).toHaveTextContent("先に、ほかのメンバーに鍵を渡してください")
-    // 知らせだけで終わらず、渡し方の案内を開く
-    expect(await screen.findByTestId("group-key-handover")).toHaveTextContent("「鍵を渡してもらう」を押してもらう")
-    unmount()
-
     h.userId = "member-1"
     renderPage()
     fireEvent.click(screen.getByTestId("group-menu-button"))
     fireEvent.click(screen.getByTestId("group-menu-leave"))
     fireEvent.click(await screen.findByTestId("group-leave-confirm"))
     expect(await screen.findByRole("alert")).toHaveTextContent("先に、ほかのメンバーに鍵を渡してください")
+    // 知らせだけで終わらず、渡し方の案内を開く
+    expect(await screen.findByTestId("group-key-handover")).toHaveTextContent("「鍵を渡してもらう」を押してもらう")
     expect(h.push).not.toHaveBeenCalled()
   })
 })

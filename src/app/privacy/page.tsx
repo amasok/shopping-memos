@@ -111,8 +111,8 @@ export default function PrivacyPolicyPage() {
                 前からあるデータは、鍵が開いている間に順に暗号化します。
               </p>
               <p className="text-gray-700 leading-relaxed mb-3">
-                グループのデータは、メンバー全員の準備がそろうと、メンバーだけが持つグループの鍵で暗号化します。
-                暗号化されるまでは、サーバーで読める形で保存します。
+                グループのデータの暗号化は、メンバー全員の準備がそろったグループから、順に始めます。
+                始まると、メンバーだけが持つグループの鍵で暗号化します。暗号化されるまでは、サーバーで読める形で保存します。
               </p>
               <h3 className="font-bold text-gray-900 mb-2">守られるもの</h3>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">

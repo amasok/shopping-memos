@@ -25,6 +25,13 @@ export async function requestJoin(
   await api.requestJoin({ inviteId, identityProof: identity.proof, publicKey: identity.publicKey })
 }
 
+/** サーバーが受け付けずに断ったとわかる失敗か（回数の制限・ログイン切れなども含む） */
+function isRefusal(error: unknown): boolean {
+  if (codeOf(error)?.startsWith("E2EE_")) return true
+  const status = (error as { data?: { httpStatus?: number } | null } | null)?.data?.httpStatus
+  return status !== undefined && status >= 400 && status < 500
+}
+
 /** 鍵待ちのグループで、鍵の渡し直しを申し込む（design.md の D6）。承認で届く鍵を受け取れるように、送る前に端末に記録する */
 export async function requestRekey(
   keyring: Pick<GroupKeyring, "openOwnIdentity" | "noteRekeyRequest" | "settleRekeyRequest">,
@@ -37,8 +44,8 @@ export async function requestRekey(
   try {
     await api.requestRekey({ groupId, identityProof: identity.proof, publicKey: identity.publicKey })
   } catch (error) {
-    // 応答がなければ届いたか分からないので、記録を残す
-    if (codeOf(error)?.startsWith("E2EE_")) await keyring.settleRekeyRequest(groupId, false)
+    // 応答がないか、サーバーの中の失敗なら、受け付けたか分からないので、記録を残す
+    if (isRefusal(error)) await keyring.settleRekeyRequest(groupId, false)
     throw error
   }
   await keyring.settleRekeyRequest(groupId, true)

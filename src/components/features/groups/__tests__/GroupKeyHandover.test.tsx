@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 /** 鍵の渡し方の案内（#300 の 2.7） */
 vi.mock("../GroupQrCode", () => ({
-  GroupQrCode: ({ purpose, onClose }: { purpose: string; onClose: () => void }) => (
-    <button type="button" onClick={onClose}>{`QR の部品 ${purpose}`}</button>
+  GroupQrCode: ({ purpose, isOwner, onClose }: { purpose: string; isOwner?: boolean; onClose: () => void }) => (
+    <button type="button" onClick={onClose}>{`QR の部品 ${purpose}${isOwner ? " オーナー" : ""}`}</button>
   ),
 }))
 
@@ -32,6 +32,12 @@ describe("GroupKeyHandover", () => {
     const qr = await screen.findByText("QR の部品 rekey")
     await act(async () => fireEvent.click(qr))
     await waitFor(() => expect(screen.getByTestId("handover-qr-open")).toHaveFocus())
+  })
+
+  it("オーナーの QR コードであることを、QR コードの部品に伝える", async () => {
+    render(<GroupKeyHandover groupId="g1" userId="me" isOwner />)
+    fireEvent.click(screen.getByTestId("handover-qr-open"))
+    expect(await screen.findByText("QR の部品 rekey オーナー")).toBeInTheDocument()
   })
 
   it("オフラインなら QR コードを作れない", () => {

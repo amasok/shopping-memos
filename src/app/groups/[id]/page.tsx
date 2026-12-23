@@ -242,24 +242,17 @@ export default function GroupDetailPage() {
     setLosesData(false)
   }
 
-  /** 鍵待ちの人が、鍵を失わせる削除をやめて、鍵を渡してもらうほうに進む */
-  const goToKeyWaiting = () => {
-    closeDeleteConfirm()
+  /** 鍵待ちの人を、「鍵を渡してもらう」のある鍵待ちの知らせに移す（出ていなければ何もしない） */
+  const focusKeyWaiting = () => {
     const heading = document.getElementById(GROUP_KEY_WAITING_ID)
     heading?.scrollIntoView?.({ block: "center" })
     heading?.focus()
   }
 
-  /** 外す・抜けるの失敗を知らせる。鍵を渡すまでできないときは、渡し方の案内を開く */
-  const showRemovalError = (error: unknown, phrase: string) => {
-    if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
-      showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
-      setShowLeaveConfirm(false)
-      setRemoveMemberTarget(null)
-      setHandover("required")
-    } else {
-      showError(phrase)
-    }
+  /** 鍵待ちの人が、鍵を失わせる削除をやめて、鍵を渡してもらうほうに進む */
+  const goToKeyWaiting = () => {
+    closeDeleteConfirm()
+    focusKeyWaiting()
   }
 
   const handleLeaveGroup = async () => {
@@ -272,7 +265,14 @@ export default function GroupDetailPage() {
       router.push("/groups")
     } catch (error) {
       console.error("Failed to leave group:", error)
-      showRemovalError(error, "退出できませんでした")
+      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+        // 自分が、鍵を持つ最後の人。渡すまで抜けられないので、渡し方の案内を開く
+        showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
+        setShowLeaveConfirm(false)
+        setHandover("required")
+      } else {
+        showError("退出できませんでした")
+      }
       setIsProcessing(false)
     }
   }
@@ -285,7 +285,17 @@ export default function GroupDetailPage() {
       setRemoveMemberTarget(null)
     } catch (error) {
       console.error("Failed to remove member:", error)
-      showRemovalError(error, "メンバーを削除できませんでした")
+      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+        // 外そうとした人が、鍵を持つ最後の人。自分は鍵待ちなので、先にその人から渡してもらう
+        showToast({
+          tone: "error",
+          message: `鍵を持っているのは${memberNameOf(removeMemberTarget)}さんだけです。先に、鍵を渡してもらってください`,
+        })
+        setRemoveMemberTarget(null)
+        focusKeyWaiting()
+      } else {
+        showError("メンバーを削除できませんでした")
+      }
     } finally {
       setIsProcessing(false)
     }
@@ -413,7 +423,7 @@ export default function GroupDetailPage() {
                       メンバーを招待
                     </button>
                   )}
-                  {keyStatus === "held" && (
+                  {keyStatus === "held" && (members?.length ?? 0) > 1 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -843,6 +853,7 @@ export default function GroupDetailPage() {
           <GroupKeyHandover
             groupId={groupId}
             userId={user.id}
+            isOwner={isOwner}
             isRequired={handover === "required"}
             disabled={offlineDisabled}
           />

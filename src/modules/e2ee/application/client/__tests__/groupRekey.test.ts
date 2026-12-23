@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
 import { generateGroupKey, sealGroupKey, type GroupKey } from "../../../domain/crypto"
+import { JOIN_REQUEST_TTL_MS } from "../../../domain/groupInvite"
 import { IdentityNotReadyError, requestRekey } from "../groupInvites"
 import { createGroupKeyring } from "../groupKeyring"
 import { createFakeGroupServer, createMemoryStore } from "./fakeGroupServer"
@@ -38,6 +39,7 @@ async function sync(): Promise<void> {
 }
 const requests = () => memory.state.copies.rekeyRequests ?? []
 const holds = (groupId = GROUP) => keyring.getView().currentKey(groupId) !== null
+const requestedAt = () => keyring.rekeyRequestedAt(GROUP, device.identity.publicKey)
 const ask = (groupId = GROUP) => requestRekey(keyring, { requestRekey: send }, groupId)
 
 /** 今の鍵の包みがない（鍵待ちの）グループのメンバー */
@@ -61,7 +63,7 @@ describe("渡し直しで届く鍵", () => {
     expect(send).toHaveBeenCalledWith({
       groupId: GROUP, identityProof: device.identity.proof, publicKey: device.identity.publicKey,
     })
-    expect(await keyring.rekeyRequestedAt(GROUP)).toBe(now)
+    expect(await requestedAt()).toBe(now)
     await sync()
     expect(holds()).toBe(false)
     await approve(key)
@@ -69,7 +71,7 @@ describe("渡し直しで届く鍵", () => {
     expect(keyring.getView().currentKey(GROUP)?.keyId).toBe(key.keyId)
     expect(server.api.saveSelfWrap).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP, keyId: key.keyId }))
     expect(requests()).toEqual([])
-    expect(await keyring.rekeyRequestedAt(GROUP)).toBeNull()
+    expect(await requestedAt()).toBeNull()
   })
 
   it("申し込んでいない端末は受け取らない", async () => {
@@ -234,7 +236,7 @@ describe("渡し直しの申し込み", () => {
     const key = await waiting()
     send.mockRejectedValue(new Error("network"))
     await expect(ask()).rejects.toThrow("network")
-    expect(await keyring.rekeyRequestedAt(GROUP)).toBeNull()
+    expect(await requestedAt()).toBeNull()
     await approve(key)
     await sync()
     expect(holds()).toBe(true)
@@ -253,6 +255,54 @@ describe("渡し直しの申し込み", () => {
     await ask()
     now = 9_000
     await ask()
-    expect(await keyring.rekeyRequestedAt(GROUP)).toBe(9_000)
+    expect(await requestedAt()).toBe(9_000)
+  })
+
+  it.each([401, 429])("応答のあった断り（%s）なら、送れていない申し込みの記録を残さない", async (httpStatus) => {
+    await waiting()
+    send.mockRejectedValue(Object.assign(new Error("refused"), { data: { httpStatus } }))
+    await expect(ask()).rejects.toThrow("refused")
+    expect(requests()).toEqual([])
+  })
+
+  it("サーバーの中の失敗（500）は、受け付けたか分からないので記録を残す", async () => {
+    await waiting()
+    send.mockRejectedValue(Object.assign(new Error("internal"), { data: { httpStatus: 500 } }))
+    await expect(ask()).rejects.toThrow("internal")
+    expect(requests()).toHaveLength(1)
+  })
+
+  it("公開鍵が替わったら、前の公開鍵の申し込みは申し込んだとは言わない", async () => {
+    await waiting()
+    await ask()
+    const next = await createDeviceKeys(USER)
+    expect(await keyring.rekeyRequestedAt(GROUP, next.identity.publicKey)).toBeNull()
+    expect(await requestedAt()).toBe(now)
+  })
+
+  it("期限の切れた申し込みでは受け取らず、申し込み直した後の承認は、応答が届かなくても受け取る", async () => {
+    const key = await waiting()
+    await ask()
+    now += JOIN_REQUEST_TTL_MS
+    await approve(key)
+    await sync()
+    expect(holds()).toBe(false)
+    send.mockRejectedValue(new Error("network"))
+    await expect(ask()).rejects.toThrow("network")
+    await sync()
+    // 申し込み直す前に届いていた鍵は受け取らない
+    expect(holds()).toBe(false)
+    await approve(key)
+    await sync()
+    expect(holds()).toBe(true)
+  })
+
+  it("期限の直前までは受け取る", async () => {
+    const key = await waiting()
+    await ask()
+    now += JOIN_REQUEST_TTL_MS - 1
+    await approve(key)
+    await sync()
+    expect(holds()).toBe(true)
   })
 })

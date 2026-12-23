@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 /** グループの詳細で、平文のグループは 8 文字のコード、暗号化したグループはメールと QR コードで招待する（#300 の 2.6） */
 const h = vi.hoisted(() => ({
   userId: "owner-1", isEncrypted: true, isChecking: false, keyStatus: "held" as "none" | "held" | "waiting", deleteGroup: vi.fn(),
+  removeMember: vi.fn(), isAlone: false,
 }))
 const group = {
   id: "g1", name: "家族", inviteCode: "ABCDEFGH", inviteEnabled: false,
@@ -23,7 +24,11 @@ vi.mock("@/components/features/groups/GroupKeyWaiting", () => ({
   GroupKeyWaiting: () => <h2 id="waiting-heading" tabIndex={-1}>鍵待ちの表示</h2>,
 }))
 vi.mock("@/components/features/groups/GroupKeyHandover", () => ({
-  GroupKeyHandover: ({ isRequired }: { isRequired?: boolean }) => <p>渡し方の案内 {String(isRequired)}</p>,
+  GroupKeyHandover: ({ isRequired, isOwner }: { isRequired?: boolean; isOwner?: boolean }) => (
+    <p>
+      渡し方の案内 {String(isRequired)} {isOwner ? "オーナー" : "メンバー"}
+    </p>
+  ),
 }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "g1" }), useRouter: () => ({ push: vi.fn() }) }))
@@ -36,7 +41,7 @@ vi.mock("@/hooks/data", () => ({
     members: [
       { id: "m1", groupId: "g1", userId: "owner-1", role: "owner", userName: "オーナー" },
       { id: "m2", groupId: "g1", userId: "member-1", role: "member", userName: "メンバー" },
-    ],
+    ].slice(0, h.isAlone ? 1 : 2),
     isLoading: false, refetch: vi.fn(), syncGroups: vi.fn(), syncNow: vi.fn(), sealName: vi.fn(),
     isEncrypted: h.isEncrypted, isCheckingEncryption: h.isChecking, keyStatus: h.keyStatus,
   }),
@@ -48,15 +53,18 @@ vi.mock("@/infrastructure/trpc/client", () => {
       identity: {
         updateGroup: mutation, regenerateInviteCode: mutation, setInviteEnabled: mutation,
         deleteGroup: { useMutation: () => ({ mutateAsync: h.deleteGroup }) },
-        removeMember: mutation,
+        removeMember: { useMutation: () => ({ mutateAsync: h.removeMember }) },
       },
     },
   }
 })
 
 import GroupDetailPage from "../page"
+import { ToastProvider } from "@/contexts/ToastContext"
 
 beforeEach(() => {
+  h.isAlone = false
+  h.removeMember.mockReset()
   h.userId = "owner-1"
   h.isEncrypted = true
   h.isChecking = false
@@ -111,12 +119,34 @@ describe("グループの招待の画面", () => {
 })
 
 describe("鍵の渡し直しの入口（2.7）", () => {
-  it("鍵を持つメンバーは、メニューから渡し方の案内を開ける", async () => {
-    h.userId = "member-1"
+  it.each([["member-1", "メンバー"], ["owner-1", "オーナー"]])("鍵を持つ人（%s）は、メニューから渡し方の案内を開ける", async (userId, role) => {
+    h.userId = userId
     render(<GroupDetailPage />)
     fireEvent.click(screen.getByTestId("group-menu-button"))
     fireEvent.click(screen.getByTestId("group-menu-handover"))
-    expect(await screen.findByText("渡し方の案内 false")).toBeInTheDocument()
+    expect(await screen.findByText(`渡し方の案内 false ${role}`)).toBeInTheDocument()
+  })
+
+  it("1 人だけのグループでは、渡す相手がいないので、渡す操作を出さない", () => {
+    h.isAlone = true
+    render(<GroupDetailPage />)
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    expect(screen.queryByTestId("group-menu-handover")).toBeNull()
+  })
+
+  it("鍵待ちのオーナーが鍵を持つ最後の人を外そうとしたら、その人から渡してもらうよう案内する", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    h.keyStatus = "waiting"
+    h.removeMember.mockRejectedValue(new Error("E2EE_GROUP_LAST_KEY_HOLDER"))
+    render(<ToastProvider><GroupDetailPage /></ToastProvider>)
+    fireEvent.click(screen.getByLabelText("メンバーを削除"))
+    fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "鍵を持っているのはメンバーさんだけです。先に、鍵を渡してもらってください"
+    )
+    expect(screen.getByText("鍵待ちの表示")).toHaveFocus()
+    // 鍵がないので、渡し方の案内は開かない
+    expect(screen.queryByText(/渡し方の案内/)).toBeNull()
   })
 
   it.each(["waiting", "none"] as const)("鍵を持たない（%s）なら、渡す操作は出さない", (keyStatus) => {

@@ -37,12 +37,15 @@ export function GroupQrCode({
   groupId,
   userId,
   purpose = "join",
+  isOwner = false,
   onClose,
 }: {
   groupId: string
   userId: string
   /** rekey は、鍵のないメンバーに渡すとき（オーナーでないメンバーの QR では、新しい人は参加できない） */
   purpose?: QrPurpose
+  /** 鍵を渡す QR コードでも、オーナーのものなら新しい人が参加できるので、そう知らせる */
+  isOwner?: boolean
   onClose: () => void
 }) {
   const api = useE2eeApi(userId)
@@ -116,6 +119,7 @@ export function GroupQrCode({
             {purpose === "rekey"
               ? "鍵を受け取るメンバーに、このグループの画面の「QR コードを読み取る」で読んでもらってください。"
               : "参加する人に、アプリの「グループ管理」→「参加」→「QR コードを読み取る」で読んでもらってください。承認なしですぐ参加できます。"}
+            {purpose === "rekey" && isOwner && "メンバーでない人が読むと、承認なしでグループに参加します。"}
             10 分たつか、この画面を閉じると使えなくなります。
           </p>
         </>
