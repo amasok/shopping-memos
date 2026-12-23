@@ -2,7 +2,7 @@
 
 Issue: #300（https://github.com/amasok/shopping-memos/issues/300）
 
-**状態: 設計中（ユーザーの承認の前）。**
+**状態: 承認済み（2026-12-23）。**
 
 ## Why
 
