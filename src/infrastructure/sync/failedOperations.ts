@@ -1,11 +1,11 @@
+import { openText, type OpeningGroupKeys, type RowKeys } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, setMeta } from "@/lib/db/meta"
-import { readableText } from "@/modules/e2ee/application/client/readableText"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import type { SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
-import { E2EE_TABLE_OF } from "./personalValues"
+import { E2EE_TABLE_OF, scopeOfOperation } from "./personalValues"
 
 /**
  * 送信できなかった変更（キューの failed）の一覧・説明・破棄（#62 O9 の D8。sync「送信できなかった変更」）
@@ -73,24 +73,34 @@ function isCheckOnly(op: SyncQueueItem): boolean {
 
 /**
  * 対象の名前（パッチの name、なければ端末の行の name、それもなければ「（名前なし）」）＋操作。
- * 名前が `e1.` なら key で解き、解けなければ「（読めない値）」にする（#299）
+ * 名前が `e1.` なら、行のスコープ（groupId。個人の行なら空）に合う鍵で解き、解けなければ「（読めない値）」にする（#299・#300）
  */
-export async function describeOperation(op: SyncQueueItem, rowName?: unknown, key: ValueKey | null = null): Promise<string> {
+export async function describeOperation(
+  op: SyncQueueItem,
+  rowName?: unknown,
+  keys: RowKeys = { personal: null, groups: null },
+  groupId?: string
+): Promise<string> {
   const stored = nameOf(op.patch?.name) ?? nameOf(rowName)
-  const name = stored
-    ? await readableText(stored, { table: E2EE_TABLE_OF[op.entity], column: "name", rowId: op.entityId }, key)
-    : NO_NAME
+  const cell = { table: E2EE_TABLE_OF[op.entity], column: "name", rowId: op.entityId } as const
+  const name = stored ? await openText(keys, groupId, cell, stored) : NO_NAME
   const action = isCheckOnly(op) ? "のチェック" : ACTION_TEXT[op.type]
   return `${name} ${action}`
 }
 
-/** キューの failed を積んだ順に読み、表示の形にする。key は開いている個人の鍵（閉じていれば null） */
-export async function listFailedOperations(db: ShoppingMemosDB, key: ValueKey | null = null): Promise<FailedOperationView[]> {
+/** キューの failed を積んだ順に読み、表示の形にする。key は開いている個人の鍵（閉じていれば null）、groups はグループの鍵束 */
+export async function listFailedOperations(
+  db: ShoppingMemosDB,
+  key: ValueKey | null = null,
+  groups: OpeningGroupKeys | null = null
+): Promise<FailedOperationView[]> {
   const failed = (await db.syncQueue.where("status").equals("failed").toArray()).sort((a, b) => a.seq - b.seq)
   return Promise.all(
     failed.map(async (op) => {
       const row = (await db.table(TABLE_OF[op.entity]).get(op.entityId)) as { name?: unknown } | undefined
-      return { opId: op.id, label: await describeOperation(op, row?.name, key), reason: describeFailureReason(op.lastError) }
+      const { groupId } = await scopeOfOperation(db, op)
+      const label = await describeOperation(op, row?.name, { personal: key, groups }, groupId)
+      return { opId: op.id, label, reason: describeFailureReason(op.lastError) }
     })
   )
 }

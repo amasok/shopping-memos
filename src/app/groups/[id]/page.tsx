@@ -3,6 +3,7 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
@@ -13,6 +14,7 @@ import { type GroupMember } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroup } from "@/hooks/data"
+import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { isInviteCodeExpired } from "@/modules/identity/domain/entities/InviteCode"
 import {
   Check,
@@ -59,7 +61,7 @@ export default function GroupDetailPage() {
   const hintRef = offlineDisabled ? ONLINE_ONLY_HINT_ID : undefined
 
   // サーバーからグループとメンバーを取得
-  const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups } = useGroup({ groupId })
+  const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups, sealName } = useGroup({ groupId })
 
   const isLoading = isGroupLoading
   // メンバー情報からオーナーかどうかを判定
@@ -114,11 +116,12 @@ export default function GroupDetailPage() {
     // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
     if (!editName.trim() || offlineDisabled) return
     try {
-      await updateGroupMutation.mutateAsync({ id: groupId, name: editName.trim() })
+      // 暗号化したグループなら今の鍵で包んで送る（鍵待ちなら送らない。#300）
+      await updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(editName.trim()) })
       setIsEditingName(false)
     } catch (error) {
       console.error("Failed to update group name:", error)
-      showError("保存できませんでした")
+      showError(error instanceof GroupKeyWaitingError ? error.message : "保存できませんでした")
     }
   }
 
@@ -378,6 +381,7 @@ export default function GroupDetailPage() {
       <PageContainer>
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
+          {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
           {/* メンバー一覧 */}
           <section data-testid="group-members-section">
             <div className="mb-3 flex items-center justify-between">

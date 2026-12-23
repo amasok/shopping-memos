@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type PromiseExtended, type Table } from "dexie"
 import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
+import type { GroupKeyCopies, GroupKeyResetCopy } from "@/modules/e2ee/domain/groupKeyCopy"
 import type { ResetCopy } from "@/modules/e2ee/domain/resetCopy"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
 import { attachVersionHandlers, watchDbOpen, type DbOpenWatch } from "./versionEvents"
@@ -79,6 +80,7 @@ export interface GroupMember {
  * 同期キュー（v10。#62 O6）。ログイン中のユーザー DB だけで使う（ゲストでは積まない）
  * - id は opId（sync.push の冪等キー）。seq は積んだ順（送る順）
  * - pending: 未送信 / inflight: 送信中（圧縮の対象から外す）/ failed: サーバーが拒否した
+ * - waitingForKey: グループの鍵が合わずに送れない（#300）。未送信に数え、鍵がそろったら包み直して pending に戻す
  */
 export interface SyncQueueItem {
   id: string
@@ -92,14 +94,19 @@ export interface SyncQueueItem {
   /** 操作全体の時刻（補正済み ISO） */
   clientTime: string
   retryCount: number
-  status: "pending" | "inflight" | "failed"
+  status: "pending" | "inflight" | "failed" | "waitingForKey"
   /**
    * 一度でも送ったか。送ったがレスポンスが届かずに pending に戻した操作は、サーバーで処理済みかもしれないので
    * 圧縮しない（まとめると、再送が duplicate になって後の変更が届かない）
    */
   attempted?: boolean
-  /** グループの行への操作（値を暗号化しない）。端末の行が消えた後でも見分けるため、積むときに付ける（#299） */
+  /**
+   * グループの行への操作（個人の鍵で暗号化しない）。端末の行が消えた後でも見分けるため、積むときに付ける（#299）。
+   * false は、グループが消えて、個人の行への操作に変えたもの（#300）
+   */
   groupScoped?: boolean
+  /** グループの行への操作の、グループの ID（#300。前の版のアプリが積んだ操作にはない） */
+  groupId?: string
   lastError?: string
 }
 
@@ -126,12 +133,14 @@ export interface PendingMergeRecord {
 
 /**
  * この端末の暗号化の鍵と、サーバーの包みの写し（v11。ユーザー DB だけ。読み書きは deviceKeyStore.ts）と、
- * 作り直しの写し（読み書きは resetCopy.ts）
+ * 作り直しの写し（読み書きは resetCopy.ts）と、グループの鍵の包みの写し（#300。groupKeyStore.ts・groupKeyResetCopy.ts）
  */
 export type KeyStoreRecord =
   | ({ id: "key" } & DeviceKey)
   | ({ id: "keySet" } & KeySetCopy)
   | ({ id: "resetCopy" } & ResetCopy)
+  | ({ id: "groupKeys" } & GroupKeyCopies)
+  | ({ id: "groupKeyResetCopy" } & GroupKeyResetCopy)
 
 /** ゲストの DB の名前（ログイン中はユーザーごとの DB。userDb.ts） */
 export const GUEST_DB_NAME = "ShoppingMemosDB"
@@ -304,6 +313,10 @@ export class ShoppingMemosDB extends Dexie {
       tags: "id, groupId, createdAt",
       items: "id, groupId, createdAt, purchasedAt, *tagIds",
     })
+
+    // v13: グループの行に `e1.g` の値、キューに waitingForKey が入る（#300）。表は変えない。
+    // どちらも知らない前の版のアプリに、この DB を開かせないために上げる
+    this.version(13).stores({})
 
     attachVersionHandlers(this)
     // 閉じた後に届いた blocked は、印がないので無視する

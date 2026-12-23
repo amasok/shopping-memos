@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { sealRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
 import { encryptValue, generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
-import { isPersonalEnvelope, parseE1Envelope } from "@/shared/schemas/e2ee"
+import { isPersonalEnvelope } from "@/shared/schemas/e2ee"
 import { sealQueue } from "../../sync/personalValues"
 import { createItem, updateItem } from "../catalogRepository"
 import { createClock } from "../clock"
@@ -65,9 +65,10 @@ describe("書き込み", () => {
     expect(isPersonalEnvelope(written.name)).toBe(true)
   })
 
-  it("sealRecord と sealQueue の後に、個人の操作に e1.g の値は残らない", async () => {
+  it("sealRecord と sealQueue は、e1.g の値を平文とみなして二重に暗号化しない", async () => {
+    // 消えたグループの行の値は、個人の行に e1.g のまま残る（design.md の D3）。包み直すと、中身を解けなくなる
     const sealed = await sealRecord(key, "items", ITEM, { name: groupValue, memo: groupValue })
-    expect([sealed.name, sealed.memo].map((v) => parseE1Envelope(v)?.scope)).toEqual(["personal", "personal"])
+    expect(sealed).toMatchObject({ name: groupValue, memo: groupValue })
 
     const op = {
       id: crypto.randomUUID(), seq: 1, entity: "item", entityId: ITEM, type: "create",
@@ -77,7 +78,7 @@ describe("書き込み", () => {
     await database.syncQueue.add(op)
     await sealQueue(database, key)
     const patch = (await database.syncQueue.get(op.id))!.patch!
-    expect(parseE1Envelope(String(patch.name))?.scope).toBe("personal")
+    expect(patch.name).toBe(groupValue)
   })
 
   it.each(["name", "memo"] as const)("画面の書き込みは、%s に e1.g の形の値を受け付けない", async (column) => {

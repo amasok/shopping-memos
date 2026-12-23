@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto"
 import Dexie from "dexie"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { USER_DB_VERSION } from "@/lib/sw/version"
 import { GUEST_DB_NAME, ShoppingMemosDB } from "../index"
 import { deleteMeta, getMeta, setMeta } from "../meta"
 import { deleteUserDb, getUserDb, userDbName } from "../userDb"
@@ -111,6 +112,8 @@ describe("v11 → v12 の移行（#299 の段階 4）", () => {
       expect(table.schema.indexes.map((index) => index.name)).not.toContain("name")
     }
     expect(await upgraded.items.where("tagIds").equals("t1").count()).toBe(1)
+    // SW に聞く版は、Dexie の版とそろえる（前の版のアプリが新しい DB を開かないように。#300）
+    expect(upgraded.verno).toBe(USER_DB_VERSION)
     await upgraded.delete()
   })
 

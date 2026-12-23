@@ -72,11 +72,11 @@ describe("sync.push", () => {
     expect(pushService).not.toHaveBeenCalled()
   })
 
-  it("版 4 は受け付けるが、端末が名乗る版は 3 のまま（#300 の段階 1）", async () => {
+  it("端末が名乗る版 4 を受け付ける（#300）", async () => {
     pushService.mockResolvedValue({ serverTime: "t", results: [] })
     await push(4)
     expect(pushService).toHaveBeenCalledWith(expect.any(String), expect.any(Array), 4)
-    expect(SYNC_PROTOCOL_VERSION).toBe(3)
+    expect(SYNC_PROTOCOL_VERSION).toBe(4)
   })
 
   it("暗号化を始めた利用者の古い版（ClientTooOldError）は CLIENT_TOO_OLD にする（#299）", async () => {

@@ -174,6 +174,9 @@ export function LogoutConfirmDialog({ isOpen, count, onClose, onLogout, onError 
   )
 }
 
+/** 確かめたときに、個人の行の写しがなかった印（後から写しができたら、phase が違うので確かめ直す） */
+const ONLY_GROUP_KEYS = "onlyGroupKeys"
+
 interface LogoutFlowProps {
   /** 送っていない変更がないときの確認（今の ConfirmDialog の文言） */
   title: string
@@ -225,7 +228,10 @@ export function useLogoutFlow({ title, message, confirmLabel, disabled, onLogout
 
   const confirmCopy = async () => {
     try {
-      confirmedPhase.current = user ? ((await withinUserDbTimeout(readResetCopyView(user.id)))?.phase ?? null) : null
+      // 個人の行の写しがなく、グループの鍵の写しだけがあるとき（#300）も、確かめたことを覚える
+      confirmedPhase.current = user
+        ? ((await withinUserDbTimeout(readResetCopyView(user.id)))?.phase ?? ONLY_GROUP_KEYS)
+        : null
     } catch (error) {
       onError(failureOf(error))
       return

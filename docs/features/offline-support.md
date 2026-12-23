@@ -174,7 +174,7 @@
 | キャッシュ | 管理方法 |
 |-----------|---------|
 | プリキャッシュ | エントリごとに revision を持つ。ハッシュ付きのアセットは URL 自体がビルドごとに変わる。アプリシェルの HTML の revision には、ビルド ID（`VERCEL_GIT_COMMIT_SHA`）を使う。新しい SW のインストール時に、変わったエントリだけ取得し直す。`cleanupOutdatedCaches` を有効にし、古いプリキャッシュを削除する |
-| ランタイムキャッシュ | キャッシュ名に `sm-v2-` の接頭辞を付ける（`sm-v2-pages`, `sm-v2-rsc`, `sm-v2-images`, `sm-v2-fonts`）。matcher や戦略を互換性のない形で変えたら、`CACHE_VERSION` を上げる。`activate` で、`sm-` で始まり現在のバージョンと一致しないキャッシュを削除する |
+| ランタイムキャッシュ | キャッシュ名に `sm-v3-` の接頭辞を付ける（`sm-v3-pages`, `sm-v3-rsc`, `sm-v3-images`, `sm-v3-fonts`）。matcher や戦略を互換性のない形で変えたら、`CACHE_VERSION` を上げる。`activate` で、`sm-` で始まり現在のバージョンと一致しないキャッシュを削除する |
 | 上限 | `ExpirationPlugin` で件数と期間を制限する（pages / rsc: 50 件・7 日、images: 100 件・30 日、fonts: 10 件・1 年） |
 | IndexedDB | SW のキャッシュとは別に、Dexie の `version()` で管理する（O6）。SW の kill switch では消さない（未送信の変更を守るため） |
 

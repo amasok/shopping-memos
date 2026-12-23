@@ -54,8 +54,7 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
  * サーバーは名前で照合せずに ID で当てる。版 1（名前で照合）は、全員がログインし直して版 2 の端末になったことを
  * 確かめ、30 日を待たずに外した（2026-12-22）
  */
-export const SYNC_PROTOCOL_VERSION = 3
-/** 版 4 は、端末がまだ名乗らない（#300 の段階 2 で SYNC_PROTOCOL_VERSION を上げる）。先にサーバーで受け付ける */
+export const SYNC_PROTOCOL_VERSION = 4
 export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3, 4]
 /**
  * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。

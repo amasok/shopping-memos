@@ -8,6 +8,7 @@ import { FakeLocks } from "@/test/fakeLocks"
 import { newValueKey } from "@/test/valueKey"
 import {
   cleanupUserDevice,
+  hasResetCopy,
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
   syncLockName,
@@ -95,6 +96,26 @@ describe("作り直しの写しがある利用者の後始末", () => {
     get.mockRestore()
     expect(await readResetCopyView(A)).not.toBeNull()
     expect(readPendingUserDbDeletion()).toEqual([A])
+  })
+
+  it("グループの鍵の写しだけがあるときも、確かめるまで残し、確かめたらロックを取れなくても消す（#300）", async () => {
+    await seed()
+    const store = getUserDb(A).keyStore
+    await store.delete("resetCopy")
+    const { key } = await newValueKey(1)
+    await store.put({
+      id: "groupKeyResetCopy", generation: 1, createdAt: new Date(), revision: "r1", key, sealed: new Uint8Array([1]),
+    })
+    await cleanupUserDevice(A, { locks: null })
+    expect(await userDbExists(A)).toBe(true)
+    expect(await hasResetCopy(A)).toBe(true)
+
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const locks = new FakeLocks()
+    locks.hold(syncLockName(A))
+    await cleanupUserDevice(A, { locks, timeoutMs: 50, discardResetCopy: true, ifLeft: "recount" })
+    expect(await userDbExists(A)).toBe(true)
+    expect(await hasResetCopy(A)).toBe(false)
   })
 
   it("写しがなければ、今までどおり消す", async () => {

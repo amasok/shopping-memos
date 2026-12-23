@@ -237,6 +237,6 @@ describe("clearRuntimeCaches", () => {
       }),
     })
     await expect(clearRuntimeCaches()).resolves.toBeUndefined()
-    expect(calls.sort()).toEqual(["sm-v2-images", "sm-v2-pages", "sm-v2-rsc"])
+    expect(calls.sort()).toEqual(["sm-v3-images", "sm-v3-pages", "sm-v3-rsc"])
   })
 })

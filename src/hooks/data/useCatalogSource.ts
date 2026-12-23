@@ -31,7 +31,7 @@ const guestStore: LocalStore = { db: guestDb, clock: guestClock, queue: false }
 export interface CatalogSource {
   mode: CatalogMode
   /**
-   * 端末の DB に読み書きするときの store（local で同期エンジンがまだないとき、
+   * 端末の DB に読み書きするときの store（local で同期エンジンがまだないか、グループの鍵の状態を読み終えていないとき、
    * guest でゲストの DB の準備（移行と初期タグ）が終わる前は null）
    */
   store: LocalStore | null
@@ -48,7 +48,7 @@ export function useCatalogSource(): CatalogSource {
   const { user, isLoading: isAuthLoading } = useAuth()
   const { selectedGroupId } = useGroup()
   const { isMergeCompleted } = useDataMerge()
-  const { engine, sealingKey, openKey, requestSync, lastSyncAt } = useSync()
+  const { engine, sealingKey, openKey, groupKeys, requestSync, lastSyncAt } = useSync()
   // ゲストの DB の準備（移行と初期タグの作成。DBProvider）が終わるまで、ゲストの DB を読み書きしない（#183）。
   // Dexie の liveQuery は最初の読み込みの途中の書き込みを拾わないので、移行と重なると古いデータが画面に残る
   const { isReady: guestDbReady } = useDB()
@@ -58,11 +58,20 @@ export function useCatalogSource(): CatalogSource {
 
   const store = useMemo<LocalStore | null>(() => {
     if (mode === "guest") return guestDbReady ? guestStore : null
-    if (mode === "local" && engine && userId) {
-      return { db: getUserDb(userId), clock: engine.getClock(), queue: true, sealingKey, openKey }
+    // グループの鍵の状態を読み終える前（null）は使わない（暗号化したグループに平文で書かないため。#300）。
+    // 鍵や状態が替わると groupKeys も替わるので、store を作り直して読み直させる
+    if (mode === "local" && engine && userId && groupKeys !== null) {
+      return {
+        db: getUserDb(userId),
+        clock: engine.getClock(),
+        queue: true,
+        sealingKey,
+        openKey,
+        ...(groupKeys ? { groupKeys: () => groupKeys } : {}),
+      }
     }
     return null
-  }, [mode, engine, sealingKey, openKey, userId, guestDbReady])
+  }, [mode, engine, sealingKey, openKey, groupKeys, userId, guestDbReady])
 
   const afterWrite = useCallback(() => {
     if (mode === "local") requestSync()

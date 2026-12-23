@@ -6,7 +6,7 @@ export const SKIP_WAITING_MESSAGE = "SKIP_WAITING"
  * 前の版のアプリが読むと値を壊す変更を DB にしたら、USER_DB_VERSION を Dexie の版に合わせて上げる
  */
 export const USER_DB_VERSION_MESSAGE = "USER_DB_VERSION"
-export const USER_DB_VERSION = 12
+export const USER_DB_VERSION = 13
 
 export interface VersionInfo {
   buildTime: number

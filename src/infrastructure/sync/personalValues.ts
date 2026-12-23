@@ -1,10 +1,11 @@
 import { E2EE_TABLE_OF_ROWS } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { getMeta } from "@/lib/db/meta"
+import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
-import { E2EE_WRITE_REJECTIONS, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
+import { E2EE_WRITE_REJECTIONS, parseE1Envelope, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
@@ -26,11 +27,19 @@ export const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
 /** 操作のパッチに、暗号化する列の平文があるか（個人の行かは見ない） */
 export const hasPlainValues = (op: SyncQueueItem) => op.patch !== undefined && hasPlaintext(E2EE_TABLE_OF[op.entity], op.patch)
 
+/** 操作の対象の行のスコープ。groupId は、グループの行と分かっても、どのグループか分からなければ空 */
+export type OperationScope = { isPersonal: true; groupId?: undefined } | { isPersonal: false; groupId?: string }
+
+const scopeOfGroup = (groupId: string | undefined): OperationScope =>
+  groupId ? { isPersonal: false, groupId } : { isPersonal: true }
+
 /**
- * 個人の行への操作か。端末の行 → 積んだときの印 → 作成のパッチ → キューに残った作成、の順に見る。
+ * 操作の対象が個人の行か、どのグループの行か。端末の行 → 積んだときの印 → 作成のパッチ → キューに残った作成、の順に見る。
  * わからなければ個人とみなす（グループの行ならサーバーが断るだけで、平文は漏れない）
  */
-export async function isPersonalOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<boolean> {
+export async function scopeOfOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<OperationScope> {
+  // 消えたグループの操作を、個人の行への操作として包み直した（groupQueue.ts）。同じ行のほかの操作の印で、元に戻さない
+  if (op.groupScoped === false) return { isPersonal: true }
   let entityId: unknown = op.entityId
   let row: { groupId?: string } | undefined
   if (op.entity === "listItem") {
@@ -39,11 +48,18 @@ export async function isPersonalOperation(db: ShoppingMemosDB, op: SyncQueueItem
   } else {
     row = await db.table<{ groupId?: string }>(TABLE_OF[op.entity]).get(op.entityId)
   }
-  if (row) return !row.groupId
-  if (op.groupScoped) return false
-  if (typeof entityId !== "string") return true
-  const queued = await db.syncQueue.where("entityId").equals(entityId).toArray()
-  return !queued.some((q) => q.groupScoped || (q.type === "create" && Boolean(q.patch?.groupId)))
+  if (row) return scopeOfGroup(row.groupId)
+  if (op.groupId) return scopeOfGroup(op.groupId)
+  const queued = typeof entityId === "string" ? await db.syncQueue.where("entityId").equals(entityId).toArray() : []
+  const groupIds = queued.map((q) => q.groupId ?? (q.type === "create" ? q.patch?.groupId : undefined))
+  const groupId = groupIds.find((id): id is string => typeof id === "string" && id !== "")
+  if (groupId) return scopeOfGroup(groupId)
+  return op.groupScoped || queued.some((q) => q.groupScoped) ? { isPersonal: false } : { isPersonal: true }
+}
+
+/** 個人の行への操作か */
+export async function isPersonalOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<boolean> {
+  return (await scopeOfOperation(db, op)).isPersonal
 }
 
 /** 送る前に暗号化しなければならない操作か（個人の行の平文がある） */
@@ -122,10 +138,13 @@ export async function sealQueue(db: ShoppingMemosDB, key: ValueKey): Promise<voi
 
 const groupIdOf = (row: ServerRow | undefined) => (typeof row?.groupId === "string" ? row.groupId : undefined)
 
-/** サーバーの行のうち、個人の行を見分ける。親のリストがまだ届いていない商品は、自分の groupId で決める */
-async function personalRowsOf(db: ShoppingMemosDB, changes: Partial<ServerChanges>): Promise<Set<ServerRow>> {
+/** サーバーの行の、グループの ID（個人の行なら空）。親のリストがまだ届いていない商品は、自分の groupId で決める */
+async function rowGroupsOf(
+  db: ShoppingMemosDB,
+  changes: Partial<ServerChanges>
+): Promise<Map<ServerRow, string | undefined>> {
   const lists = new Map((changes.lists ?? []).map((list) => [String(list.id), list]))
-  const personal = new Set<ServerRow>()
+  const groups = new Map<ServerRow, string | undefined>()
   for (const table of ROW_TABLES) {
     for (const row of changes[table] ?? []) {
       let scope: ServerRow = row
@@ -133,18 +152,18 @@ async function personalRowsOf(db: ShoppingMemosDB, changes: Partial<ServerChange
         const listId = String(row.listId)
         scope = lists.get(listId) ?? ((await db.lists.get(listId)) as ServerRow | undefined) ?? row
       }
-      if (!groupIdOf(scope)) personal.add(row)
+      groups.set(row, groupIdOf(scope) || undefined)
     }
   }
-  return personal
+  return groups
 }
 
 /** サーバーの行に、個人の行の平文があるか（消えた行は見ない） */
 export async function hasPersonalPlaintext(db: ShoppingMemosDB, changes: Partial<ServerChanges>): Promise<boolean> {
-  const personal = await personalRowsOf(db, changes)
+  const groupOf = await rowGroupsOf(db, changes)
   return ROW_TABLES.some((table) =>
     (changes[table] ?? []).some(
-      (row) => personal.has(row) && !isTombstone(row) && hasPlaintext(E2EE_TABLE_OF_ROWS[table], row)
+      (row) => !groupOf.get(row) && !isTombstone(row) && hasPlaintext(E2EE_TABLE_OF_ROWS[table], row)
     )
   )
 }
@@ -156,28 +175,65 @@ function hidePlaintext(table: E2eeTable, row: ServerRow): ServerRow {
   return hidden
 }
 
+/** 行の値の、グループの鍵の ID */
+function groupKeyIdsOf(table: E2eeTable, row: ServerRow): string[] {
+  return E2EE_COLUMNS[table].flatMap((column) => {
+    const value = row[column]
+    const envelope = typeof value === "string" ? parseE1Envelope(value) : null
+    return envelope?.scope === "group" ? [envelope.keyId] : []
+  })
+}
+
+/** グループの行の、グループの鍵の値でない `e1.` を「（読めない値）」にする */
+function hideForeign(table: E2eeTable, row: ServerRow): ServerRow {
+  const hidden = hideEncrypted(table, row)
+  for (const column of E2EE_COLUMNS[table]) {
+    const value = row[column]
+    if (typeof value === "string" && parseE1Envelope(value)?.scope === "group") hidden[column] = value
+  }
+  return hidden
+}
+
 /**
  * サーバーの行を、端末の DB に入れる形にする（#299 の段階 4。反映のトランザクションの外で呼ぶ）。個人の行は、
  * - `e1.` の値は、解かずにそのまま入れる（鍵が閉じていても入る）
  * - 平文は、migrated なら「（読めない値）」にし、そうでなければ暗号化する（sealing が false なら、まだ平文のまま）。
  *   鍵が閉じている（key が null）と暗号化できないので、入れずに飛ばして held を true にする。削除は値が要らないので反映する
  *
- * グループの行の `e1.` は「（読めない値）」にする
+ * グループの行（#300）は、グループの鍵の値（`e1.g`）だけをそのまま入れる（鍵を持っていなくても入れ、受け取ったら読める）。
+ * ほかの `e1.` と、切り替え済みと知っているグループの平文は「（読めない値）」にする。
+ * goneKeyIds は、個人の行に残った `e1.g`（もうないグループの値）の鍵の ID
  */
 export async function toStoredChanges<T extends Partial<ServerChanges>>(
   db: ShoppingMemosDB,
   changes: T,
-  { key, sealing, migrated }: { key: ValueKey | null; sealing: boolean; migrated: boolean }
-): Promise<{ changes: T; held: boolean }> {
-  const personal = await personalRowsOf(db, changes)
+  {
+    key,
+    sealing,
+    migrated,
+    groups = null,
+  }: {
+    key: ValueKey | null
+    sealing: boolean
+    migrated: boolean
+    groups?: Pick<GroupKeyView, "isEncrypted"> | null
+  }
+): Promise<{ changes: T; held: boolean; goneKeyIds: string[] }> {
+  const groupOf = await rowGroupsOf(db, changes)
   const stored: Partial<ServerChanges> = {}
+  const goneKeyIds = new Set<string>()
   let held = false
   for (const table of ROW_TABLES) {
     const name = E2EE_TABLE_OF_ROWS[table]
     const rows = await Promise.all(
       (changes[table] ?? []).map((row): ServerRow | null | Promise<ServerRow> => {
         if (isTombstone(row)) return row
-        if (!personal.has(row)) return hideEncrypted(name, row)
+        const groupId = groupOf.get(row)
+        if (groupId) {
+          const groupRow = hideForeign(name, row)
+          return groups?.isEncrypted(groupId) ? hidePlaintext(name, groupRow) : groupRow
+        }
+        for (const keyId of groupKeyIdsOf(name, row)) goneKeyIds.add(keyId)
         if (!hasPlaintext(name, row)) return row
         if (!key) return null
         if (migrated) return hidePlaintext(name, row)
@@ -187,7 +243,7 @@ export async function toStoredChanges<T extends Partial<ServerChanges>>(
     held ||= rows.includes(null)
     if (changes[table]) stored[table] = rows.filter((row) => row !== null)
   }
-  return { changes: stored as T, held }
+  return { changes: stored as T, held, goneKeyIds: [...goneKeyIds] }
 }
 
 // ---- 端末の行 ----
@@ -260,10 +316,10 @@ export async function sealLocalRows(db: ShoppingMemosDB, key: ValueKey, shouldSt
       // ほかのタブが、作り直しの後の世代に替えた
       if (((await getMeta(db, "dataGeneration")) ?? key.version) > key.version) return true
       const current = await currentRows(db, sealed)
-      const personal = await personalRowsOf(db, current)
+      const groupOf = await rowGroupsOf(db, current)
       for (const { table, id, values, sealed: next } of sealed) {
         const row = current[table]!.find((candidate) => candidate.id === id)
-        if (!row || !personal.has(row)) continue
+        if (!row || groupOf.get(row)) continue
         if (JSON.stringify(plainValuesOf(table, row)) === JSON.stringify(values)) await db.table(table).update(id, next)
       }
       return false

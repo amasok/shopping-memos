@@ -5,7 +5,7 @@ import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 type OpenRows = <T extends { id: string }>(
   name: "items" | "listItems",
   rows: readonly T[],
-  isPersonal: (row: T) => boolean
+  groupOf: (row: T) => string | undefined
 ) => T[]
 
 /**
@@ -43,13 +43,13 @@ export async function backfillCompoundPatch(
     return op.type === "finishShopping" ? { ...patch, itemIds: [], checkedEntryIds: [] } : { ...patch, itemIds: [] }
   }
 
-  const isPersonal = () => !list.groupId
-  const entries = open("listItems", await db.listItems.where("listId").equals(list.id).toArray(), isPersonal)
+  const groupOf = () => list.groupId
+  const entries = open("listItems", await db.listItems.where("listId").equals(list.id).toArray(), groupOf)
   // 読めない名前（#299）で照合すると、別の商品と取り違える
   const names = new Set(entries.map((e) => e.name).filter((name) => name !== UNREADABLE_TEXT))
   const groupId = list.groupId ?? null
   const sameScope = await db.items.filter((i) => (i.groupId ?? null) === groupId).toArray()
-  const sameName = open("items", sameScope, isPersonal).filter((i) => names.has(i.name))
+  const sameName = open("items", sameScope, groupOf).filter((i) => names.has(i.name))
   const limit = REQUEST_LIMITS.compoundItemIds
 
   if (op.type === "finishShopping") {
