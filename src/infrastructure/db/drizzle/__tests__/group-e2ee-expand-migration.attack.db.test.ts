@@ -71,9 +71,12 @@ describe.skipIf(!TEST_DB_URL)("migration 0015 への攻撃（実 DB）", () => {
       await held
     })
     await ready
+    // 待ち続ける実装でも、テストが固まらないようにロックを離す（そのときは当たってしまい、下の期待で落ちる）
+    const giveUp = setTimeout(() => release(), 10_000)
     try {
       await expect(applyMigration(sql, TARGET_TAG)).rejects.toThrow(/lock timeout/)
     } finally {
+      clearTimeout(giveUp)
       release()
       await holder
     }
