@@ -1,5 +1,6 @@
 "use client"
 
+import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { cn } from "@/lib/utils"
 import { useLists } from "@/hooks/data"
 import { ClipboardList, History, Home, Settings } from "lucide-react"
@@ -80,6 +81,10 @@ export function BottomNav() {
                       >
                         {activeListCount}
                       </span>
+                    )}
+                    {/* グループの画面には、設定から行く（#300） */}
+                    {item.href === "/settings" && (
+                      <RequestBadge className="absolute -right-1 -top-1 h-4 min-w-4 text-[10px]" />
                     )}
                   </span>
                   <span className="text-xs font-semibold">{item.label}</span>

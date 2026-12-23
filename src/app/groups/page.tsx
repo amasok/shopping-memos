@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useCreateGroup, useGroups } from "@/hooks/data"
 import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
+import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { ChevronRight, LogIn, Plus, UserPlus, Users } from "lucide-react"
@@ -281,7 +282,10 @@ function GroupListItem({ group }: { group: { id: string; name: string; memberCou
             <p className="text-sm text-gray-500">{group.memberCount}人のメンバー</p>
           </div>
         </div>
-        <ChevronRight className="h-5 w-5 text-gray-400" />
+        <div className="flex items-center gap-2">
+          <RequestBadge groupId={group.id} />
+          <ChevronRight className="h-5 w-5 text-gray-400" />
+        </div>
       </Link>
     </li>
   )

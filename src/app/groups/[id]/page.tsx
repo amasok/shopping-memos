@@ -5,6 +5,7 @@ import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { EmailInvites } from "@/components/features/groups/EmailInvites"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
+import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
@@ -430,6 +431,9 @@ export default function GroupDetailPage() {
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
           {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
+          {user && isOwner && isEncrypted && (
+            <JoinRequests groupId={groupId} userId={user.id} disabled={offlineDisabled} onApproved={refetchGroup} />
+          )}
           {/* メンバー一覧 */}
           <section data-testid="group-members-section">
             <div className="mb-3 flex items-center justify-between">
