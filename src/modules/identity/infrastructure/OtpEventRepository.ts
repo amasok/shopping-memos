@@ -260,12 +260,15 @@ export class OtpEventRepository {
     const recipientHash = this.hashEmail(recipient)
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('otp-events:group-invite', 0))`)
-      const since = new Date(now.getTime() - GROUP_INVITE_MAIL_POLICY.windowMs)
+      const { windowMs } = GROUP_INVITE_MAIL_POLICY
+      const since = new Date(now.getTime() - windowMs)
+      // now はロックを待つ前の時刻で、サーバーごとの時計もずれる。先にロックを取った要求の記録が now より後でも数える
+      const until = new Date(now.getTime() + windowMs)
       const countOf = async (kind: OtpEventKind, condition?: SQL) => {
         const [row] = await tx
           .select({ n: count() })
           .from(otpEvents)
-          .where(and(eq(otpEvents.kind, kind), condition, gt(otpEvents.createdAt, since), lte(otpEvents.createdAt, now)))
+          .where(and(eq(otpEvents.kind, kind), condition, gt(otpEvents.createdAt, since), lte(otpEvents.createdAt, until)))
         return row?.n ?? 0
       }
       const decision = decideGroupInviteMail({

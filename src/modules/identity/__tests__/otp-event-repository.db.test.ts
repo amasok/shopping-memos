@@ -355,6 +355,23 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
       expect(await repo.guardGroupInvite({ inviter: address(), recipient: address(), ip: ip() }, later)).toBe("send")
     })
 
+    it("後からロックを取る要求の時刻のほうが早くても、先の記録を数え、どの上限も超えない", async () => {
+      const send = async (count: number, input: (s: ReturnType<typeof setupInvite>, fixed: string) => [string, string, string]) => {
+        const s = setupInvite()
+        const fixed = s.address()
+        const results: string[] = []
+        for (let i = 0; i < count; i++) {
+          const [inviter, recipient, ip] = input(s, fixed)
+          results.push(await s.repo.guardGroupInvite({ inviter, recipient, ip }, new Date(s.now.getTime() - i)))
+        }
+        return results.filter((r) => r === "send").length
+      }
+      expect(await send(35, (s) => [s.address(), s.address(), s.ip()])).toBe(30)
+      expect(await send(15, (s, inviter) => [inviter, s.address(), s.ip()])).toBe(10)
+      expect(await send(25, (s, ip) => [s.address(), s.address(), ip])).toBe(20)
+      expect(await send(5, (s, recipient) => [s.address(), recipient, s.ip()])).toBe(3)
+    })
+
     it("同時に送っても、送る人は 10 通、IP は 20 通を超えない", async () => {
       const bySender = setupInvite()
       const inviter = bySender.address()

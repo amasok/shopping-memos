@@ -13,6 +13,8 @@ describe("招待のメールに入れる表示名（#300）", () => {
     ["ドメイン", "evil.example"],
     ["全角のドット", "evil．example"],
     ["見えない文字を挟んだドメイン", "evil\u200b.\u200bexample"],
+    ["句点で区切ったドメイン", "evil。example"],
+    ["半角の句点で区切ったドメイン", "evil｡example"],
     ["URL", "https://localhost"],
     ["全角の URL", "ｈｔｔｐｓ：／／localhost"],
   ])("%s は「メンバー」に替える", (_label, name) => {

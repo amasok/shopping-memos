@@ -94,4 +94,12 @@ function getMailer(): SendInviteMail {
   return mailer
 }
 
-export const sendGroupInviteMail: SendInviteMail = async (input) => getMailer()(input)
+/** 送信の設定が欠けていても投げない（招待はもう保存してあり、相手の画面に出る） */
+export const sendGroupInviteMail: SendInviteMail = async (input) => {
+  try {
+    return await getMailer()(input)
+  } catch (error) {
+    console.error(`[auth] グループの招待のメールを用意できませんでした: ${errorKind(error)}`)
+    return "failed"
+  }
+}

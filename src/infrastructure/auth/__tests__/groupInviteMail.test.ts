@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/infrastructure/db/drizzle/client", () => ({ db: {} }))
 
-import { createGroupInviteMailer, type GroupInviteMailerDeps } from "../groupInviteMail"
+import { createGroupInviteMailer, sendGroupInviteMail, type GroupInviteMailerDeps } from "../groupInviteMail"
 
 const input = { inviterId: "u1", to: "jiro@example.com", ip: "203.0.113.5" }
 
@@ -54,6 +54,17 @@ describe("グループの招待のメール（#300）", () => {
     guardGroupInvite.mockResolvedValue("unavailable")
     expect(await mailer()(input)).toBe("unavailable")
     expect(sendNotice).not.toHaveBeenCalled()
+  })
+
+  it("送信の設定が欠けていても投げず、送れなかったと返す", async () => {
+    vi.stubEnv("BETTER_AUTH_SECRET", "")
+    vi.stubEnv("OTP_EVENT_HMAC_KEY", "")
+    try {
+      expect(await sendGroupInviteMail(input)).toBe("failed")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(JSON.stringify(error.mock.calls)).not.toContain(input.to)
   })
 
   it("送信に失敗しても投げず、アドレスをログに出さない", async () => {

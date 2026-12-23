@@ -140,7 +140,8 @@ export const syncRouter = router({
         userGroups.map((g) => g.id)
       )
       // `e1.` を知らない版に、暗号化したグループの行を返さない（#300）。取り込みで版を確かめた後に、所属するグループの
-      // 切り替えが始まることがあるので、行を読んだ後の状態で確かめ直す（取り込んだ分は、更新の後の送り直しで重ならない）
+      // 切り替えが始まることがあるので、行を読んだ後の状態で確かめ直す（取り込んだ分は、更新の後の送り直しで重ならない。
+      // ID を付け替えたタグだけは、対応が端末に届かないので重なりうるが、両方が同時に起きるのはごくまれ）
       await withClientVersion(
         readKeySet(db, ctx.userId).then((keySet) => assertClientVersion(keySet, input.protocolVersion))
       )

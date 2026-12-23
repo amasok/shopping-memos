@@ -21,6 +21,7 @@ export function inviterDisplayName(name: string | null | undefined): string {
     .replace(/[\p{Cf}\p{Cs}\p{Co}\p{Cn}「」]/gu, "")
     .replace(/[\p{Cc}\p{Z}]+/gu, " ")
     .trim()
-  if (cleaned === "" || cleaned.includes(".") || cleaned.includes("://")) return FALLBACK_NAME
+  // 「。」も、ドメインの区切りとしてリンクにされることがある
+  if (cleaned === "" || /[.。]|:\/\//.test(cleaned)) return FALLBACK_NAME
   return Array.from(cleaned).slice(0, DISPLAY_NAME_MAX).join("").trim()
 }
