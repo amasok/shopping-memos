@@ -55,12 +55,18 @@ export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
  * 確かめ、30 日を待たずに外した（2026-12-22）
  */
 export const SYNC_PROTOCOL_VERSION = 3
-export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3]
+/** 版 4 は、端末がまだ名乗らない（#300 の段階 2 で SYNC_PROTOCOL_VERSION を上げる）。先にサーバーで受け付ける */
+export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3, 4]
 /**
  * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。
  * 暗号化を始めた利用者には、この版より前の同期を CLIENT_TOO_OLD で断る
  */
 export const E2EE_SYNC_PROTOCOL_VERSION = 3
+/**
+ * 版 4（#300）: グループの行の値を `e1.g` で読み書きできる端末。操作の形は版 2 と同じ。
+ * 暗号化したグループに一度でも入った利用者には、この版より前の同期を CLIENT_TOO_OLD で断る
+ */
+export const GROUP_E2EE_SYNC_PROTOCOL_VERSION = 4
 /** 受け付ける一番古い版。sync.merge で版を省略したとき（#299 の段階 2 までの端末）は、この版とみなす */
 export const OLDEST_SYNC_PROTOCOL_VERSION = 2
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
@@ -198,6 +204,24 @@ export type SyncPullEntity = "tags" | "items" | "lists" | "listItems"
 
 const pulledRowsSchema = z.array(z.record(z.string(), z.unknown()))
 
+/** グループの暗号化の状態（#300。plain = 平文、switching = 切り替え中、encrypted = 切り替え済み） */
+export const groupEncryptionStateSchema = z.enum(["plain", "switching", "encrypted"])
+
+export type GroupEncryptionState = z.infer<typeof groupEncryptionStateSchema>
+
+/** 入っているグループの鍵の状態。端末は、手元と違うときだけ groupKeys.getState を呼ぶ */
+export const syncGroupStateSchema = z.object({
+  id: z.string(),
+  state: groupEncryptionStateSchema,
+  currentKeyId: z.string().nullable(),
+  /** メンバーが抜けて、鍵の入れ替えを待っている */
+  rotationNeeded: z.boolean(),
+  /** 自分が承認できる申し込みの件数 */
+  approvableRequests: z.number().int(),
+})
+
+export type SyncGroupState = z.infer<typeof syncGroupStateSchema>
+
 /**
  * 同期プルレスポンス（#62 O5）
  * - changes: 前回からの変更（tombstone を含む。アイテムは tagIds つき）
@@ -215,6 +239,8 @@ export const syncPullOutputSchema = z.object({
     listItems: pulledRowsSchema,
   }),
   memberships: z.object({ groupIds: z.array(z.string()) }),
+  /** 入っているグループの鍵の状態（#300）。前の版のサーバーは返さない */
+  groupStates: z.array(syncGroupStateSchema).optional(),
   nextCursor: z.string(),
   hasMore: z.boolean(),
 })

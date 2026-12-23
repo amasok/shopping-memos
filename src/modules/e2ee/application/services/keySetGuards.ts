@@ -19,8 +19,9 @@ export function isSameHash(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-function hashAuthKey(authKey: string): string {
-  return createHash("sha256").update(Buffer.from(authKey, "base64url")).digest("base64url")
+/** 示された 32 バイトの値（authKey・本人の値・通行の値）の SHA-256 が、置いてあるハッシュと同じか */
+export function matchesHash(secret: string, storedHash: string): boolean {
+  return isSameHash(createHash("sha256").update(Buffer.from(secret, "base64url")).digest("base64url"), storedHash)
 }
 
 export function requireKeys({ keySet }: Holder): ActiveKeySet {
@@ -31,7 +32,7 @@ export function requireKeys({ keySet }: Holder): ActiveKeySet {
 /** 鍵を持つことの証し（authKey）を、ロックの中で確かめる */
 export function requireAuthKey(locked: Holder, authKey: string): ActiveKeySet {
   const keySet = requireKeys(locked)
-  if (!isSameHash(hashAuthKey(authKey), keySet.authKeyHash)) throw new E2eeError(E2EE_ERRORS.authKeyInvalid)
+  if (!matchesHash(authKey, keySet.authKeyHash)) throw new E2eeError(E2EE_ERRORS.authKeyInvalid)
   return keySet
 }
 

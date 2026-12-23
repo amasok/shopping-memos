@@ -123,7 +123,7 @@ export function cryptoSuite(environment: string) {
         const cells = Object.entries(E2EE_COLUMNS).flatMap(([table, columns]) =>
           columns.map((column) => ({ table, column, rowId: ROW }) as E2eeCell)
         )
-        expect(cells).toHaveLength(7)
+        expect(cells).toHaveLength(8)
         for (const from of cells) {
           const value = await encryptValue(key, from, "牛乳")
           for (const to of cells) {

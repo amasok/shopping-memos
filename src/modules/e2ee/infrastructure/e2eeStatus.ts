@@ -3,7 +3,7 @@ import type { BackfillDb } from "@/infrastructure/crypto/backfill"
 import { decryptField, ENVELOPE_SQL_PATTERN, fieldAad } from "@/infrastructure/crypto/fieldCipher"
 import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
 import { parsePersonalEnvelope } from "@/shared/schemas/e2ee"
-import { E2EE_COLUMNS, type E2eeTable } from "../domain/encryptedColumns"
+import { E2EE_COLUMNS, type E2eeRowTable } from "../domain/encryptedColumns"
 
 /**
  * 保守用の API の status に出す、E2EE（#299）の件数と人数。値・利用者の ID は返さない。
@@ -38,13 +38,13 @@ async function run<T>(db: BackfillDb, query: ReturnType<typeof sql>): Promise<T[
 }
 
 /** 個人の行の条件（リストの商品は親のリストで決める） */
-function personalCondition(table: E2eeTable) {
+function personalCondition(table: E2eeRowTable) {
   return table === "list_items"
     ? sql`list_id IN (SELECT id FROM shopping_lists WHERE group_id IS NULL)`
     : sql`group_id IS NULL`
 }
 
-async function readColumn(db: BackfillDb, table: E2eeTable, column: string): Promise<E2eeColumnStatus> {
+async function readColumn(db: BackfillDb, table: E2eeRowTable, column: string): Promise<E2eeColumnStatus> {
   const keyring = currentFieldKeyring()
   const aad = fieldAad(table, column)
   const col = sql.identifier(column)
@@ -77,8 +77,9 @@ async function readColumn(db: BackfillDb, table: E2eeTable, column: string): Pro
 
 export async function readE2eeStatus(db: BackfillDb): Promise<E2eeStatus> {
   const columns: E2eeColumnStatus[] = []
-  for (const [table, names] of Object.entries(E2EE_COLUMNS)) {
-    for (const column of names) columns.push(await readColumn(db, table as E2eeTable, column))
+  // 個人の行がある表だけを数える（グループの名前は、個人の値ではない）
+  for (const table of ["items", "tags", "shopping_lists", "list_items"] as const satisfies readonly E2eeRowTable[]) {
+    for (const column of E2EE_COLUMNS[table]) columns.push(await readColumn(db, table, column))
   }
   const [users] = await run<Record<keyof E2eeStatus["users"], number>>(
     db,

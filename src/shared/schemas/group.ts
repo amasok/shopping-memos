@@ -1,5 +1,5 @@
 import { z } from "./z"
-import { REQUEST_LIMITS } from "./limits"
+import { REQUEST_LIMITS, TEXT_LIMITS } from "./limits"
 
 // グループ役割
 export const groupRoleSchema = z.enum(["owner", "member"])
@@ -8,7 +8,7 @@ export type GroupRole = z.infer<typeof groupRoleSchema>
 
 // グループ作成
 export const createGroupSchema = z.object({
-  name: z.string().min(1, "名前は必須です").max(50, "名前は50文字以内です"),
+  name: z.string().min(1, "名前は必須です").max(TEXT_LIMITS.groupName, `名前は${TEXT_LIMITS.groupName}文字以内です`),
 })
 
 export type CreateGroupInput = z.infer<typeof createGroupSchema>
@@ -16,7 +16,7 @@ export type CreateGroupInput = z.infer<typeof createGroupSchema>
 // グループ更新
 export const updateGroupSchema = z.object({
   id: z.string().uuid(),
-  name: z.string().min(1, "名前は必須です").max(50, "名前は50文字以内です").optional(),
+  name: z.string().min(1, "名前は必須です").max(TEXT_LIMITS.groupName, `名前は${TEXT_LIMITS.groupName}文字以内です`).optional(),
 })
 
 export type UpdateGroupInput = z.infer<typeof updateGroupSchema>

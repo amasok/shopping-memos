@@ -85,7 +85,10 @@ export function createE2eeFixture(db: DrizzleDB) {
         await db.delete(schema.syncOperations).where(inArray(schema.syncOperations.userId, userIds))
         await db.delete(schema.users).where(inArray(schema.users.id, userIds))
       }
-      if (groupIds.length) await db.delete(schema.groups).where(inArray(schema.groups.id, groupIds))
+      if (groupIds.length) {
+        await db.delete(schema.groups).where(inArray(schema.groups.id, groupIds))
+        await db.delete(schema.e2eeGroupKeys).where(inArray(schema.e2eeGroupKeys.groupId, groupIds))
+      }
     },
   }
 }

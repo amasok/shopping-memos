@@ -15,6 +15,7 @@ export const TEXT_LIMITS = {
   listName: 100,
   listItemName: 100,
   tagName: 50,
+  groupName: 50,
   location: 100,
   memo: 2000,
   quantityMax: 9999,

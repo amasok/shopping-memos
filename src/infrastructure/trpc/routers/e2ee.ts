@@ -4,12 +4,10 @@ import { notifyUserById } from "@/infrastructure/auth/notifyUserById"
 import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { KeyResetService } from "@/modules/e2ee/application/services/KeyResetService"
-import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
 import { KeySetService } from "@/modules/e2ee/application/services/KeySetService"
 import { MigrationService } from "@/modules/e2ee/application/services/MigrationService"
 import { DrizzleKeySetRepository } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import {
-  E2EE_ERRORS,
   e2eeAddWrapInputSchema,
   e2eeCancelResetInputSchema,
   e2eeDeleteWrapInputSchema,
@@ -19,11 +17,11 @@ import {
   e2eeReplaceRecoveryInputSchema,
   e2eeRequestResetInputSchema,
   e2eeSetupInputSchema,
-  type E2eeErrorCode,
 } from "@/shared/schemas/e2ee"
 import { assertExpectedUser } from "../middleware/expectedUser"
 import { RATE_LIMITED_MESSAGE, rateLimit } from "../middleware/rateLimit"
 import { freshSessionProcedure, protectedProcedure, router } from "../server"
+import { withClientErrors } from "./e2eeErrors"
 
 const repository = new DrizzleKeySetRepository(db)
 const keySetService = new KeySetService({
@@ -33,33 +31,6 @@ const keySetService = new KeySetService({
 })
 const migrationService = new MigrationService({ repository })
 const keyResetService = new KeyResetService({ repository })
-
-const TRPC_CODES: Record<E2eeErrorCode, TRPCError["code"]> = {
-  [E2EE_ERRORS.keysExist]: "CONFLICT",
-  [E2EE_ERRORS.noKeys]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.keyOutdated]: "CONFLICT",
-  [E2EE_ERRORS.authKeyInvalid]: "FORBIDDEN",
-  [E2EE_ERRORS.wrapExists]: "CONFLICT",
-  [E2EE_ERRORS.wrapNotFound]: "NOT_FOUND",
-  [E2EE_ERRORS.passkeyNotFound]: "NOT_FOUND",
-  [E2EE_ERRORS.startEncryptionOff]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.notStarted]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.migrationIncomplete]: "CONFLICT",
-  [E2EE_ERRORS.resetNotRequested]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.resetTooEarly]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.resetExpired]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.resetCooldown]: "PRECONDITION_FAILED",
-}
-
-/** E2eeError を、符号だけを message に持つ TRPCError にする */
-async function withClientErrors<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work
-  } catch (error) {
-    if (error instanceof E2eeError) throw new TRPCError({ code: TRPC_CODES[error.code], message: error.code })
-    throw error
-  }
-}
 
 /** 包みの追加と差し替えの 1 日の上限。サービスが authKey を確かめた後に呼ぶ */
 function countWrapChange(ctx: { userId: string; clientIp?: string }) {
