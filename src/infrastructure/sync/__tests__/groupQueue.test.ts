@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createItem, deleteItem, updateItem } from "@/infrastructure/local/catalogRepository"
 import { openRow } from "@/test/openRow"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
+import { setMeta } from "@/lib/db/meta"
 import { encryptValue, generateGroupKey, type GroupKey } from "@/modules/e2ee/domain/crypto"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { SyncPushInput, SyncPushResult } from "@/shared/schemas/sync"
@@ -362,23 +363,36 @@ describe("端末がまだ状態を知らないグループ", () => {
     expect((await db.items.get(ITEM))?.name).toBe("有精卵")
   })
 
-  it("切り替わった後に消えていたら、個人の商品の変更として送る", async () => {
+  it.each([
+    ["切り替わりを知らないまま", false],
+    ["平文を送って断られた後に", true],
+  ])("%s消えていたら、個人の商品の変更として送る", async (_, isRefused) => {
     const device = await leftByOldApp()
-    await device.server.putKey(generateGroupKey(GROUP, 1), "self")
-    device.server.groups.get(GROUP)!.isMember = false
-    device.push.mockClear()
-    // 移行済みの利用者の個人の行に、平文は書けない
-    const strict = device.push.getMockImplementation()!
-    device.push.mockImplementationOnce(async ({ operations }) => ({
-      serverTime: TIME,
-      results: operations.map(({ opId }) => ({ opId, status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" }) as SyncPushResult),
-    }))
-    device.push.mockImplementation(strict)
+    // 前の版のアプリも、所属グループは覚えている（pull で行が消える）
+    await setMeta(db, "groupIds", [GROUP])
+    const putKey = () => device.server.putKey(generateGroupKey(GROUP, 1), "self")
+    if (isRefused) {
+      // 状態を確かめたときは平文で、送るまでの間に切り替わって消えた
+      device.server.addPlain(GROUP)
+      device.push.mockImplementationOnce(async ({ operations }) => {
+        await putKey()
+        device.server.groups.get(GROUP)!.isMember = false
+        return {
+          serverTime: TIME,
+          results: operations.map(({ opId }) => ({ opId, status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" }) as SyncPushResult),
+        }
+      })
+    } else {
+      await putKey()
+      device.server.groups.get(GROUP)!.isMember = false
+    }
     await engine.sync()
     await engine.sync()
+    expect(device.accepted).toHaveLength(1)
     const [{ entityId, patch }] = device.accepted
     expect(await openRow(device.personal, "items", entityId, (patch as { name: string }).name)).toBe("有精卵")
     expect(await queue()).toEqual([])
+    if (!isRefused) expect(JSON.stringify(device.push.mock.calls)).not.toContain("有精卵")
   })
 })
 

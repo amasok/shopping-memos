@@ -65,8 +65,9 @@ function verdictOf(op: SyncQueueItem, scope: OperationScope, keys: QueueKeys): V
     if (isResend) return "send"
     // 状態をまだ確かめていない（前の版のアプリが積んだ後の、最初の同期など）。送る前に確かめる
     if (!groups.isKnown(groupId)) return "wait"
-    // 平文のグループから抜けた・消えたなら、今までどおり送って、サーバーに断らせる
-    if (groups.isPlain(groupId) && !isWaiting) return "send"
+    // 平文のグループから抜けた・消えたなら、今までどおり送って、サーバーに断らせる。ただし、知らない間に
+    // 切り替わってから消えたのかもしれないので、個人の鍵が開いていれば、本人の包みで確かめるまで平文を送らない
+    if (groups.isPlain(groupId) && !isWaiting) return keys.personal && groups.isStale() ? "wait" : "send"
     return groups.isGone(groupId) ? verdictOfGone(op, keys) : "lost"
   }
   if (isWaiting && unconfirmed.has(groupId)) return "wait"
@@ -280,16 +281,20 @@ export function createRefusalSorter(db: ShoppingMemosDB) {
 
 /**
  * 所属から外れた、暗号化したグループの操作を待たせる（端末の行を消す前に呼ぶ）。グループが消えたのなら個人の行として
- * 送り直せ、抜けたのなら送れない。どちらかが分かるまで、サーバーには何も送らない
+ * 送り直せ、抜けたのなら送れない。どちらかが分かるまで、サーバーには何も送らない。
+ * どの操作にも、行が消えた後に見分けられるよう、グループの ID を付ける（前の版のアプリは付けていない）
  */
 export async function holdOperationsOf(db: ShoppingMemosDB, groups: GroupKeyView, removed: readonly string[]): Promise<void> {
-  const encrypted = new Set(removed.filter((groupId) => !groups.isPlain(groupId)))
-  if (encrypted.size === 0) return
+  if (removed.length === 0) return
   await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems], async () => {
-    // もう待っている操作にも、行が消えた後に見分けられるよう、グループの ID を付ける（前の版のアプリは付けていない）
     for (const op of await db.syncQueue.where("status").anyOf([...UNSENT]).toArray()) {
       const { groupId } = await scopeOfOperation(db, op)
-      if (!groupId || !encrypted.has(groupId)) continue
+      if (!groupId || !removed.includes(groupId)) continue
+      if (groups.isPlain(groupId)) {
+        // 知らない間に切り替わってから消えたのかもしれない。印も付けない古い版の操作は、今までどおり個人の変更として扱う
+        if (op.groupScoped && !op.groupId) await db.syncQueue.update(op.id, { groupId })
+        continue
+      }
       // 送ったが答えの届かなかった操作は、同じ ID で送り直して結果を確かめる
       const isResend = op.status === "pending" && op.attempted && !hasPlainValues(op)
       await db.syncQueue.update(op.id, { groupId, groupScoped: true, ...(isResend ? {} : { status: "waitingForKey" }) })

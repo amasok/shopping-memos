@@ -101,6 +101,40 @@ describe("作り直しの待ちの写しがある端末", () => {
     expect(await readResetCopyView(A)).toMatchObject({ phase: "restore", rowCount: 1 })
   })
 
+  describe("グループの鍵の写しだけがあるとき（#300）", () => {
+    const groupCopy = async () => ({
+      id: "groupKeyResetCopy" as const, generation: 1, createdAt: new Date(), revision: "r1",
+      key: (await newValueKey(1)).key, sealed: new Uint8Array([1]),
+    })
+    beforeEach(async () => {
+      const store = getUserDb(A).keyStore
+      await store.delete("resetCopy")
+      await store.put(await groupCopy())
+    })
+
+    it("確かめれば、1 回でログアウトできて、DB も消える", async () => {
+      await press("start")
+      await screen.findByText(/ログアウトすると消え、戻せません/)
+      await press("消してログアウトに進む")
+      await screen.findByText("ログアウトしますか")
+      await press("ログアウトする")
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("/"))
+      expect(await userDbExists(A)).toBe(false)
+    })
+
+    it("確かめた後に個人の行の写しができたら、もう一度確かめる", async () => {
+      await press("start")
+      await screen.findByText(/ログアウトすると消え、戻せません/)
+      await press("消してログアウトに進む")
+      await screen.findByText("ログアウトしますか")
+      await saveResetCopy(getUserDb(A), A, await newValueKey(1))
+      await press("ログアウトする")
+      await screen.findByText(/ログアウトすると消え、戻せません/)
+      expect(state.signOut).not.toHaveBeenCalled()
+      expect(await readResetCopyView(A)).not.toBeNull()
+    })
+  })
+
   it("確かめずに呼んだログアウトは、サーバーに頼まずに止まる", async () => {
     await press("direct")
     await waitFor(() => expect(state.errors).toEqual(["ResetCopyLeftError"]))

@@ -615,7 +615,9 @@ export class SyncEngine {
           if (refused) {
             this.hasGroupRefusals = true
             if (refused.groupId) this.unconfirmedGroups.add(refused.groupId)
-            await db.syncQueue.update(op.id, { status: "waitingForKey" })
+            // 前の版のアプリが積んだ操作にはグループの ID がない。行が消えた後でも見分けられるよう、ここで付ける
+            const { groupId } = refused
+            await db.syncQueue.update(op.id, { status: "waitingForKey", ...(groupId ? { groupId, groupScoped: true } : {}) })
             continue
           }
           refetch = true
