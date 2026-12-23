@@ -25,6 +25,23 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+
+    # 実 DB のテスト（src/**/*.db.test.ts）用
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shopping_memos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -49,9 +66,22 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
-      # カバレッジ付きで全部のユニットテストが 1 回流れるので、test:run は別に流さない
+      - name: Migrate test DB
+        run: npm run db:migrate
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"
+
+      # カバレッジ付きで、ユニットテストと実 DB のテストが全部 1 回流れるので、test:run と test:db は別に流さない。
+      # 環境変数と時間切れの長さは scripts/test-db.sh と同じ（鍵はテスト専用の値）
       - name: Run tests with coverage
-        run: npm run test:coverage
+        run: npm run test:coverage -- --testTimeout=30000
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"
+          OWNERSHIP_DB_TEST_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"
+          DB_TEST_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"
+          FIELD_ENCRYPTION_KEYS: "1:dGVzdC1vbmx5LWZpZWxkLWtleS12MS0wMDAwMDAwMDA="
+          FIELD_ENCRYPTION_ACTIVE_KEY: "1"
+          EMAIL_LOOKUP_KEY: "dGVzdC1vbmx5LWVtYWlsLWxvb2t1cC1rZXktMDAwMDA="
 
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
