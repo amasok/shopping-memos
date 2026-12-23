@@ -38,10 +38,24 @@ export interface GroupKeyCopy {
   hasUnsavedWrap: boolean
 }
 
+/**
+ * この端末から出した、参加の申し込み（design.md の「偽の鍵を受け取らない」の 5）。承認で届く鍵を、1 回だけ受け取る手がかり。
+ * 申し込みの時点では、どのグループの招待かをサーバーが教えないので、招待の ID で覚える
+ */
+export interface JoinRequestCopy {
+  inviteId: string
+  /** 申し込んだときに入っていたグループ（この申し込みで入るグループではない） */
+  memberOf: readonly string[]
+  /** 招待がもう届いていないと確かめた（承認・断り・取り消し・期限切れのどれか） */
+  isSettled: boolean
+}
+
 export interface GroupKeyCopies {
   groups: readonly GroupKeyCopy[]
   /** 本人の包みを読み直す（抜けた・消えたグループがあるか、知らない鍵の値の行が届いた） */
   isStale: boolean
+  /** 前の版の端末が書いた記録にはない */
+  joinRequests?: readonly JoinRequestCopy[]
 }
 
 export const NO_GROUP_KEYS: GroupKeyCopies = { groups: [], isStale: false }

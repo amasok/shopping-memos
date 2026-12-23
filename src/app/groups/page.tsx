@@ -8,6 +8,7 @@ import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useCreateGroup, useGroups } from "@/hooks/data"
+import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { ChevronRight, LogIn, Plus, UserPlus, Users } from "lucide-react"
@@ -168,6 +169,7 @@ export default function GroupsPage() {
             </Button>
           </div>
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
+          {user && <ReceivedInvites userId={user.id} disabled={onlineOnly.disabled} onChanged={refetchGroups} />}
 
           {/* グループ一覧 */}
           {!hasGroups ? (

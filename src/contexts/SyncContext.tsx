@@ -58,8 +58,12 @@ export interface SyncContextValue extends SyncEngineState {
    * （暗号化したグループを知らないまま平文で書かないよう、読み終えるまで端末の DB を使わせない）。ゲストなら undefined
    */
   groupKeys: GroupKeyView | null | undefined
-  /** グループの作成と名前の変更で、公開鍵の組と、待たずに今の鍵を読む（#300）。ゲストなら undefined */
-  groupKeyring: Pick<GroupKeyring, "getView" | "openOwnIdentity" | "refresh"> | undefined
+  /** グループの作成・名前の変更・招待で、公開鍵の組と、待たずに今の鍵を読む（#300）。ゲストなら undefined */
+  groupKeyring:
+    | Pick<GroupKeyring, "getView" | "openOwnIdentity" | "refresh" | "withCurrentKey" | "noteJoinRequest">
+    | undefined
+  /** 自分が承認できる、グループへの申し込みの件数（グループの ID ごと。0 件のグループは入らない。#300） */
+  requestCounts: ReadonlyMap<string, number>
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -82,6 +86,8 @@ const IDLE_STATE: SyncEngineState = {
 const noopSubscribe = () => () => {}
 const idleSnapshot = () => IDLE_STATE
 const noGroupKeys = () => undefined
+const NO_REQUESTS: ReadonlyMap<string, number> = new Map()
+const noRequests = () => NO_REQUESTS
 
 const SyncContext = createContext<SyncContextValue | null>(null)
 
@@ -239,6 +245,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     groupKeyring?.getView ?? noGroupKeys,
     noGroupKeys
   )
+  const requestCounts = useSyncExternalStore(
+    groupKeyring?.subscribe ?? noopSubscribe,
+    groupKeyring?.getRequestCounts ?? noRequests,
+    noRequests
+  )
   // 初回の同期を始められないと一覧を出せないので、端末の DB を開けないときと同じ案内を出す（#354）。
   // 同期済みの端末では一覧が見えるので出さない
   const isFirstSyncStuck = state.stuck && state.lastSyncAt === null
@@ -268,6 +279,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         openKey: running?.session.currentKey,
         groupKeys: groupKeyring && loadedKeyring !== groupKeyring ? null : groupKeyView,
         groupKeyring,
+        requestCounts,
         sync,
         requestSync,
         discardFailed,

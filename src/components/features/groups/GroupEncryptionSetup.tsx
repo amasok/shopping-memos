@@ -19,11 +19,15 @@ export function GroupEncryptionSetup({
   groupId,
   userId,
   disabled = false,
+  onPrepared,
 }: {
-  groupId: string
+  /** 開いているグループ。招待されて参加する前なら渡さない（準備がまだなら、いつも出す） */
+  groupId?: string
   userId: string
   /** オフラインなど、サーバーに送れないとき */
   disabled?: boolean
+  /** この部品から準備を済ませた */
+  onPrepared?: () => void
 }) {
   const api = useE2eeApi(userId)
   const { data: keySet } = useKeySet(userId)
@@ -40,8 +44,10 @@ export function GroupEncryptionSetup({
     if (!dataKey || generation === undefined || disabled || isOpening) return
     let cancelled = false
     void (async () => {
-      const { state, startAllowed } = await api.groupKeys.getState({ groupId })
-      if (state === "plain" && !startAllowed) return
+      if (groupId !== undefined) {
+        const { state, startAllowed } = await api.groupKeys.getState({ groupId })
+        if (state === "plain" && !startAllowed) return
+      }
       const { identity } = await api.groupKeys.listMyWraps()
       const isReady =
         identity !== null && (await openIdentity({ version: generation, key: dataKey }, userId, identity)) !== null
@@ -94,9 +100,11 @@ export function GroupEncryptionSetup({
             description="グループの鍵を受け取れるように、暗号化の鍵をもう一度開いてください。"
             onOpened={async ({ accountKey }, _addedPasskeys, identity) => {
               accountKey.fill(0)
-              if (!(await identity)) setError(E2EE_MESSAGES.network)
+              const isPrepared = await identity
+              if (!isPrepared) setError(E2EE_MESSAGES.network)
               setNeededFor(null)
               setIsOpening(false)
+              if (isPrepared) onPrepared?.()
             }}
           />
         </KeyDialog>

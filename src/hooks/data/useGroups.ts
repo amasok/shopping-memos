@@ -166,6 +166,8 @@ export function useGroup(options: UseGroupOptions) {
     },
     [groupKeys, groupKeyring, groupId, storedName]
   )
+  /** 切り替えの始まったグループか。8 文字のコードを使えず、メールと QR コードで招待する（#300） */
+  const isEncrypted = (storedName?.startsWith(E1_PREFIX) || (groupKeys && !groupKeys.isPlain(groupId))) ?? false
 
   if (useServer) {
     const group = serverGroups?.find((g) => g.id === groupId) ?? null
@@ -183,6 +185,7 @@ export function useGroup(options: UseGroupOptions) {
       /** 同期を終わるまで待つ（名前を今の鍵で包み直す前に、鍵を受け取る。#300） */
       syncNow: sync,
       sealName,
+      isEncrypted,
     }
   }
 
@@ -195,5 +198,6 @@ export function useGroup(options: UseGroupOptions) {
     syncGroups,
     syncNow: sync,
     sealName,
+    isEncrypted: false,
   }
 }

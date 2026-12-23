@@ -6,7 +6,9 @@ import { NO_GROUP_KEYS, type GroupKeyCopies, type GroupKeyStore } from "../domai
 
 export async function readGroupKeyCopies(db: ShoppingMemosDB): Promise<GroupKeyCopies> {
   const record = await db.keyStore.get("groupKeys")
-  return record?.id === "groupKeys" ? { groups: record.groups, isStale: record.isStale } : NO_GROUP_KEYS
+  if (record?.id !== "groupKeys") return NO_GROUP_KEYS
+  const { groups, isStale, joinRequests } = record
+  return joinRequests ? { groups, isStale, joinRequests } : { groups, isStale }
 }
 
 /** ほかのタブと行き違わないように、読んで変えるまでを 1 つのトランザクションでする */

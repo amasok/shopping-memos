@@ -26,6 +26,7 @@ export function serverError(message: string, code = "CONFLICT") {
 let current: KeySet | null = null
 let authKeyHash = ""
 type GroupKeysApi = E2eeApi["groupKeys"]
+type GroupInvitesApi = E2eeApi["groupInvites"]
 let identity: Awaited<ReturnType<GroupKeysApi["listMyWraps"]>>["identity"] = null
 let seq = 0
 const listeners = new Set<() => void>()
@@ -93,6 +94,21 @@ export const server = {
       pendingRows: vi.fn<GroupKeysApi["pendingRows"]>(),
       reencrypt: vi.fn<GroupKeysApi["reencrypt"]>(),
       complete: vi.fn<GroupKeysApi["complete"]>(),
+      listReceivedInvites: vi.fn<GroupKeysApi["listReceivedInvites"]>(),
+    },
+    groupInvites: {
+      invite: vi.fn<GroupInvitesApi["invite"]>(),
+      list: vi.fn<GroupInvitesApi["list"]>(),
+      cancel: vi.fn<GroupInvitesApi["cancel"]>(),
+      requestJoin: vi.fn<GroupInvitesApi["requestJoin"]>(),
+      decline: vi.fn<GroupInvitesApi["decline"]>(),
+      listRequests: vi.fn<GroupInvitesApi["listRequests"]>(),
+      approve: vi.fn<GroupInvitesApi["approve"]>(),
+      reject: vi.fn<GroupInvitesApi["reject"]>(),
+      createQr: vi.fn<GroupInvitesApi["createQr"]>(),
+      closeQr: vi.fn<GroupInvitesApi["closeQr"]>(),
+      openQr: vi.fn<GroupInvitesApi["openQr"]>(),
+      joinByQr: vi.fn<GroupInvitesApi["joinByQr"]>(),
     },
   },
   /** 登録してある公開鍵の組 */

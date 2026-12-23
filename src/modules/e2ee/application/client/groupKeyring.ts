@@ -10,7 +10,13 @@ import {
   type IdentityKey,
   type ValueKey,
 } from "../../domain/crypto"
-import { NO_GROUP_KEYS, type GroupKeyCopies, type GroupKeyCopy, type GroupKeyStore } from "../../domain/groupKeyCopy"
+import {
+  NO_GROUP_KEYS,
+  type GroupKeyCopies,
+  type GroupKeyCopy,
+  type GroupKeyStore,
+  type JoinRequestCopy,
+} from "../../domain/groupKeyCopy"
 import type { DeviceKeys } from "./deviceKeys"
 import { openChain, receiveChain, wipe, type ServerChainLink } from "./groupChain"
 
@@ -44,6 +50,8 @@ export interface GroupKeyApi {
     generation: number
     selfWrapped: string
   }): Promise<unknown>
+  /** 自分に届いている、有効な招待（参加の申し込みの記録があるときだけ呼ぶ） */
+  listReceivedInvites(): Promise<readonly { id: string }[]>
 }
 
 /** グループの値を書こうとしたが、今の鍵を持っていない（message は利用者に出せる文） */
@@ -127,6 +135,16 @@ function withServerState(
   }
 }
 
+/** この端末から出した申し込みが承認されて入った、まだ鍵のないグループかもしれないか */
+const mayBeJoined = (copy: GroupKeyCopy, request: JoinRequestCopy) =>
+  copy.isMember && copy.state !== "plain" && copy.chain.length === 0 && !request.memberOf.includes(copy.groupId)
+
+/** その申し込みで、このグループの最初の鍵を受け取ってよいか（招待がまだ届いているなら、承認されていない） */
+const joinRequestFor = (copy: GroupKeyCopy, copies: GroupKeyCopies) =>
+  copies.joinRequests?.find((request) => request.isSettled && mayBeJoined(copy, request))
+
+const NO_REQUESTS: ReadonlyMap<string, number> = new Map()
+
 const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const codeOf = (error: unknown) => (error instanceof Error ? error.message : null)
@@ -145,6 +163,8 @@ export function createGroupKeyring(params: {
   const { userId, api, keys, store } = params
   let loaded: Loaded = { copies: NO_GROUP_KEYS, dataKey: null, held: new Map() }
   const listeners = new Set<() => void>()
+  /** 自分が承認できる申し込みの件数（最後の同期の応答。0 件のグループは入れない） */
+  let requestCounts = NO_REQUESTS
 
   const openKey = (): ValueKey | null => keys.currentKey(userId)
   const copyOf = (groupId: string) => loaded.copies.groups.find((copy) => copy.groupId === groupId)
@@ -283,15 +303,24 @@ export function createGroupKeyring(params: {
     base: (copy: GroupKeyCopy) => GroupKeyCopy
   ): Promise<void> {
     for (;;) {
-      const before = (await store.read()).groups.find((copy) => copy.groupId === groupId)
+      const copiesBefore = await store.read()
+      const before = copiesBefore.groups.find((copy) => copy.groupId === groupId)
       const copy = base(before ?? newCopy(groupId))
+      const joinRequest = joinRequestFor(copy, copiesBefore)
+      let usedRequest: string | null = null
       const received = await receiveChain({
         dataKey: key.key,
         userId,
         groupId,
         local: copy.chain,
         server: chain,
-        trustsFirstKey: copy.plainSynced && copy.knownVersion === 0,
+        trustsFirstKey(version) {
+          if (version === 1 && copy.plainSynced && copy.knownVersion === 0) return true
+          // 抜けた後に入り直したときも、知っている版より古い鍵は受け取らない
+          if (!joinRequest || version < copy.knownVersion) return false
+          usedRequest = joinRequest.inviteId
+          return true
+        },
         identity,
       })
       const knownVersion = Math.max(copy.knownVersion, received.held.at(0)?.version ?? 0)
@@ -305,8 +334,12 @@ export function createGroupKeyring(params: {
       let isOvertaken = false
       await store.update((copies) => {
         const now = copies.groups.find((other) => other.groupId === groupId)
-        isOvertaken = !isSame(now, before)
-        return isOvertaken || isSame(now, next) ? copies : replaceCopy(copies, next)
+        const left = copies.joinRequests?.filter(({ inviteId }) => inviteId !== usedRequest)
+        // 申し込みの手がかりは 1 回だけ使う。ほかのグループの鍵を受け取るのに、先に使われていたらやり直す
+        const isRequestGone = usedRequest !== null && left?.length === copies.joinRequests?.length
+        isOvertaken = !isSame(now, before) || isRequestGone
+        if (isOvertaken || isSame(now, next)) return copies
+        return replaceCopy(usedRequest === null ? copies : { ...copies, joinRequests: left }, next)
       })
       if (!isOvertaken) return
     }
@@ -357,7 +390,7 @@ export function createGroupKeyring(params: {
       // 出ないので、ここで覚えて、どちらなのかを本人の包みで確かめる
       await store.update((copies) => {
         if (copies.groups.some((copy) => copy.groupId === groupId)) return copies
-        return { groups: [...copies.groups, { ...newCopy(groupId), isMember: false }], isStale: true }
+        return { ...copies, groups: [...copies.groups, { ...newCopy(groupId), isMember: false }], isStale: true }
       })
       return
     }
@@ -393,6 +426,7 @@ export function createGroupKeyring(params: {
     const received = new Set(gone.map(({ groupId }) => groupId))
     const listed = new Set(wraps.groups.map(({ groupId }) => groupId))
     await store.update((copies) => ({
+      ...copies,
       // 読んでいる間に、ほかのタブが消えたグループに気づいた。その鍵はまだ受け取っていないので、もう一度読む
       isStale: copies.groups.some(
         ({ groupId, isMember }) => !isMember && listed.has(groupId) && !received.has(groupId)
@@ -404,6 +438,17 @@ export function createGroupKeyring(params: {
           : { ...copy, hasLeft: true, plainSynced: false, chain: [], hasUnsavedWrap: false }
       ),
     }))
+  }
+
+  /** 申し込んだ招待が、もう届いていないかを確かめる（承認されると、招待は消える） */
+  async function settleJoinRequests(): Promise<void> {
+    const listed = new Set((await api.listReceivedInvites()).map(({ id }) => id))
+    await store.update((copies) => {
+      const joinRequests = copies.joinRequests?.map((request) =>
+        listed.has(request.inviteId) ? request : { ...request, isSettled: true }
+      )
+      return isSame(copies.joinRequests, joinRequests) ? copies : { ...copies, joinRequests }
+    })
   }
 
   const needsRefresh = (copy: GroupKeyCopy) =>
@@ -428,7 +473,23 @@ export function createGroupKeyring(params: {
     },
 
     /**
-     * 今のグループの鍵（生）を開いて work に渡し、終わったら 0 で埋める（鍵の入れ替え・切り替えだけで使う。
+     * 参加を申し込む前に呼ぶ。承認で届く鍵を、この端末で 1 回だけ受け取れるようにする。送れたか分からない申し込みを
+     * 送り直すときは、前の記録のまま使う（その間に承認されて入ったグループを、前からのグループと数えないため）
+     */
+    noteJoinRequest: (inviteId: string): Promise<void> =>
+      update((copies) => {
+        const known = copies.joinRequests ?? []
+        if (known.some((request) => request.inviteId === inviteId && !request.isSettled)) return copies
+        const others = known.filter((request) => request.inviteId !== inviteId)
+        const memberOf = copies.groups.filter(({ isMember }) => isMember).map(({ groupId }) => groupId)
+        return { ...copies, joinRequests: [...others, { inviteId, memberOf, isSettled: false }] }
+      }),
+
+    /** 自分が承認できる申し込みの件数（グループごと。替わると別のオブジェクトになる） */
+    getRequestCounts: (): ReadonlyMap<string, number> => requestCounts,
+
+    /**
+     * 今のグループの鍵（生）を開いて work に渡し、終わったら 0 で埋める（鍵の入れ替え・切り替え・招待だけで使う。
      * work の外に持ち出さない）。今の鍵を持っていない・閉じているなら、work を呼ばずに null
      */
     async withCurrentKey<T>(groupId: string, work: (key: GroupKey, own: ValueKey) => Promise<T>): Promise<T | null> {
@@ -475,9 +536,18 @@ export function createGroupKeyring(params: {
           isStale = true
           known.set(copy.groupId, { ...copy, isMember: false, rotationNeeded: false, hasUnsavedWrap: false })
         }
-        const next: GroupKeyCopies = { groups: [...known.values()], isStale }
+        const next: GroupKeyCopies = { ...copies, groups: [...known.values()], isStale }
+        // 招待がなくなった後の所属の一覧にも、入ったグループがない。断られたか取り消されたので、手がかりを残さない
+        const joinRequests = copies.joinRequests?.filter(
+          (request) => !request.isSettled || next.groups.some((copy) => mayBeJoined(copy, request))
+        )
+        if (joinRequests) next.joinRequests = joinRequests
         return isSame(copies, next) ? copies : next
       })
+      const counts = new Map((states ?? []).flatMap((state) => state.approvableRequests > 0 ? [[state.id, state.approvableRequests]] : []))
+      if (isSame([...counts], [...requestCounts])) return
+      requestCounts = counts
+      for (const listener of listeners) listener()
     },
 
     /** 個人の行に届いた `e1.g` の鍵の ID を伝える。知らない鍵があれば、次の refresh で本人の包みを読み直す */
@@ -496,9 +566,11 @@ export function createGroupKeyring(params: {
       const wanted = new Set(groupIds)
       if (key) for (const copy of loaded.copies.groups) if (needsRefresh(copy)) wanted.add(copy.groupId)
       const shouldReadWraps = key !== null && loaded.copies.isStale
-      if (wanted.size === 0 && !shouldReadWraps) return
+      const hasJoinRequests = key !== null && (loaded.copies.joinRequests?.length ?? 0) > 0
+      if (wanted.size === 0 && !shouldReadWraps && !hasJoinRequests) return
       const failures: unknown[] = []
       const attempt = (work: Promise<void>) => work.catch((error) => void failures.push(error))
+      if (hasJoinRequests) await attempt(settleJoinRequests())
       const readIdentity = key ? identityReader(key) : async () => null
       if (key && shouldReadWraps) await attempt(refreshWraps(key, readIdentity))
       for (const groupId of wanted) await attempt(refreshGroup(groupId, () => readIdentity(), onConfirmed))

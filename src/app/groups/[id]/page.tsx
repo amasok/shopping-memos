@@ -3,6 +3,7 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { EmailInvites } from "@/components/features/groups/EmailInvites"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
@@ -67,14 +68,23 @@ export default function GroupDetailPage() {
   const hintRef = offlineDisabled ? ONLINE_ONLY_HINT_ID : undefined
 
   // サーバーからグループとメンバーを取得
-  const { group, members, isLoading: isGroupLoading, refetch: refetchGroup, syncGroups, syncNow, sealName } = useGroup({
-    groupId,
-  })
+  const {
+    group,
+    members,
+    isLoading: isGroupLoading,
+    refetch: refetchGroup,
+    syncGroups,
+    syncNow,
+    sealName,
+    isEncrypted,
+  } = useGroup({ groupId })
 
   const isLoading = isGroupLoading
   // メンバー情報からオーナーかどうかを判定
   const myMembership = members?.find((m) => m.userId === user?.id)
   const isOwner = myMembership?.role === "owner"
+  // 暗号化したグループでは、8 文字のコードを使わず、オーナーだけが招待する（#300）
+  const canInvite = !isEncrypted || isOwner
   const inviteEnabled = group?.inviteEnabled ?? true
   // 招待コードの有効期限（サーバーのグループのみ。ゲストのローカルグループには無い）
   const inviteCodeExpiresAt =
@@ -362,17 +372,20 @@ export default function GroupDetailPage() {
                   onClick={() => setShowMenu(false)}
                 />
                 <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-lg bg-white py-1 shadow-lg ring-1 ring-black/5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMenu(false)
-                      setShowInviteSheet(true)
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                  >
-                    <Share2 className="h-4 w-4" />
-                    メンバーを招待
-                  </button>
+                  {canInvite && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false)
+                        setShowInviteSheet(true)
+                      }}
+                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                      data-testid="group-menu-invite"
+                    >
+                      <Share2 className="h-4 w-4" />
+                      メンバーを招待
+                    </button>
+                  )}
                   {isOwner ? (
                     <button
                       type="button"
@@ -424,15 +437,18 @@ export default function GroupDetailPage() {
                 <Users className="h-4 w-4" />
                 メンバー ({members?.length ?? 0}人)
               </h2>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setShowInviteSheet(true)}
-                disabled={!inviteEnabled}
-              >
-                <Share2 className="mr-1 h-4 w-4" />
-                招待
-              </Button>
+              {canInvite && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowInviteSheet(true)}
+                  disabled={!isEncrypted && !inviteEnabled}
+                  data-testid="group-invite-button"
+                >
+                  <Share2 className="mr-1 h-4 w-4" />
+                  招待
+                </Button>
+              )}
             </div>
             <ul className="divide-y divide-gray-100 rounded-xl bg-white shadow-sm">
               {members?.map((member) => {
@@ -482,7 +498,7 @@ export default function GroupDetailPage() {
           </section>
 
           {/* 招待コード */}
-          {isOwner && (
+          {isOwner && !isEncrypted && (
             <section>
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-500">
@@ -583,7 +599,9 @@ export default function GroupDetailPage() {
         title="メンバーを招待"
       >
         <div className="space-y-4">
-          {!inviteEnabled ? (
+          {isEncrypted ? (
+            user && isOwner && <EmailInvites groupId={groupId} userId={user.id} disabled={offlineDisabled} />
+          ) : !inviteEnabled ? (
             <div className="rounded-lg bg-yellow-50 p-4 text-center">
               <p className="text-sm font-medium text-yellow-800">
                 招待が一時停止中です
