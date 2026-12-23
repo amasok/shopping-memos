@@ -1,6 +1,7 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { DB_OPEN_TIMEOUT_MS } from "@/lib/db/versionEvents"
+import { saveGroupKeyResetCopy } from "@/infrastructure/sync/groupKeyResetCopy"
 import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { defaultLocks, requestLockWithin, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
@@ -383,6 +384,8 @@ export async function resetUserDbAfter(
       if (key && (await userDbExists(userId))) {
         try {
           await saveResetCopy(getUserDb(userId), userId, key)
+          // サーバーの作業の後では、写せなかったときに、本人の包みが消えたグループの鍵を失う（#300）
+          await saveGroupKeyResetCopy(getUserDb(userId), userId, key)
         } catch (cause) {
           throw new ResetCopySaveError({ cause })
         }

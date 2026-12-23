@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SyncQueueItem } from "@/lib/db"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { readResetCopy, ResetCopySaveError, saveResetCopy } from "@/infrastructure/sync/resetCopy"
+import { readGroupKeyResetCopy } from "@/infrastructure/sync/groupKeyResetCopy"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { generateDataKey, generateGroupKey, importAesKey, wrapForSelf } from "@/modules/e2ee/domain/crypto"
+import { changeGroupKeyCopies } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import { resetUserDbAfter, syncLockName, userDbExists } from "../deviceCleanup"
 
 /** 個人のデータを消して作り直すときの、端末のデータの片づけ方（#299 の 2.4・3.7） */
@@ -96,6 +98,50 @@ describe("resetUserDbAfter", () => {
     await expect(resetUserDbAfter(USER, work, { locks: null })).rejects.toBeInstanceOf(ResetCopySaveError)
     expect(work).not.toHaveBeenCalled()
     expect(await db.tags.count()).toBe(1)
+  })
+
+  /** グループの鍵を 1 つ持つ端末 */
+  async function holdGroupKey(db: Awaited<ReturnType<typeof seed>>) {
+    const key = generateGroupKey(GROUP, 1)
+    const { dataKey } = keyVault.getSnapshot().open!
+    const link = { keyId: key.keyId, version: 1, previousWrapped: null, selfWrapped: await wrapForSelf(dataKey, USER, key) }
+    await changeGroupKeyCopies(db, () => ({
+      isStale: false,
+      groups: [{
+        groupId: GROUP, isMember: true, state: "encrypted", plainSynced: true, knownVersion: 1,
+        currentKeyId: key.keyId, rotationNeeded: false, chain: [link], hasUnsavedWrap: false,
+      }],
+    }))
+  }
+
+  it("グループの鍵の写しも、サーバーに頼む前に置く（#300）", async () => {
+    const db = await seed()
+    await openKey()
+    await holdGroupKey(db)
+    let during: unknown
+    await resetUserDbAfter(
+      USER,
+      async () => {
+        during = await readGroupKeyResetCopy(db)
+        return 2
+      },
+      { locks: null }
+    )
+    expect(during).toMatchObject({ generation: 1 })
+  })
+
+  it("グループの鍵の写しを置けなければ、サーバーに頼まない（#300）", async () => {
+    const db = await seed()
+    await openKey()
+    await holdGroupKey(db)
+    const put = db.keyStore.put.bind(db.keyStore)
+    vi.spyOn(db.keyStore, "put").mockImplementation(((record: { id: string }) => {
+      if (record.id === "groupKeyResetCopy") throw new DOMException("full", "QuotaExceededError")
+      return put(record as never)
+    }) as never)
+    const work = vi.fn(async () => 2)
+    await expect(resetUserDbAfter(USER, work, { locks: null })).rejects.toBeInstanceOf(ResetCopySaveError)
+    expect(work).not.toHaveBeenCalled()
   })
 
   it("写しを置けない端末でも、写しを残さないと選べば実行でき、前に写した分は書き戻しに残る", async () => {
