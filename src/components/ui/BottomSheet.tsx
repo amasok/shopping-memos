@@ -1,13 +1,22 @@
 "use client"
 
+import { useKeyboardInsets } from "@/hooks/useKeyboardInsets"
 import { cn } from "@/lib/utils"
 import { X } from "lucide-react"
 import {
   type ReactNode,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   type MouseEvent,
 } from "react"
+
+/**
+ * 中身の下に張り付くボタンの帯（ItemSelector の sticky bottom-0）が隠しうる高さ (px)。
+ * 入力中の欄がここに掛かっていたら、見えていないとみなす
+ */
+const STICKY_FOOTER_HEIGHT = 96
 
 export interface BottomSheetProps {
   isOpen: boolean
@@ -24,6 +33,24 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const [isVisible, setIsVisible] = useState(false)
   const [isAnimating, setIsAnimating] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
+  // キーボードが出ている間は、見えている範囲の中にシートを置く（#368）
+  const keyboard = useKeyboardInsets()
+  const hiddenHeight = keyboard ? keyboard.top + keyboard.bottom : 0
+
+  // シートが縮んだとき、入力中の欄がシートの中のスクロールで隠れないようにする。
+  // scrollIntoView は見えている範囲まで動かしてしまうので使わない
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    const active = document.activeElement
+    if (hiddenHeight === 0 || !content || !active || active === content || !content.contains(active)) return
+    const box = content.getBoundingClientRect()
+    const field = active.getBoundingClientRect()
+    if (field.top >= box.top && field.bottom <= box.bottom - STICKY_FOOTER_HEIGHT) return
+    // 見える所の中ほどに置く。欄がシートより高いときは、欄の上の端を優先する
+    const room = Math.max(0, (box.height - field.height) / 2)
+    content.scrollTop += field.top - box.top - room
+  }, [hiddenHeight])
 
   // isOpenの状態変化に基づいてアニメーション状態を同期
   const [prevIsOpen, setPrevIsOpen] = useState(false)
@@ -97,6 +124,7 @@ export function BottomSheet({
         "transition-colors duration-300",
         isAnimating ? "bg-black/50" : "bg-black/0"
       )}
+      style={keyboard ? { paddingTop: keyboard.top, paddingBottom: keyboard.bottom } : undefined}
       onClick={handleBackdropClick}
       data-testid="bottom-sheet"
     >
@@ -107,6 +135,9 @@ export function BottomSheet({
           "max-h-[85vh] overflow-hidden flex flex-col",
           isAnimating ? "translate-y-0" : "translate-y-full"
         )}
+        // 85vh はキーボードの分を引かないので、見えている範囲の高さに替える
+        style={keyboard ? { maxHeight: "calc(100% - env(safe-area-inset-top))" } : undefined}
+        data-testid="bottom-sheet-panel"
       >
         {/* ヘッダー */}
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
@@ -127,6 +158,7 @@ export function BottomSheet({
         {/* コンテンツ */}
         {/* 中のスクロールを後ろの画面に伝えず、ホームバーの分を空ける（#295） */}
         <div
+          ref={contentRef}
           className="flex-1 overflow-y-auto overscroll-contain p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
           data-testid="bottom-sheet-content"
         >{children}</div>
