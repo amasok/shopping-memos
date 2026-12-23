@@ -97,8 +97,8 @@ describe("暗号化する列の大きさ（#299）", () => {
     expect(ok(`e1.p${"1".repeat(200)}.${body(28)}`)).toBe(false)
   })
 
-  it("グループの鍵の値は、受け付けの規則ができるまで断る（#300）", () => {
-    expect(ok(`e1.g${KEY_ID}.${body(28)}`)).toBe(false)
+  it("グループの鍵の値は、個人の鍵の値と同じ大きさまで通す（#300）", () => {
+    expect(ok(`e1.g${KEY_ID}.${body(28)}`)).toBe(true)
   })
 
   it("エラーに値が入らない", () => {

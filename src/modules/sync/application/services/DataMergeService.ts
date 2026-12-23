@@ -11,7 +11,14 @@ import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { lockKeySetForWrite } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { ClientTooOldError, assertClientVersion, rejectEncryptedColumns } from "../e2eeRules"
+import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
+import {
+  ClientTooOldError,
+  assertClientVersion,
+  assertGroupClientVersion,
+  rejectEncryptedColumns,
+} from "../e2eeRules"
 import {
   items,
   tags,
@@ -179,6 +186,12 @@ export class DataMergeService {
 
     // 利用者の鍵の組（トランザクションの最初にロックして読む。#299）
     let keySet: KeySet | null = null
+    // 書き込み先のグループの状態（鍵の組の後にロックして読む。#300）
+    let groupStates: Map<string, GroupEncryption> = new Map()
+
+    /** ロックしたグループの状態。個人のデータなら null。行のグループが途中で替わった（ロックしていない）なら undefined */
+    const lockedGroup = (id: string | null | undefined): GroupEncryption | null | undefined =>
+      id ? groupStates.get(id) : null
 
     // 書き込めるリスト（今回作成したリスト、または自分がアクセスできる既存リストのみ）のスコープ。書き込めなければ null
     const writableListScope = async (executor: DbExecutor, listId: string): Promise<OwnerScope | null> => {
@@ -186,8 +199,16 @@ export class DataMergeService {
         return { userId, groupId: groupId ?? null }
       }
       const scope = await findListScope(executor, listId)
-      return scope !== null && (await canAccessScope(executor, scope, userId)) ? scope : null
+      if (scope === null || !(await canAccessScope(executor, scope, userId))) return null
+      const group = lockedGroup(scope.groupId)
+      if (group === undefined) return null
+      if (group) assertGroupClientVersion(group, protocolVersion)
+      return scope
     }
+
+    /** 操作の記録に入れる中身。切り替えの始まったグループの分には、中身を残さない（#300） */
+    const payloadToLog = (scopeGroupId: string | null | undefined, content: Record<string, unknown>): string =>
+      JSON.stringify(lockedGroup(scopeGroupId)?.encryptionStartedAt ? { groupId: scopeGroupId } : content)
 
     /**
      * INSERT に失敗したレコードが、同じユーザーが前回までに取り込んだもの（同じ ID・個人のデータ）か。
@@ -240,7 +261,8 @@ export class DataMergeService {
       ref: MergeResult["failedRecords"][number],
       label: string
     ): Promise<boolean> => {
-      const reason = rejectEncryptedColumns(keySet, target.groupId, target.values)
+      const group = lockedGroup(target.groupId)
+      const reason = group === undefined ? "invalid_reference" : rejectEncryptedColumns(keySet, group, target.values)
       if (!reason) return false
       if (ref.entity !== "history" && (await isAlreadyMerged(executor, target.entity, target.id))) alreadyMergedCount++
       else recordFailure(ref, `${label} のマージに失敗（${reason}）`)
@@ -267,7 +289,7 @@ export class DataMergeService {
           entity: "tag",
           entityId: id,
           operation: "create",
-          payload: JSON.stringify({ ...tag, id, groupId }),
+          payload: payloadToLog(groupId, { ...tag, id, groupId }),
           createdAt: now,
         })
       })
@@ -301,6 +323,14 @@ export class DataMergeService {
         // 同じ利用者の書き込みと移行済みの判定を順に並べる（sync.push と同じ）
         keySet = await lockKeySetForWrite(tx, userId)
         assertClientVersion(keySet, protocolVersion)
+        // 切り替えの完了・鍵の入れ替えと並べる（sync.push と同じ順。#300）
+        const listIds = [...data.listItems, ...data.history].map((entry) => entry.listId)
+        groupStates = await lockGroupsForWrite(tx, [
+          ...(groupId ? [groupId] : []),
+          ...(await findListGroupIds(tx, [...new Set(listIds)])),
+        ])
+        const targetGroup = lockedGroup(groupId)
+        if (targetGroup) assertGroupClientVersion(targetGroup, protocolVersion)
 
         // 1. タグをマージ（アイテムより先に）
         // 名前ではまとめない。同じ名前の自分のタグへの付け替えは、端末が送る前にする（planGuestTagMerge。#298）
@@ -388,7 +418,7 @@ export class DataMergeService {
               entity: "item",
               entityId: item.id,
               operation: "create",
-              payload: JSON.stringify({ ...item, tagIds: itemTagIds, groupId }),
+              payload: payloadToLog(groupId, { ...item, tagIds: itemTagIds, groupId }),
               createdAt: now,
             })
           })
@@ -431,7 +461,7 @@ export class DataMergeService {
               entity: "list",
               entityId: list.id,
               operation: "create",
-              payload: JSON.stringify({ ...list, groupId }),
+              payload: payloadToLog(groupId, { ...list, groupId }),
               createdAt: now,
             })
           })
@@ -496,7 +526,7 @@ export class DataMergeService {
               entity: "listItem",
               entityId: listItem.id,
               operation: "create",
-              payload: JSON.stringify({ ...listItem, tagIds: listItemTagIds, groupId }),
+              payload: payloadToLog(scope.groupId, { ...listItem, tagIds: listItemTagIds, groupId }),
               createdAt: now,
             })
           })
@@ -559,7 +589,7 @@ export class DataMergeService {
               entity: "list",
               entityId: history.listId,
               operation: "update",
-              payload: JSON.stringify({
+              payload: payloadToLog(scope.groupId, {
                 id: history.listId,
                 purchasedAt: history.purchasedAt,
                 location: history.location,

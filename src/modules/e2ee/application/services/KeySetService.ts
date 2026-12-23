@@ -13,7 +13,7 @@ import { resetExpiresAt } from "../../domain/resetPolicy"
 import { E2eeError, isSameHash, requireAuthKey, requireKeys } from "./keySetGuards"
 
 /** 端末に返す鍵の組。authKey のハッシュは返さない */
-export interface KeySetView extends Omit<KeySet, "authKeyHash" | "resetCancelledAt"> {
+export interface KeySetView extends Omit<KeySet, "authKeyHash" | "resetCancelledAt" | "groupEncryptedAt"> {
   /** 鍵の準備が済んでいるか。false なら、この generation で準備する（作り直しの後） */
   ready: boolean
   /** 作り直しの申し込みが無効になる時刻（申し込みがなければ null） */

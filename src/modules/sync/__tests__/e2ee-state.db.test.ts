@@ -88,7 +88,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
     )
 
     it.each<KeyState>(["noKeys", "ready", "encrypting", "migrated"])(
-      "%s の利用者の個人の行にもグループの行にも、グループの鍵の e1.g の値は入らない（#300 の受け付けの規則ができるまで）",
+      "%s の利用者の個人の行にも平文のグループの行にも、グループの鍵の e1.g の値は入らない（#300）",
       async (state) => {
         const user = await fixture.user(state)
         const group = await fixture.group(user)

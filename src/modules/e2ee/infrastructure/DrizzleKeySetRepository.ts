@@ -28,6 +28,7 @@ const keySetColumns = {
   resetRequestedAt: e2eeKeySets.resetRequestedAt,
   resetExecuteAfter: e2eeKeySets.resetExecuteAfter,
   resetCancelledAt: e2eeKeySets.resetCancelledAt,
+  groupEncryptedAt: e2eeKeySets.groupEncryptedAt,
 }
 
 /**

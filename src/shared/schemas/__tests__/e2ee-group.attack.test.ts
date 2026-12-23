@@ -8,7 +8,7 @@ import {
 } from "../e2ee"
 import { parseMergeData } from "../sync"
 
-/** `e1.` の値の形の境界と、グループの鍵の値（`e1.g`）を入口で断ること（#300 の 1.2） */
+/** `e1.` の値の形の境界と、グループの鍵の値（`e1.g`）の入口の大きさの検証（#300 の 1.2・1.5） */
 
 const body = (bytes: number) => Buffer.alloc(bytes, 7).toString("base64url")
 const ID = "AAAAAAAAAAAAAAA1"
@@ -47,13 +47,17 @@ describe("parseE1Envelope の g の境界", () => {
 })
 
 describe("入口の大きさと形の検証", () => {
-  it("e1.g の値は、形が正しくても大きさに関係なく断る", () => {
-    expect(isWithinEncryptedTextLimit(G, 100_000)).toBe(false)
-    expect(encryptedTextSchema(100_000).safeParse(G).success).toBe(false)
+  it("e1.g の値は、個人の鍵の値と同じ大きさまで通す（書いてよいかは e2eeRules が決める）", () => {
+    // 40 バイトの本体 = 12 バイトの平文
+    expect(isWithinEncryptedTextLimit(G, 12)).toBe(true)
+    expect(isWithinEncryptedTextLimit(G, 11)).toBe(false)
+    expect(encryptedTextSchema(12).safeParse(G).success).toBe(true)
+    expect(encryptedTextSchema(11).safeParse(G).success).toBe(false)
     expect(keyWrapSchema.safeParse(G).success).toBe(false)
   })
 
-  it.each(["items", "tags", "lists", "listItems", "history"] as const)("sync.merge の %s は e1.g を取り込まない", (entity) => {
+  it.each(["items", "tags", "lists", "listItems", "history"] as const)("sync.merge の %s は、大きすぎる e1.g を取り込まない", (entity) => {
+    const G = `e1.g${ID}.${body(10_000)}`
     const base = { id: UUID, createdAt: NOW, tagIds: [], quantity: 1, listId: UUID, checked: false }
     const rows = {
       items: [{ ...base, name: "a", memo: G }, { ...base, name: G }],
