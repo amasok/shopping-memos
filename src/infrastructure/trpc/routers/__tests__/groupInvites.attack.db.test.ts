@@ -410,10 +410,13 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
         const inviteId = await requested(a, groupId, jiro)
         await caller(c.userId).requestRekey({ groupId, ...applicant(c) })
         const { lookupValue } = await shownQr(a, key)
+        const approveJiro = await approval(key, jiro)
+        const approveC = await approval(key, c)
+        const joinHanako = await qrJoin(hanako, key, lookupValue)
         const work = [
-          caller(a.userId).approve(await approval(key, jiro)),
-          caller(b.userId).approve(await approval(key, c)),
-          caller(hanako.userId).joinByQr(await qrJoin(hanako, key, lookupValue)),
+          caller(a.userId).approve(approveJiro),
+          caller(b.userId).approve(approveC),
+          caller(hanako.userId).joinByQr(joinHanako),
           groups(b.userId).removeMember({ groupId, userId: b.userId }),
           caller(a.userId).cancel({ groupId, inviteId }),
           runReset(db, c.userId),
@@ -558,12 +561,15 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
       const secrets = [email, outsider.identity.proof, access.accessValue, lookupValue]
       const api = caller(outsider.userId)
       const log = vi.spyOn(console, "error")
+      // 入力は先に用意する。呼び出しを始めた後に await すると、その間に断られたものが未処理の失敗になる
+      const approveInput = { ...(await approval(key, owner)), accessValue: access.accessValue }
+      const joinInput = await qrJoin(outsider, key, lookupValue)
       const errors = await Promise.all(
         [
           api.invite({ groupId, email }),
-          api.approve({ ...(await approval(key, owner)), accessValue: access.accessValue }),
+          api.approve(approveInput),
           api.openQr({ lookupValue }),
-          api.joinByQr(await qrJoin(outsider, key, lookupValue)),
+          api.joinByQr(joinInput),
           api.openQr({ lookupValue, secret: "s" } as never),
         ].map((call) => call.then(() => null, (error: Error) => `${error.message}`))
       )

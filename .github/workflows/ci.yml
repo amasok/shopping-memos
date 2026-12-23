@@ -74,7 +74,8 @@ jobs:
       # カバレッジ付きで、ユニットテストと実 DB のテストが全部 1 回流れるので、test:run と test:db は別に流さない。
       # 環境変数と時間切れの長さは scripts/test-db.sh と同じ（鍵はテスト専用の値）
       - name: Run tests with coverage
-        run: npm run test:coverage -- --testTimeout=30000
+        # SQL のログ（開発用の logger）が多いので、通ったテストの出力は出さない
+        run: npm run test:coverage -- --testTimeout=30000 --silent=passed-only
         env:
           DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"
           OWNERSHIP_DB_TEST_URL: "postgresql://postgres:postgres@127.0.0.1:5432/shopping_memos_test"

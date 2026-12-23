@@ -69,6 +69,7 @@ describe("CI ワークフローの Test ジョブ（実 DB のテストも流す
     for (const name of ["DATABASE_URL", "OWNERSHIP_DB_TEST_URL", "DB_TEST_URL"]) {
       expect(env[name]).toMatch(/@127\.0\.0\.1:5432\//)
     }
+    expect(test.steps[migrate].env?.DATABASE_URL).toBe(env.DATABASE_URL)
     expect(JSON.stringify(test)).not.toContain("secrets.")
   })
 
