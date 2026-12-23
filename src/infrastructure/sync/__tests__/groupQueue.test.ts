@@ -296,11 +296,16 @@ describe("所属から外れたグループ", () => {
 })
 
 describe("行が端末から消えた後の変更", () => {
-  it("鍵待ちのまま抜けたグループの平文の変更は、個人の変更とみなして送らず、送信できなかった変更にする", async () => {
+  it.each([
+    ["今の版", {}],
+    ["グループの ID を付けない前の版", { groupId: undefined }],
+    ["グループの印も付けない古い版", { groupId: undefined, groupScoped: undefined }],
+  ])("鍵待ちのまま抜けたグループの平文の変更（%sのアプリが積んだもの）は送らず、送信できなかった変更にする", async (_, stamp) => {
     const device = await setup()
     device.server.addPlain(GROUP)
     await device.receive({ items: [serverItem("卵")] })
     await updateItem(device.store, { id: ITEM, name: "有精卵" })
+    await db.syncQueue.toCollection().modify(stamp)
     // 切り替え済みになったが、この端末には鍵が届いていない
     await device.server.putKey(generateGroupKey(GROUP, 1), "none")
     await device.receive()
