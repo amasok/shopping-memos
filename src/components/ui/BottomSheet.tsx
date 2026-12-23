@@ -12,8 +12,11 @@ import {
   type MouseEvent,
 } from "react"
 
-/** 入力中の欄を見える所まで動かすときの余白 (px) */
-const FIELD_MARGIN = 16
+/**
+ * 中身の下に張り付くボタンの帯（ItemSelector の sticky bottom-0）が隠しうる高さ (px)。
+ * 入力中の欄がここに掛かっていたら、見えていないとみなす
+ */
+const STICKY_FOOTER_HEIGHT = 96
 
 export interface BottomSheetProps {
   isOpen: boolean
@@ -43,12 +46,10 @@ export function BottomSheet({
     if (hiddenHeight === 0 || !content || !active || active === content || !content.contains(active)) return
     const box = content.getBoundingClientRect()
     const field = active.getBoundingClientRect()
-    if (field.top < box.top) {
-      content.scrollTop += field.top - box.top - FIELD_MARGIN
-    } else if (field.bottom > box.bottom) {
-      // 欄がシートより高いときは、欄の上の端を優先する
-      content.scrollTop += Math.min(field.bottom - box.bottom + FIELD_MARGIN, field.top - box.top)
-    }
+    if (field.top >= box.top && field.bottom <= box.bottom - STICKY_FOOTER_HEIGHT) return
+    // 見える所の中ほどに置く。欄がシートより高いときは、欄の上の端を優先する
+    const room = Math.max(0, (box.height - field.height) / 2)
+    content.scrollTop += field.top - box.top - room
   }, [hiddenHeight])
 
   // isOpenの状態変化に基づいてアニメーション状態を同期
