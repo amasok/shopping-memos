@@ -7,6 +7,7 @@ import { trpc } from "@/infrastructure/trpc/client"
 import type { AppRouter } from "@/infrastructure/trpc/routers"
 
 type Inputs = inferRouterInputs<AppRouter>["e2ee"]
+type GroupInputs = inferRouterInputs<AppRouter>["groupKeys"]
 
 /** サーバーの鍵の組（準備の前は null） */
 export type KeySet = NonNullable<inferRouterOutputs<AppRouter>["e2ee"]["getKeySet"]>
@@ -64,6 +65,17 @@ export function useE2eeApi(userId: string | null) {
       pendingRows: (input: { limit: number }) => e2ee.pendingRows.query({ ...input, expectedUserId }),
       reencrypt: (input: Inputs["reencrypt"]) => e2ee.reencrypt.mutate({ ...input, expectedUserId }),
       completeMigration: () => thenRefresh(e2ee.completeMigration.mutate({ expectedUserId })),
+      /** グループの鍵（#300）。鍵の組は変わらないので、読み直さない */
+      groupKeys: {
+        getState: (input: GroupInputs["getState"]) => client.groupKeys.getState.query({ ...input, expectedUserId }),
+        listMyWraps: () => client.groupKeys.listMyWraps.query({ expectedUserId }),
+        registerIdentity: (input: GroupInputs["registerIdentity"]) =>
+          client.groupKeys.registerIdentity.mutate({ ...input, expectedUserId }),
+        saveSelfWrap: (input: GroupInputs["saveSelfWrap"]) =>
+          client.groupKeys.saveSelfWrap.mutate({ ...input, expectedUserId }),
+        rewrapAfterReset: (input: GroupInputs["rewrapAfterReset"]) =>
+          client.groupKeys.rewrapAfterReset.mutate({ ...input, expectedUserId }),
+      },
     }
   }, [client, queryClient, userId])
 }

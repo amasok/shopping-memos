@@ -3,6 +3,7 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
@@ -378,6 +379,7 @@ export default function GroupDetailPage() {
       <PageContainer>
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
+          {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
           {/* メンバー一覧 */}
           <section data-testid="group-members-section">
             <div className="mb-3 flex items-center justify-between">

@@ -104,5 +104,5 @@ export const deviceKeyStore: DeviceKeyStore = {
     })
   },
 
-  clear: (userId) => withOwnConnection(userId, (db) => db.keyStore.bulkDelete(["key", "keySet"]), undefined),
+  clear: (userId) => withOwnConnection(userId, (db) => db.keyStore.bulkDelete(["key", "keySet", "groupKeys"]), undefined),
 }

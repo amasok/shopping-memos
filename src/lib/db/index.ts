@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type PromiseExtended, type Table } from "dexie"
 import type { DeviceKey, KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
+import type { GroupKeyCopies, GroupKeyResetCopy } from "@/modules/e2ee/domain/groupKeyCopy"
 import type { ResetCopy } from "@/modules/e2ee/domain/resetCopy"
 import type { SyncPushEntity, SyncPushOperationType } from "@/shared/schemas/sync"
 import { attachVersionHandlers, watchDbOpen, type DbOpenWatch } from "./versionEvents"
@@ -126,12 +127,14 @@ export interface PendingMergeRecord {
 
 /**
  * この端末の暗号化の鍵と、サーバーの包みの写し（v11。ユーザー DB だけ。読み書きは deviceKeyStore.ts）と、
- * 作り直しの写し（読み書きは resetCopy.ts）
+ * 作り直しの写し（読み書きは resetCopy.ts）と、グループの鍵の包みの写し（#300。groupKeyStore.ts・groupKeyResetCopy.ts）
  */
 export type KeyStoreRecord =
   | ({ id: "key" } & DeviceKey)
   | ({ id: "keySet" } & KeySetCopy)
   | ({ id: "resetCopy" } & ResetCopy)
+  | ({ id: "groupKeys" } & GroupKeyCopies)
+  | ({ id: "groupKeyResetCopy" } & GroupKeyResetCopy)
 
 /** ゲストの DB の名前（ログイン中はユーザーごとの DB。userDb.ts） */
 export const GUEST_DB_NAME = "ShoppingMemosDB"

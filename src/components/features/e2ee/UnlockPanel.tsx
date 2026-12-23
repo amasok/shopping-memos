@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input"
 import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { prepareIdentityInBackground } from "@/modules/e2ee/application/client/identityRegistration"
 import {
   openablePasskeys,
   openWithPasskey,
@@ -47,9 +48,10 @@ export interface UnlockPanelProps {
   initialMessage?: string | null
   /**
    * 開いた後の処理。accountKey は受け取った側が使い終わったら消す。
-   * addedPasskeys は、待っていたパスキーを全部、鍵を開けるようにできたか
+   * addedPasskeys は、待っていたパスキーを全部、鍵を開けるようにできたか。
+   * identity は、裏で進めている公開鍵の登録（#300）ができたか
    */
-  onOpened: (opened: OpenedKeys, addedPasskeys: boolean) => void | Promise<void>
+  onOpened: (opened: OpenedKeys, addedPasskeys: boolean, identity: Promise<boolean>) => void | Promise<void>
 }
 
 /**
@@ -120,7 +122,7 @@ export function UnlockPanel({
   async function complete(opened: OpenedKeys, startedAt: string, method: UnlockMethod, addedPasskeys: boolean) {
     held.current = null
     await deviceKeys.hold(userId, opened, method, startedAt)
-    await onOpened(opened, addedPasskeys)
+    await onOpened(opened, addedPasskeys, prepareIdentityInBackground(api, userId, opened))
   }
 
   /** 開けた後、パスキーで開ける端末か（prf）、そうでないか（persistent）を決めて持つ */

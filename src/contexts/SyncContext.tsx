@@ -14,6 +14,7 @@ import { getUserDb } from "@/lib/db/userDb"
 import { setDbWaiting } from "@/lib/db/versionEvents"
 import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { registerStoredIdentity } from "@/modules/e2ee/application/client/identityRegistration"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 
@@ -113,7 +114,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
-    return { engine, session }
+    return { engine, session, userId }
   }, [userId, isMergeCompleted, utils.client, e2eeApi])
   const engine = running?.engine ?? null
 
@@ -130,6 +131,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (!disposed) await instance.sync()
       })
       .catch((error) => console.error("Sync start failed:", error))
+    // パスキーで開けない端末にはアカウントの鍵を置いてあるので、公開鍵の登録がまだなら何も聞かずに登録する（#300）
+    void registerStoredIdentity(e2eeApi, running.userId, deviceKeys)
 
     // 鍵が閉じている間に送れなかった変更と、取り直しが要る行があるので、開いたら（開き直したら）すぐに同期する
     let openedKey = session.currentKey()?.key
@@ -162,7 +165,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", handleVisibility)
       void instance.stop()
     }
-  }, [running])
+  }, [running, e2eeApi])
 
   const state = useSyncExternalStore(
     engine?.subscribe ?? noopSubscribe,

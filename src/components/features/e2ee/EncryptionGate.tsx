@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useDataMerge } from "@/contexts/DataMergeContext"
 import { settleResetCopyWithin } from "@/infrastructure/sync/resetCopy"
 import { keySetCopyOf } from "@/modules/e2ee/application/client/e2eeSession"
+import { prepareIdentityInBackground } from "@/modules/e2ee/application/client/identityRegistration"
 import { openWithPasskey, passkeyWrapOf, type KeySetWraps } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import type { KeySetCopy } from "@/modules/e2ee/domain/deviceKey"
@@ -138,6 +139,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
         }
         if (opened) {
           await deviceKeys.hold(userId, opened, "prf", startedAt)
+          void prepareIdentityInBackground(api, userId, opened)
           opened.accountKey.fill(0)
           keyVault.clearPendingPrfs()
           return
@@ -151,7 +153,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
     return () => {
       cancelled = true
     }
-  }, [shouldTry, keySet, userId])
+  }, [shouldTry, keySet, userId, api])
 
   function wantedFlow(): Flow | null {
     if (userId === null || !isRestored || !isRetired || !usable || pathname === SETTINGS_PATH) return null
