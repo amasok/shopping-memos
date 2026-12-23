@@ -1,4 +1,4 @@
-import { openRows, personalEntryCheck, type LocalReader } from "@/infrastructure/local/rowCipher"
+import { entryGroups, openRows, type LocalReader } from "@/infrastructure/local/rowCipher"
 import type { ListItem, ShoppingItem, ShoppingMemosDB, Tag } from "@/lib/db"
 import { excludeItemsInActiveLists } from "@/modules/shopping/domain/services/activeListExclusion"
 
@@ -46,10 +46,10 @@ export async function queryItems(reader: LocalReader, options: ItemQueryOptions)
     .toArray()
   if (includeInActiveLists) return openRows(reader, "items", items)
   const entries = await entriesInActiveLists(db, groupId)
-  const isPersonal = await personalEntryCheck(db, entries)
+  const groupOf = await entryGroups(db, entries)
   const [openedItems, openedEntries] = await Promise.all([
     openRows(reader, "items", items),
-    openRows(reader, "listItems", entries, isPersonal),
+    openRows(reader, "listItems", entries, groupOf),
   ])
   return excludeItemsInActiveLists(
     openedItems,

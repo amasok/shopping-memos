@@ -6,7 +6,12 @@ import { db } from "@/lib/db"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useDataSource } from "./useDataSource"
 import { useCatalogSource } from "./useCatalogSource"
+import { useOpenedGroups } from "./useOpenedGroups"
 import { useSync } from "@/contexts/SyncContext"
+import { sealGroupName } from "@/infrastructure/local/rowCipher"
+import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
+import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
+import { E1_PREFIX } from "@/shared/schemas/e2ee"
 
 /**
  * グループ一覧を取得するフック
@@ -64,11 +69,12 @@ export function useGroups() {
   const serverQuery = trpc.identity.getGroups.useQuery(undefined, {
     enabled: isLoggedIn && !isAuthLoading && !useCache,
   })
+  const cachedGroups = useOpenedGroups(useCache ? localGroups : undefined)
 
   if (useCache) {
     return {
-      groups: localGroups ?? [],
-      isLoading: localGroups === undefined || awaitingFirstSync || isAuthLoading,
+      groups: cachedGroups ?? [],
+      isLoading: cachedGroups === undefined || awaitingFirstSync || isAuthLoading,
       error: null,
       refetch: refetchCache,
     }
@@ -103,7 +109,7 @@ export function useGroup(options: UseGroupOptions) {
   const { groupId } = options
   const { useServer, isAuthLoading } = useDataSource()
   const { mode } = useCatalogSource()
-  const { sync } = useSync()
+  const { sync, groupKeys } = useSync()
   /**
    * グループの変更（tRPC。オンラインだけ）の後に、所属グループのキャッシュを新しくする（merge 済みのときだけ同期する。#62 O7）。
    * 待たない（画面の遷移を止めない）
@@ -141,13 +147,27 @@ export function useGroup(options: UseGroupOptions) {
       enabled: useServer && !isAuthLoading,
     }
   )
+  const serverGroups = useOpenedGroups(groupsQuery.data)
+  const isOpeningNames = groupsQuery.data !== undefined && serverGroups === undefined
+
+  /** 送るグループの名前。暗号化したグループなら今の鍵で包み、鍵を使えなければ例外を投げる（平文を送らない。#300） */
+  const storedName = groupsQuery.data?.find((g) => g.id === groupId)?.name
+  const sealName = useCallback(
+    async (name: string) => {
+      const isKnownPlain = groupKeys?.isPlain(groupId) ?? true
+      // 端末がまだ切り替えを知らなくても、サーバーの名前が暗号文なら、平文で上書きしない
+      if (name === UNREADABLE_TEXT || (isKnownPlain && storedName?.startsWith(E1_PREFIX))) throw new GroupKeyWaitingError()
+      return sealGroupName(groupKeys, groupId, name)
+    },
+    [groupKeys, groupId, storedName]
+  )
 
   if (useServer) {
-    const group = groupsQuery.data?.find((g) => g.id === groupId) ?? null
+    const group = serverGroups?.find((g) => g.id === groupId) ?? null
     return {
       group,
       members: membersQuery.data ?? [],
-      isLoading: groupsQuery.isLoading || membersQuery.isLoading || isAuthLoading,
+      isLoading: groupsQuery.isLoading || isOpeningNames || membersQuery.isLoading || isAuthLoading,
       error: groupsQuery.error || membersQuery.error,
       refetch: async () => {
         syncGroups()
@@ -155,6 +175,7 @@ export function useGroup(options: UseGroupOptions) {
         await membersQuery.refetch()
       },
       syncGroups,
+      sealName,
     }
   }
 
@@ -165,5 +186,6 @@ export function useGroup(options: UseGroupOptions) {
     error: null,
     refetch: async () => {},
     syncGroups,
+    sealName,
   }
 }

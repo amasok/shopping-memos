@@ -16,6 +16,7 @@ import {
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
 import { WritePlan } from "@/infrastructure/local/rowCipher"
 import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
@@ -77,6 +78,9 @@ export interface SyncEngineState {
 /** 個人のデータの暗号化（#299） */
 export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate" | "closedGeneration">
 
+/** グループのデータの鍵束（#300） */
+export type SyncGroupKeys = Pick<GroupKeyring, "load" | "getView" | "observe" | "noteKeys" | "refresh">
+
 /**
  * 1 回の同期で使う鍵。鍵が閉じていれば key は null。
  * sealing が false なら、まだ暗号化を始められないので平文で送る（鍵が閉じているときは、いつも true）
@@ -88,8 +92,17 @@ export interface SyncEngineOptions {
   transport: SyncTransport
   /** 暗号化しないのは、テストで null を渡したときだけ（渡し忘れて平文を送らないよう、省略できない） */
   e2ee: SyncE2ee | null
-  /** 作り直しの写しの書き戻しと更新（resetCopy.ts。#299 の 3.7）。同期のロックの中で呼ぶ */
-  resetCopy?: { restore(key: ValueKey): Promise<void>; refresh(key: ValueKey): Promise<void> }
+  /**
+   * 作り直しの写しの書き戻しと更新（resetCopy.ts。#299 の 3.7）と、グループの鍵の包み直し（groupKeyResetCopy.ts。#300）。
+   * 同期のロックの中で呼ぶ
+   */
+  resetCopy?: {
+    restore(key: ValueKey): Promise<void>
+    refresh(key: ValueKey): Promise<void>
+    rewrapGroupKeys?(key: ValueKey): Promise<void>
+  }
+  /** グループの鍵束（#300）。なければ、暗号化したグループの値は「（読めない値）」のまま */
+  groupKeys?: SyncGroupKeys
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -310,11 +323,13 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     if (this.stopped || this.state.sessionExpired || this.state.clientTooOld) return
     this.clearTimer("retryTimer")
-    const { db, e2ee, resetCopy } = this.options
+    const { db, e2ee, resetCopy, groupKeys } = this.options
     try {
       const cipher = e2ee ? await this.beginCipher(e2ee) : null
       if (e2ee && !cipher) return
       const key = cipher?.key ?? null
+      // ほかのタブが受け取ったグループの鍵も使えるように、端末の写しから読み直す
+      await groupKeys?.load()
       // 端末の行の書き換えや、写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
       // 端末の行も前の写しも残っているので、最後に再試行を予約する
       let localError: unknown = null
@@ -323,8 +338,11 @@ export class SyncEngine {
       }
       if (key && cipher?.sealing) await sealLocalRows(db, key, () => this.stopped).catch(keepLocalError)
       if (key && cipher?.sealing && !this.stopped) await resetCopy?.restore(key).catch(keepLocalError)
+      if (key && !this.stopped) await resetCopy?.rewrapGroupKeys?.(key).catch(keepLocalError)
       await this.push(cipher)
       await this.pull(cipher)
+      // グループの鍵を取れなくても、個人とほかのグループの同期は止めない。最後に再試行を予約する
+      if (!this.stopped) await groupKeys?.refresh().catch(keepLocalError)
       if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
       if (e2ee && key && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
       // push と pull はできたので、端末の中の失敗（容量など）をオフラインとは数えない
@@ -382,13 +400,17 @@ export class SyncEngine {
     cipher: SyncCipher | null,
     changes: T
   ): Promise<{ changes: T; held: boolean }> {
-    const { db, e2ee } = this.options
+    const { db, e2ee, groupKeys } = this.options
     if (!cipher || !e2ee) return { changes, held: false }
     // 移行済みのはずなのに平文が来た。グループが消えて、移行済みでなくなったのかもしれない
     if (cipher.key && e2ee.isMigrated() && (await hasPersonalPlaintext(db, changes)) && !(await e2ee.recheck())) {
       throw new KeyUnusable()
     }
-    return toStoredChanges(db, changes, { ...cipher, migrated: e2ee.isMigrated() })
+    const groups = groupKeys?.getView() ?? null
+    const stored = await toStoredChanges(db, changes, { ...cipher, migrated: e2ee.isMigrated(), groups })
+    // 行を入れる前に伝える（入れた後に止まると、カーソルが進んで、知らない鍵に気づけないため）
+    if (stored.goneKeyIds.length > 0) await groupKeys?.noteKeys(stored.goneKeyIds)
+    return stored
   }
 
   // ---- push ----
@@ -406,6 +428,7 @@ export class SyncEngine {
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
       const plan = new WritePlan()
+      const groups = this.options.groupKeys?.getView() ?? null
       const takeBatch = async (): Promise<SyncQueueItem[] | null> => {
         let pending = await db.syncQueue
           .orderBy("seq")
@@ -436,8 +459,8 @@ export class SyncEngine {
         const prepared: SyncQueueItem[] = []
         for (const op of pending) {
           const patch = needsCompoundBackfill(op)
-            ? await backfillCompoundPatch(db, op, (name, rows, isPersonal) =>
-                cipher ? plan.open(cipher.key, name, rows, isPersonal) : [...rows]
+            ? await backfillCompoundPatch(db, op, (name, rows, groupOf) =>
+                cipher ? plan.open({ personal: cipher.key, groups }, name, rows, groupOf) : [...rows]
               )
             : op.patch
           prepared.push(patch === op.patch ? op : { ...op, patch })
@@ -608,6 +631,8 @@ export class SyncEngine {
       }
       firstPage = false
 
+      // 行を入れる前に覚える（切り替え済みと知ったグループの平文を、読める値として入れないため）
+      await this.options.groupKeys?.observe(page.memberships.groupIds, page.groupStates)
       const { changes, held } = await this.storedChanges(cipher, page.changes)
       await applyServerChanges(db, changes)
       // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
@@ -669,7 +694,7 @@ export class SyncEngine {
 
   /** 送信できなかった変更の一覧（積んだ順）。key は開いている個人の鍵（閉じていれば null。暗号化した名前を解いて出す。#299） */
   listFailed(key: ValueKey | null = null): Promise<FailedOperationView[]> {
-    return listFailedOperations(this.options.db, key)
+    return listFailedOperations(this.options.db, key, this.options.groupKeys?.getView() ?? null)
   }
 
   /**

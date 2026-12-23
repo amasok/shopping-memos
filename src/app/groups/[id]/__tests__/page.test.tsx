@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   refetch: vi.fn(),
   syncGroups: vi.fn(),
   updateGroup: vi.fn(),
+  sealName: vi.fn(async (name: string) => name),
   regenerateInviteCode: vi.fn(),
   setInviteEnabled: vi.fn(),
   deleteGroup: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("@/hooks/data", () => ({
     isLoading: false,
     refetch: h.refetch,
     syncGroups: h.syncGroups,
+    sealName: h.sealName,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
@@ -70,6 +72,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
 
 import GroupDetailPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 
 function renderPage() {
   return render(
@@ -104,6 +107,19 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("保存できませんでした。もう一度お試しください")
     expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
+    expect(h.updateGroup).toHaveBeenCalledWith({ id: "g1", name: "実家" })
+  })
+
+  it("鍵待ちのグループの名前は、平文を送らずに編集のまま知らせる（#300）", async () => {
+    h.sealName.mockRejectedValueOnce(new GroupKeyWaitingError())
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
+    fireEvent.click(screen.getByTestId("group-name-save"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(new GroupKeyWaitingError().message)
+    expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
+    expect(h.updateGroup).not.toHaveBeenCalled()
   })
 
   it("招待コードの再発行に失敗すると知らせが出る", async () => {

@@ -6,7 +6,15 @@ import { hasPlaintext } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { SyncPushEntity } from "@/shared/schemas/sync"
 import type { Clock } from "./clock"
-import { E2EE_TABLE_OF_ROWS, WritePlan, type LocalReader, type LocalTableName } from "./rowCipher"
+import {
+  E2EE_TABLE_OF_ROWS,
+  groupSealingKey,
+  rowKeysOf,
+  WritePlan,
+  type GroupOf,
+  type LocalReader,
+  type LocalTableName,
+} from "./rowCipher"
 import { enqueue, type NewOperation } from "./syncQueue"
 
 export type { LocalTableName } from "./rowCipher"
@@ -17,7 +25,8 @@ export type { LocalTableName } from "./rowCipher"
  * エンティティの書き込みと同期キューへの記録を、1 つのトランザクションで行う（どちらかが失敗したら両方戻る）。
  * updatedAt は補正済みの時刻にする。ゲストではキューに積まない。
  * エンティティごとのリポジトリ（itemRepository など）は O7 / O8 でこの上に作る。
- * ユーザー DB の個人の行は、名前・メモ・購入場所を `e1.` で入れる（#299 の段階 4）。行を読むときは openIn で解く
+ * ユーザー DB の個人の行と、暗号化したグループの行は、名前・メモ・購入場所を `e1.` で入れる（#299 の段階 4、#300）。
+ * 行を読むときは openIn で解く
  */
 
 const ENTITY_OF: Record<LocalTableName, SyncPushEntity> = {
@@ -90,14 +99,15 @@ export function openIn<T extends { id: string }>(
   store: WritingStore,
   name: LocalTableName,
   rows: readonly T[],
-  isPersonal?: (row: T) => boolean
+  groupOf?: GroupOf<T>
 ): T[] {
-  return store.queue ? store.plan.open(store.openKey?.() ?? null, name, rows, isPersonal) : [...rows]
+  return store.queue ? store.plan.open(rowKeysOf(store), name, rows, groupOf) : [...rows]
 }
 
-async function isGroupRow(store: LocalStore, name: LocalTableName, row: Row): Promise<boolean> {
-  const scope = name === "listItems" && row.listId ? await store.db.lists.get(row.listId) : row
-  return Boolean(scope?.groupId)
+/** 行のグループ（個人の行なら空）。リストの商品は親のリスト（なければ自分の groupId）で決める */
+async function groupIdOf(store: LocalStore, name: LocalTableName, row: Row): Promise<string | undefined> {
+  const list = name === "listItems" && row.listId ? await store.db.lists.get(row.listId) : undefined
+  return (list ?? row).groupId || undefined
 }
 
 /** 行（の一部）を、端末の DB とキューに入れる形にする（writeLocal の中で呼ぶ）。row は対象の行 */
@@ -107,26 +117,32 @@ export async function sealFor<T extends Record<string, unknown>>(
   row: Row,
   values: T
 ): Promise<T> {
-  if (!store.queue || !hasPlaintext(E2EE_TABLE_OF_ROWS[name], values) || (await isGroupRow(store, name, row))) return values
-  const key = store.sealingKey?.() ?? null
+  if (!store.queue || !hasPlaintext(E2EE_TABLE_OF_ROWS[name], values)) return values
+  const groupId = await groupIdOf(store, name, row)
+  const key = groupId ? groupSealingKey(store.groupKeys?.(), groupId) : (store.sealingKey?.() ?? null)
   return key ? store.plan.seal(key, name, row.id, values) : values
 }
 
 /**
- * 操作をキューに積む。個人の行の名前・メモ・購入場所は `e1.` にし、グループの行には印を付ける。
+ * 操作をキューに積む。名前・メモ・購入場所は行のスコープの鍵で `e1.` にし、グループの行には印とグループの ID を付ける。
  * writeLocal の中で呼ぶ。row は操作の対象の行
  */
 export async function recordOperation(
   store: WritingStore,
   name: LocalTableName,
   row: Row,
-  op: Omit<NewOperation, "entity" | "entityId" | "groupScoped">
+  op: Omit<NewOperation, "entity" | "entityId" | "groupScoped" | "groupId">
 ): Promise<void> {
   if (!store.queue) return
-  const target = { entity: ENTITY_OF[name], entityId: row.id }
-  if (await isGroupRow(store, name, row)) return enqueue(store.db, { ...target, ...op, groupScoped: true })
   const patch = op.patch && (await sealFor(store, name, row, op.patch))
-  await enqueue(store.db, { ...target, ...op, ...(patch ? { patch } : {}) })
+  const groupId = await groupIdOf(store, name, row)
+  await enqueue(store.db, {
+    entity: ENTITY_OF[name],
+    entityId: row.id,
+    ...op,
+    ...(patch ? { patch } : {}),
+    ...(groupId ? { groupScoped: true, groupId } : {}),
+  })
 }
 
 /** 作成する。patch は sync.push の作成のパッチ（API のフィールド名・JSON の値）。返す行は読める形 */

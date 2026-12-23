@@ -1,4 +1,4 @@
-import { E1_PREFIX, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
+import { E1_PREFIX, parseE1Envelope } from "@/shared/schemas/e2ee"
 import { encryptValue, type ValueKey } from "../../domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeCell, type E2eeTable } from "../../domain/encryptedColumns"
 import { readableText } from "./readableText"
@@ -7,8 +7,11 @@ export { UNREADABLE_TEXT }
 
 /** 行（またはパッチ）の、暗号化する列の暗号化と復号（#299 の段階 3。同期の境界で使う） */
 
-/** 個人の鍵の値（`e1.p`）でないもの。個人の行に `e1.g` の値は書かないので、平文と同じに扱う */
-const isPlaintext = (value: unknown): value is string => typeof value === "string" && parsePersonalEnvelope(value) === null
+/**
+ * 暗号化した値（`e1.p`・`e1.g`）の形でないもの。もうないグループの行は `e1.g` のまま個人の行になるので、平文と数えない
+ * （数えると、暗号文を平文として包み直し、元の値が読めなくなる。#300）
+ */
+const isPlaintext = (value: unknown): value is string => typeof value === "string" && parseE1Envelope(value) === null
 
 const cellOf = (table: E2eeTable, column: string, rowId: string) => ({ table, column, rowId }) as E2eeCell
 

@@ -176,25 +176,24 @@ export function createGroupKeyring(params: {
   /** 替わるたびに別のオブジェクトにする（画面が、読み直すかを見分けるため） */
   let view = createView()
 
-  /** 画面の読み書きに関わる分。暗号化したグループがなければ、鍵を開け閉めしても変わらない */
-  const signatureOf = ({ copies, dataKey, held }: Loaded) => {
-    const encrypted = copies.groups.filter(({ state, isMember }) => state !== "plain" || !isMember)
-    return JSON.stringify([
-      encrypted.length > 0 && dataKey !== null,
-      encrypted.map(({ groupId, isMember, state, currentKeyId, knownVersion }) => [
-        groupId,
-        isMember,
-        state,
-        currentKeyId,
-        knownVersion,
-        [...(held.get(groupId)?.keys() ?? [])],
-      ]),
-    ])
-  }
+  /** 画面の読み書きに関わる分（平文のグループは入れない） */
+  const signatureOf = ({ copies, held }: Loaded) =>
+    JSON.stringify(
+      copies.groups
+        .filter(({ state, isMember }) => state !== "plain" || !isMember)
+        .map(({ groupId, isMember, state, currentKeyId, knownVersion }) => [
+          groupId,
+          isMember,
+          state,
+          currentKeyId,
+          knownVersion,
+          [...(held.get(groupId)?.keys() ?? [])],
+        ])
+    )
 
   function setLoaded(next: Loaded): void {
-    const isChanged =
-      signatureOf(loaded) !== signatureOf(next) || (next.held.size > 0 && loaded.dataKey !== next.dataKey)
+    // 読む側は、解き終えるまで「鍵が閉じている」として待つので、DK が替わったら必ず知らせる
+    const isChanged = loaded.dataKey !== next.dataKey || signatureOf(loaded) !== signatureOf(next)
     loaded = next
     if (!isChanged) return
     view = createView()

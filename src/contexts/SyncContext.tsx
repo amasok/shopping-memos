@@ -1,6 +1,16 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { useDataMerge } from "@/contexts/DataMergeContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -9,14 +19,17 @@ import { SyncEngine, type SyncEngineState, type SyncTransport } from "@/infrastr
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import type { LocalStore } from "@/infrastructure/local/repository"
 import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
+import { rewrapGroupKeys } from "@/infrastructure/sync/groupKeyResetCopy"
 import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
 import { setDbWaiting } from "@/lib/db/versionEvents"
 import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
+import { createGroupKeyring, type GroupKeyring, type GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { registerStoredIdentity } from "@/modules/e2ee/application/client/identityRegistration"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { userGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 
 /**
  * 同期の状態とエンジンを提供する（offline-support.md「SyncProvider」。#62 O6）
@@ -38,6 +51,11 @@ export interface SyncContextValue extends SyncEngineState {
   sealingKey: LocalStore["sealingKey"]
   /** 端末の DB の個人の値を解く鍵（LocalStore の openKey。engine があれば必ずある） */
   openKey: LocalStore["openKey"]
+  /**
+   * グループの鍵束の面（#300）。鍵や状態が替わると別のオブジェクトになる。端末の写しを読み終えるまでは null
+   * （暗号化したグループを知らないまま平文で書かないよう、読み終えるまで端末の DB を使わせない）。ゲストなら undefined
+   */
+  groupKeys: GroupKeyView | null | undefined
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -59,6 +77,7 @@ const IDLE_STATE: SyncEngineState = {
 
 const noopSubscribe = () => () => {}
 const idleSnapshot = () => IDLE_STATE
+const noGroupKeys = () => undefined
 
 const SyncContext = createContext<SyncContextValue | null>(null)
 
@@ -86,6 +105,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       // エンジンの同期の中（ロックを取った後）で呼ばれるので、ロックを取らないほうを使う
       retire: (generation, key) => retirePersonalData(getUserDb(userId), userId, generation, key),
     })
+    const groupKeyring = createGroupKeyring({
+      userId,
+      api: e2eeApi.groupKeys,
+      keys: deviceKeys,
+      store: userGroupKeyStore(userId),
+    })
     const transport: SyncTransport = {
       // 別のタブで利用者が替わっていたら、サーバーが断る（この利用者の変更と鍵を、別の利用者に使わない）
       push: (input) => utils.client.sync.push.mutate({ ...input, expectedUserId: userId }),
@@ -110,19 +135,31 @@ export function SyncProvider({ children }: { children: ReactNode }) {
               }),
           }),
         refresh: (key) => refreshResetCopy(getUserDb(userId), userId, key, e2eeApi),
+        rewrapGroupKeys: (key) => rewrapGroupKeys(getUserDb(userId), userId, key, e2eeApi.groupKeys),
       },
+      groupKeys: groupKeyring,
       lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
-    return { engine, session, userId }
+    return { engine, session, groupKeyring, userId }
   }, [userId, isMergeCompleted, utils.client, e2eeApi])
   const engine = running?.engine ?? null
+  const groupKeyring = running?.groupKeyring
+  /** 端末の写しを読み終えた鍵束 */
+  const [loadedKeyring, setLoadedKeyring] = useState<GroupKeyring | null>(null)
 
   useEffect(() => {
     if (!running) return
-    const { engine: instance, session } = running
+    const { engine: instance, session, groupKeyring: keyring } = running
     // 状態を読んでいる間に止めたエンジンを、後から動かさない
     let disposed = false
+    const loadGroupKeys = () => keyring.load().catch((error) => console.error("Group keys load failed:", error))
+    void keyring.load().then(
+      () => {
+        if (!disposed) setLoadedKeyring(keyring)
+      },
+      (error) => console.error("Group keys load failed:", error)
+    )
     session
       .load()
       .then(async () => {
@@ -138,6 +175,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     let openedKey = session.currentKey()?.key
     const unsubscribeKey = keyVault.subscribe(() => {
       const key = session.currentKey()?.key
+      // 開いたらグループの鍵を写しから解き、閉じたらメモリから捨てる（オフラインでも読めるように、同期を待たない）
+      if (key !== openedKey) void loadGroupKeys()
       if (key && key !== openedKey) void instance.sync()
       openedKey = key
     })
@@ -172,6 +211,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     engine?.getState ?? idleSnapshot,
     idleSnapshot
   )
+  const groupKeyView = useSyncExternalStore(
+    groupKeyring?.subscribe ?? noopSubscribe,
+    groupKeyring?.getView ?? noGroupKeys,
+    noGroupKeys
+  )
   // 初回の同期を始められないと一覧を出せないので、端末の DB を開けないときと同じ案内を出す（#354）。
   // 同期済みの端末では一覧が見えるので出さない
   const isFirstSyncStuck = state.stuck && state.lastSyncAt === null
@@ -199,6 +243,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         engine,
         sealingKey: running?.session.sealingKey,
         openKey: running?.session.currentKey,
+        groupKeys: groupKeyring && loadedKeyring !== groupKeyring ? null : groupKeyView,
         sync,
         requestSync,
         discardFailed,

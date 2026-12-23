@@ -7,7 +7,14 @@ import { buildMergePayload, splitMergeInput, type MergeInput } from "@/lib/merge
 import { applyTagIdMappings } from "@/lib/merge/applyTagIdMappings"
 import { generateDeviceCopyKey, openDeviceCopy, sealDeviceCopy, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
+import type { GroupKeyResetCopy } from "@/modules/e2ee/domain/groupKeyCopy"
 import type { ResetCopy, ResetCopyPhase } from "@/modules/e2ee/domain/resetCopy"
+import {
+  discardGroupKeyResetCopy,
+  openGoneGroupKeys,
+  readGroupKeyResetCopy,
+  saveGroupKeyResetCopy,
+} from "./groupKeyResetCopy"
 import { isPersonalOperation } from "./personalValues"
 
 /**
@@ -134,13 +141,22 @@ const isSame = (a: Snapshot, b: Snapshot) =>
   a.copy?.revision === b.copy?.revision &&
   JSON.stringify(a.rows) === JSON.stringify(b.rows)
 
-/** 端末の行の `e1.` を解く（トランザクションの外で呼ぶ）。鍵がないか、解けない値は「（読めない値）」になる */
-async function openPersonalData(key: ValueKey | null, rows: PersonalRows): Promise<PersonalRows> {
+/**
+ * 端末の行の `e1.` を解く（トランザクションの外で呼ぶ）。もうないグループの鍵の値も、その鍵を持っていれば解く（#300）。
+ * 鍵がないか、解けない値は「（読めない値）」になる
+ */
+async function openPersonalData(
+  db: ShoppingMemosDB,
+  userId: string,
+  key: ValueKey | null,
+  rows: PersonalRows
+): Promise<PersonalRows> {
+  const groups = key && (await openGoneGroupKeys(db, userId, key))
   const [tags, items, lists, listItems] = await Promise.all([
-    openPersonalRows(key, "tags", rows.tags),
-    openPersonalRows(key, "items", rows.items),
-    openPersonalRows(key, "lists", rows.lists),
-    openPersonalRows(key, "listItems", rows.listItems),
+    openPersonalRows(key, "tags", rows.tags, groups),
+    openPersonalRows(key, "items", rows.items, groups),
+    openPersonalRows(key, "lists", rows.lists, groups),
+    openPersonalRows(key, "listItems", rows.listItems, groups),
   ])
   return { tags, items, lists, listItems }
 }
@@ -211,7 +227,8 @@ export async function saveResetCopy(
     // ほかのタブが、もう新しい世代に替えた
     if (before.dataGeneration !== undefined && before.dataGeneration !== generation) return copy
     if (rowCountOf(before.rows) === 0) return copy
-    const rows = readableRows(await openPersonalData(key, before.rows), await previousRowsOf(userId, copy))
+    const opened = await openPersonalData(db, userId, key, before.rows)
+    const rows = readableRows(opened, await previousRowsOf(userId, copy))
     if (rowCountOf(rows) === 0) return copy
     const next: ResetCopy = {
       phase: requesting ? "preparing" : (copy?.phase ?? "preparing"),
@@ -261,10 +278,28 @@ export async function settleResetCopy(
   return readResetCopy(db)
 }
 
+/** グループの鍵の写しも、同じように片づける（申し込みが取り消されていれば消す。#300） */
+async function settleGroupKeys(
+  db: ShoppingMemosDB,
+  userId: string,
+  api: ResetStatusApi,
+  requested = false
+): Promise<GroupKeyResetCopy | null> {
+  const copy = await readGroupKeyResetCopy(db)
+  if (!copy) return null
+  const keySet = await api.getKeySet()
+  if (keySet?.generation !== copy.generation || keySet.resetExecuteAfter !== null) return copy
+  if (!requested && Date.now() - copy.createdAt.getTime() < REQUEST_GRACE_MS) return copy
+  await discardGroupKeyResetCopy(db, userId, copy.generation)
+  return null
+}
+
 export async function settleResetCopyWithin(userId: string, api: ResetStatusApi): Promise<void> {
   await withSyncLock(userId, async () => {
     const db = await existingUserDb(userId)
-    if (db) await settleResetCopy(db, api)
+    if (!db) return
+    await settleResetCopy(db, api)
+    await settleGroupKeys(db, userId, api)
   })
 }
 
@@ -285,19 +320,24 @@ export async function requestResetWithCopy(
       if (options.key && !options.withoutCopy) {
         try {
           await saveResetCopy(db, userId, options.key, true)
+          await saveGroupKeyResetCopy(db, userId, options.key, true)
         } catch (cause) {
           throw new ResetCopySaveError({ cause })
         }
       }
     }
+    const settle = async (target: ShoppingMemosDB) => {
+      await settleResetCopy(target, api, true)
+      await settleGroupKeys(target, userId, api, true)
+    }
     try {
       await options.request()
     } catch (error) {
       // 断られたと分かったときだけ、確かめ直して片づける。届いたか分からなければ、写しを残す
-      if (db && options.isRefused(error)) await settleResetCopy(db, api, true).catch(() => {})
+      if (db && options.isRefused(error)) await settle(db).catch(() => {})
       throw error
     }
-    if (db) await settleResetCopy(db, api, true).catch(() => {})
+    if (db) await settle(db).catch(() => {})
   })
 }
 
@@ -330,12 +370,13 @@ export async function retirePersonalData(
       if (recorded) return
       continue
     }
+    if (key) await saveGroupKeyResetCopy(db, userId, key)
     // 世代を記録する前（段階 3 の前）からの行は、鍵で守っていなかったので、鍵が閉じていても黙って消さない
     const keepsRows = hasRows && (key !== null || dataGeneration === undefined)
     const previous = keepsRows ? await previousRowsOf(userId, copy) : null
     let next: ResetCopy | null = copy
     if (keepsRows) {
-      const current = readableRows(await openPersonalData(key, before.rows), previous)
+      const current = readableRows(await openPersonalData(db, userId, key, before.rows), previous)
       // 待っていた写しは端末の今の内容に替える（消した商品を戻さない）。書き戻し終えていない写しには足す
       const rows = previous && copy && !isWaiting(copy.phase) ? unionRows(previous, current) : current
       if (rowCountOf(rows) > 0) {
@@ -458,7 +499,10 @@ export async function refreshResetCopy(
   api: ResetStatusApi
 ): Promise<void> {
   const copy = await settleResetCopy(db, api)
-  if (copy?.phase === "waiting" && copy.generation === key.version) await saveResetCopy(db, userId, key)
+  const isRequested = copy?.phase === "waiting" && copy.generation === key.version
+  if (isRequested) await saveResetCopy(db, userId, key)
+  const groupKeys = await settleGroupKeys(db, userId, api)
+  if (isRequested || groupKeys?.generation === key.version) await saveGroupKeyResetCopy(db, userId, key)
 }
 
 // ---- 画面から ----

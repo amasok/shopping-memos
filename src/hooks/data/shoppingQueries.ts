@@ -1,4 +1,4 @@
-import { openRows, personalEntryCheck, type LocalReader } from "@/infrastructure/local/rowCipher"
+import { entryGroups, openRows, type LocalReader } from "@/infrastructure/local/rowCipher"
 import type { ListItem, ShoppingList } from "@/lib/db"
 
 /**
@@ -53,8 +53,8 @@ export async function queryList(reader: LocalReader, listId: string): Promise<Sh
 export async function queryListItems(reader: LocalReader, listIds: string[]): Promise<ListItem[]> {
   if (listIds.length === 0) return []
   const items = await reader.db.listItems.where("listId").anyOf(listIds).toArray()
-  const isPersonal = await personalEntryCheck(reader.db, items)
-  return openRows(reader, "listItems", items.sort(byCreatedAt), isPersonal)
+  const groupOf = await entryGroups(reader.db, items)
+  return openRows(reader, "listItems", items.sort(byCreatedAt), groupOf)
 }
 
 export async function queryHistory(

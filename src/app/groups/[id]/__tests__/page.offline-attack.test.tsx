@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -27,6 +27,7 @@ vi.mock("@/hooks/data", () => ({
     isLoading: false,
     refetch: vi.fn(),
     syncGroups: vi.fn(),
+    sealName: async (name: string) => name,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
@@ -71,11 +72,13 @@ describe("グループの名前の変更をオフラインで送らない", () =
     expect(h.updateGroup).not.toHaveBeenCalled()
   })
 
-  it("オンラインなら Enter キーで保存できる（対照）", () => {
+  it("オンラインなら Enter キーで保存できる（対照）", async () => {
     render(ui())
     fireEvent.click(screen.getByTestId("group-name"))
     fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
     fireEvent.keyDown(screen.getByTestId("group-name-input"), { key: "Enter" })
+    // 保存が済むと編集欄が閉じる
+    await waitFor(() => expect(screen.queryByTestId("group-name-input")).toBeNull())
     expect(h.updateGroup).toHaveBeenCalledTimes(1)
   })
 })

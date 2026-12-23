@@ -54,6 +54,8 @@ export interface GroupKeyStore {
 export interface GroupKeyResetCopy {
   /** 写したときの、個人の鍵の世代 */
   generation: number
+  /** 申し込む前に置いた日時（申し込みの途中の写しを、ほかのタブに片づけさせないため） */
+  createdAt: Date
   revision: string
   key: CryptoKey
   sealed: Bytes

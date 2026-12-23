@@ -269,11 +269,10 @@ describe("createGroupKeyring", () => {
   it("平文のグループだけの利用者には、鍵の API を呼ばず、画面にも知らせない", async () => {
     server.addPlain(GROUP)
     const keyring = newKeyring()
+    await keyring.load()
     const listener = vi.fn()
     keyring.subscribe(listener)
     await pullAndRefresh(keyring)
-    vault.key = null
-    await keyring.load()
     expect(server.api.getState).not.toHaveBeenCalled()
     expect(server.api.listMyWraps).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()

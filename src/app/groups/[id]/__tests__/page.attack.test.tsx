@@ -51,6 +51,7 @@ vi.mock("@/hooks/data", () => ({
     isLoading: false,
     refetch: h.refetch,
     syncGroups: h.syncGroups,
+    sealName: async (name: string) => name,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
