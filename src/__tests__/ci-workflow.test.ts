@@ -785,6 +785,73 @@ describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () 
       expect(result.stdout).toContain(`::error file=${dir}/0006_contract.sql,title=Not an expand migration::`)
     })
 
+    describe("CHECK の値の一覧の作り直し", () => {
+      const drop = 'ALTER TABLE "events" DROP CONSTRAINT "events_kind_check";'
+      const add = (values: string, table = "events") =>
+        `ALTER TABLE "${table}" ADD CONSTRAINT "events_kind_check" CHECK ("events"."kind" in (${values}));`
+      const lines = (...sql: string[]) => sql.join("--> statement-breakpoint\n")
+      const base = {
+        "0001_events.sql": `CREATE TABLE "events" (\n\t"kind" text,\n\tCONSTRAINT "events_kind_check" CHECK ("events"."kind" in ('a'))\n);`,
+        "0002_kinds.sql": lines(drop, add("'a', 'b'")),
+      }
+
+      it("本物の 0015（otp_events の kind を増やす）は通る", () => {
+        const read = (name: string) => readFileSync(path.resolve(__dirname, `../../${dir}/${name}`), "utf-8")
+        const names = ["0006_auth_tables_expand.sql", "0007_otp_events_passkey_kinds.sql"]
+        const result = execWith(Object.fromEntries(names.map((name) => [name, read(name)])), {
+          "0015_300_group_e2ee_expand.sql": read("0015_300_group_e2ee_expand.sql"),
+        })
+        expect(result.status, result.stdout + result.stderr).toBe(0)
+      })
+
+      it("CREATE TABLE の中の一覧に値を足すだけでも通る", () => {
+        const result = execWith({ "0001_events.sql": base["0001_events.sql"] }, { "0003_x.sql": lines(drop, add("'a', 'b'")) })
+        expect(result.status, result.stdout + result.stderr).toBe(0)
+      })
+
+      it.each([
+        ["値を減らす", lines(drop, add("'a', 'c'"))],
+        ["前の版の値まで減らす", lines(drop, add("'a'"))],
+        ["似た名前の値に替える", lines(drop, add("'a', 'bb'"))],
+        ["作り直さない", drop],
+        ["ほかの表に作る", lines(drop, add("'a', 'b', 'c'", "others"))],
+        ["作ってから消す", lines(add("'a', 'b', 'c'"), drop)],
+        ["作り直した後にもう一度消す", lines(drop, add("'a', 'b', 'c'"), drop)],
+        ["ほかの条件を足す", lines(drop, `${add("'a', 'b', 'c'").slice(0, -2)} and "events"."x" is not null);`)],
+        ["ほかの列の一覧にする", lines(drop, add("'a', 'b', 'c'").replace('"kind" in', '"type" in'))],
+        ["作り直しの行をコメントにする", lines(drop, `-- ${add("'a', 'b', 'c'")}`)],
+        ["同じファイルに列の削除もある", lines(drop, add("'a', 'b', 'c'"), 'ALTER TABLE "events" DROP COLUMN "x";')],
+        ["同じ行に列の削除もある", `${drop} ALTER TABLE "events" DROP COLUMN "x";\n${add("'a', 'b', 'c'")}`],
+        ["作り直しがブロックコメントの中にある", `${drop}\n/*\n${add("'a', 'b', 'c'")}\n*/`],
+        ["作り直しが $$ の中にある", `${drop}\nSELECT $$\n${add("'a', 'b', 'c'")}\n$$;`],
+        ["改行と引用符なしの名前でもう一度消す", `${lines(drop, add("'a', 'b', 'c'"))}\nALTER TABLE events DROP\nCONSTRAINT events_kind_check;`],
+        ["作り直しの文を閉じずに次の行へ続ける", `${drop}\n${add("'a', 'b', 'c'").slice(0, -1)}\n, DROP "x";`],
+        ["作り直しの行に列の削除を続ける", lines(drop, `${add("'a', 'b', 'c'")} ALTER TABLE "events" DROP COLUMN "x";`)],
+      ])("%s ものは止まる", (_label, sql) => {
+        const result = execWith(base, { "0003_x.sql": sql })
+        expect(result.status, result.stdout + result.stderr).toBe(1)
+        expect(result.stdout).toContain("0003_x.sql,title=Not an expand migration::")
+      })
+
+      it.each([
+        ["名前の後で改行している", add("'a', 'b'").replace(" CHECK", "\n CHECK")],
+        ["小文字で引用符がない", "alter table events add constraint events_kind_check check (kind in ('a', 'b'));"],
+        ["後ろに古い一覧のコメントがある", `${add("'a', 'b'")}\n-- ${add("'a'")}`],
+      ])("main の一番新しい一覧が読めない形（%s）なら、古い一覧と比べずに止まる", (_label, latest) => {
+        const main = { ...base, "0002_kinds.sql": `${drop}\n${latest}` }
+        expect(execWith(main, { "0003_x.sql": lines(drop, add("'a', 'c'")) }).status).toBe(1)
+      })
+
+      it("ASCII でない名前のファイルも調べる", () => {
+        const result = execWith({}, { "0003_列の削除.sql": 'ALTER TABLE "items" DROP COLUMN "y";' })
+        expect(result.status, result.stdout + result.stderr).toBe(1)
+      })
+
+      it("main に元の制約がなければ止まる", () => {
+        expect(execWith({}, { "0003_x.sql": lines(drop, add("'a'")) }).status).toBe(1)
+      })
+    })
+
     it("複数の migration のうち 1 つでも contract があれば止まる", () => {
       const result = execWith({}, {
         "0006_a.sql": 'ALTER TABLE "items" ADD COLUMN "x" text;',
