@@ -44,6 +44,7 @@ export function createGroupApps(callerOf: (userId: string) => Caller) {
         pendingRows: vi.fn<GroupWorkApi["pendingRows"]>((input) => groupKeys.pendingRows(input)),
         reencrypt: vi.fn<GroupWorkApi["reencrypt"]>((input) => groupKeys.reencrypt(input)),
         complete: vi.fn<GroupWorkApi["complete"]>((input) => groupKeys.complete(input)),
+        listReceivedInvites: vi.fn(() => caller.groupInvites.listReceived()),
         ...over,
       }
       const keyring = createGroupKeyring({ userId, api, keys: fake.keys, store: createGroupKeyStore(async () => local) })

@@ -126,10 +126,10 @@ export interface ReceiveOptions {
   local: readonly GroupChainLink[]
   server: readonly ServerChainLink[]
   /**
-   * 手がかりのない版 1 を受け取ってよいか（この端末がそのグループを平文として同期したことがあり、
-   * 鍵をまだ 1 つも持ったことがない。design.md の「偽の鍵を受け取らない」の 4）
+   * 鍵を 1 つも持っていないときに、鎖でつながらないこの版を受け取ってよいか（design.md の「偽の鍵を受け取らない」の
+   * 4 と 5。最初の切り替えの版 1 か、この端末から出した申し込みの承認）
    */
-  trustsFirstKey: boolean
+  trustsFirstKey: (version: number) => boolean
   /** 自分の公開鍵の組（sealed を開くときだけ呼ぶ）。なければ null */
   identity: () => Promise<Pick<IdentityKey, "publicKey" | "privateKey"> | null>
 }
@@ -137,7 +137,7 @@ export interface ReceiveOptions {
 /**
  * サーバーの鎖を受け取り、確かめられた鍵だけを本人の包みにして足す。
  * 公開鍵で包まれて届いた鍵は、だれでも作れるので、解けただけでは受け取らない。すでに持つ鍵に鎖で行き着くか、
- * 最初の版 1 のときだけ受け取る。返す鎖に足すのは開けた段だけ（開けない段は、次に状態を取るときにまた届く）。
+ * trustsFirstKey が認めた最初の鍵のときだけ受け取る。返す鎖に足すのは開けた段だけ（開けない段は、次に状態を取るときにまた届く）。
  * held は、最後に開けた鍵の全部（呼んだ側が wipe で消す）
  */
 export async function receiveChain(options: ReceiveOptions): Promise<{ chain: GroupChainLink[]; held: GroupKey[] }> {
@@ -154,7 +154,7 @@ export async function receiveChain(options: ReceiveOptions): Promise<{ chain: Gr
     try {
       const isTrusted = newest
         ? await connectsToHeldKey(candidate, await linksBelow(chain, candidate, newest.version), newest)
-        : version === 1 && trustsFirstKey
+        : trustsFirstKey(version)
       if (!isTrusted) continue
       const selfWrapped = await wrapForSelf(dataKey, userId, candidate)
       chain = chain.map((link) => (link.keyId === keyId && link.version === version ? { ...link, selfWrapped } : link))

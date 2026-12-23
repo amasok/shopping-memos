@@ -140,6 +140,19 @@ describe("GroupEncryptionSetup", () => {
     expect(await screen.findByTestId("group-encryption-prepare")).toBeInTheDocument()
   })
 
+  it("招待されて参加する前なら、グループの状態を尋ねずに求め、済んだら知らせる", async () => {
+    const onPrepared = vi.fn()
+    await openDevice()
+    await act(async () => {
+      render(<GroupEncryptionSetup userId={USER} onPrepared={onPrepared} />)
+    })
+    await click("group-encryption-prepare")
+    expect(onPrepared).not.toHaveBeenCalled()
+    await click("unlock-passkey")
+    await waitFor(() => expect(onPrepared).toHaveBeenCalledTimes(1))
+    expect(server.api.groupKeys.getState).not.toHaveBeenCalled()
+  })
+
   it("鍵が閉じている間は何も調べない（解除の画面が先に出る）", async () => {
     await renderSetup()
     expect(server.api.groupKeys.getState).not.toHaveBeenCalled()

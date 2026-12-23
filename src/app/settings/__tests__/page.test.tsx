@@ -25,7 +25,9 @@ vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
   countQueue: async () => queue.wait ?? queue.count,
 }))
-vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {} }) }))
+vi.mock("@/contexts/SyncContext", () => ({
+  useSync: () => ({ engine: null, sync: async () => {}, requestCounts: new Map([["g1", 2]]) }),
+}))
 vi.mock("@/contexts/ThemeContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/ThemeContext")>()),
   useTheme: () => ({ theme: "default", setTheme: vi.fn(), isHydrated: true }),
@@ -69,6 +71,11 @@ describe("設定画面のアカウント欄（#306）", () => {
     expect(container.querySelector("img")).toBeNull()
     expect(container.innerHTML).not.toContain("googleusercontent")
   })
+})
+
+it("グループ管理のリンクに、承認待ちの件数を出す（#300）", () => {
+  render(<SettingsPage />)
+  expect(screen.getByTestId("settings-groups-link")).toHaveTextContent("承認待ち 2 件")
 })
 
 describe("設定画面のログアウト（#62 O9 の D6）", () => {

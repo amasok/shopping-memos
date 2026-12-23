@@ -106,6 +106,23 @@ describe("グループの名前", () => {
     expect(seen.filter((text) => text.startsWith("e1."))).toEqual([])
   })
 
+  it("切り替えの始まったグループだけを、コードを使えない暗号化したグループとする", async () => {
+    const isEncrypted = async (groupId: string) => {
+      const { result, unmount } = renderHook(() => useGroup({ groupId }))
+      await waitFor(() => expect(result.current.isLoading).toBe(false))
+      const { isEncrypted: value } = result.current
+      unmount()
+      return value
+    }
+    // 端末がまだ切り替えを知らなくても、サーバーの名前が暗号文なら
+    state.serverGroups = [{ id: GROUP, name: await nameValue() }, { id: PLAIN, name: "友だち" }]
+    expect([await isEncrypted(GROUP), await isEncrypted(PLAIN)]).toEqual([true, false])
+    // 切り替えの途中で、名前がまだ平文でも
+    state.groupKeys = await viewOf(true)
+    state.serverGroups = [{ id: GROUP, name: "家族" }, { id: PLAIN, name: "友だち" }]
+    expect([await isEncrypted(GROUP), await isEncrypted(PLAIN)]).toEqual([true, false])
+  })
+
   it("マージの前にサーバーから読む一覧にも、暗号文を出さない", async () => {
     state.isMergeCompleted = false
     state.groupKeys = await viewOf(true)

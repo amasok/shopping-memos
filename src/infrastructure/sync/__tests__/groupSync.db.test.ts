@@ -74,8 +74,12 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
     fake.state.started = true
     const session = createE2eeSession({ userId: device.userId, api: createFakeServer().api, keys: fake.keys })
     await session.load()
+    const { getState, listMyWraps, saveSelfWrap } = caller.groupKeys
     const keyring = createGroupKeyring({
-      userId: device.userId, api: caller.groupKeys, keys: fake.keys, store: createGroupKeyStore(async () => local),
+      userId: device.userId,
+      api: { getState, listMyWraps, saveSelfWrap, listReceivedInvites: () => caller.groupInvites.listReceived() },
+      keys: fake.keys,
+      store: createGroupKeyStore(async () => local),
     })
     const push = vi.fn((input: SyncPushInput) => caller.sync.push(input))
     const engine = new SyncEngine({

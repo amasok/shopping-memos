@@ -26,6 +26,10 @@ export function createFakeGroupServer(device: Pick<TestDevice, "userId" | "dataK
       publicKey: device.identity.publicKey,
       wrappedPrivateKey: device.identity.wrappedPrivateKey,
     } as MyWraps["identity"],
+    /** 自分に届いている招待の ID */
+    invites: [] as string[],
+    /** 自分が承認できる申し込みの件数（グループごと） */
+    requests: {} as Record<string, number>,
   }
 
   const copyChain = (chain: ServerChainLink[]) =>
@@ -46,6 +50,7 @@ export function createFakeGroupServer(device: Pick<TestDevice, "userId" | "dataK
       if (!link) throw new Error(E2EE_ERRORS.groupKeyOutdated)
       Object.assign(link, { selfWrapped, sealed: null })
     }),
+    listReceivedInvites: vi.fn<GroupKeyApi["listReceivedInvites"]>(async () => state.invites.map((id) => ({ id }))),
     registerIdentity: vi.fn<IdentityApi["registerIdentity"]>(async (input) => {
       if ((state.identity?.publicKey ?? null) !== input.previousPublicKey) throw new Error(E2EE_ERRORS.identityChanged)
       const { generation, publicKey, wrappedPrivateKey } = input
@@ -100,7 +105,7 @@ export function createFakeGroupServer(device: Pick<TestDevice, "userId" | "dataK
           state: groupState,
           currentKeyId,
           rotationNeeded,
-          approvableRequests: 0,
+          approvableRequests: state.requests[id] ?? 0,
         })),
       ]
     },
