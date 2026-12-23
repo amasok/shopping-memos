@@ -3,7 +3,7 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
-import { EmailInvites } from "@/components/features/groups/EmailInvites"
+import { EncryptedInvites } from "@/components/features/groups/EncryptedInvites"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
@@ -604,7 +604,17 @@ export default function GroupDetailPage() {
       >
         <div className="space-y-4">
           {isEncrypted ? (
-            user && isOwner && <EmailInvites groupId={groupId} userId={user.id} disabled={offlineDisabled} />
+            // 閉じる動きを待たずに外して、QR コードを画面から消す
+            showInviteSheet &&
+            user &&
+            isOwner && (
+              <EncryptedInvites
+                groupId={groupId}
+                userId={user.id}
+                disabled={offlineDisabled}
+                onQrClosed={refetchGroup}
+              />
+            )
           ) : !inviteEnabled ? (
             <div className="rounded-lg bg-yellow-50 p-4 text-center">
               <p className="text-sm font-medium text-yellow-800">

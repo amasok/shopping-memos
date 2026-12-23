@@ -1,6 +1,7 @@
 import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
 import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
 import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { QrUnusableError } from "@/modules/e2ee/application/client/groupQr"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import type { GroupInviteMailResult } from "@/shared/schemas/groupInvites"
@@ -16,6 +17,7 @@ const BY_CODE: Record<string, string> = {
   [E2EE_ERRORS.groupNotOwner]: "オーナーだけができます",
   [E2EE_ERRORS.groupNotMember]: "このグループのメンバーではありません",
   [E2EE_ERRORS.groupKeyOutdated]: "鍵を入れ替えています。少し待ってから、もう一度お試しください",
+  [E2EE_ERRORS.groupQrInvalid]: new QrUnusableError().message,
   [E2EE_ERRORS.identityMissing]: new IdentityNotReadyError().message,
   [E2EE_ERRORS.identityProofInvalid]: new IdentityNotReadyError().message,
   [E2EE_ERRORS.identityChanged]: "相手の確認番号が変わりました。もう一度確かめてください",
@@ -23,7 +25,13 @@ const BY_CODE: Record<string, string> = {
 
 /** 画面に出す文。知らないエラーの中身は出さない */
 export function inviteErrorMessage(error: unknown): string {
-  if (error instanceof IdentityNotReadyError || error instanceof GroupKeyWaitingError) return error.message
+  if (
+    error instanceof IdentityNotReadyError ||
+    error instanceof GroupKeyWaitingError ||
+    error instanceof QrUnusableError
+  ) {
+    return error.message
+  }
   return BY_CODE[serverErrorCode(error) ?? ""] ?? E2EE_MESSAGES.network
 }
 

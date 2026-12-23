@@ -1,0 +1,211 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import { StepHeading } from "@/components/features/e2ee/KeyDialog"
+import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
+import { Button } from "@/components/ui"
+import { useSync } from "@/contexts/SyncContext"
+import { startQrCamera } from "@/lib/qr/qrCamera"
+import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { openScannedQr, type ScannedGroup } from "@/modules/e2ee/application/client/groupQr"
+import { parseQrInvite, type Bytes } from "@/modules/e2ee/domain/crypto"
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { GroupEncryptionSetup } from "./GroupEncryptionSetup"
+import { joinErrorMessage } from "./inviteMessages"
+
+type State =
+  | { kind: "preparing" }
+  /** 自分の公開鍵の登録がまだ */
+  | { kind: "notReady" }
+  | { kind: "scanning" }
+  | { kind: "noCamera" }
+  | { kind: "opening" }
+  | { kind: "confirm"; group: ScannedGroup; error: string | null; isJoining: boolean }
+  | { kind: "error"; message: string }
+
+/** グループの QR コードを読んで参加する（#300。design-invite.md の「QR コード」）。閉じたらカメラを止める */
+export function GroupQrScanner({
+  userId,
+  disabled = false,
+  onJoined,
+}: {
+  userId: string
+  /** 開いている間にオフラインになった */
+  disabled?: boolean
+  onJoined: (groupName: string) => unknown
+}) {
+  const api = useE2eeApi(userId)
+  const { sync, groupKeyring } = useSync()
+  const [state, setState] = useState<State>({ kind: "preparing" })
+  const isClosed = useRef(false)
+  useEffect(() => {
+    isClosed.current = false
+    return () => void (isClosed.current = true)
+  }, [])
+  /** 閉じた後は、何も画面に残さない */
+  const show = useCallback((next: State) => {
+    if (!isClosed.current) setState(next)
+  }, [])
+
+  // カメラを開く前に、参加に要る自分の公開鍵があるかを確かめる
+  const prepare = useCallback(async () => {
+    try {
+      const identity = await groupKeyring?.openOwnIdentity()
+      show({ kind: identity ? "scanning" : "notReady" })
+    } catch (error) {
+      show({ kind: "error", message: joinErrorMessage(error) })
+    }
+  }, [groupKeyring, show])
+  const isPreparing = state.kind === "preparing"
+  useEffect(() => {
+    // 確かめ終わったら setState する（描画の中では変えない）
+    if (isPreparing) void prepare()
+  }, [isPreparing, prepare])
+
+  const open = useCallback(
+    async (secret: Bytes) => {
+      show({ kind: "opening" })
+      try {
+        const own = deviceKeys.currentKey(userId)
+        const identity = await groupKeyring?.openOwnIdentity()
+        if (!own || !identity) throw new IdentityNotReadyError()
+        const group = await openScannedQr(api.groupInvites, { userId, own, identity }, secret)
+        show({ kind: "confirm", group, error: null, isJoining: false })
+      } catch (error) {
+        show({ kind: "error", message: joinErrorMessage(error) })
+      } finally {
+        secret.fill(0)
+      }
+    },
+    [api, groupKeyring, show, userId]
+  )
+
+  const join = async (group: ScannedGroup) => {
+    show({ kind: "confirm", group, error: null, isJoining: true })
+    let failure: unknown = null
+    try {
+      await group.join()
+    } catch (error) {
+      failure = error
+    }
+    // 参加の後に鍵と商品を受け取る。応答が届かなかったときも、参加できていれば鍵が届く
+    await sync().catch(() => {})
+    if (isClosed.current && failure) return
+    if (!failure || groupKeyring?.getView().currentKey(group.groupId)) {
+      void onJoined(group.name)
+      return
+    }
+    show({ kind: "confirm", group, error: joinErrorMessage(failure), isJoining: false })
+  }
+
+  const rescan = (
+    <Button className="w-full" onClick={() => setState({ kind: "preparing" })} data-testid="qr-scan-again">
+      もう一度読み取る
+    </Button>
+  )
+
+  switch (state.kind) {
+    case "preparing":
+    case "opening":
+      return (
+        <p role="status" className="py-20 text-center text-sm text-gray-500">
+          {state.kind === "preparing" ? "準備しています..." : "確かめています..."}
+        </p>
+      )
+    case "notReady":
+      return (
+        <div className="space-y-4" data-testid="qr-scan-not-ready">
+          <p className="text-sm text-gray-700">先に、グループの暗号化の準備をしてください</p>
+          <GroupEncryptionSetup
+            userId={userId}
+            disabled={disabled}
+            onPrepared={() => setState({ kind: "preparing" })}
+          />
+        </div>
+      )
+    case "scanning":
+      return <CameraView onRead={open} onUnavailable={() => show({ kind: "noCamera" })} />
+    case "noCamera":
+      return (
+        <p role="alert" className="py-12 text-center text-base text-gray-900" data-testid="qr-scan-no-camera">
+          カメラを使えません。オーナーにメールで招待してもらってください
+        </p>
+      )
+    case "error":
+      return (
+        <div className="space-y-6">
+          <p role="alert" className="pt-6 text-center text-base text-gray-900" data-testid="qr-scan-error">
+            {state.message}
+          </p>
+          {rescan}
+        </div>
+      )
+    case "confirm":
+      return (
+        <div className="space-y-6" data-testid="qr-scan-confirm">
+          <div className="break-words">
+            <StepHeading>「{state.group.name}」に参加しますか？</StepHeading>
+          </div>
+          {state.error && (
+            <p role="alert" className="text-sm font-medium text-red-600" data-testid="qr-join-error">
+              {state.error}
+            </p>
+          )}
+          <Button
+            className="w-full"
+            disabled={state.isJoining || disabled}
+            onClick={() => void join(state.group)}
+            data-testid="qr-join"
+          >
+            {state.isJoining ? "参加中..." : "参加する"}
+          </Button>
+          {state.error && rescan}
+        </div>
+      )
+  }
+}
+
+/** カメラの映像。外したらカメラを止める */
+function CameraView({ onRead, onUnavailable }: { onRead: (secret: Bytes) => unknown; onUnavailable: () => void }) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [isOtherCode, setIsOtherCode] = useState(false)
+  const handlers = useRef({ onRead, onUnavailable })
+  useEffect(() => {
+    handlers.current = { onRead, onUnavailable }
+  }, [onRead, onUnavailable])
+
+  useEffect(() => {
+    if (!video.current) return
+    return startQrCamera(video.current, {
+      onText(text) {
+        // 読んだ文字列は信用しない。このアプリの招待の形のものだけを使う
+        const secret = parseQrInvite(text)
+        if (!secret) {
+          setIsOtherCode(true)
+          return false
+        }
+        void handlers.current.onRead(secret)
+        return true
+      },
+      onUnavailable: () => handlers.current.onUnavailable(),
+    })
+  }, [])
+
+  return (
+    <div className="space-y-3">
+      <video
+        ref={video}
+        muted
+        playsInline
+        aria-label="カメラの映像"
+        className="aspect-square w-full rounded-xl bg-gray-900 object-cover"
+        data-testid="qr-scan-video"
+      />
+      <p role="status" className="text-center text-sm text-gray-600">
+        {isOtherCode
+          ? "グループの QR コードではありません。オーナーの画面の QR コードを写してください"
+          : "オーナーの画面の QR コードを写してください"}
+      </p>
+    </div>
+  )
+}

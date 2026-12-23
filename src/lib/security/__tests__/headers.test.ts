@@ -113,8 +113,8 @@ describe("Permissions-Policy", () => {
     PERMISSIONS_POLICY.split(",").map((p) => p.trim().split("="))
   )
 
-  it("カメラ・マイク・位置情報を止める", () => {
-    expect(policy.camera).toBe("()")
+  it("カメラは自分のサイトだけに許し（QR コードの読み取り。#300）、マイク・位置情報を止める", () => {
+    expect(policy.camera).toBe("(self)")
     expect(policy.microphone).toBe("()")
     expect(policy.geolocation).toBe("()")
   })

@@ -10,7 +10,22 @@ const h = vi.hoisted(() => ({
   createGroup: vi.fn(),
   joinByInviteCode: vi.fn(),
   refetch: vi.fn(),
+  isGroupsLoading: false,
+  scannerMounted: vi.fn(),
+  scannerUnmounted: vi.fn(),
 }))
+vi.mock("@/components/features/groups/GroupQrScanner", async () => {
+  const { useEffect } = await import("react")
+  return {
+    GroupQrScanner: ({ onJoined }: { onJoined: (name: string) => void }) => {
+      useEffect(() => {
+        h.scannerMounted()
+        return () => void h.scannerUnmounted()
+      }, [])
+      return <button onClick={() => onJoined("家族")}>読み取りの部品</button>
+    },
+  }
+})
 
 // オフラインのときの無効化（#62 O9 の D6）。判定は useConnectivity.test.ts で確かめる
 const onlineOnly = vi.hoisted(() => ({ disabled: false }))
@@ -24,7 +39,7 @@ vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1" }, isLoading: false, login: vi.fn() }),
 }))
 vi.mock("@/hooks/data", () => ({
-  useGroups: () => ({ groups: [], isLoading: false, refetch: h.refetch }),
+  useGroups: () => ({ groups: [], isLoading: h.isGroupsLoading, refetch: h.refetch }),
   useCreateGroup: () => h.createGroup,
 }))
 vi.mock("@/infrastructure/trpc/client", () => ({
@@ -60,6 +75,44 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+})
+
+describe("QR コードの読み取り（#300）", () => {
+  beforeEach(() => {
+    h.isGroupsLoading = false
+    h.scannerMounted.mockReset()
+    h.scannerUnmounted.mockReset()
+  })
+  const openScanner = async () => {
+    const view = renderPage()
+    fireEvent.click(screen.getByTestId("group-join-button"))
+    fireEvent.click(await screen.findByTestId("group-qr-scan-button"))
+    await screen.findByText("読み取りの部品")
+    return view
+  }
+
+  it("参加の後の同期で一覧が読み込み中になっても、作り直さない（カメラをまた開かない）", async () => {
+    const { rerender } = await openScanner()
+    h.isGroupsLoading = true
+    rerender(<GroupsPageForRerender />)
+    h.isGroupsLoading = false
+    rerender(<GroupsPageForRerender />)
+    expect(h.scannerMounted).toHaveBeenCalledTimes(1)
+    expect(h.scannerUnmounted).not.toHaveBeenCalled()
+  })
+
+  it("参加したら、シートを閉じて知らせる", async () => {
+    await openScanner()
+    fireEvent.click(screen.getByText("読み取りの部品"))
+    expect(await screen.findByText("「家族」に参加しました")).toBeInTheDocument()
+    expect(h.scannerUnmounted).toHaveBeenCalled()
+  })
+
+  it("シートを閉じると、閉じる動きを待たずに外す（カメラを止める）", async () => {
+    await openScanner()
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    expect(h.scannerUnmounted).toHaveBeenCalled()
+  })
 })
 
 describe("グループの一覧の書き込みの失敗（#259）", () => {

@@ -11,7 +11,7 @@ const group = {
 
 vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: false, hint: null }) }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
-vi.mock("@/components/features/groups/EmailInvites", () => ({ EmailInvites: () => <p>メールの招待</p> }))
+vi.mock("@/components/features/groups/EncryptedInvites", () => ({ EncryptedInvites: () => <p>暗号化したグループの招待</p> }))
 vi.mock("@/components/features/groups/JoinRequests", () => ({ JoinRequests: () => <p>承認待ち</p> }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "g1" }), useRouter: () => ({ push: vi.fn() }) }))
@@ -50,13 +50,16 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("グループの招待の画面", () => {
-  it("暗号化したグループのオーナーには、コードを出さず、メールの招待を出す（前のコードを止めていても招待できる）", async () => {
+  it("暗号化したグループのオーナーには、コードを出さず、メールと QR コードの招待を出し、閉じるとすぐ外す", async () => {
+    // 前のコードを止めていても招待できる
     render(<GroupDetailPage />)
     expect(screen.queryByTestId("group-invite-code")).toBeNull()
     expect(screen.getByText("承認待ち")).toBeInTheDocument()
     fireEvent.click(screen.getByTestId("group-invite-button"))
-    expect(await screen.findByText("メールの招待")).toBeInTheDocument()
+    expect(await screen.findByText("暗号化したグループの招待")).toBeInTheDocument()
     expect(screen.queryByText("ABCDEFGH")).toBeNull()
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    expect(screen.queryByText("暗号化したグループの招待")).toBeNull()
   })
 
   it("暗号化したグループのメンバーには、招待も承認も出さない", () => {

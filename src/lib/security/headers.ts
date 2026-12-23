@@ -59,9 +59,9 @@ export function buildCsp({ isDev }: Options): string {
   })
 }
 
-/** 使わない機能を止める。パスキー（WebAuthn）は self で許可する */
+/** 使わない機能を止める。カメラ（グループの QR コードの読み取り。#300）とパスキー（WebAuthn）は self で許可する */
 export const PERMISSIONS_POLICY = [
-  "camera=()",
+  "camera=(self)",
   "microphone=()",
   "geolocation=()",
   "payment=()",

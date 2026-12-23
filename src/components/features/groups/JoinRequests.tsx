@@ -9,13 +9,9 @@ import { useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
 import { approveRequest, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
-import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { ConfirmationNumber } from "./ConfirmationNumber"
 import { inviteErrorMessage } from "./inviteMessages"
-
-/** この端末が鍵の入れ替えをまだ知らない（同期すると、受け取るか入れ替える） */
-const needsNewKey = (error: unknown) =>
-  error instanceof GroupKeyWaitingError || serverErrorCode(error) === E2EE_ERRORS.groupKeyOutdated
+import { retryWithNewKey } from "./retryWithNewKey"
 
 /** 暗号化したグループへの、参加の申し込みの承認（オーナーだけ。#300。design-invite.md の「メールと承認」） */
 export function JoinRequests({
@@ -91,14 +87,7 @@ export function JoinRequests({
   const approve = (request: Request) =>
     run(request, async () => {
       if (!groupKeyring) throw new GroupKeyWaitingError()
-      const send = () => approveRequest(groupKeyring, api.groupInvites, groupId, request)
-      try {
-        await send()
-      } catch (failure) {
-        if (!needsNewKey(failure)) throw failure
-        await sync()
-        await send()
-      }
+      await retryWithNewKey(sync, () => approveRequest(groupKeyring, api.groupInvites, groupId, request))
       showToast({ message: `${nameOf(request)}さんが参加しました` })
     })
 

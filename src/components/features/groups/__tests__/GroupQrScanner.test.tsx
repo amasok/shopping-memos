@@ -1,0 +1,169 @@
+import { act, cleanup, screen, waitFor } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { click, server } from "@/components/features/e2ee/__tests__/fakeE2ee"
+import type { QrCameraHandlers } from "@/lib/qr/qrCamera"
+import { formatQrInvite, generateGroupKey, generateQrSecret, wrapForQr, type GroupKey } from "@/modules/e2ee/domain/crypto"
+import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
+import { renderWithQuery, serverError } from "./inviteTestkit"
+
+/** QR コードを読んで参加する画面（#300 の 2.6）。カメラの扱いは qrCamera.test.ts で確かめる */
+const USER = "11111111-1111-4111-8111-111111111111"
+const GROUP = "0b8f1c1e-0000-4000-8000-000000000001"
+
+const state = vi.hoisted(() => ({
+  keyring: null as unknown,
+  sync: vi.fn(async () => {}),
+  ownKey: null as unknown,
+  camera: null as unknown,
+  stop: vi.fn(),
+  prepare: () => {},
+}))
+vi.mock("@/lib/qr/qrCamera", () => ({
+  startQrCamera: (_: unknown, handlers: unknown) => {
+    state.camera = handlers
+    return state.stop
+  },
+}))
+vi.mock("@/modules/e2ee/infrastructure/deviceKeys", () => ({ deviceKeys: { currentKey: () => state.ownKey } }))
+vi.mock("@/components/features/e2ee/useE2eeApi", async (importOriginal) => {
+  const fake = await import("@/components/features/e2ee/__tests__/fakeE2ee")
+  return {
+    ...(await importOriginal<typeof import("@/components/features/e2ee/useE2eeApi")>()),
+    useE2eeApi: () => fake.server.api,
+  }
+})
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ sync: state.sync, groupKeyring: state.keyring }) }))
+vi.mock("../GroupEncryptionSetup", () => ({
+  GroupEncryptionSetup: ({ onPrepared }: { onPrepared: () => void }) => {
+    state.prepare = onPrepared
+    return <p>準備の部品</p>
+  },
+}))
+
+import { GroupQrScanner } from "../GroupQrScanner"
+
+const { openQr, joinByQr } = server.api.groupInvites
+let device: TestDevice
+let key: GroupKey
+let text: string
+let holdsKey: boolean
+let identity: TestDevice["identity"] | null
+const onJoined = vi.fn()
+const show = () => renderWithQuery(<GroupQrScanner userId={USER} onJoined={onJoined} />)
+const camera = () => state.camera as QrCameraHandlers
+const read = async (value: string) => {
+  let isUsed = false
+  await act(async () => void (isUsed = camera().onText(value)))
+  return isUsed
+}
+
+beforeEach(async () => {
+  device = await createDeviceKeys(USER)
+  identity = device.identity
+  key = generateGroupKey(GROUP, 1)
+  holdsKey = false
+  state.camera = null
+  state.stop.mockReset()
+  state.sync.mockReset().mockResolvedValue(undefined)
+  state.ownKey = { version: 1, key: device.dataKey }
+  state.keyring = {
+    openOwnIdentity: async () => identity,
+    getView: () => ({ currentKey: () => (holdsKey ? {} : null) }),
+  }
+  onJoined.mockReset()
+  const secret = generateQrSecret()
+  text = formatQrInvite(secret)
+  const wrapped = await wrapForQr(secret, key)
+  openQr.mockReset().mockResolvedValue({
+    groupId: GROUP, name: "家族", keyId: key.keyId, wrapped,
+    chain: [{ keyId: key.keyId, version: 1, previousWrapped: null }],
+  } as never)
+  joinByQr.mockReset().mockResolvedValue({ groupId: GROUP } as never)
+})
+afterEach(cleanup)
+
+describe("GroupQrScanner", () => {
+  // Scenario: QR コードを読むと承認なしで参加できる
+  it("読むとグループの名前を出し、「参加する」で参加して同期する", async () => {
+    show()
+    await screen.findByLabelText("カメラの映像")
+    expect(await read(text)).toBe(true)
+    expect(await screen.findByRole("heading", { name: "「家族」に参加しますか？" })).toHaveFocus()
+    expect(state.stop).toHaveBeenCalled()
+    expect(joinByQr).not.toHaveBeenCalled()
+    await click("qr-join")
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+    expect(state.sync).toHaveBeenCalled()
+  })
+
+  // Scenario: カメラを使えないときはメールの招待を案内する
+  it("カメラを使えないときは、メールの招待を案内する", async () => {
+    show()
+    await screen.findByLabelText("カメラの映像")
+    act(() => camera().onUnavailable())
+    expect(screen.getByRole("alert")).toHaveTextContent("カメラを使えません。オーナーにメールで招待してもらってください")
+  })
+
+  it.each(["https://example.com/", "shopping-memos-join:1:短い", "shopping-memos-join:2:AAAA", ""])(
+    "このアプリの招待でない文字列（%s）は使わず、読み続ける",
+    async (other) => {
+      show()
+      await screen.findByLabelText("カメラの映像")
+      expect(await read(other)).toBe(false)
+      expect(screen.getByRole("status")).toHaveTextContent("グループの QR コードではありません")
+      expect(openQr).not.toHaveBeenCalled()
+    }
+  )
+
+  // Scenario: 期限の切れた QR では参加できない
+  it("使えない QR なら同じ文で断り、もう一度読み取れる", async () => {
+    openQr.mockRejectedValue(serverError("E2EE_GROUP_QR_INVALID"))
+    show()
+    await screen.findByLabelText("カメラの映像")
+    await read(text)
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "この QR コードは使えません。新しい QR コードを表示してもらってください"
+    )
+    await click("qr-scan-again")
+    expect(await screen.findByLabelText("カメラの映像")).toBeInTheDocument()
+  })
+
+  it("公開鍵の準備がまだなら、カメラを開く前に求め、済んだら読み取りに進む", async () => {
+    identity = null
+    show()
+    expect(await screen.findByText("準備の部品")).toBeInTheDocument()
+    expect(state.camera).toBeNull()
+    identity = device.identity
+    await act(async () => state.prepare())
+    expect(await screen.findByLabelText("カメラの映像")).toBeInTheDocument()
+  })
+
+  it("参加の応答が届かなくても、鍵が届いていれば参加できたことにする", async () => {
+    joinByQr.mockRejectedValue(new Error("network"))
+    state.sync.mockImplementation(async () => void (holdsKey = true))
+    show()
+    await screen.findByLabelText("カメラの映像")
+    await read(text)
+    await click("qr-join")
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+  })
+
+  it("参加できなければ理由を出し、もう一度押せる", async () => {
+    joinByQr.mockRejectedValueOnce(new Error("network"))
+    show()
+    await screen.findByLabelText("カメラの映像")
+    await read(text)
+    await click("qr-join")
+    expect(await screen.findByRole("alert")).toHaveTextContent("通信できませんでした")
+    expect(onJoined).not.toHaveBeenCalled()
+    await click("qr-join")
+    await waitFor(() => expect(onJoined).toHaveBeenCalled())
+  })
+
+  it("閉じるとカメラを止める", async () => {
+    const { unmount } = show()
+    await screen.findByLabelText("カメラの映像")
+    unmount()
+    expect(state.stop).toHaveBeenCalled()
+  })
+})
