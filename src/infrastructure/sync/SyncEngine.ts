@@ -28,9 +28,11 @@ import {
   isGoneGroupRefusal,
   pickOperations,
   resealQueue,
+  sealGroupQueue,
   type QueueKeys,
 } from "./groupQueue"
-import { hasPersonalPlaintext, sealLocalRows, sealQueue, toStoredChanges } from "./personalValues"
+import type { GroupMigration } from "./groupMigration"
+import { hasPersonalPlaintext, sealGroupRows, sealLocalRows, sealQueue, toStoredChanges } from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -45,6 +47,7 @@ import { hasPersonalPlaintext, sealLocalRows, sealQueue, toStoredChanges } from 
  * - 鍵が閉じている間も push と pull を続ける。暗号の処理が要る操作は、鍵が開くまで送らずに待つ。受けた個人の行の平文は
  *   入れずに飛ばし、カーソルと同じトランザクションで印（heldPlaintext）を付け、鍵が開いた最初の同期で取り直す
  * - グループの鍵が合わない操作は、そのグループの分だけを待たせ、鍵がそろったら包み直して送る（#300。groupQueue.ts）
+ * - メンバーが抜けたグループの鍵は push の前に入れ替え、平文のグループの切り替えは最後に進める（#300）
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -81,7 +84,12 @@ export interface SyncEngineState {
 export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate" | "closedGeneration">
 
 /** グループのデータの鍵束（#300） */
-export type SyncGroupKeys = Pick<GroupKeyring, "load" | "getView" | "observe" | "noteKeys" | "refresh">
+export type SyncGroupKeys = Pick<GroupKeyring, "load" | "getView" | "memberGroups" | "observe" | "noteKeys" | "refresh">
+
+/** 退出の後の鍵の入れ替え（groupRotation.ts）と、平文のグループの切り替え（groupMigration.ts）。#300 */
+export interface SyncGroupWork extends GroupMigration {
+  rotate(shouldStop: () => boolean): Promise<void>
+}
 
 /**
  * 1 回の同期で使う鍵。鍵が閉じていれば key は null。
@@ -105,6 +113,8 @@ export interface SyncEngineOptions {
   }
   /** グループの鍵束（#300）。なければ、暗号化したグループの値は「（読めない値）」のまま */
   groupKeys?: SyncGroupKeys
+  /** なければ、鍵の入れ替えと切り替えはしない（ほかの端末がしたものは受け取る） */
+  groupWork?: SyncGroupWork
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -353,22 +363,31 @@ export class SyncEngine {
       if (key && !this.stopped) await resetCopy?.rewrapGroupKeys?.(key).catch(keepLocalError)
       // グループの鍵を取れなくても、個人とほかのグループの同期は止めない。最後に再試行を予約する
       await this.confirmGroups(cipher).catch(keepLocalError)
+      await this.rotateGroups(cipher).catch(keepLocalError)
       this.hasGroupRefusals = false
       await this.push(cipher)
       if (this.hasGroupRefusals && !this.stopped) {
-        // 送ってみて、鍵が入れ替わったと分かった。鍵を取り直して、もう一度だけ送る
+        // 送ってみて、鍵が入れ替わった・メンバーが抜けたと分かった。鍵を取り直して、もう一度だけ送る
         await this.confirmGroups(cipher).catch(keepLocalError)
+        await this.rotateGroups(cipher).catch(keepLocalError)
         await this.push(cipher)
       }
       await this.pull(cipher)
       if (!this.stopped) await this.refreshGroupKeys([...this.unconfirmedGroups]).catch(keepLocalError)
+      // 送るものがなく、pull で初めてメンバーが抜けたと分かった（外した直後の同期など）
+      await this.rotateGroups(cipher).catch(keepLocalError)
       if (groupKeys && !this.hasRerunForGroups && !this.stopped && (await this.hasSendable(cipher))) {
         // pull の後に届いた鍵や状態で、待たせていた操作を送れるようになった
         this.hasRerunForGroups = true
         this.rerun = true
       }
       if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
-      if (e2ee && key && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
+      if (e2ee && key && cipher?.sealing && !this.stopped) {
+        // 個人のデータの移行が進まなくても、始まっているグループの切り替えは続ける
+        const migration = await e2ee.migrate(() => this.stopped).then(() => null, (error: unknown) => ({ error }))
+        await this.switchGroups(e2ee, cipher, keepLocalError)
+        if (migration) throw migration.error
+      }
       // push と pull はできたので、端末の中の失敗（容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
       if (localError !== null) return this.handleError(classifySyncError(localError), localError, true)
@@ -459,6 +478,29 @@ export class SyncEngine {
     const unconfirmed = new Set(groupIds)
     this.unconfirmedGroups = unconfirmed
     await this.options.groupKeys?.refresh(groupIds, (groupId) => unconfirmed.delete(groupId))
+  }
+
+  /** メンバーが抜けたグループの鍵を入れ替える（待っているグループがなければ通信しない） */
+  private async rotateGroups(cipher: SyncCipher | null): Promise<void> {
+    if (cipher?.key && !this.stopped) await this.options.groupWork?.rotate(() => this.stopped)
+  }
+
+  /** 平文のグループを、暗号化したグループに切り替える（groupMigration.ts）。どの段も、失敗してもほかを止めない */
+  private async switchGroups(
+    e2ee: SyncE2ee,
+    cipher: SyncCipher,
+    keepError: (error: unknown) => void
+  ): Promise<void> {
+    const { db, groupKeys, groupWork } = this.options
+    if (!groupKeys || !groupWork) return
+    const shouldStop = () => this.stopped
+    if (e2ee.isMigrated() && !this.stopped) await groupWork.startGroups(shouldStop).catch(keepError)
+    // ほかのタブやほかの端末が始めた後に積まれた平文もあるので、始まっているグループは毎回見る
+    const isStarted = groupKeys.memberGroups().some(({ state }) => state !== "plain")
+    if (!isStarted || this.stopped) return
+    await sealGroupRows(db, groupKeys.getView(), shouldStop).catch(keepError)
+    if (!this.stopped) await sealGroupQueue(db, this.queueKeys(cipher)).catch(keepError)
+    if (!this.stopped) await groupWork.finishGroups(shouldStop, () => this.refreshGroupCache()).catch(keepError)
   }
 
   /** 送れる操作が残っているか */

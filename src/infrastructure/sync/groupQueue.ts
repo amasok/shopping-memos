@@ -247,6 +247,29 @@ export async function resealQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise
   }
 }
 
+/**
+ * 暗号化を始めたグループの操作に残った平文を、今の鍵で書き換える（切り替えの後）。未送信のものは送り直せる形にし、
+ * 送信できなかった変更は、値だけを替えてそのまま残す（一覧に名前を出し、利用者が破棄するため）
+ */
+export async function sealGroupQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise<void> {
+  const { groups } = keys
+  if (!groups) return
+  await resealQueue(db, keys)
+  for (const op of await db.syncQueue.filter((candidate) => candidate.status === "failed" && hasPlainValues(candidate)).toArray()) {
+    const { groupId } = await scopeOfOperation(db, op)
+    const isMoved = op.groupId !== undefined && op.groupId !== groupId
+    const key = groupId && !isMoved && !groups.isRotating(groupId) ? groups.currentKey(groupId) : null
+    if (!groupId || !key) continue
+    // 平文と一緒に解けない値が入っている操作は、替えずに残す
+    const patch = await resealPatch(op, key, (keyId) => groups.keyOf(groupId, keyId)).catch(() => null)
+    if (!patch) continue
+    await db.transaction("rw", db.syncQueue, async () => {
+      const current = await db.syncQueue.get(op.id)
+      if (JSON.stringify(current) === JSON.stringify(op)) await db.syncQueue.update(op.id, { patch })
+    })
+  }
+}
+
 const TO_WAIT = new Set<string>([E2EE_WRITE_REJECTIONS.groupKeyOutdated, E2EE_WRITE_REJECTIONS.plaintextRejected])
 
 /** 再送への答え（duplicate）は「rejected:<理由>」の形で届く */

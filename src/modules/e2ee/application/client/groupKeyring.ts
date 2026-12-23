@@ -5,6 +5,7 @@ import {
   E2eeCryptoError,
   importGroupValueKey,
   openIdentityKey,
+  type GroupKey,
   type GroupValueKey,
   type IdentityKey,
   type ValueKey,
@@ -79,6 +80,9 @@ export interface GroupKeyView {
   /** もうないグループの鍵（個人の行に残った `e1.g` を解く） */
   goneKey(keyId: string): GroupValueKey | null
 }
+
+/** 今もメンバーのグループの、知っている状態 */
+export type MemberGroup = Pick<GroupKeyCopy, "groupId" | "state" | "plainSynced" | "rotationNeeded">
 
 interface HeldKey {
   version: number
@@ -410,6 +414,37 @@ export function createGroupKeyring(params: {
 
     /** 今の面。鍵や状態が替わると、別のオブジェクトになる */
     getView: (): GroupKeyView => view,
+
+    /** 今もメンバーのグループと、知っている状態 */
+    memberGroups: (): MemberGroup[] =>
+      loaded.copies.groups
+        .filter(({ isMember }) => isMember)
+        .map(({ groupId, state, plainSynced, rotationNeeded }) => ({ groupId, state, plainSynced, rotationNeeded })),
+
+    /** 自分の公開鍵の組を開く。登録がない・今の世代のものでない・鍵が閉じているなら null */
+    async openOwnIdentity(): Promise<IdentityKey | null> {
+      const key = openKey()
+      return key && identityReader(key)()
+    },
+
+    /**
+     * 今のグループの鍵（生）を開いて work に渡し、終わったら 0 で埋める（鍵の入れ替え・切り替えだけで使う。
+     * work の外に持ち出さない）。今の鍵を持っていない・閉じているなら、work を呼ばずに null
+     */
+    async withCurrentKey<T>(groupId: string, work: (key: GroupKey, own: ValueKey) => Promise<T>): Promise<T | null> {
+      const own = openKey()
+      const keyId = currentKey(groupId)?.keyId
+      const chain = copyOf(groupId)?.chain
+      if (!own || !keyId || !chain) return null
+      const version = loaded.held.get(groupId)?.get(keyId)?.version
+      const opened = await openChain(own.key, userId, groupId, chain)
+      try {
+        const key = opened.find((other) => other.keyId === keyId && other.version === version)
+        return key ? await work(key, own) : null
+      } finally {
+        wipe(opened)
+      }
+    },
 
     subscribe(listener: () => void): () => void {
       listeners.add(listener)

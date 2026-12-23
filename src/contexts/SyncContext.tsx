@@ -20,6 +20,8 @@ import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import type { LocalStore } from "@/infrastructure/local/repository"
 import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
 import { rewrapGroupKeys } from "@/infrastructure/sync/groupKeyResetCopy"
+import { createGroupMigration } from "@/infrastructure/sync/groupMigration"
+import { createGroupRotation } from "@/infrastructure/sync/groupRotation"
 import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
 import { setDbWaiting } from "@/lib/db/versionEvents"
@@ -89,9 +91,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   // エンジンを作り直さないよう、知らせの関数は ref で渡す
   const { showToast } = useToast()
   const showToastRef = useRef(showToast)
+  const utilsRef = useRef(utils)
   useEffect(() => {
     showToastRef.current = showToast
-  }, [showToast])
+    utilsRef.current = utils
+  }, [showToast, utils])
 
   const e2eeApi = useE2eeApi(userId)
 
@@ -138,6 +142,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         rewrapGroupKeys: (key) => rewrapGroupKeys(getUserDb(userId), userId, key, e2eeApi.groupKeys),
       },
       groupKeys: groupKeyring,
+      groupWork: {
+        rotate: createGroupRotation({ userId, api: e2eeApi.groupKeys, keyring: groupKeyring }),
+        ...createGroupMigration({ userId, api: e2eeApi.groupKeys, keys: deviceKeys, keyring: groupKeyring }),
+      },
       lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),
     })
@@ -154,8 +162,20 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     // 状態を読んでいる間に止めたエンジンを、後から動かさない
     let disposed = false
     const loadGroupKeys = () => keyring.load().catch((error) => console.error("Group keys load failed:", error))
+    /** 切り替え済みと知っているグループ（端末の写しを読み終えるまでは null） */
+    let encrypted: string | null = null
+    const encryptedGroups = () =>
+      keyring.memberGroups().filter(({ state }) => state === "encrypted").map(({ groupId }) => groupId).sort().join()
+    // グループが切り替わったら、前に読んだ平文の名前を使わない（切り替え済みのグループの平文は「（読めない値）」と出るため）
+    const unsubscribeGroups = keyring.subscribe(() => {
+      if (encrypted === null) return
+      const before = encrypted
+      encrypted = encryptedGroups()
+      if (encrypted !== before) void utilsRef.current.identity.getGroups.invalidate()
+    })
     void keyring.load().then(
       () => {
+        encrypted ??= encryptedGroups()
         if (!disposed) setLoadedKeyring(keyring)
       },
       (error) => console.error("Group keys load failed:", error)
@@ -197,6 +217,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", handleVisibility)
     return () => {
       disposed = true
+      unsubscribeGroups()
       unsubscribeKey()
       unsubscribeRestore()
       window.removeEventListener("online", handleOnline)

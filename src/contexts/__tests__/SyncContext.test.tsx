@@ -33,7 +33,14 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: state.user })
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: (id: string) => ({ name: `db-${id}` }) }))
 const client = { sync: { push: { mutate: state.push }, pull: { query: state.pull } } }
-vi.mock("@/infrastructure/trpc/client", () => ({ trpc: { useUtils: () => ({ client }) } }))
+const invalidateGroups = vi.hoisted(() => vi.fn())
+vi.mock("@/infrastructure/trpc/client", () => ({
+  trpc: { useUtils: () => ({ client, identity: { getGroups: { invalidate: invalidateGroups } } }) },
+}))
+vi.mock("@/modules/e2ee/infrastructure/groupKeyStore", async (importOriginal) => {
+  const { createMemoryStore } = await import("@/modules/e2ee/application/client/__tests__/fakeGroupServer")
+  return { ...(await importOriginal<object>()), userGroupKeyStore: () => createMemoryStore().store }
+})
 vi.mock("@/infrastructure/sync/SyncEngine", () => ({
   SyncEngine: class {
     listeners = new Set<() => void>()
@@ -58,6 +65,7 @@ vi.mock("@/infrastructure/sync/SyncEngine", () => ({
 }))
 
 import { isDbBlocked } from "@/lib/db/versionEvents"
+import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { ToastProvider } from "../ToastContext"
 import { CONFLICT_TOAST_TEXT, RESUME_SYNC_INTERVAL_MS, SyncProvider, useSync } from "../SyncContext"
@@ -174,6 +182,22 @@ describe("SyncProvider", () => {
     const onConflictBatch = latest().options.onConflictBatch as (count: number) => void
     act(() => onConflictBatch(3))
     expect(screen.getAllByText(CONFLICT_TOAST_TEXT)).toHaveLength(1)
+  })
+
+  it("グループが切り替わったと知ったら、前に読んだ平文の名前を使わないよう、グループの一覧を取り直す（#300）", async () => {
+    renderProvider()
+    await vi.waitFor(() => expect(latest().sync).toHaveBeenCalledTimes(1))
+    const keyring = latest().options.groupKeys as GroupKeyring
+    const observe = (state: "plain" | "switching" | "encrypted") =>
+      act(() =>
+        keyring.observe(["g1"], [{ id: "g1", state, currentKeyId: "k", rotationNeeded: false, approvableRequests: 0 }])
+      )
+    await observe("plain")
+    await observe("switching")
+    expect(invalidateGroups).not.toHaveBeenCalled()
+    await observe("encrypted")
+    await observe("encrypted")
+    expect(invalidateGroups).toHaveBeenCalledTimes(1)
   })
 
   it("鍵が開いたら同期する。同じ鍵のままの知らせでは同期しない（#299）", async () => {
