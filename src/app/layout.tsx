@@ -2,7 +2,9 @@ import type { Metadata, Viewport } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import "./globals.css"
 import { Providers } from "./providers"
+import { PreviewBadge } from "@/components/layouts/PreviewBadge"
 import { AppServiceWorker } from "@/components/pwa/AppServiceWorker"
+import { getAppBranding } from "@/lib/appEnv"
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -14,16 +16,20 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 })
 
+const branding = getAppBranding()
+
 export const metadata: Metadata = {
-  title: "買い物メモ",
+  title: branding.name,
   description: "家族で共有できる買い物メモアプリ",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "買い物メモ",
+    title: branding.name,
   },
+  // favicon.ico は src/app/ に置くと Preview でも必ず先頭に出るので、public/ に置いてここで指す（#366）
   icons: {
-    apple: "/apple-touch-icon.png",
+    icon: branding.favicon,
+    apple: branding.appleIcon,
   },
   // Next 16 の appleWebApp.capable は mobile-web-app-capable しか出さない。
   // iOS が apple-mobile-web-app-status-bar-style を読むよう、こちらも出す（#295）
@@ -57,6 +63,7 @@ export default function RootLayout({
           aria-hidden="true"
           className="pointer-events-none fixed inset-x-0 top-0 z-[55] h-[env(safe-area-inset-top)] bg-[var(--theme-bar)]"
         />
+        <PreviewBadge />
         <AppServiceWorker>
           <Providers>{children}</Providers>
         </AppServiceWorker>
