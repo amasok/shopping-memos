@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { UserPlus } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
 import { serverErrorCode, useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { useSync } from "@/contexts/SyncContext"
@@ -35,7 +36,7 @@ export function JoinRequests({
   const [error, setError] = useState<string | null>(null)
 
   const queryKey = ["groupInvites", "requests", userId, groupId]
-  const { data, refetch } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey,
     queryFn: async () => {
       const all = await api.groupInvites.listRequests({ groupId })
@@ -91,6 +92,14 @@ export function JoinRequests({
       showToast({ message: `${nameOf(request)}さんが参加しました` })
     })
 
+  // 申し込みがあると知らせておいて、読めなかったときに何も出ないままにしない
+  if (data === undefined && isError && count > 0) {
+    return (
+      <p role="alert" className="text-sm font-medium text-red-600" data-testid="join-request-error">
+        {E2EE_MESSAGES.network}
+      </p>
+    )
+  }
   if (requests.length === 0 && !error) return null
 
   return (

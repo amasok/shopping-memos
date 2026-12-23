@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import encodeQR from "qr"
+import { StepHeading } from "@/components/features/e2ee/KeyDialog"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button } from "@/components/ui"
 import { useSync } from "@/contexts/SyncContext"
@@ -74,8 +75,13 @@ export function GroupQrCode({ groupId, userId, onClose }: { groupId: string; use
 
   return (
     <div className="space-y-4 text-center" data-testid="group-qr">
+      {/* 押したボタンが消えるので、見出しに移す（作り直すときも） */}
+      <StepHeading key={attempt}>QR コードで招待</StepHeading>
+      <p role="status" className="sr-only">
+        {state.kind === "shown" && "QR コードを表示しました"}
+      </p>
       {state.kind === "creating" && (
-        <p role="status" className="py-20 text-sm text-gray-500">
+        <p className="py-20 text-sm text-gray-500">
           QR コードを作っています...
         </p>
       )}

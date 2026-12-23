@@ -56,6 +56,19 @@ describe("EmailInvites", () => {
     await waitFor(() => expect(result()).toHaveTextContent("招待のメールを送りました"))
   })
 
+  it("もう一度送る相手がすでに参加していたら、一覧が空になっても理由を出す", async () => {
+    list.mockResolvedValue([{ id: "i1", email: "jiro@example.com", expiresAt: new Date() }] as never)
+    show()
+    await screen.findByTestId("email-invite-item")
+    invite.mockImplementation((async () => {
+      list.mockResolvedValue([])
+      throw serverError("E2EE_GROUP_ALREADY_MEMBER")
+    }) as never)
+    await click("email-invite-resend")
+    await waitFor(() => expect(screen.queryByTestId("email-invite-item")).toBeNull())
+    expect(screen.getByRole("alert")).toHaveTextContent("すでにメンバーです")
+  })
+
   it("形の違うアドレスは送らない", async () => {
     show()
     type("email-invite-input", "jiro")

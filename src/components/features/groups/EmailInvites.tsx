@@ -118,14 +118,15 @@ export function EmailInvites({
           {E2EE_MESSAGES.network}
         </p>
       )}
+      {/* 押した招待が一覧からなくなっても、理由を出す */}
+      {listError && (
+        <p role="alert" className="text-sm font-medium text-red-600" data-testid="email-invite-list-error">
+          {listError}
+        </p>
+      )}
       {invites && invites.length > 0 && (
         <section aria-label="招待中の人">
           <h3 className="mb-2 text-sm font-semibold text-gray-500">招待中の人</h3>
-          {listError && (
-            <p role="alert" className="mb-2 text-sm font-medium text-red-600" data-testid="email-invite-list-error">
-              {listError}
-            </p>
-          )}
           <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
             {invites.map((invite) => (
               <li key={invite.id} className="p-3" data-testid="email-invite-item">

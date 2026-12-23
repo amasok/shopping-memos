@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { click, server } from "@/components/features/e2ee/__tests__/fakeE2ee"
 import type { QrCameraHandlers } from "@/lib/qr/qrCamera"
@@ -49,10 +49,13 @@ let text: string
 let holdsKey: boolean
 let identity: TestDevice["identity"] | null
 const onJoined = vi.fn()
-const show = () => renderWithQuery(<GroupQrScanner userId={USER} onJoined={onJoined} />)
+const onClose = vi.fn()
+const show = () => renderWithQuery(<GroupQrScanner userId={USER} onJoined={onJoined} onClose={onClose} />)
 const camera = () => state.camera as QrCameraHandlers
 const read = async (value: string) => {
   let isUsed = false
+  // 映像が出てから、カメラを使い始めるまで待つ
+  await waitFor(() => expect(state.camera).not.toBeNull())
   await act(async () => void (isUsed = camera().onText(value)))
   return isUsed
 }
@@ -71,6 +74,7 @@ beforeEach(async () => {
     getView: () => ({ currentKey: () => (holdsKey ? {} : null) }),
   }
   onJoined.mockReset()
+  onClose.mockReset()
   const secret = generateQrSecret()
   text = formatQrInvite(secret)
   const wrapped = await wrapForQr(secret, key)
@@ -100,6 +104,7 @@ describe("GroupQrScanner", () => {
   it("カメラを使えないときは、メールの招待を案内する", async () => {
     show()
     await screen.findByLabelText("カメラの映像")
+    await waitFor(() => expect(state.camera).not.toBeNull())
     act(() => camera().onUnavailable())
     expect(screen.getByRole("alert")).toHaveTextContent("カメラを使えません。オーナーにメールで招待してもらってください")
   })
@@ -158,6 +163,42 @@ describe("GroupQrScanner", () => {
     expect(onJoined).not.toHaveBeenCalled()
     await click("qr-join")
     await waitFor(() => expect(onJoined).toHaveBeenCalled())
+  })
+
+  it("参加している間に閉じても参加を知らせ、開き直したシートは閉じない", async () => {
+    let finish: () => void = () => {}
+    joinByQr.mockImplementation((() => new Promise<void>((resolve) => (finish = resolve))) as never)
+    const { unmount } = show()
+    await screen.findByLabelText("カメラの映像")
+    await read(text)
+    await click("qr-join")
+    await waitFor(() => expect(joinByQr).toHaveBeenCalled())
+    unmount()
+    await act(async () => finish())
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it("鍵束の用意がまだなら待ち、できたら読み取りに進む", async () => {
+    const keyring = state.keyring
+    state.keyring = undefined
+    const { rerender } = show()
+    expect(await screen.findByText("準備しています...")).toBeInTheDocument()
+    expect(screen.queryByText("準備の部品")).toBeNull()
+    state.keyring = keyring
+    rerender(<GroupQrScanner userId={USER} onJoined={onJoined} onClose={onClose} />)
+    expect(await screen.findByLabelText("カメラの映像")).toBeInTheDocument()
+  })
+
+  it("開くと見出しにフォーカスを移し、準備の画面の Esc は後ろのシートに届かない", async () => {
+    identity = null
+    show()
+    expect(screen.getByRole("heading", { name: "QR コードを読み取る" })).toHaveFocus()
+    const onWindowKey = vi.fn()
+    window.addEventListener("keydown", onWindowKey)
+    fireEvent.keyDown(await screen.findByText("準備の部品"), { key: "Escape" })
+    window.removeEventListener("keydown", onWindowKey)
+    expect(onWindowKey).not.toHaveBeenCalled()
   })
 
   it("閉じるとカメラを止める", async () => {

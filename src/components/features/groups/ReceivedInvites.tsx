@@ -9,6 +9,7 @@ import { Button, ConfirmDialog } from "@/components/ui"
 import { useSync } from "@/contexts/SyncContext"
 import { requestJoin, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
+import { inviterDisplayName } from "@/modules/e2ee/domain/groupInvite"
 import { ConfirmationNumber } from "./ConfirmationNumber"
 import { GroupEncryptionSetup } from "./GroupEncryptionSetup"
 import { joinErrorMessage } from "./inviteMessages"
@@ -43,7 +44,17 @@ export function ReceivedInvites({
       const invites = await api.groupKeys.listReceivedInvites()
       const identity = invites.some(({ requested }) => requested) ? await groupKeyring?.openOwnIdentity() : null
       const [own] = identity ? await withConfirmationNumbers([{ userId, publicKey: identity.publicKey }]) : []
-      return { invites, confirmation: own?.confirmation ?? null }
+      return {
+        // 承認で届く鍵を受け取れるのは、申し込んだ記録のある端末だけ。ほかの端末や、記録をなくした端末でも申し込み直せるようにする
+        invites: await Promise.all(
+          invites.map(async (invite) => ({
+            ...invite,
+            // 鍵束の用意ができる前は、まだ決めない（次に読み直したときに決まる）
+            isNoted: invite.requested && ((await groupKeyring?.hasJoinRequest(invite.id)) ?? true),
+          }))
+        ),
+        confirmation: own?.confirmation ?? null,
+      }
     },
     enabled: !disabled,
     staleTime: 0,
@@ -88,7 +99,7 @@ export function ReceivedInvites({
       await requestJoin(groupKeyring, api.groupInvites, inviteId)
     })
     // 応答は届かなかったが、申し込みは入っていた
-    if (latest?.invites.some(({ id, requested }) => id === inviteId && requested)) setError(null)
+    if (latest?.invites.some(({ id, isNoted }) => id === inviteId && isNoted)) setError(null)
   }
 
   const invites = data?.invites ?? []
@@ -110,7 +121,7 @@ export function ReceivedInvites({
         </p>
       )}
       <ul className="space-y-3">
-        {invites.map(({ id, inviterName, expiresAt, requested }) => (
+        {invites.map(({ id, inviterName, expiresAt, requested, isNoted }) => (
           <li key={id} className="rounded-xl bg-white p-4 shadow-sm" data-testid="received-invite">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100">
@@ -118,7 +129,10 @@ export function ReceivedInvites({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="break-words font-semibold text-gray-900">
-                  {inviterName ? `${inviterName}さんからグループに招待されています` : "グループに招待されています"}
+                  {/* 知らない人からも届きうるので、メールと同じく、文やリンクに見える名前を整えてから出す */}
+                  {inviterName
+                    ? `${inviterDisplayName(inviterName)}さんからグループに招待されています`
+                    : "グループに招待されています"}
                 </p>
                 <p className="mt-0.5 text-sm text-gray-500">{formatDateTime(expiresAt)}まで有効</p>
                 <div aria-live="polite">
@@ -153,14 +167,14 @@ export function ReceivedInvites({
               >
                 断る
               </Button>
-              {!requested && (
+              {!isNoted && (
                 <Button
                   className="flex-1"
                   disabled={disabled || busyId !== null}
                   onClick={() => void join(id)}
                   data-testid="received-invite-join"
                 >
-                  {busyId === id ? "送信中..." : "参加する"}
+                  {busyId === id ? "送信中..." : requested ? "この端末でも受け取る" : "参加する"}
                 </Button>
               )}
             </div>

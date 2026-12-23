@@ -80,8 +80,10 @@ function deferred<T>() {
 
 const read = async (value: string) => act(async () => void (state.camera as QrCameraHandlers).onText(value))
 async function scanner() {
-  const view = renderWithQuery(<GroupQrScanner userId={USER} onJoined={onJoined} />)
+  const view = renderWithQuery(<GroupQrScanner userId={USER} onJoined={onJoined} onClose={() => {}} />)
   await screen.findByLabelText("カメラの映像")
+  // 映像が出てから、カメラを使い始めるまで待つ
+  await waitFor(() => expect(state.camera).not.toBeNull())
   return view
 }
 
@@ -98,6 +100,7 @@ beforeEach(async () => {
     getView: () => ({ currentKey: () => null }),
     withCurrentKey: (_: string, work: (k: GroupKey) => unknown) => work(key),
     noteJoinRequest: async () => {},
+    hasJoinRequest: async () => true,
   }
   onJoined.mockReset()
   const secret = generateQrSecret()

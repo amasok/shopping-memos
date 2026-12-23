@@ -60,7 +60,10 @@ export interface SyncContextValue extends SyncEngineState {
   groupKeys: GroupKeyView | null | undefined
   /** グループの作成・名前の変更・招待で、公開鍵の組と、待たずに今の鍵を読む（#300）。ゲストなら undefined */
   groupKeyring:
-    | Pick<GroupKeyring, "getView" | "openOwnIdentity" | "refresh" | "withCurrentKey" | "noteJoinRequest">
+    | Pick<
+        GroupKeyring,
+        "getView" | "openOwnIdentity" | "refresh" | "withCurrentKey" | "noteJoinRequest" | "hasJoinRequest"
+      >
     | undefined
   /** 自分が承認できる、グループへの申し込みの件数（グループの ID ごと。0 件のグループは入らない。#300） */
   requestCounts: ReadonlyMap<string, number>

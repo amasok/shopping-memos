@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { StepHeading } from "@/components/features/e2ee/KeyDialog"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button } from "@/components/ui"
@@ -28,15 +28,20 @@ export function GroupQrScanner({
   userId,
   disabled = false,
   onJoined,
+  onClose,
 }: {
   userId: string
   /** 開いている間にオフラインになった */
   disabled?: boolean
+  /** 参加した（参加している間に閉じていても呼ぶ） */
   onJoined: (groupName: string) => unknown
+  /** 参加が済んだので、シートを閉じる */
+  onClose: () => void
 }) {
   const api = useE2eeApi(userId)
   const { sync, groupKeyring } = useSync()
   const [state, setState] = useState<State>({ kind: "preparing" })
+  const [scans, setScans] = useState(0)
   const isClosed = useRef(false)
   useEffect(() => {
     isClosed.current = false
@@ -48,19 +53,24 @@ export function GroupQrScanner({
   }, [])
 
   // カメラを開く前に、参加に要る自分の公開鍵があるかを確かめる
-  const prepare = useCallback(async () => {
-    try {
-      const identity = await groupKeyring?.openOwnIdentity()
-      show({ kind: identity ? "scanning" : "notReady" })
-    } catch (error) {
-      show({ kind: "error", message: joinErrorMessage(error) })
-    }
-  }, [groupKeyring, show])
   const isPreparing = state.kind === "preparing"
   useEffect(() => {
-    // 確かめ終わったら setState する（描画の中では変えない）
-    if (isPreparing) void prepare()
-  }, [isPreparing, prepare])
+    // 鍵束の用意がまだなら、できるまで待つ
+    if (!isPreparing || !groupKeyring) return
+    let isStale = false
+    groupKeyring
+      .openOwnIdentity()
+      .then(
+        (identity): State => ({ kind: identity ? "scanning" : "notReady" }),
+        (error: unknown): State => ({ kind: "error", message: joinErrorMessage(error) })
+      )
+      .then((next) => {
+        if (!isStale) setState(next)
+      })
+    return () => {
+      isStale = true
+    }
+  }, [isPreparing, groupKeyring])
 
   const open = useCallback(
     async (secret: Bytes) => {
@@ -92,29 +102,46 @@ export function GroupQrScanner({
     await sync().catch(() => {})
     if (isClosed.current && failure) return
     if (!failure || groupKeyring?.getView().currentKey(group.groupId)) {
-      void onJoined(group.name)
+      onJoined(group.name)
+      // 参加している間に閉じて、開き直したシートは閉じない
+      if (!isClosed.current) onClose()
       return
     }
     show({ kind: "confirm", group, error: joinErrorMessage(failure), isJoining: false })
   }
 
   const rescan = (
-    <Button className="w-full" onClick={() => setState({ kind: "preparing" })} data-testid="qr-scan-again">
+    <Button
+      className="w-full"
+      onClick={() => {
+        setScans((n) => n + 1)
+        setState({ kind: "preparing" })
+      }}
+      data-testid="qr-scan-again"
+    >
       もう一度読み取る
     </Button>
+  )
+  // 押したボタンが消えるので、見出しに移す（読み取り直すときも）
+  const titled = (body: ReactNode) => (
+    <div className="space-y-4">
+      <StepHeading key={scans}>QR コードを読み取る</StepHeading>
+      {body}
+    </div>
   )
 
   switch (state.kind) {
     case "preparing":
     case "opening":
-      return (
+      return titled(
         <p role="status" className="py-20 text-center text-sm text-gray-500">
           {state.kind === "preparing" ? "準備しています..." : "確かめています..."}
         </p>
       )
     case "notReady":
-      return (
-        <div className="space-y-4" data-testid="qr-scan-not-ready">
+      return titled(
+        // 準備の画面を Esc で閉じるときに、後ろのシートまで閉じない
+        <div className="space-y-4" onKeyDown={(event) => event.stopPropagation()} data-testid="qr-scan-not-ready">
           <p className="text-sm text-gray-700">先に、グループの暗号化の準備をしてください</p>
           <GroupEncryptionSetup
             userId={userId}
@@ -124,15 +151,15 @@ export function GroupQrScanner({
         </div>
       )
     case "scanning":
-      return <CameraView onRead={open} onUnavailable={() => show({ kind: "noCamera" })} />
+      return titled(<CameraView onRead={open} onUnavailable={() => show({ kind: "noCamera" })} />)
     case "noCamera":
-      return (
+      return titled(
         <p role="alert" className="py-12 text-center text-base text-gray-900" data-testid="qr-scan-no-camera">
           カメラを使えません。オーナーにメールで招待してもらってください
         </p>
       )
     case "error":
-      return (
+      return titled(
         <div className="space-y-6">
           <p role="alert" className="pt-6 text-center text-base text-gray-900" data-testid="qr-scan-error">
             {state.message}

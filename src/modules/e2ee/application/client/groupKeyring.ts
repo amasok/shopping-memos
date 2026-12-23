@@ -485,6 +485,13 @@ export function createGroupKeyring(params: {
         return { ...copies, joinRequests: [...others, { inviteId, memberOf, isSettled: false }] }
       }),
 
+    /**
+     * この端末から申し込んだ記録があるか。ほかの端末から申し込んだ・ログアウトで写しを消した・期限の切れた招待が
+     * 招待し直されて、記録がなければ、承認されてもこの端末では鍵を受け取れない（もう一度申し込めば受け取れる）
+     */
+    hasJoinRequest: async (inviteId: string): Promise<boolean> =>
+      (await store.read()).joinRequests?.some((request) => request.inviteId === inviteId && !request.isSettled) ?? false,
+
     /** 自分が承認できる申し込みの件数（グループごと。替わると別のオブジェクトになる） */
     getRequestCounts: (): ReadonlyMap<string, number> => requestCounts,
 

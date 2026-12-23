@@ -9,7 +9,7 @@ import { renderWithQuery, serverError } from "./inviteTestkit"
 const USER = "11111111-1111-4111-8111-111111111111"
 const INVITE = "0b8f1c1e-0000-4000-8000-0000000000a1"
 
-const state = vi.hoisted(() => ({ order: [] as string[], keyring: null as unknown }))
+const state = vi.hoisted(() => ({ order: [] as string[], keyring: null as unknown, isNoted: false }))
 vi.mock("@/components/features/e2ee/useE2eeApi", async (importOriginal) => {
   const fake = await import("@/components/features/e2ee/__tests__/fakeE2ee")
   return {
@@ -41,8 +41,13 @@ beforeEach(async () => {
   state.order = []
   state.keyring = {
     openOwnIdentity: async () => device.identity,
-    noteJoinRequest: async (id: string) => void state.order.push(`note ${id}`),
+    noteJoinRequest: async (id: string) => {
+      state.order.push(`note ${id}`)
+      state.isNoted = true
+    },
+    hasJoinRequest: async () => state.isNoted,
   }
+  state.isNoted = false
   onChanged.mockReset()
   listReceivedInvites.mockReset()
   requestJoin.mockReset().mockImplementation((async () => {
@@ -144,6 +149,23 @@ describe("ReceivedInvites", () => {
     await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "断る" }).at(-1)!))
     expect(decline).toHaveBeenCalledWith({ inviteId: INVITE })
     await waitFor(() => expect(screen.queryByTestId("received-invite")).toBeNull())
+  })
+
+  it("この端末に申し込みの記録がなければ、承認待ちでも、この端末から申し込み直せる", async () => {
+    received(invite({ requested: true }))
+    show()
+    expect(await screen.findByText("承認を待っています")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "この端末でも受け取る" })).toBeInTheDocument()
+    await click("received-invite-join")
+    expect(state.order).toEqual(["sync", `note ${INVITE}`, "request"])
+    await waitFor(() => expect(screen.queryByTestId("received-invite-join")).toBeNull())
+    expect(screen.getByText("承認を待っています")).toBeInTheDocument()
+  })
+
+  it("リンクや別の文に見える名前は、メールと同じく整えて出す", async () => {
+    received(invite({ inviterName: "運営 https://evil.example" }))
+    show()
+    expect(await screen.findByText("メンバーさんからグループに招待されています")).toBeInTheDocument()
   })
 
   it("招待した人の名前は、文字としてだけ出す", async () => {

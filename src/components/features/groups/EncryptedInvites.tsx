@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { QrCode } from "lucide-react"
 import { Button } from "@/components/ui"
@@ -24,6 +24,16 @@ export function EncryptedInvites({
   onQrClosed: () => unknown
 }) {
   const [isQrOpen, setIsQrOpen] = useState(false)
+  const openButton = useRef<HTMLButtonElement>(null)
+  const closed = useRef(onQrClosed)
+  useEffect(() => {
+    closed.current = onQrClosed
+  }, [onQrClosed])
+  useEffect(() => {
+    if (!isQrOpen) return
+    // 「閉じる」のほか、シートごと閉じたときや、ほかの画面に移ったときも知らせる
+    return () => void closed.current()
+  }, [isQrOpen])
 
   if (isQrOpen) {
     return (
@@ -32,7 +42,8 @@ export function EncryptedInvites({
         userId={userId}
         onClose={() => {
           setIsQrOpen(false)
-          void onQrClosed()
+          // 押したボタンが戻ってから、フォーカスを戻す
+          setTimeout(() => openButton.current?.focus(), 0)
         }}
       />
     )
@@ -45,6 +56,7 @@ export function EncryptedInvites({
         </h3>
         <p className="mt-1 text-sm text-gray-500">QR コードを読んでもらうと、すぐ参加できます</p>
         <Button
+          ref={openButton}
           variant="secondary"
           className="mt-3 w-full"
           disabled={disabled}

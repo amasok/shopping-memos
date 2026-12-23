@@ -247,8 +247,8 @@ export default function GroupsPage() {
             <GroupQrScanner
               userId={user.id}
               disabled={onlineOnly.disabled}
+              onClose={closeJoinSheet}
               onJoined={(name) => {
-                closeJoinSheet()
                 showToast({ message: `「${name}」に参加しました` })
                 void refetchGroups()
               }}

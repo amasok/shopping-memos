@@ -166,6 +166,13 @@ describe("JoinRequests", () => {
     await waitFor(() => expect(screen.queryByTestId("join-request")).toBeNull())
   })
 
+  it("申し込みがあるのに読めなかったら、通信できなかったと知らせる", async () => {
+    listRequests.mockRejectedValue(new Error("network"))
+    state.counts = new Map([[GROUP, 1]])
+    show()
+    expect(await screen.findByRole("alert")).toHaveTextContent("通信できませんでした")
+  })
+
   it("同期で件数が増えたら、開いたまま申し込みを出す", async () => {
     requested()
     const { rerender } = show()

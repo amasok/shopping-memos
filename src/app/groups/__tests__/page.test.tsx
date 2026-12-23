@@ -17,12 +17,16 @@ const h = vi.hoisted(() => ({
 vi.mock("@/components/features/groups/GroupQrScanner", async () => {
   const { useEffect } = await import("react")
   return {
-    GroupQrScanner: ({ onJoined }: { onJoined: (name: string) => void }) => {
+    GroupQrScanner: ({ onJoined, onClose }: { onJoined: (name: string) => void; onClose: () => void }) => {
       useEffect(() => {
         h.scannerMounted()
         return () => void h.scannerUnmounted()
       }, [])
-      return <button onClick={() => onJoined("家族")}>読み取りの部品</button>
+      const join = () => {
+        onJoined("家族")
+        onClose()
+      }
+      return <button onClick={join}>読み取りの部品</button>
     },
   }
 })
