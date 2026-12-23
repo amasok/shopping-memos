@@ -408,6 +408,7 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       "auth_sessions.ip_address",
       "auth_sessions.user_agent",
       "auth_verifications.value",
+      "group_email_invites.email",
       "groups.name",
       "items.memo",
       "items.name",

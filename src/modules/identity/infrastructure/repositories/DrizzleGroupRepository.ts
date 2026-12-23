@@ -25,6 +25,16 @@ import {
 
 /** 試行履歴の保持期間（これより古い履歴は試行時に削除する） */
 const ATTEMPT_RETENTION_MS = 24 * 60 * 60 * 1000
+/** 画面に返すグループの列。暗号化の状態の列（#300）は、使う所だけで読む */
+const groupColumns = {
+  id: groups.id,
+  name: groups.name,
+  inviteCode: groups.inviteCode,
+  inviteEnabled: groups.inviteEnabled,
+  inviteCodeExpiresAt: groups.inviteCodeExpiresAt,
+  createdAt: groups.createdAt,
+  updatedAt: groups.updatedAt,
+}
 /** グループ作成時に、招待コードが重複したら作り直す回数（#73-3） */
 const CREATE_GROUP_MAX_ATTEMPTS = 3
 /** グループの削除で、ロックする利用者を読んだ後に持ち主かメンバーが増えたらやり直す回数（#299） */
@@ -56,7 +66,7 @@ export class DrizzleGroupRepository implements GroupRepository {
             inviteCodeExpiresAt: inviteCodeExpiresAt(now),
             createdAt: now,
             updatedAt: now,
-          }).returning()
+          }).returning(groupColumns)
 
           await tx.insert(groupMembers).values({
             id: crypto.randomUUID(),
@@ -77,13 +87,13 @@ export class DrizzleGroupRepository implements GroupRepository {
   }
 
   async findById(id: string): Promise<Group | null> {
-    const result = await db.select().from(groups).where(eq(groups.id, id))
+    const result = await db.select(groupColumns).from(groups).where(eq(groups.id, id))
     return result[0] ?? null
   }
 
   async findByInviteCode(inviteCode: string): Promise<Group | null> {
     const result = await db
-      .select()
+      .select(groupColumns)
       .from(groups)
       .where(eq(groups.inviteCode, normalizeInviteCode(inviteCode)))
     return result[0] ?? null
@@ -102,13 +112,7 @@ export class DrizzleGroupRepository implements GroupRepository {
 
     const result = await db
       .select({
-        id: groups.id,
-        name: groups.name,
-        inviteCode: groups.inviteCode,
-        inviteEnabled: groups.inviteEnabled,
-        inviteCodeExpiresAt: groups.inviteCodeExpiresAt,
-        createdAt: groups.createdAt,
-        updatedAt: groups.updatedAt,
+        ...groupColumns,
         memberCount: memberCountSubquery.count,
       })
       .from(groups)
@@ -135,7 +139,7 @@ export class DrizzleGroupRepository implements GroupRepository {
       .update(groups)
       .set(updateData)
       .where(eq(groups.id, input.id))
-      .returning()
+      .returning(groupColumns)
 
     return updated
   }
@@ -211,7 +215,7 @@ export class DrizzleGroupRepository implements GroupRepository {
         updatedAt: now,
       })
       .where(eq(groups.id, id))
-      .returning()
+      .returning(groupColumns)
 
     return updated
   }
@@ -224,7 +228,7 @@ export class DrizzleGroupRepository implements GroupRepository {
         updatedAt: new Date(),
       })
       .where(eq(groups.id, id))
-      .returning()
+      .returning(groupColumns)
 
     return updated
   }

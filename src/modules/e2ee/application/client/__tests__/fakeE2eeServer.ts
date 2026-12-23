@@ -1,7 +1,7 @@
 import { vi } from "vitest"
 import { E2EE_COLUMNS, type E2eeTable } from "../../../domain/encryptedColumns"
 import { generateDataKey, importAesKey } from "../../../domain/crypto"
-import { E2EE_ERRORS, parseE1Envelope } from "@/shared/schemas/e2ee"
+import { E2EE_ERRORS, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
 import type { DeviceKeys } from "../deviceKeys"
 import type { E2eeSessionApi, ServerKeySet } from "../e2eeSession"
 
@@ -33,7 +33,7 @@ export function createFakeServer(rows: ServerRow[] = []) {
         ...row,
         values: Object.fromEntries(
           E2EE_COLUMNS[row.table]
-            .filter((column) => row.values[column] !== undefined && !parseE1Envelope(row.values[column]))
+            .filter((column) => row.values[column] !== undefined && !parsePersonalEnvelope(row.values[column]))
             .map((column) => [column, row.values[column]])
         ),
       }))

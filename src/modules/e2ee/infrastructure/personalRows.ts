@@ -4,7 +4,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { items, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
 import { scopeCondition, type DbTransaction } from "@/infrastructure/db/ownership"
-import { isE1Envelope } from "@/shared/schemas/e2ee"
+import { isPersonalEnvelope } from "@/shared/schemas/e2ee"
 import { E2EE_COLUMNS, type E2eeTable } from "../domain/encryptedColumns"
 import type { PlaintextRow, ReencryptedRow } from "../domain/repositories/KeySetRepository"
 
@@ -13,7 +13,7 @@ import type { PlaintextRow, ReencryptedRow } from "../domain/repositories/KeySet
  *
  * - 個人の行: items・tags・shopping_lists は user_id が本人で group_id が NULL の行。list_items は、自分の行の
  *   user_id・group_id ではなく、親のリストが本人の個人のリストの行（sync.pull と同じ判定）
- * - 平文: 値が `e1.` の形でないもの。`e1.` で始まるだけの昔の名前も平文とみなす（端末が解けない値を残さない）
+ * - 平文: 値が個人の鍵の `e1.p` の形でないもの。`e1.` で始まるだけの昔の名前も平文とみなす（端末が解けない値を残さない）
  * - 値は `s1.` を解かないと分からないので、読んでからアプリで判定する
  */
 
@@ -50,7 +50,7 @@ function valueColumns(table: E2eeTable) {
   }
 }
 
-const isPlaintext = (value: string | null | undefined): value is string => typeof value === "string" && !isE1Envelope(value)
+const isPlaintext = (value: string | null | undefined): value is string => typeof value === "string" && !isPersonalEnvelope(value)
 
 export async function findPlaintextRows(executor: Reader, userId: string, limit: number): Promise<PlaintextRow[]> {
   const found: PlaintextRow[] = []
