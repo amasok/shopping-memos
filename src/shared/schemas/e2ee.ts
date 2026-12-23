@@ -6,9 +6,13 @@ import { TEXT_LIMITS } from "./limits"
  * サーバーは中身を読めないので、ここで見るのは形と大きさだけ（design.md の D3）
  */
 
-/** 端末で暗号化した値の印。`e1.p<版>.<base64url(IV ‖ 暗号文 ‖ タグ)>` */
+/**
+ * 端末で暗号化した値の印。本体は base64url(IV ‖ 暗号文 ‖ タグ)
+ * - 個人の鍵の値: `e1.p<版>.<本体>`
+ * - グループの鍵の値（#300）: `e1.g<鍵の ID>.<本体>`
+ */
 export const E1_PREFIX = "e1."
-const E1_PATTERN = /^e1\.p([1-9][0-9]*)\.([A-Za-z0-9_-]+)$/
+const E1_PATTERN = /^e1\.(?:p([1-9][0-9]*)|g([A-Za-z0-9_-]{16}))\.([A-Za-z0-9_-]+)$/
 
 /** AES-GCM の IV（12 バイト）とタグ（16 バイト） */
 export const ENVELOPE_OVERHEAD_BYTES = 28
@@ -47,35 +51,57 @@ function base64UrlByteLength(value: string): number | null {
   return Math.floor((value.length * 3) / 4)
 }
 
-export interface E1Envelope {
+/** 個人の鍵で暗号化した値 */
+export interface PersonalEnvelope {
+  scope: "personal"
   /** 鍵の版（個人の鍵の世代） */
   version: number
   /** 本体（IV ‖ 暗号文 ‖ タグ）のバイト数 */
   bodyBytes: number
 }
 
-/** `e1.` の値の形を読む。形が合わなければ null（復号はしない） */
+/** グループの鍵で暗号化した値（#300） */
+export interface GroupEnvelope {
+  scope: "group"
+  /** グループの鍵の ID（96 ビットの乱数の base64url） */
+  keyId: string
+  /** 本体（IV ‖ 暗号文 ‖ タグ）のバイト数 */
+  bodyBytes: number
+}
+
+export type E1Envelope = PersonalEnvelope | GroupEnvelope
+
+/** `e1.` の値の形を読む。個人の鍵の値かグループの鍵の値かは scope で見分ける。形が合わなければ null（復号はしない） */
 export function parseE1Envelope(value: string): E1Envelope | null {
   const match = E1_PATTERN.exec(value)
   if (!match) return null
-  const version = Number(match[1])
-  const bodyBytes = base64UrlByteLength(match[2])
-  if (version > MAX_KEY_VERSION || bodyBytes === null || bodyBytes < ENVELOPE_OVERHEAD_BYTES) return null
-  return { version, bodyBytes }
+  const [, versionText, keyId, body] = match
+  const bodyBytes = base64UrlByteLength(body)
+  if (bodyBytes === null || bodyBytes < ENVELOPE_OVERHEAD_BYTES) return null
+  if (keyId !== undefined) return { scope: "group", keyId, bodyBytes }
+  const version = Number(versionText)
+  return version > MAX_KEY_VERSION ? null : { scope: "personal", version, bodyBytes }
 }
 
-/** `e1.` の値の形か */
-export function isE1Envelope(value: string): boolean {
-  return parseE1Envelope(value) !== null
+/** 個人の鍵の値（`e1.p`）だけを読む。グループの鍵の値（`e1.g`）は null */
+export function parsePersonalEnvelope(value: string): PersonalEnvelope | null {
+  const envelope = parseE1Envelope(value)
+  return envelope?.scope === "personal" ? envelope : null
+}
+
+/** 個人の鍵の値（`e1.p`）の形か */
+export function isPersonalEnvelope(value: string): boolean {
+  return parsePersonalEnvelope(value) !== null
 }
 
 /**
  * 暗号化する列の値の大きさと形が正しいか。`e1.` で始まるなら形と本体の大きさ、ほかは平文として UTF-8 のバイト数を見る。
- * 版が利用者の今の世代と同じか・平文を書いてよいかは、利用者の状態を読む側で確かめる
+ * 版が利用者の今の世代と同じか・平文を書いてよいかは、利用者の状態を読む側で確かめる。
+ * グループの鍵の値（`e1.g`）は、受け付けの規則ができるまで（#300 の 1.5）どの行でも断る
  */
 export function isWithinEncryptedTextLimit(value: string, maxBytes: number): boolean {
   if (value.startsWith(E1_PREFIX)) {
-    const envelope = parseE1Envelope(value)
+    const envelope = parsePersonalEnvelope(value)
     return envelope !== null && envelope.bodyBytes <= maxBytes + ENVELOPE_OVERHEAD_BYTES
   }
   // UTF-8 のバイト数は文字数（UTF-16 の単位）以上なので、長すぎる値はバイトに直さずに断る

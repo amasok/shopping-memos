@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm"
 import type { BackfillDb } from "@/infrastructure/crypto/backfill"
 import { decryptField, ENVELOPE_SQL_PATTERN, fieldAad } from "@/infrastructure/crypto/fieldCipher"
 import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
-import { parseE1Envelope } from "@/shared/schemas/e2ee"
+import { parsePersonalEnvelope } from "@/shared/schemas/e2ee"
 import { E2EE_COLUMNS, type E2eeTable } from "../domain/encryptedColumns"
 
 /**
@@ -62,7 +62,7 @@ async function readColumn(db: BackfillDb, table: E2eeTable, column: string): Pro
       } catch {
         continue
       }
-      const envelope = parseE1Envelope(value)
+      const envelope = parsePersonalEnvelope(value)
       if (envelope) {
         status.encrypted++
         status.versions[envelope.version] = (status.versions[envelope.version] ?? 0) + 1

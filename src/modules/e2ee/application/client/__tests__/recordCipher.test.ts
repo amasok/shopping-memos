@@ -41,6 +41,14 @@ describe("openRecord", () => {
     expect((await openRecord(key, "items", OTHER, { name }, false)).name).toBe(UNREADABLE_TEXT)
   })
 
+  it("個人の行に来たグループの鍵の値（e1.g）は、個人の鍵で解かずに「（読めない値）」にする（#300）", async () => {
+    const cell = { table: "items", column: "name", rowId: ITEM } as const
+    const name = await encryptValue({ keyId: "AAAAAAAAAAAAAAA1", key: key.key }, cell, "薬")
+    expect(name).toMatch(/^e1\.g/)
+    expect((await openRecord(key, "items", ITEM, { name }, false)).name).toBe(UNREADABLE_TEXT)
+    expect((await openRecord(key, "items", ITEM, { name }, true)).name).toBe(UNREADABLE_TEXT)
+  })
+
   it("平文は、断る指定（移行済み）のときだけ「（読めない値）」にする", async () => {
     expect((await openRecord(key, "items", ITEM, { name: "牛乳", memo: null }, false))).toEqual({ name: "牛乳", memo: null })
     expect((await openRecord(key, "items", ITEM, { name: "牛乳", memo: null }, true))).toEqual({ name: UNREADABLE_TEXT, memo: null })

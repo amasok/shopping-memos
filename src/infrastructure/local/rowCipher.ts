@@ -4,7 +4,7 @@ import { hideEncrypted, sealRecord } from "@/modules/e2ee/application/client/rec
 import { readableText } from "@/modules/e2ee/application/client/readableText"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeCell, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
-import { E1_PREFIX, isE1Envelope } from "@/shared/schemas/e2ee"
+import { E1_PREFIX, isPersonalEnvelope } from "@/shared/schemas/e2ee"
 
 /**
  * ユーザー DB の個人の行の値（`e1.`）の読み書き（#299 の段階 4。design-local.md）
@@ -223,7 +223,7 @@ export class WritePlan {
     const result: Record<string, unknown> = { ...values }
     for (const column of E2EE_COLUMNS[table]) {
       const value = values[column]
-      if (typeof value !== "string" || isE1Envelope(value)) continue
+      if (typeof value !== "string" || isPersonalEnvelope(value)) continue
       const job = { table, column, rowId, value }
       const sealed = this.sealed.get(sealId(job))
       if (sealed === undefined) this.sealJobs.push(job)

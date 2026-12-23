@@ -5,19 +5,36 @@ import {
   authKeySchema,
   e2eeSetupInputSchema,
   encryptedTextSchema,
-  isE1Envelope,
+  isPersonalEnvelope,
   keyWrapSchema,
   parseE1Envelope,
+  parsePersonalEnvelope,
 } from "../e2ee"
 
 /** 本体が bytes バイトの base64url */
 const body = (bytes: number) => Buffer.alloc(bytes, 1).toString("base64url")
 
+const KEY_ID = "Ab3_-xYz01234567"
+
 describe("e1 の値の形（#299）", () => {
   it("版と本体のバイト数を読む", () => {
-    expect(parseE1Envelope(`e1.p1.${body(28)}`)).toEqual({ version: 1, bodyBytes: 28 })
-    expect(parseE1Envelope(`e1.p12.${body(29)}`)).toEqual({ version: 12, bodyBytes: 29 })
-    expect(parseE1Envelope(`e1.p2147483647.${body(30)}`)).toEqual({ version: 2147483647, bodyBytes: 30 })
+    expect(parseE1Envelope(`e1.p1.${body(28)}`)).toEqual({ scope: "personal", version: 1, bodyBytes: 28 })
+    expect(parseE1Envelope(`e1.p12.${body(29)}`)).toEqual({ scope: "personal", version: 12, bodyBytes: 29 })
+    expect(parseE1Envelope(`e1.p2147483647.${body(30)}`)).toEqual({
+      scope: "personal",
+      version: 2147483647,
+      bodyBytes: 30,
+    })
+  })
+
+  it("グループの鍵の値は、鍵の ID を読み、個人の鍵の値とは見分ける（#300）", () => {
+    const value = `e1.g${KEY_ID}.${body(28)}`
+    expect(parseE1Envelope(value)).toEqual({ scope: "group", keyId: KEY_ID, bodyBytes: 28 })
+    expect(parsePersonalEnvelope(value)).toBeNull()
+    expect(isPersonalEnvelope(value)).toBe(false)
+    expect(isPersonalEnvelope(`e1.p1.${body(28)}`)).toBe(true)
+    // 数字だけの ID も、版とは読まない
+    expect(parseE1Envelope(`e1.g${"1".repeat(16)}.${body(28)}`)).toMatchObject({ scope: "group", keyId: "1".repeat(16) })
   })
 
   it.each([
@@ -36,8 +53,16 @@ describe("e1 の値の形（#299）", () => {
     `e1.p2147483648.${body(28)}`,
     `e1.p${"9".repeat(400)}.${body(28)}`,
     `e1.p1.${"A".repeat(41)}`,
+    `e1.g${KEY_ID.slice(1)}.${body(28)}`,
+    `e1.g${KEY_ID}A.${body(28)}`,
+    `e1.g${KEY_ID.slice(1)}+.${body(28)}`,
+    `e1.g${KEY_ID}.${body(27)}`,
+    `e1.g${KEY_ID}.${body(28)}=`,
+    `e1.p${KEY_ID}.${body(28)}`,
+    `e1.${KEY_ID}.${body(28)}`,
   ])("形の違う値は e1 と見ない（%#）", (value) => {
-    expect(isE1Envelope(value)).toBe(false)
+    expect(parseE1Envelope(value)).toBeNull()
+    expect(isPersonalEnvelope(value)).toBe(false)
   })
 })
 
@@ -70,6 +95,10 @@ describe("暗号化する列の大きさ（#299）", () => {
   it("e1. で始まり形の合わない値は断る", () => {
     expect(ok("e1.牛乳")).toBe(false)
     expect(ok(`e1.p${"1".repeat(200)}.${body(28)}`)).toBe(false)
+  })
+
+  it("グループの鍵の値は、受け付けの規則ができるまで断る（#300）", () => {
+    expect(ok(`e1.g${KEY_ID}.${body(28)}`)).toBe(false)
   })
 
   it("エラーに値が入らない", () => {
@@ -120,7 +149,7 @@ describe("base64url の余りのビット", () => {
   // 30 バイトは余りなし、29 バイトは 2 文字余り… の 3 通り
   it.each([29, 30, 31])("%i バイトの本体は通り、余りのビットが 0 でない値は断る", (length) => {
     const body = Buffer.alloc(length, 0).toString("base64url")
-    expect(parseE1Envelope(`e1.p1.${body}`)).toEqual({ version: 1, bodyBytes: length })
+    expect(parseE1Envelope(`e1.p1.${body}`)).toEqual({ scope: "personal", version: 1, bodyBytes: length })
     expect(keyWrapSchema.safeParse(`w1.${body}`).success).toBe(true)
     const broken = `${body.slice(0, -1)}B`
     expect(parseE1Envelope(`e1.p1.${broken}`) === null).toBe(length !== 30)

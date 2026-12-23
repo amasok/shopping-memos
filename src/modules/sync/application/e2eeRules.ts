@@ -42,8 +42,9 @@ export function rejectEncryptedColumns(
     }
     if (groupId) return E2EE_WRITE_REJECTIONS.notAllowedInGroup
     if (!keySet) return E2EE_WRITE_REJECTIONS.noKeys
-    // 作り直しの後（鍵はまだないが世代は上がった）に、前の鍵の端末が書こうとしたら、世代の違いとして返す
-    if (envelope.version !== keySet.generation) return E2EE_WRITE_REJECTIONS.keyOutdated
+    // 作り直しの後（鍵はまだないが世代は上がった）に、前の鍵の端末が書こうとしたら、世代の違いとして返す。
+    // 個人の行にグループの鍵の値（`e1.g`）を書こうとしたときも、個人の鍵で暗号化し直してもらう（#300）
+    if (envelope.scope === "group" || envelope.version !== keySet.generation) return E2EE_WRITE_REJECTIONS.keyOutdated
     if (keySet.authKeyHash === null) return E2EE_WRITE_REJECTIONS.noKeys
   }
   return null

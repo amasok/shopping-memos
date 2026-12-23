@@ -10,6 +10,11 @@ export function e1(version = 1, bytes = 40): string {
   return `e1.p${version}.${Buffer.alloc(bytes, 7).toString("base64url")}`
 }
 
+/** 形の正しい、グループの鍵の `e1.g` の値（#300。中身は解けない） */
+export function e1g(keyId = "AAAAAAAAAAAAAAA1", bytes = 40): string {
+  return `e1.g${keyId}.${Buffer.alloc(bytes, 7).toString("base64url")}`
+}
+
 /**
  * 1 つのスナップショットのトランザクションの中で work を流し、最後に捨てる。表の全体を数える・消す処理を、
  * 同時に動くほかのテストファイルの行と混ざらずに確かめるため
