@@ -25,7 +25,11 @@ function concat(a: Bytes, b: Bytes): Bytes {
 /** ECDH の共有の値から、包む鍵を導く。salt は 2 つの公開鍵（一時 ‖ 相手） */
 async function deriveSealingKey(privateKey: CryptoKey, publicKey: CryptoKey, ephemeral: Bytes, recipient: Bytes) {
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, privateKey, 256))
-  return importAesKey(await hkdf(shared, concat(ephemeral, recipient), utf8(SEALED_INFO)))
+  try {
+    return await importAesKey(await hkdf(shared, concat(ephemeral, recipient), utf8(SEALED_INFO)))
+  } finally {
+    shared.fill(0)
+  }
 }
 
 /** グループの鍵を、相手の公開鍵で包む。相手の公開鍵は、証しか確認番号で確かめてから渡す */

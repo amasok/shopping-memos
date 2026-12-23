@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import type { E2eeCell } from "../../encryptedColumns"
 import {
   confirmationNumber,
@@ -249,6 +249,21 @@ export function groupCryptoSuite(environment: string) {
         expect(await connectsToHeldKey(V3, links, V1)).toBe(true)
         expect(await connectsToHeldKey(V3, links, V2)).toBe(true)
         expect(await connectsToHeldKey(V1, [], V1)).toBe(true)
+      })
+
+      it("鎖の途中で開いた鍵は 0 で埋め、渡した鍵は変えない", async () => {
+        const links = [await link(V3, V2), await link(V2, V1)]
+        const decrypt = vi.spyOn(crypto.subtle, "decrypt")
+        try {
+          expect(await connectsToHeldKey(V3, links, V1)).toBe(true)
+          const opened = await Promise.all(decrypt.mock.results.map((result) => result.value as Promise<ArrayBuffer>))
+          expect(opened).toHaveLength(2)
+          for (const buffer of opened) expect(new Uint8Array(buffer)).toEqual(new Uint8Array(32))
+        } finally {
+          decrypt.mockRestore()
+        }
+        expect(V3.raw).toEqual(seq(32, 170))
+        expect(V1.raw).toEqual(seq(32, 10))
       })
 
       it("サーバーが作った偽の鍵は、どの鎖を付けても受け取らない", async () => {

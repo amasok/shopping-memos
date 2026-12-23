@@ -1,7 +1,7 @@
 -- #300 の段階 1（expand）。グループの E2EE の表 6 つと、groups・e2ee_key_sets の列、otp_events の kind の 2 つの値を足すだけ。
 -- 足す列はどれも NULL を許すので、今の本番のコードはそのまま動く。otp_events の制約は、許す値を増やして作り直す
 -- 列と外部キーを足す間、groups・users・otp_events を強くロックする。長いトランザクションに当たったら、
--- 後ろのクエリを待たせ続けず失敗させる（流し直せばよい）
+-- 後ろのクエリを待たせ続けず失敗させる（流し直せばよい）。ログインのコードの送信と照合を長く待たせないよう、otp_events は最後にする
 SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 CREATE TABLE "e2ee_group_key_wraps" (
 	"key_id" text NOT NULL,
@@ -62,7 +62,6 @@ CREATE TABLE "group_qr_invites" (
 	"expires_at" timestamp NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "otp_events" DROP CONSTRAINT "otp_events_kind_check";--> statement-breakpoint
 ALTER TABLE "e2ee_key_sets" ADD COLUMN "group_encrypted_at" timestamp;--> statement-breakpoint
 ALTER TABLE "groups" ADD COLUMN "current_key_id" text;--> statement-breakpoint
 ALTER TABLE "groups" ADD COLUMN "encryption_started_at" timestamp;--> statement-breakpoint
@@ -88,4 +87,5 @@ CREATE INDEX "group_join_requests_user_idx" ON "group_join_requests" USING btree
 CREATE UNIQUE INDEX "group_qr_invites_lookup_idx" ON "group_qr_invites" USING btree ("lookup_hash");--> statement-breakpoint
 CREATE INDEX "group_qr_invites_group_idx" ON "group_qr_invites" USING btree ("group_id");--> statement-breakpoint
 CREATE INDEX "group_qr_invites_expires_idx" ON "group_qr_invites" USING btree ("expires_at");--> statement-breakpoint
+ALTER TABLE "otp_events" DROP CONSTRAINT "otp_events_kind_check";--> statement-breakpoint
 ALTER TABLE "otp_events" ADD CONSTRAINT "otp_events_kind_check" CHECK ("otp_events"."kind" in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified', 'group_invite_requested', 'group_invite_sent'));

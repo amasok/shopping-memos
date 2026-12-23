@@ -58,10 +58,12 @@ export async function generateIdentityKey(
   const pair = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"])
   const publicKey = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)))
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey))
-  const wrappedPrivateKey = await wrapBytes(dataKey, identityWrapAad(userId, generation, publicKey), pkcs8)
-  const identity = await toIdentityKey(pkcs8, publicKey, userId)
-  pkcs8.fill(0)
-  return { ...identity, wrappedPrivateKey }
+  try {
+    const wrappedPrivateKey = await wrapBytes(dataKey, identityWrapAad(userId, generation, publicKey), pkcs8)
+    return { ...(await toIdentityKey(pkcs8, publicKey, userId)), wrappedPrivateKey }
+  } finally {
+    pkcs8.fill(0)
+  }
 }
 
 /**
@@ -75,7 +77,9 @@ export async function openIdentityKey(
   { publicKey, wrappedPrivateKey }: { publicKey: string; wrappedPrivateKey: string }
 ): Promise<IdentityKey> {
   const pkcs8 = await unwrapBytes(dataKey, identityWrapAad(userId, generation, publicKey), wrappedPrivateKey)
-  const identity = await toIdentityKey(pkcs8, publicKey, userId)
-  pkcs8.fill(0)
-  return identity
+  try {
+    return await toIdentityKey(pkcs8, publicKey, userId)
+  } finally {
+    pkcs8.fill(0)
+  }
 }

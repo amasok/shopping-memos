@@ -105,16 +105,21 @@ export async function connectsToHeldKey(
 ): Promise<boolean> {
   if (candidate.groupId !== held.groupId || candidate.version < held.version) return false
   let key = candidate
+  // 途中で開いた前の鍵。呼ぶ側には渡らないので、ここで 0 で埋める
+  const opened: GroupKey[] = []
   try {
     for (const link of links) {
       if (key.version === held.version) break
       key = await openPreviousKey(key, link)
+      opened.push(key)
     }
+    return key.version === held.version && key.keyId === held.keyId && isSameBytes(key.raw, held.raw)
   } catch (error) {
     if (error instanceof E2eeCryptoError) return false
     throw error
+  } finally {
+    for (const { raw } of opened) raw.fill(0)
   }
-  return key.version === held.version && key.keyId === held.keyId && isSameBytes(key.raw, held.raw)
 }
 
 // ---- メンバーの公開鍵の証し ----
