@@ -1,10 +1,6 @@
 import type { Group, GroupWithMemberCount, CreateGroupInput, UpdateGroupInput } from "../entities/Group"
-import type {
-  GroupMember,
-  GroupMemberWithUser,
-  CreateGroupMemberInput,
-} from "../entities/GroupMember"
-import type { InviteLink, CreateInviteLinkInput } from "../entities/InviteLink"
+import type { GroupMemberWithUser, CreateGroupMemberInput } from "../entities/GroupMember"
+import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
 
 /**
  * グループリポジトリインターフェース
@@ -15,6 +11,16 @@ export interface GroupRepository {
   /** グループを作成（オーナーも同時に作成） */
   createWithOwner(input: CreateGroupInput): Promise<Group>
 
+  /**
+   * 端末が決めた ID でグループを作り、ロックしたまま work を流す（鍵を入れる。#300）。work が投げたら、何も残らない。
+   * ID がすでに自分のグループのものなら、作らずに created を false にして work を流す（送り直しかどうかは work が確かめる）。
+   * 自分がメンバーでないグループのものなら null
+   */
+  createEncrypted(
+    input: CreateGroupInput,
+    work: (locked: LockedGroup, created: boolean) => Promise<void>
+  ): Promise<Group | null>
+
   /** グループをIDで取得 */
   findById(id: string): Promise<Group | null>
 
@@ -24,11 +30,11 @@ export interface GroupRepository {
   /** ユーザーが所属するグループ一覧を取得（メンバー数付き） */
   findByUserId(userId: string): Promise<GroupWithMemberCount[]>
 
-  /** グループを更新 */
+  /** グループを更新。グループの状態に合わない値の名前は GroupNameRejectedError（#300） */
   update(input: UpdateGroupInput): Promise<Group>
 
-  /** グループを削除 */
-  delete(id: string): Promise<void>
+  /** グループを削除。オーナーが鍵待ちの暗号化したグループは、confirmDataLoss がなければ E2eeError（#300） */
+  delete(id: string, options?: { confirmDataLoss: boolean }): Promise<void>
 
   /** 招待コードを再生成 */
   regenerateInviteCode(id: string): Promise<Group>
@@ -43,10 +49,13 @@ export interface GroupRepository {
 
   // === メンバー ===
 
-  /** メンバーを追加 */
-  addMember(input: CreateGroupMemberInput): Promise<GroupMember>
+  /** 平文のグループにメンバーを追加する。切り替えの始まったグループか、ないグループなら、何もせずに false（#300） */
+  addMemberToPlainGroup(input: CreateGroupMemberInput): Promise<boolean>
 
-  /** メンバーを削除 */
+  /**
+   * メンバーを外す（いなければ何もしない）。切り替えの始まったグループでは、その人の包み・申し込み・招待と有効な QR も消し、
+   * 鍵の入れ替えを待つ。鍵を持つ最後の人で、ほかにメンバーがいれば E2eeError（#300）
+   */
   removeMember(groupId: string, userId: string): Promise<void>
 
   /** グループメンバー一覧を取得（ユーザー情報付き） */
@@ -57,23 +66,4 @@ export interface GroupRepository {
 
   /** ユーザーがグループのオーナーか確認 */
   isOwner(groupId: string, userId: string): Promise<boolean>
-
-  // === 招待 ===
-
-  /** 招待リンクを作成 */
-  createInvite(input: CreateInviteLinkInput): Promise<InviteLink>
-
-  /** トークンで招待リンクを取得 */
-  findInviteByToken(token: string): Promise<InviteLink | null>
-
-  /**
-   * 招待リンクを確保してメンバーになる（使用済みにする処理とメンバーの追加を 1 つのトランザクションで行う）。
-   * 未使用・期限内でなければ false を返し、何も変えない
-   */
-  acceptInvite(input: {
-    inviteId: string
-    groupId: string
-    userId: string
-    memberId: string
-  }): Promise<boolean>
 }

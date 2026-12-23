@@ -5,6 +5,7 @@ import type {
   GroupLockOptions,
   LockedGroup,
   StoredGroupKey,
+  StoredIdentity,
 } from "../../domain/repositories/GroupKeyRepository"
 import { E2eeError, matchesHash } from "./keySetGuards"
 
@@ -19,6 +20,13 @@ export async function withMemberLock<T>(
   const outcome = await repository.withGroupLock(userId, groupId, options, work)
   if (!outcome) throw new E2eeError(E2EE_ERRORS.groupNotMember)
   return outcome.result
+}
+
+/** 今の世代の公開鍵が登録してあり、その秘密鍵を持つこと（本人の値）を確かめる */
+export function requireIdentityProof(identity: StoredIdentity | undefined, proof: string): StoredIdentity {
+  if (!identity) throw new E2eeError(E2EE_ERRORS.identityMissing)
+  if (!matchesHash(proof, identity.proofHash)) throw new E2eeError(E2EE_ERRORS.identityProofInvalid)
+  return identity
 }
 
 /** 今のグループの鍵を持つことの証し（通行の値）を、ロックの中で確かめる */

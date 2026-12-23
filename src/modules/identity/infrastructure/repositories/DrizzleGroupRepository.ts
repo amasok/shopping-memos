@@ -1,10 +1,9 @@
-import { eq, and, gt, inArray, isNull, lt, or, sql } from "drizzle-orm"
+import { eq, and, gt, inArray, lt, or, sql } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { isUniqueViolation } from "@/infrastructure/db/errors"
 import {
   groups,
   groupMembers,
-  inviteLinks,
   inviteCodeAttempts,
   items,
   listItems,
@@ -13,7 +12,14 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
-import { lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
+import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
+import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
+import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { expelMember, releaseGroupRows } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { rejectEncryptedColumns } from "@/modules/sync/application/e2eeRules"
+import { GroupNameRejectedError } from "../../domain/errors"
 import type { GroupRepository } from "../../domain/repositories/GroupRepository"
 import type { Group, GroupWithMemberCount, CreateGroupInput, UpdateGroupInput } from "../../domain/entities/Group"
 
@@ -39,12 +45,13 @@ const groupColumns = {
 const CREATE_GROUP_MAX_ATTEMPTS = 3
 /** グループの削除で、ロックする利用者を読んだ後に持ち主かメンバーが増えたらやり直す回数（#299） */
 const DELETE_GROUP_MAX_ATTEMPTS = 5
-import type {
-  GroupMember,
-  GroupMemberWithUser,
-  CreateGroupMemberInput,
-} from "../../domain/entities/GroupMember"
-import type { InviteLink, CreateInviteLinkInput } from "../../domain/entities/InviteLink"
+import type { GroupMemberWithUser, CreateGroupMemberInput } from "../../domain/entities/GroupMember"
+
+/** グループの行をロックして、暗号化の状態を読む（なければ undefined） */
+async function lockGroupForUpdate(tx: DbTransaction, id: string): Promise<GroupEncryption | undefined> {
+  const [state] = await tx.select(groupEncryptionColumns).from(groups).where(eq(groups.id, id)).for("update")
+  return state
+}
 
 /**
  * Drizzleを使用したグループリポジトリ実装
@@ -52,32 +59,61 @@ import type { InviteLink, CreateInviteLinkInput } from "../../domain/entities/In
 export class DrizzleGroupRepository implements GroupRepository {
   // === グループ ===
 
-  async createWithOwner(input: CreateGroupInput): Promise<Group> {
+  createWithOwner(input: CreateGroupInput): Promise<Group> {
+    // グループとオーナーを 1 つのトランザクションで作る（#73-3）。
+    // オーナーの追加に失敗したら、オーナーのいないグループを残さない
+    return this.withInviteCodeRetry(() => db.transaction((tx) => this.insertWithOwner(tx, input)))
+  }
+
+  async createEncrypted(
+    input: CreateGroupInput,
+    work: (locked: LockedGroup, created: boolean) => Promise<void>
+  ): Promise<Group | null> {
+    return this.withInviteCodeRetry(() =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+        // ほかの処理と同じく「鍵の組 → グループの行」の順にロックする
+        const keySet = await lockKeySet(tx, input.ownerId)
+        const [existing] = await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, input.id)).for("update")
+        if (!existing) await this.insertWithOwner(tx, input)
+        const [state] = await tx.select(groupEncryptionColumns).from(groups).where(eq(groups.id, input.id))
+        // すでにあるグループなら、応答を受け取れなかった本人の送り直しかもしれない。work が確かめる
+        const memberIds = await readMemberIds(tx, input.id)
+        if (!state || !memberIds.includes(input.ownerId)) return null
+        const keySets = new Map(keySet ? [[input.ownerId, keySet]] : [])
+        await work(new LockedDrizzleGroup(tx, state, memberIds, keySets), !existing)
+        const [group] = await tx.select(groupColumns).from(groups).where(eq(groups.id, input.id))
+        return group
+      })
+    )
+  }
+
+  private async insertWithOwner(tx: DbTransaction, input: CreateGroupInput): Promise<Group> {
+    const now = new Date()
+    const [group] = await tx.insert(groups).values({
+      id: input.id,
+      name: input.name,
+      inviteCode: generateInviteCode(),
+      inviteCodeExpiresAt: inviteCodeExpiresAt(now),
+      createdAt: now,
+      updatedAt: now,
+    }).returning(groupColumns)
+
+    await tx.insert(groupMembers).values({
+      id: crypto.randomUUID(),
+      groupId: input.id,
+      userId: input.ownerId,
+      role: "owner",
+      joinedAt: now,
+    })
+
+    return group
+  }
+
+  private async withInviteCodeRetry<T>(create: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        // グループとオーナーを 1 つのトランザクションで作る（#73-3）。
-        // オーナーの追加に失敗したら、オーナーのいないグループを残さない
-        return await db.transaction(async (tx) => {
-          const now = new Date()
-          const [group] = await tx.insert(groups).values({
-            id: input.id,
-            name: input.name,
-            inviteCode: generateInviteCode(),
-            inviteCodeExpiresAt: inviteCodeExpiresAt(now),
-            createdAt: now,
-            updatedAt: now,
-          }).returning(groupColumns)
-
-          await tx.insert(groupMembers).values({
-            id: crypto.randomUUID(),
-            groupId: input.id,
-            userId: input.ownerId,
-            role: "owner",
-            joinedAt: now,
-          })
-
-          return group
-        })
+        return await create()
       } catch (error) {
         // 招待コードがほかのグループと重なったときだけ、コードを作り直して再試行する
         if (attempt < CREATE_GROUP_MAX_ATTEMPTS && isUniqueViolation(error, "invite_code")) continue
@@ -135,39 +171,66 @@ export class DrizzleGroupRepository implements GroupRepository {
       updateData.name = input.name
     }
 
-    const [updated] = await db
-      .update(groups)
-      .set(updateData)
-      .where(eq(groups.id, input.id))
-      .returning(groupColumns)
-
-    return updated
+    return db.transaction(async (tx) => {
+      // 切り替えの完了・鍵の入れ替えと並ばせて、グループの行の受け付けの規則を当てる（#300）
+      const state = (await lockGroupForUpdate(tx, input.id)) ?? null
+      const reason = state && input.name !== undefined ? rejectEncryptedColumns(null, state, [input.name]) : null
+      if (reason) throw new GroupNameRejectedError(reason)
+      const [updated] = await tx
+        .update(groups)
+        .set(updateData)
+        .where(eq(groups.id, input.id))
+        .returning(groupColumns)
+      return updated
+    })
   }
 
   /**
-   * グループを消す。グループの行は、作った人の個人の行になる（#299。design-migration.md の「グループを消したときの行」）。
-   * その行は平文なので、同じトランザクションで持ち主の migrated_at を戻し、端末がもう一度移行を流せるようにする
+   * グループを消す。平文のグループの行は、作った人の個人の行になる（#299。design-migration.md の「グループを消したときの行」）。
+   * その行は平文なので、同じトランザクションで持ち主の migrated_at を戻し、端末がもう一度移行を流せるようにする。
+   * 切り替えの始まったグループの行は、releaseGroupRows で受け取る人を決める（#300 の design.md の D7）
    */
-  async delete(id: string): Promise<void> {
+  async delete(id: string, options: { confirmDataLoss: boolean } = { confirmDataLoss: false }): Promise<void> {
     for (let attempt = 1; attempt <= DELETE_GROUP_MAX_ATTEMPTS; attempt++) {
-      if (await db.transaction((tx) => this.deleteInTransaction(tx, id))) return
+      if (await db.transaction((tx) => this.deleteInTransaction(tx, id, options))) return
     }
     throw new Error("グループの持ち主やメンバーが続けて増えたため、グループを削除できませんでした")
   }
 
   /** 消せたら true。ロックしていない利用者の行やメンバーが増えていたら、何も変えずに false */
-  private async deleteInTransaction(tx: DbTransaction, id: string): Promise<boolean> {
+  private async deleteInTransaction(
+    tx: DbTransaction,
+    id: string,
+    options: { confirmDataLoss: boolean }
+  ): Promise<boolean> {
     // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
     await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     // sync.push と同じく「鍵の組 → グループ → 行」の順にロックする。書き込めるのはメンバーだけなので、メンバーも止める
     const locked = new Set([...(await this.findMemberIds(tx, id)), ...(await this.findRowOwners(tx, id))])
     for (const userId of [...locked].sort()) await lockOutWrites(tx, userId)
     // グループの行を取り、新しい行の追加（外部キーの共有ロック）を止めてから、持ち主とメンバーを確かめ直す
-    await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, id)).for("update")
+    const state = await lockGroupForUpdate(tx, id)
     const owners = await this.findRowOwners(tx, id)
     const members = await this.findMemberIds(tx, id)
     if ([...owners, ...members].some((userId) => !locked.has(userId))) return false
 
+    if (state?.encryptionStartedAt) {
+      const [groupOwner] = await tx
+        .select({ userId: groupMembers.userId })
+        .from(groupMembers)
+        .where(and(eq(groupMembers.groupId, id), eq(groupMembers.role, "owner")))
+      if (!groupOwner) throw new Error("オーナーのいないグループは削除できません")
+      await releaseGroupRows(tx, state, groupOwner.userId, options)
+    } else {
+      await this.releasePlainRows(tx, id, owners)
+    }
+    // 鍵と包みは、残った行を読むために残す（e2ee_group_keys.group_id は外部キーでない）
+    await tx.delete(groups).where(eq(groups.id, id))
+    return true
+  }
+
+  /** 平文のグループの行を、作った人の個人の行にする */
+  private async releasePlainRows(tx: DbTransaction, id: string, owners: readonly string[]): Promise<void> {
     // 論理削除された行も含めて個人の行にし、updated_at を進めて次の pull に出す。field_modified_at は変えない
     const personal = { groupId: null, updatedAt: sql`now()` }
     const lists = await tx
@@ -183,8 +246,6 @@ export class DrizzleGroupRepository implements GroupRepository {
       .set(personal)
       .where(or(eq(listItems.groupId, id), inArray(listItems.listId, lists.map((list) => list.id))))
     await reopenMigration(tx, owners)
-    await tx.delete(groups).where(eq(groups.id, id))
-    return true
   }
 
   private async findMemberIds(tx: DbTransaction, groupId: string): Promise<string[]> {
@@ -267,25 +328,28 @@ export class DrizzleGroupRepository implements GroupRepository {
 
   // === メンバー ===
 
-  async addMember(input: CreateGroupMemberInput): Promise<GroupMember> {
-    const [member] = await db.insert(groupMembers).values({
-      id: input.id,
-      groupId: input.groupId,
-      userId: input.userId,
-      role: input.role,
-      joinedAt: new Date(),
-    }).returning()
-
-    return {
-      ...member,
-      role: member.role as GroupMember["role"],
-    }
+  async addMemberToPlainGroup(input: CreateGroupMemberInput): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      // 切り替えの開始（FOR UPDATE）と並ばせて、鍵のないメンバーができるのを防ぐ
+      const state = await lockGroupForUpdate(tx, input.groupId)
+      if (!state || state.encryptionStartedAt) return false
+      await tx.insert(groupMembers).values({ ...input, joinedAt: new Date() })
+      return true
+    })
   }
 
   async removeMember(groupId: string, userId: string): Promise<void> {
-    await db
-      .delete(groupMembers)
-      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+      // ほかの処理と同じく「鍵の組 → グループの行」の順にロックする
+      await lockKeySet(tx, userId)
+      const state = await lockGroupForUpdate(tx, groupId)
+      if (state?.encryptionStartedAt) {
+        await expelMember(tx, state, await readMemberIds(tx, groupId), userId, new Date())
+        return
+      }
+      await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+    })
   }
 
   async findMembers(groupId: string): Promise<GroupMemberWithUser[]> {
@@ -331,67 +395,6 @@ export class DrizzleGroupRepository implements GroupRepository {
       )
 
     return result.length > 0
-  }
-
-  // === 招待 ===
-
-  async createInvite(input: CreateInviteLinkInput): Promise<InviteLink> {
-    const [invite] = await db.insert(inviteLinks).values({
-      id: input.id,
-      groupId: input.groupId,
-      token: input.token,
-      expiresAt: input.expiresAt,
-      createdAt: new Date(),
-    }).returning()
-
-    return invite
-  }
-
-  async findInviteByToken(token: string): Promise<InviteLink | null> {
-    const result = await db
-      .select()
-      .from(inviteLinks)
-      .where(eq(inviteLinks.token, token))
-
-    return result[0] ?? null
-  }
-
-  /**
-   * 招待リンクを使ってメンバーになる（#73-2）。
-   * 未使用で期限内のときだけ「使用済み」にして確保し、同じトランザクションでメンバーを追加する。
-   * 確保できなければ（同時に別のユーザーが使った、期限切れ）false を返し、何も変えない。
-   * メンバーの追加に失敗したら、招待リンクも未使用のまま戻る
-   */
-  async acceptInvite(input: {
-    inviteId: string
-    groupId: string
-    userId: string
-    memberId: string
-  }): Promise<boolean> {
-    return db.transaction(async (tx) => {
-      const now = new Date()
-      const claimed = await tx
-        .update(inviteLinks)
-        .set({ usedAt: now, usedBy: input.userId })
-        .where(
-          and(
-            eq(inviteLinks.id, input.inviteId),
-            isNull(inviteLinks.usedAt),
-            gt(inviteLinks.expiresAt, now)
-          )
-        )
-        .returning({ id: inviteLinks.id })
-      if (claimed.length === 0) return false
-
-      await tx.insert(groupMembers).values({
-        id: input.memberId,
-        groupId: input.groupId,
-        userId: input.userId,
-        role: "member",
-        joinedAt: now,
-      })
-      return true
-    })
   }
 }
 

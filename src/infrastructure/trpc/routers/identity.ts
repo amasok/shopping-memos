@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
+import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
+import { withClientErrors } from "./e2eeErrors"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   createGroupSchema,
@@ -8,8 +10,6 @@ import {
   deleteGroupSchema,
   regenerateInviteCodeSchema,
   setInviteEnabledSchema,
-  inviteMemberSchema,
-  acceptInviteSchema,
   joinByInviteCodeSchema,
   removeMemberSchema,
   getGroupMembersQuerySchema,
@@ -17,11 +17,8 @@ import {
 } from "@/shared/schemas"
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { userProfileRepository } from "@/modules/identity/infrastructure/repositories/DrizzleUserProfileRepository"
-import { isUniqueViolation } from "@/infrastructure/db/errors"
-import {
-  INVITE_LINK_EXPIRY_DAYS,
-  INVITE_TOKEN_LENGTH,
-} from "@/modules/identity/domain/entities/InviteLink"
+import { EncryptedGroupService } from "@/modules/identity/application/services/EncryptedGroupService"
+import { GroupNameRejectedError } from "@/modules/identity/domain/errors"
 import {
   INVITE_CODE_ATTEMPT_WINDOW_MS,
   INVITE_CODE_MAX_ATTEMPTS,
@@ -32,17 +29,11 @@ import {
 const INVALID_INVITE_CODE_MESSAGE =
   "招待コードが無効か、有効期限が切れています。グループの管理者に確認してください"
 
-/**
- * 安全な招待トークンを生成
- * 256ビット（32バイト）のランダムトークン
- */
-function generateInviteToken(): string {
-  const bytes = new Uint8Array(INVITE_TOKEN_LENGTH)
-  crypto.getRandomValues(bytes)
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-}
+const encryptedGroupService = new EncryptedGroupService({
+  repository: groupRepository,
+  // groupKeys.start と同じスイッチ（#300 の design.md の D8）
+  canStart: () => process.env.E2EE_GROUP_ENCRYPTION === "on",
+})
 
 /**
  * Identity コンテキストのルーター
@@ -67,10 +58,14 @@ export const identityRouter = router({
     return groupRepository.findByUserId(ctx.userId)
   }),
 
-  /** グループを作成 */
+  /** グループを作成。encryption があれば、最初から切り替え済みのグループにする（#300） */
   createGroup: protectedProcedure
     .input(createGroupSchema)
     .mutation(async ({ input, ctx }) => {
+      if (input.encryption) {
+        assertExpectedUser(ctx, input.encryption)
+        return withClientErrors(encryptedGroupService.create(ctx.userId, input.name, input.encryption))
+      }
       const group = await groupRepository.createWithOwner({
         id: crypto.randomUUID(),
         name: input.name,
@@ -93,7 +88,13 @@ export const identityRouter = router({
         })
       }
 
-      return groupRepository.update(input)
+      try {
+        return await groupRepository.update(input)
+      } catch (error) {
+        // 切り替え済みのグループへの平文の名前など（#300）
+        if (error instanceof GroupNameRejectedError) throw new TRPCError({ code: "CONFLICT", message: error.reason })
+        throw error
+      }
     }),
 
   /** グループを削除 */
@@ -109,7 +110,7 @@ export const identityRouter = router({
         })
       }
 
-      await groupRepository.delete(input.id)
+      await withClientErrors(groupRepository.delete(input.id, { confirmDataLoss: input.confirmDataLoss }))
       return { success: true }
     }),
 
@@ -172,111 +173,6 @@ export const identityRouter = router({
       return groupRepository.findMembers(input.groupId)
     }),
 
-  /** 招待リンクを生成 */
-  inviteMember: protectedProcedure
-    .input(inviteMemberSchema)
-    .mutation(async ({ input, ctx }) => {
-      // オーナーのみ招待可能
-      const isOwner = await groupRepository.isOwner(input.groupId, ctx.userId)
-      if (!isOwner) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "招待はオーナーのみ可能です",
-        })
-      }
-
-      // 招待が無効化されている場合は招待不可
-      const group = await groupRepository.findById(input.groupId)
-      if (group && !group.inviteEnabled) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "現在招待を受け付けていません",
-        })
-      }
-
-      const expiresAt = new Date()
-      expiresAt.setDate(expiresAt.getDate() + INVITE_LINK_EXPIRY_DAYS)
-
-      const invite = await groupRepository.createInvite({
-        id: crypto.randomUUID(),
-        groupId: input.groupId,
-        token: generateInviteToken(),
-        expiresAt,
-      })
-
-      return {
-        token: invite.token,
-        expiresAt: invite.expiresAt,
-      }
-    }),
-
-  /** 招待を承認 */
-  acceptInvite: protectedProcedure
-    .input(acceptInviteSchema)
-    .mutation(async ({ input, ctx }) => {
-      const invite = await groupRepository.findInviteByToken(input.token)
-
-      if (!invite) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "招待リンクが見つかりません",
-        })
-      }
-
-      // 有効期限チェック
-      if (new Date() > invite.expiresAt) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "招待リンクの有効期限が切れています",
-        })
-      }
-
-      // 使用済みチェック
-      if (invite.usedAt) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "この招待リンクは既に使用されています",
-        })
-      }
-
-      // 既にメンバーか確認
-      const isMember = await groupRepository.isMember(invite.groupId, ctx.userId)
-      if (isMember) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "既にこのグループのメンバーです",
-        })
-      }
-
-      // 招待リンクの確保とメンバーの追加を 1 つのトランザクションで行う（#73-2）。
-      // 上の確認のあとに別のユーザーが同時に使った場合も、使えるのは 1 人だけ
-      let accepted: boolean
-      try {
-        accepted = await groupRepository.acceptInvite({
-          inviteId: invite.id,
-          groupId: invite.groupId,
-          userId: ctx.userId,
-          memberId: crypto.randomUUID(),
-        })
-      } catch (error) {
-        // 同時に同じグループへ参加した（メンバーの一意制約）。招待リンクは未使用のまま戻る
-        if (isUniqueViolation(error)) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "既にこのグループのメンバーです" })
-        }
-        throw error
-      }
-      if (!accepted) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "この招待リンクは既に使用されています",
-        })
-      }
-
-      // グループ情報を返す
-      const group = await groupRepository.findById(invite.groupId)
-      return group
-    }),
-
   /** 招待コードでグループに参加 */
   joinByInviteCode: protectedProcedure
     // 送信元 IP ごとの回数（#239）。ユーザー単位の試行の記録より前に確かめる
@@ -317,13 +213,14 @@ export const identityRouter = router({
         })
       }
 
-      // メンバーとして追加
-      await groupRepository.addMember({
+      // メンバーとして追加。切り替えの始まったグループには、コードでは入れない（#300。鍵のないメンバーができるため）
+      const joined = await groupRepository.addMemberToPlainGroup({
         id: crypto.randomUUID(),
         groupId: group.id,
         userId: ctx.userId,
         role: "member",
       })
+      if (!joined) throw new TRPCError({ code: "BAD_REQUEST", message: INVALID_INVITE_CODE_MESSAGE })
 
       return group
     }),
@@ -353,7 +250,7 @@ export const identityRouter = router({
         })
       }
 
-      await groupRepository.removeMember(input.groupId, input.userId)
+      await withClientErrors(groupRepository.removeMember(input.groupId, input.userId))
       return { success: true }
     }),
 })

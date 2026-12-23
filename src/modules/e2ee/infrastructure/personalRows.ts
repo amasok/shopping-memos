@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm"
 import { items, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
 import { scopeCondition, type DbTransaction } from "@/infrastructure/db/ownership"
-import { isPersonalEnvelope } from "@/shared/schemas/e2ee"
+import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import { E2EE_ROW_TABLES, type E2eeRowTable } from "../domain/encryptedColumns"
 import type { PlaintextRow, ReencryptedRow } from "../domain/repositories/KeySetRepository"
 import { TABLES, scanPlaintext, valueColumns, writeReencrypted, type Reader, type ValueRow } from "./encryptedRows"
@@ -11,7 +11,9 @@ import { TABLES, scanPlaintext, valueColumns, writeReencrypted, type Reader, typ
  *
  * - 個人の行: items・tags・shopping_lists は user_id が本人で group_id が NULL の行。list_items は、自分の行の
  *   user_id・group_id ではなく、親のリストが本人の個人のリストの行（sync.pull と同じ判定）
- * - 平文: 値が個人の鍵の `e1.p` の形でないもの。`e1.` で始まるだけの昔の名前も平文とみなす（端末が解けない値を残さない）
+ * - 平文: 値が `e1.p` か `e1.g` の形でないもの。`e1.` で始まるだけの昔の名前も平文とみなす（端末が解けない値を残さない）。
+ *   `e1.g` は、消えたグループの行の値（#300。design.md の D7）。同期では個人の行に書けないので、ほかには現れない。
+ *   持ち主が鍵を持ち、次に書き換えた列から `e1.p` になるので、移行の対象にしない
  */
 
 /** 本人の個人の行の条件（論理削除された行も含む） */
@@ -24,7 +26,7 @@ function personalCondition(executor: Reader, table: E2eeRowTable, userId: string
   )
 }
 
-const isPlaintext = (value: string) => !isPersonalEnvelope(value)
+const isPlaintext = (value: string) => parseE1Envelope(value) === null
 
 export async function findPlaintextRows(executor: Reader, userId: string, limit: number): Promise<PlaintextRow[]> {
   const found: PlaintextRow[] = []

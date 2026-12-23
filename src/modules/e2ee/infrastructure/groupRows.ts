@@ -5,6 +5,7 @@ import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import { E2EE_ROW_TABLES, type E2eeTable } from "../domain/encryptedColumns"
 import type { GroupPlaintextRow, GroupReencryptedRow } from "../domain/repositories/GroupKeyRepository"
 import { TABLES, scanPlaintext, valueColumns, writeReencrypted, type Reader, type ValueRow } from "./encryptedRows"
+import { deleteOperations } from "./operationLog"
 
 /**
  * グループの行の、暗号化する列の読み書き（#300。design-migration.md の「進め方」）
@@ -17,7 +18,7 @@ import { TABLES, scanPlaintext, valueColumns, writeReencrypted, type Reader, typ
 
 const GROUP_TABLES = ["groups", ...E2EE_ROW_TABLES] as const satisfies readonly E2eeTable[]
 
-function groupCondition(executor: Reader, table: E2eeTable, groupId: string): SQL {
+export function groupCondition(executor: Reader, table: E2eeTable, groupId: string): SQL {
   if (table === "groups") return eq(groups.id, groupId)
   if (table !== "list_items") return eq(TABLES[table].groupId, groupId)
   return inArray(
@@ -86,7 +87,8 @@ export async function deleteGroupOperations(tx: DbTransaction, groupId: string):
       tx.select({ id: listItems.id }).from(listItems).where(groupCondition(tx, "list_items", groupId)),
     ],
   ] as const
-  await tx
-    .delete(syncOperations)
-    .where(or(...entities.map(([entity, ids]) => and(eq(syncOperations.entity, entity), inArray(syncOperations.entityId, ids)))))
+  await deleteOperations(
+    tx,
+    or(...entities.map(([entity, ids]) => and(eq(syncOperations.entity, entity), inArray(syncOperations.entityId, ids))))
+  )
 }

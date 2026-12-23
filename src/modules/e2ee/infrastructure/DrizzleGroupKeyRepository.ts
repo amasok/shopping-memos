@@ -54,7 +54,8 @@ const groupKeyColumns = {
   accessHash: e2eeGroupKeys.accessHash,
 }
 
-async function readMemberIds(executor: Reader, groupId: string): Promise<string[]> {
+/** グループの今のメンバー（ID の順） */
+export async function readMemberIds(executor: Reader, groupId: string): Promise<string[]> {
   const rows = await executor
     .select({ userId: groupMembers.userId })
     .from(groupMembers)
@@ -126,9 +127,10 @@ class LockedDrizzleIdentity implements LockedIdentity {
   }
 }
 
-class LockedDrizzleGroup implements LockedGroup {
+/** グループの行をロックした後に作る。招待（DrizzleGroupInviteRepository）とグループの作成でも使う */
+export class LockedDrizzleGroup implements LockedGroup {
   constructor(
-    private readonly tx: DbTransaction,
+    protected readonly tx: DbTransaction,
     readonly group: GroupEncryption,
     readonly memberIds: readonly string[],
     readonly keySets: ReadonlyMap<string, KeySet>

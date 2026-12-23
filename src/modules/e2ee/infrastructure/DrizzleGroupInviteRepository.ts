@@ -1,0 +1,402 @@
+import { randomUUID } from "node:crypto"
+import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, sql } from "drizzle-orm"
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
+import type * as schema from "@/infrastructure/db/drizzle/schema"
+import {
+  e2eeGroupKeys,
+  e2eeGroupKeyWraps,
+  e2eeKeySets,
+  groupEmailInvites,
+  groupJoinRequests,
+  groupMembers,
+  groupQrInvites,
+  groups,
+  users,
+} from "@/infrastructure/db/drizzle/schema"
+import type { DbTransaction } from "@/infrastructure/db/ownership"
+import { MAX_ACTIVE_INVITES } from "../domain/groupInvite"
+import type {
+  ApprovableRequest,
+  ChainKey,
+  EmailInviteView,
+  GroupInviteRepository,
+  InviteLockOptions,
+  JoinRequestKind,
+  LockedInviteGroup,
+  QrInvite,
+  ReceivedInviteView,
+} from "../domain/repositories/GroupInviteRepository"
+import type { GroupKeyWrap } from "../domain/repositories/GroupKeyRepository"
+import type { KeySet } from "../domain/repositories/KeySetRepository"
+import { LockedDrizzleGroup, readMemberIds } from "./DrizzleGroupKeyRepository"
+import { lockKeySet } from "./DrizzleKeySetRepository"
+import type { Reader } from "./encryptedRows"
+import { JOIN_REQUEST_TTL_MS, approvableRequestCondition, groupEncryptionColumns } from "./groupEncryptionState"
+
+type Db = PostgresJsDatabase<typeof schema>
+
+/** 1 回に返す招待・申し込みの数 */
+const LIST_LIMIT = 100
+
+/** その利用者のアドレスの HMAC（招待の email_hash と比べる） */
+function emailHashOf(executor: Reader, userId: string) {
+  return executor.select({ emailHash: users.emailHash }).from(users).where(eq(users.id, userId))
+}
+
+/** グループの、ある利用者のアドレスあての招待と、本人の申し込みを消す。消す順は、どこでも「招待 → 申し込み」 */
+export async function clearInvitesAndRequests(tx: DbTransaction, groupId: string, userId: string): Promise<void> {
+  await tx
+    .delete(groupEmailInvites)
+    .where(and(eq(groupEmailInvites.groupId, groupId), inArray(groupEmailInvites.emailHash, emailHashOf(tx, userId))))
+  await tx
+    .delete(groupJoinRequests)
+    .where(and(eq(groupJoinRequests.groupId, groupId), eq(groupJoinRequests.userId, userId)))
+}
+
+/** 招待された人の、参加（join）の申し込みを消す */
+async function deleteJoinRequestsFor(tx: DbTransaction, groupId: string, emailHash: string): Promise<void> {
+  await tx.delete(groupJoinRequests).where(
+    and(
+      eq(groupJoinRequests.groupId, groupId),
+      eq(groupJoinRequests.kind, "join"),
+      inArray(groupJoinRequests.userId, tx.select({ id: users.id }).from(users).where(eq(users.emailHash, emailHash)))
+    )
+  )
+}
+
+/** 期限の切れたメールの招待と、対になる参加の申し込みを消す（登録していない人のアドレスを残さない） */
+export async function purgeExpiredEmailInvites(db: Db, now: Date): Promise<void> {
+  await db.transaction(async (tx) => {
+    const expired = await tx
+      .delete(groupEmailInvites)
+      .where(lt(groupEmailInvites.expiresAt, now))
+      .returning({ groupId: groupEmailInvites.groupId, emailHash: groupEmailInvites.emailHash })
+    for (const { groupId, emailHash } of expired) await deleteJoinRequestsFor(tx, groupId, emailHash)
+  })
+}
+
+export async function purgeExpiredQrInvites(db: Db, now: Date): Promise<void> {
+  await db.delete(groupQrInvites).where(lt(groupQrInvites.expiresAt, now))
+}
+
+class LockedDrizzleInviteGroup extends LockedDrizzleGroup implements LockedInviteGroup {
+  constructor(
+    tx: DbTransaction,
+    group: LockedDrizzleGroup["group"],
+    memberIds: readonly string[],
+    keySets: ReadonlyMap<string, KeySet>,
+    readonly name: string
+  ) {
+    super(tx, group, memberIds, keySets)
+  }
+
+  async isOwner(userId: string): Promise<boolean> {
+    const rows = await this.tx
+      .select({ id: groupMembers.id })
+      .from(groupMembers)
+      .where(
+        and(eq(groupMembers.groupId, this.group.id), eq(groupMembers.userId, userId), eq(groupMembers.role, "owner"))
+      )
+    return rows.length > 0
+  }
+
+  async hasMemberWithEmail(emailHash: string): Promise<boolean> {
+    const rows = await this.tx
+      .select({ id: groupMembers.id })
+      .from(groupMembers)
+      .innerJoin(users, eq(users.id, groupMembers.userId))
+      .where(and(eq(groupMembers.groupId, this.group.id), eq(users.emailHash, emailHash)))
+    return rows.length > 0
+  }
+
+  async countOtherInvites(emailHash: string, now: Date): Promise<number> {
+    const [row] = await this.tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(groupEmailInvites)
+      .where(
+        and(
+          eq(groupEmailInvites.groupId, this.group.id),
+          ne(groupEmailInvites.emailHash, emailHash),
+          gt(groupEmailInvites.expiresAt, now)
+        )
+      )
+    return row?.count ?? 0
+  }
+
+  async saveInvite(invite: {
+    email: string
+    emailHash: string
+    createdBy: string
+    expiresAt: Date
+  }): Promise<{ id: string }> {
+    const { expiresAt, createdBy } = invite
+    const [row] = await this.tx
+      .insert(groupEmailInvites)
+      .values({ id: randomUUID(), groupId: this.group.id, ...invite })
+      .onConflictDoUpdate({
+        target: [groupEmailInvites.groupId, groupEmailInvites.emailHash],
+        set: { expiresAt, createdBy },
+      })
+      .returning({ id: groupEmailInvites.id })
+    return row
+  }
+
+  async isInvited(inviteId: string, userId: string, now: Date): Promise<boolean> {
+    const rows = await this.tx
+      .select({ id: groupEmailInvites.id })
+      .from(groupEmailInvites)
+      .where(
+        and(
+          eq(groupEmailInvites.id, inviteId),
+          eq(groupEmailInvites.groupId, this.group.id),
+          inArray(groupEmailInvites.emailHash, emailHashOf(this.tx, userId)),
+          gt(groupEmailInvites.expiresAt, now)
+        )
+      )
+    return rows.length > 0
+  }
+
+  async deleteInvite(inviteId: string): Promise<boolean> {
+    const [invite] = await this.tx
+      .delete(groupEmailInvites)
+      .where(and(eq(groupEmailInvites.id, inviteId), eq(groupEmailInvites.groupId, this.group.id)))
+      .returning({ emailHash: groupEmailInvites.emailHash })
+    if (!invite) return false
+    await deleteJoinRequestsFor(this.tx, this.group.id, invite.emailHash)
+    return true
+  }
+
+  clearInvitesAndRequests(userId: string): Promise<void> {
+    return clearInvitesAndRequests(this.tx, this.group.id, userId)
+  }
+
+  async saveRequest(request: {
+    userId: string
+    kind: JoinRequestKind
+    publicKey: string
+    requestedAt: Date
+  }): Promise<void> {
+    const { userId, ...values } = request
+    await this.tx
+      .insert(groupJoinRequests)
+      .values({ groupId: this.group.id, userId, ...values })
+      .onConflictDoUpdate({ target: [groupJoinRequests.groupId, groupJoinRequests.userId], set: values })
+  }
+
+  async deleteRequest(userId: string): Promise<void> {
+    await this.tx
+      .delete(groupJoinRequests)
+      .where(and(eq(groupJoinRequests.groupId, this.group.id), eq(groupJoinRequests.userId, userId)))
+  }
+
+  async findApprovable(
+    approverId: string,
+    applicantId: string,
+    now: Date
+  ): Promise<Pick<ApprovableRequest, "kind" | "publicKey"> | null> {
+    const [row] = await this.tx
+      .select({ kind: groupJoinRequests.kind, publicKey: groupJoinRequests.publicKey })
+      .from(groupJoinRequests)
+      .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
+      .where(
+        and(
+          eq(groups.id, this.group.id),
+          eq(groupJoinRequests.userId, applicantId),
+          approvableRequestCondition(this.tx, approverId, now)
+        )
+      )
+    return row ? { kind: row.kind as JoinRequestKind, publicKey: row.publicKey } : null
+  }
+
+  async addMember(userId: string, now: Date): Promise<void> {
+    await this.tx
+      .insert(groupMembers)
+      .values({ id: randomUUID(), groupId: this.group.id, userId, role: "member", joinedAt: now })
+    await this.tx
+      .update(e2eeKeySets)
+      .set({ groupEncryptedAt: now })
+      .where(and(eq(e2eeKeySets.userId, userId), isNull(e2eeKeySets.groupEncryptedAt)))
+  }
+
+  async putWrap(keyId: string, { userId, ...wrap }: GroupKeyWrap): Promise<void> {
+    await this.tx
+      .insert(e2eeGroupKeyWraps)
+      .values({ keyId, userId, ...wrap })
+      .onConflictDoUpdate({ target: [e2eeGroupKeyWraps.keyId, e2eeGroupKeyWraps.userId], set: wrap })
+  }
+
+  async replaceQr(qr: QrInvite & { id: string; lookupHash: string; expiresAt: Date }): Promise<boolean> {
+    await this.tx.delete(groupQrInvites).where(eq(groupQrInvites.groupId, this.group.id))
+    const rows = await this.tx
+      .insert(groupQrInvites)
+      .values({ groupId: this.group.id, ...qr })
+      .onConflictDoNothing()
+      .returning({ id: groupQrInvites.id })
+    return rows.length > 0
+  }
+
+  async deleteQr(qrId: string, userId: string): Promise<void> {
+    const owner = await this.isOwner(userId)
+    await this.tx
+      .delete(groupQrInvites)
+      .where(
+        and(
+          eq(groupQrInvites.id, qrId),
+          eq(groupQrInvites.groupId, this.group.id),
+          owner ? undefined : eq(groupQrInvites.createdBy, userId)
+        )
+      )
+  }
+
+  async findQr(lookupHash: string, now: Date): Promise<QrInvite | null> {
+    const [row] = await this.tx
+      .select({
+        keyId: groupQrInvites.keyId,
+        wrapped: groupQrInvites.wrapped,
+        createdBy: groupQrInvites.createdBy,
+      })
+      .from(groupQrInvites)
+      .where(
+        and(
+          eq(groupQrInvites.lookupHash, lookupHash),
+          eq(groupQrInvites.groupId, this.group.id),
+          gt(groupQrInvites.expiresAt, now)
+        )
+      )
+    return row ?? null
+  }
+
+  chainKeys(): Promise<ChainKey[]> {
+    return this.tx
+      .select({
+        keyId: e2eeGroupKeys.id,
+        version: e2eeGroupKeys.version,
+        previousWrapped: e2eeGroupKeys.previousWrapped,
+      })
+      .from(e2eeGroupKeys)
+      .where(eq(e2eeGroupKeys.groupId, this.group.id))
+      .orderBy(asc(e2eeGroupKeys.version))
+  }
+}
+
+export class DrizzleGroupInviteRepository implements GroupInviteRepository {
+  constructor(private readonly db: Db) {}
+
+  async findInviteGroupId(inviteId: string, userId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ groupId: groupEmailInvites.groupId })
+      .from(groupEmailInvites)
+      .where(
+        and(eq(groupEmailInvites.id, inviteId), inArray(groupEmailInvites.emailHash, emailHashOf(this.db, userId)))
+      )
+    return row?.groupId ?? null
+  }
+
+  async findQrGroupId(lookupHash: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ groupId: groupQrInvites.groupId })
+      .from(groupQrInvites)
+      .where(eq(groupQrInvites.lookupHash, lookupHash))
+    return row?.groupId ?? null
+  }
+
+  async listInvites(ownerId: string, groupId: string, now: Date): Promise<EmailInviteView[] | null> {
+    const [owner] = await this.db
+      .select({ id: groupMembers.id })
+      .from(groupMembers)
+      .where(
+        and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, ownerId), eq(groupMembers.role, "owner"))
+      )
+    if (!owner) return null
+    return this.db
+      .select({ id: groupEmailInvites.id, email: groupEmailInvites.email, expiresAt: groupEmailInvites.expiresAt })
+      .from(groupEmailInvites)
+      .where(and(eq(groupEmailInvites.groupId, groupId), gt(groupEmailInvites.expiresAt, now)))
+      .orderBy(asc(groupEmailInvites.expiresAt), asc(groupEmailInvites.id))
+      .limit(MAX_ACTIVE_INVITES)
+  }
+
+  async listReceivedInvites(userId: string, now: Date): Promise<ReceivedInviteView[]> {
+    const member = this.db
+      .select({ one: sql`1` })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.groupId, groupEmailInvites.groupId), eq(groupMembers.userId, userId)))
+    const requested = this.db
+      .select({ one: sql`1` })
+      .from(groupJoinRequests)
+      .where(
+        and(
+          eq(groupJoinRequests.groupId, groupEmailInvites.groupId),
+          eq(groupJoinRequests.userId, userId),
+          eq(groupJoinRequests.kind, "join"),
+          gt(groupJoinRequests.requestedAt, new Date(now.getTime() - JOIN_REQUEST_TTL_MS))
+        )
+      )
+    return this.db
+      .select({
+        id: groupEmailInvites.id,
+        inviterName: users.name,
+        expiresAt: groupEmailInvites.expiresAt,
+        requested: sql<boolean>`${exists(requested)}`,
+      })
+      .from(groupEmailInvites)
+      .innerJoin(users, eq(users.id, groupEmailInvites.createdBy))
+      .where(
+        and(
+          inArray(groupEmailInvites.emailHash, emailHashOf(this.db, userId)),
+          gt(groupEmailInvites.expiresAt, now),
+          notExists(member)
+        )
+      )
+      .orderBy(asc(groupEmailInvites.expiresAt), asc(groupEmailInvites.id))
+      .limit(LIST_LIMIT)
+  }
+
+  async listApprovableRequests(userId: string, groupId: string, now: Date): Promise<ApprovableRequest[]> {
+    const rows = await this.db
+      .select({
+        userId: groupJoinRequests.userId,
+        kind: groupJoinRequests.kind,
+        publicKey: groupJoinRequests.publicKey,
+        requestedAt: groupJoinRequests.requestedAt,
+        name: users.name,
+        // 招待と申し込んだ人は、アドレスの HMAC が同じ（招待したアドレスと同じ値になる）
+        email: users.email,
+      })
+      .from(groupJoinRequests)
+      .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
+      .innerJoin(users, eq(users.id, groupJoinRequests.userId))
+      .where(and(eq(groups.id, groupId), approvableRequestCondition(this.db, userId, now)))
+      .orderBy(asc(groupJoinRequests.requestedAt), asc(groupJoinRequests.userId))
+      .limit(LIST_LIMIT)
+    return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
+  }
+
+  withInviteLock<T>(
+    groupId: string,
+    { member, keySets: targets = [], group: strength }: InviteLockOptions,
+    work: (locked: LockedInviteGroup) => Promise<T>
+  ): Promise<{ result: T } | null> {
+    return this.db.transaction(async (tx) => {
+      // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
+      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+      // メンバーでない人の要求で、ほかの人の鍵の組をロックしない
+      if (member !== undefined && !(await readMemberIds(tx, groupId)).includes(member)) return null
+      const keySets = new Map<string, KeySet>()
+      for (const id of [...new Set(targets)].sort()) {
+        const keySet = await lockKeySet(tx, id)
+        if (keySet) keySets.set(id, keySet)
+      }
+      const [row] = await tx
+        .select({ ...groupEncryptionColumns, name: groups.name })
+        .from(groups)
+        .where(eq(groups.id, groupId))
+        .for(strength)
+      // 待っている間に、グループが消えたか、メンバーが替わったかもしれないので読み直す
+      const memberIds = await readMemberIds(tx, groupId)
+      if (!row || (member !== undefined && !memberIds.includes(member))) return null
+      const { name, ...group } = row
+      return { result: await work(new LockedDrizzleInviteGroup(tx, group, memberIds, keySets, name)) }
+    })
+  }
+}

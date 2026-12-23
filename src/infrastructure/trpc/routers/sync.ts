@@ -17,7 +17,8 @@ import { db } from "@/infrastructure/db/drizzle/client"
 import { purgeAuthRecordsInBackground } from "@/modules/identity/infrastructure/authRecordPurge"
 import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
-import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
+import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { ClientTooOldError, assertClientVersion } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { InvalidCursorError, syncPullService } from "@/modules/sync/application/services/SyncPullService"
@@ -137,6 +138,11 @@ export const syncRouter = router({
       // サーバーデータを取得して返す
       const serverChanges = await syncRepository.getChangedEntities(
         userGroups.map((g) => g.id)
+      )
+      // `e1.` を知らない版に、暗号化したグループの行を返さない（#300）。取り込みで版を確かめた後に、所属するグループの
+      // 切り替えが始まることがあるので、行を読んだ後の状態で確かめ直す（取り込んだ分は、更新の後の送り直しで重ならない）
+      await withClientVersion(
+        readKeySet(db, ctx.userId).then((keySet) => assertClientVersion(keySet, input.protocolVersion))
       )
 
       return {

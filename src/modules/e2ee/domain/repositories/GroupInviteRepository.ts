@@ -1,0 +1,104 @@
+import type { GroupKeyWrap, LockedGroup } from "./GroupKeyRepository"
+
+/** オーナーに見せる、有効なメールの招待 */
+export interface EmailInviteView {
+  id: string
+  email: string
+  expiresAt: Date
+}
+
+/** 招待された本人に見せる招待。グループの名前と ID は入れない */
+export interface ReceivedInviteView {
+  id: string
+  inviterName: string | null
+  expiresAt: Date
+  /** 参加を申し込んで、承認を待っている */
+  requested: boolean
+}
+
+export type JoinRequestKind = "join" | "rekey"
+
+/** 承認する人に見せる申し込み */
+export interface ApprovableRequest {
+  userId: string
+  kind: JoinRequestKind
+  publicKey: string
+  requestedAt: Date
+  name: string | null
+  email: string
+}
+
+export interface QrInvite {
+  keyId: string
+  wrapped: string
+  createdBy: string
+}
+
+/** 鎖の 1 段（QR で参加する人が、前の版の鍵で書いたグループの名前も読めるように返す） */
+export interface ChainKey {
+  keyId: string
+  version: number
+  previousWrapped: string | null
+}
+
+/** グループの行をロックした状態での、招待と申し込みの読み書き */
+export interface LockedInviteGroup extends LockedGroup {
+  /** グループの名前（`e1.g` の値。切り替え中は平文のこともある） */
+  readonly name: string
+  isOwner(userId: string): Promise<boolean>
+  hasMemberWithEmail(emailHash: string): Promise<boolean>
+  /** 有効な招待の数（emailHash あてのものを除く） */
+  countOtherInvites(emailHash: string, now: Date): Promise<number>
+  /** 招待を作る。同じアドレスあてのものがあれば、期限を延ばす */
+  saveInvite(invite: { email: string; emailHash: string; createdBy: string; expiresAt: Date }): Promise<{ id: string }>
+  /** その利用者のアドレスあての、有効な招待か */
+  isInvited(inviteId: string, userId: string, now: Date): Promise<boolean>
+  /** 招待と、対になる参加の申し込みを消す。なければ false */
+  deleteInvite(inviteId: string): Promise<boolean>
+  /** その利用者のアドレスあての招待と、本人の申し込みを消す */
+  clearInvitesAndRequests(userId: string): Promise<void>
+  saveRequest(request: { userId: string; kind: JoinRequestKind; publicKey: string; requestedAt: Date }): Promise<void>
+  deleteRequest(userId: string): Promise<void>
+  /** approverId が承認できる、applicantId の申し込み（条件は、同期が返す件数と同じ） */
+  findApprovable(approverId: string, applicantId: string, now: Date): Promise<Pick<ApprovableRequest, "kind" | "publicKey"> | null>
+  /** メンバーに加え、「暗号化したグループに入った」印を付ける */
+  addMember(userId: string, now: Date): Promise<void>
+  /** 今ある包みを置き換える */
+  putWrap(keyId: string, wrap: GroupKeyWrap): Promise<void>
+  /** グループの QR を、この 1 つに替える。照合の値のハッシュが重なっていたら false */
+  replaceQr(qr: QrInvite & { id: string; lookupHash: string; expiresAt: Date }): Promise<boolean>
+  /** QR を消す（作った人かオーナーだけ） */
+  deleteQr(qrId: string, userId: string): Promise<void>
+  /** 期限内の QR */
+  findQr(lookupHash: string, now: Date): Promise<QrInvite | null>
+  chainKeys(): Promise<ChainKey[]>
+}
+
+export interface InviteLockOptions {
+  /** この人がメンバーでなければ、だれの鍵の組もロックせずに断る */
+  member?: string
+  /** 先にロックする鍵の組（ID の順に取る） */
+  keySets?: readonly string[]
+  group: "update" | "share"
+}
+
+export interface GroupInviteRepository {
+  /** ある利用者あての招待のグループ（ロックしない。ロックの後に確かめ直す） */
+  findInviteGroupId(inviteId: string, userId: string): Promise<string | null>
+  /** QR のグループ（ロックしない。ロックの後に確かめ直す） */
+  findQrGroupId(lookupHash: string): Promise<string | null>
+  /** 有効な招待の一覧。オーナーでなければ null */
+  listInvites(ownerId: string, groupId: string, now: Date): Promise<EmailInviteView[] | null>
+  listReceivedInvites(userId: string, now: Date): Promise<ReceivedInviteView[]>
+  /** 自分が承認できる申し込み（条件は、同期が返す件数と同じ） */
+  listApprovableRequests(userId: string, groupId: string, now: Date): Promise<ApprovableRequest[]>
+  /**
+   * 「鍵の組（ID の順）→ グループの行」の順にロックして work を流す。グループがないか、member がメンバーでなければ、
+   * work を呼ばずに null
+   */
+  withInviteLock<T>(
+    groupId: string,
+    options: InviteLockOptions,
+    work: (locked: LockedInviteGroup) => Promise<T>
+  ): Promise<{ result: T } | null>
+}

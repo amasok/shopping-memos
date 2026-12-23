@@ -24,6 +24,8 @@ export type EmailNotice =
   | { kind: "e2ee-reset-requested"; executeAfter: Date }
   | { kind: "e2ee-reset-cancelled" }
   | { kind: "e2ee-reset-executed" }
+  /** グループに招待された（#300）。登録していない人にも送る。inviterName は inviterDisplayName を通したもの */
+  | { kind: "group-invite"; inviterName: string; appUrl: string }
   /** OTP のログインを一時的に制限した（ロック・チャレンジ必須の段階に入った） */
   | { kind: "otp-locked" }
   /** 管理者向け: 1 日の送信数がしきい値を超えた */
