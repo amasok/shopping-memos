@@ -295,6 +295,27 @@ describe("所属から外れたグループ", () => {
   })
 })
 
+describe("行が端末から消えた後の変更", () => {
+  it("鍵待ちのまま抜けたグループの平文の変更は、個人の変更とみなして送らず、送信できなかった変更にする", async () => {
+    const device = await setup()
+    device.server.addPlain(GROUP)
+    await device.receive({ items: [serverItem("卵")] })
+    await updateItem(device.store, { id: ITEM, name: "有精卵" })
+    // 切り替え済みになったが、この端末には鍵が届いていない
+    await device.server.putKey(generateGroupKey(GROUP, 1), "none")
+    await device.receive()
+    device.server.groups.delete(GROUP)
+    device.push.mockClear()
+    await engine.sync()
+    await engine.sync()
+    expect(await db.items.get(ITEM)).toBeUndefined()
+    expect(device.push).not.toHaveBeenCalled()
+    expect(await queue()).toMatchObject([
+      { status: "failed", lastError: "forbidden", groupId: GROUP, patch: { name: "有精卵" } },
+    ])
+  })
+})
+
 describe("サーバーの偽り", () => {
   it("個人の商品にグループの ID を付けても、積んだ個人の値をグループの鍵で包み直さない", async () => {
     const device = await encrypted()
@@ -321,6 +342,19 @@ describe("サーバーの偽り", () => {
     await engine.sync()
     expect(device.push).not.toHaveBeenCalled()
     expect(await statuses()).toEqual(["failed"])
+  })
+
+  it("積んだ平文の変更の行を、鍵を持つ別のグループの行にされても、そのグループの鍵で送らない", async () => {
+    const device = await encrypted()
+    await db.items.add({ id: ITEM, name: "薬", quantity: 1, tagIds: [], groupId: GROUP, createdAt: new Date(TIME), updatedAt: new Date(TIME) })
+    await db.syncQueue.add({
+      id: crypto.randomUUID(), seq: 1, entity: "item", entityId: ITEM, type: "update", patch: { name: "薬" },
+      clientTime: TIME, status: "pending", retryCount: 0, groupId: OTHER_GROUP, groupScoped: true,
+    } as SyncQueueItem)
+    device.push.mockClear()
+    await engine.sync()
+    expect(device.push).not.toHaveBeenCalled()
+    expect(await queue()).toMatchObject([{ status: "failed", groupId: OTHER_GROUP, patch: { name: "薬" } }])
   })
 
   it("壊れた値の変更だけが送信できなかった変更になり、後の変更は送る", async () => {
