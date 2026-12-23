@@ -1,9 +1,12 @@
 import type { MetadataRoute } from "next"
+import { getAppBranding } from "@/lib/appEnv"
 
 export default function manifest(): MetadataRoute.Manifest {
+  // Preview のデプロイでは名前とアイコンが変わる（#366）
+  const branding = getAppBranding()
   return {
-    name: "買い物メモ",
-    short_name: "買い物メモ",
+    name: branding.name,
+    short_name: branding.name,
     description: "家族で共有できる買い物メモアプリ",
     start_url: "/",
     display: "standalone",
@@ -12,12 +15,12 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#c2410c",
     icons: [
       {
-        src: "/icons/icon-192x192.png",
+        src: branding.icon192,
         sizes: "192x192",
         type: "image/png",
       },
       {
-        src: "/icons/icon-512x512.png",
+        src: branding.icon512,
         sizes: "512x512",
         type: "image/png",
       },
