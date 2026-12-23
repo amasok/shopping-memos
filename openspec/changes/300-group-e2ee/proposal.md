@@ -12,11 +12,12 @@ Issue: #300（https://github.com/amasok/shopping-memos/issues/300）
 
 - **グループごとに鍵を作る**（design の D1・D2）。鍵は端末で作り、メンバーごとの公開鍵で包んで渡す。サーバーは包んだものだけを持つ
 - **グループの行とグループの名前を暗号化する**（D3）。列は #299 と同じ 7 列と `groups.name`。値は `e1.g<鍵の ID>.<本体>`
-- **招待を、8 文字のコードからリンクに替える**（D4）。鍵を開く秘密は URL の `#` の後ろに入れ、サーバーに送らない。期限は 7 日。作り直すと前のリンクは使えない
+- **招待は、コードと QR コードの 2 つにする**（D4）。今の 8 文字のコードは「参加の申し込み」になり、オーナーがアプリで承認すると鍵が渡る。その場にいる相手には QR コードを見せ、アプリで読んですぐ参加してもらう。鍵の入ったリンクは作らない
 - **メンバーが抜けたら、以後の分を新しい鍵で書く**（D5）。前のデータは暗号化し直さない
 - **今あるグループは、全員の準備ができたら自動で切り替える**（design-migration.md）。準備がまだの人をグループの画面に出す
-- **鍵をなくしたメンバーに、鍵を渡し直すリンクを作れるようにする**（D6）
+- **鍵をなくしたメンバーには、ほかのメンバーが承認して鍵を渡し直す**（D6）
 - **グループを消したときの行の行き先を変える**（D7）。今は作った人の個人のデータに戻る。すでに抜けた人・鍵のない人が作った行は、消したオーナーの個人のデータにする
+- **グループの準備に、パスキーを 1 回求めることがある**（D1）。鍵を開いたまま使い続けている端末だけ
 
 ## 影響するモード
 
@@ -31,16 +32,17 @@ Issue: #300（https://github.com/amasok/shopping-memos/issues/300）
 - メンバーどうしが公開鍵を目で見比べる画面（design のリスク）
 - MCP（#304）の実装。グループの鍵を渡せる形であることだけを確かめる
 - オーナーの交代
+- 申し込みを知らせるプッシュの通知
 
 ## ユーザーが決めたこと（2026-12-23）
 
-- 招待はリンクにする。鍵は `#` の後ろに入れる。期限内にリンクを見た人は参加できる
+- 招待は、「コード + アプリでの承認」と「アプリで読む QR コード」の両方を作る。はじめはリンクを選んだが、同じ日にアプリの中で済む形に替えた
 - メンバーが抜けたら、以後に書く分だけ新しい鍵にする
 - 今あるグループは、全員が新しい版を開いて鍵を準備した後に、自動で切り替える。使っていない人が残っている間は切り替わらない
 
 ## Impact
 
-- コード: `src/modules/e2ee/`（グループの鍵の部品・端末の鍵束・サーバーの API）、`e2eeRules.ts`・`SyncPushService.ts`・`SyncPullService.ts`・`DataMergeService.ts`、`personalValues.ts`・`rowCipher.ts`・`SyncEngine.ts`、`DrizzleGroupRepository.ts`・`identity.ts`、`GroupContext.tsx`・`src/app/groups/`・新しい `/invite`
-- DB: 表を 3 つ、`groups` に列を 4 つ足す（expand）。contract で `groups.invite_code` などと `invite_links` を消す
+- コード: `src/modules/e2ee/`（グループの鍵の部品・端末の鍵束・サーバーの API）、`e2eeRules.ts`・`SyncPushService.ts`・`SyncPullService.ts`・`DataMergeService.ts`、`personalValues.ts`・`rowCipher.ts`・`resetCopy.ts`・`applyServerRows.ts`・`SyncEngine.ts`、`DrizzleGroupRepository.ts`・`identity.ts`、`GroupContext.tsx`・`src/app/groups/`、QR コードの表示と読み取り（ライブラリを足す）、`Permissions-Policy`
+- DB: 表を 5 つと、`groups`・`e2ee_key_sets` に列を足す（expand）。古い招待の列と表は、別の Issue で消す
 - API: 同期の版 4、tRPC の `groupKeys` ルーター
 - #299 の仕様の「グループの行は平文のまま」は、この change の `group-e2ee` に従う形に直す（tasks 1.1）
