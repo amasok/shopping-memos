@@ -1,6 +1,6 @@
-import type { ApproveRequestInput, RequestJoinInput } from "@/shared/schemas/groupInvites"
+import type { ApproveRequestInput, RequestJoinInput, RequestRekeyInput } from "@/shared/schemas/groupInvites"
 import { confirmationNumber, deriveGroupAccessValue } from "../../domain/crypto"
-import { isUsablePublicKey, sealForOthers, type Recipient } from "./groupHandover"
+import { codeOf, isUsablePublicKey, sealForOthers, type Recipient } from "./groupHandover"
 import { GroupKeyWaitingError, type GroupKeyring } from "./groupKeyring"
 
 /** 暗号化したグループの、メールの招待と承認の、端末の側（#300。design-invite.md の「メールと承認」） */
@@ -23,6 +23,32 @@ export async function requestJoin(
   if (!identity) throw new IdentityNotReadyError()
   await keyring.noteJoinRequest(inviteId)
   await api.requestJoin({ inviteId, identityProof: identity.proof, publicKey: identity.publicKey })
+}
+
+/** サーバーが受け付けずに断ったとわかる失敗か（回数の制限・ログイン切れなども含む） */
+function isRefusal(error: unknown): boolean {
+  if (codeOf(error)?.startsWith("E2EE_")) return true
+  const status = (error as { data?: { httpStatus?: number } | null } | null)?.data?.httpStatus
+  return status !== undefined && status >= 400 && status < 500
+}
+
+/** 鍵待ちのグループで、鍵の渡し直しを申し込む（design.md の D6）。承認で届く鍵を受け取れるように、送る前に端末に記録する */
+export async function requestRekey(
+  keyring: Pick<GroupKeyring, "openOwnIdentity" | "noteRekeyRequest" | "settleRekeyRequest">,
+  api: { requestRekey(input: RequestRekeyInput): Promise<unknown> },
+  groupId: string
+): Promise<void> {
+  const identity = await keyring.openOwnIdentity()
+  if (!identity) throw new IdentityNotReadyError()
+  await keyring.noteRekeyRequest(groupId, identity.publicKey)
+  try {
+    await api.requestRekey({ groupId, identityProof: identity.proof, publicKey: identity.publicKey })
+  } catch (error) {
+    // 応答がないか、サーバーの中の失敗なら、受け付けたか分からないので、記録を残す
+    if (isRefusal(error)) await keyring.settleRekeyRequest(groupId, false)
+    throw error
+  }
+  await keyring.settleRekeyRequest(groupId, true)
 }
 
 /** 申し込みに、公開鍵から作った確認番号を付ける（番号と公開鍵が別々に替わらないように）。使えない公開鍵なら null */

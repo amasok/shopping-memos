@@ -55,11 +55,34 @@ beforeEach(async () => {
 afterEach(cleanup)
 
 describe("JoinRequests", () => {
-  it("申し込みがなければ何も出さない。渡し直しの申し込みは、まだ出さない", async () => {
-    requested(request({ kind: "rekey" }))
+  it("申し込みがなければ何も出さない", async () => {
+    requested()
     const { container } = show()
     await waitFor(() => expect(listRequests).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it("鍵の渡し直しは、メンバーからの申し込みと分かるように出し、承認すると鍵を渡す", async () => {
+    requested(request({ kind: "rekey" }))
+    show()
+    expect(await screen.findByTestId("join-request")).toHaveTextContent("鍵を渡してほしいと申し込んでいます")
+    expect(screen.getByTestId("join-request")).toHaveTextContent("本人が申し込んだのか、確かめてから承認してください")
+    expect(screen.getByTestId("confirmation-number")).toHaveTextContent(await numberOf(jiro))
+    await click("join-request-approve")
+    await waitFor(() => expect(screen.queryByTestId("join-request")).toBeNull())
+    const input = approve.mock.calls[0][0]
+    expect((await openSealedGroupKey(jiro.identity, JIRO, key, input.sealed)).raw).toEqual(key.raw)
+    expect(state.toast).toHaveBeenCalledWith({ message: "じろうさんに鍵を渡しました" })
+  })
+
+  it("鍵の渡し直しを断るときは、もう一度申し込めることを知らせる", async () => {
+    requested(request({ kind: "rekey" }))
+    show()
+    await click("join-request-reject")
+    expect(screen.getByText(/もう一度申し込めます/)).toBeInTheDocument()
+    expect(screen.queryByText(/招待も取り消されます/)).toBeNull()
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "断る" })))
+    expect(reject).toHaveBeenCalledWith({ groupId: GROUP, userId: JIRO })
   })
 
   it("表示名・アドレス・確認番号を出し、承認すると申し込みの公開鍵で包んだ鍵を送る", async () => {

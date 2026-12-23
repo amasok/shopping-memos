@@ -47,6 +47,7 @@ let device: TestDevice
 let key: GroupKey
 let text: string
 let holdsKey: boolean
+let isMember: boolean
 let identity: TestDevice["identity"] | null
 const onJoined = vi.fn()
 const onClose = vi.fn()
@@ -65,13 +66,14 @@ beforeEach(async () => {
   identity = device.identity
   key = generateGroupKey(GROUP, 1)
   holdsKey = false
+  isMember = false
   state.camera = null
   state.stop.mockReset()
   state.sync.mockReset().mockResolvedValue(undefined)
   state.ownKey = { version: 1, key: device.dataKey }
   state.keyring = {
     openOwnIdentity: async () => identity,
-    getView: () => ({ currentKey: () => (holdsKey ? {} : null) }),
+    getView: () => ({ currentKey: () => (holdsKey ? {} : null), isMember: () => isMember }),
   }
   onJoined.mockReset()
   onClose.mockReset()
@@ -96,8 +98,28 @@ describe("GroupQrScanner", () => {
     expect(state.stop).toHaveBeenCalled()
     expect(joinByQr).not.toHaveBeenCalled()
     await click("qr-join")
-    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", false))
     expect(state.sync).toHaveBeenCalled()
+  })
+
+  it("前からメンバーのグループなら、参加ではなく鍵を受け取ると出す", async () => {
+    isMember = true
+    renderWithQuery(<GroupQrScanner userId={USER} purpose="rekey" onJoined={onJoined} onClose={onClose} />)
+    await screen.findByLabelText("カメラの映像")
+    expect(screen.getByRole("status")).toHaveTextContent("鍵を持っているメンバーの画面の QR コードを写してください")
+    await read(text)
+    expect(await screen.findByRole("heading", { name: "「家族」の鍵を受け取りますか？" })).toHaveFocus()
+    expect(screen.getByTestId("qr-join")).toHaveTextContent("受け取る")
+    await click("qr-join")
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", true))
+  })
+
+  it("鍵を受け取るときにカメラを使えなければ、申し込みを案内する", async () => {
+    renderWithQuery(<GroupQrScanner userId={USER} purpose="rekey" onJoined={onJoined} onClose={onClose} />)
+    await screen.findByLabelText("カメラの映像")
+    await waitFor(() => expect(state.camera).not.toBeNull())
+    act(() => camera().onUnavailable())
+    expect(screen.getByRole("alert")).toHaveTextContent("「鍵を渡してもらう」で申し込んでください")
   })
 
   // Scenario: カメラを使えないときはメールの招待を案内する
@@ -150,7 +172,7 @@ describe("GroupQrScanner", () => {
     await screen.findByLabelText("カメラの映像")
     await read(text)
     await click("qr-join")
-    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", false))
   })
 
   it("参加できなければ理由を出し、もう一度押せる", async () => {
@@ -175,7 +197,7 @@ describe("GroupQrScanner", () => {
     await waitFor(() => expect(joinByQr).toHaveBeenCalled())
     unmount()
     await act(async () => finish())
-    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族"))
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", false))
     expect(onClose).not.toHaveBeenCalled()
   })
 

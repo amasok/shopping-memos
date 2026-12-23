@@ -54,6 +54,17 @@ describe("GroupQrCode", () => {
     expect(closeQr).toHaveBeenCalledWith({ groupId: GROUP, qrId: "qr-1" })
   })
 
+  it("鍵を渡す QR コードは、オーナーのものだけ、メンバーでない人も参加できると知らせる", async () => {
+    const warning = /メンバーでない人が読むと、承認なしでグループに参加します/
+    renderWithQuery(<GroupQrCode groupId={GROUP} userId="owner" purpose="rekey" isOwner onClose={onClose} />)
+    await screen.findByTestId("group-qr-code")
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    cleanup()
+    renderWithQuery(<GroupQrCode groupId={GROUP} userId="member" purpose="rekey" onClose={onClose} />)
+    await screen.findByTestId("group-qr-code")
+    expect(screen.queryByText(warning)).toBeNull()
+  })
+
   it("作っている間に閉じても、できた QR を無効にする", async () => {
     let finish: (value: unknown) => void = () => {}
     createQr.mockImplementation((() => new Promise((resolve) => (finish = resolve))) as never)

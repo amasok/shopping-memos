@@ -1,6 +1,13 @@
 import { randomBytes } from "crypto"
 import { defineConfig, devices } from "@playwright/test"
-import { E2E_OFFLINE_ORIGIN, E2E_OFFLINE_PORT, E2E_ORIGIN, E2E_PORT } from "./e2e/ports"
+import {
+  E2E_GROUP_E2EE_ORIGIN,
+  E2E_GROUP_E2EE_PORT,
+  E2E_OFFLINE_ORIGIN,
+  E2E_OFFLINE_PORT,
+  E2E_ORIGIN,
+  E2E_PORT,
+} from "./e2e/ports"
 
 // E2E 専用ルート（seed API・テスト用ログイン）の共有シークレット（#70）。
 // 未設定ならここで生成する。webServer とテストの worker は環境変数を引き継ぐので同じ値になる。
@@ -38,12 +45,12 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: [/e2e\/auth\//, /e2e\/offline\//],
+      testIgnore: [/e2e\/auth\//, /e2e\/offline\//, /e2e\/group-e2ee\//],
     },
     {
       name: "Mobile Chrome",
       use: { ...devices["Pixel 5"] },
-      testIgnore: [/e2e\/auth\//, /e2e\/offline\//],
+      testIgnore: [/e2e\/auth\//, /e2e\/offline\//, /e2e\/group-e2ee\//],
     },
     // ログイン済みテスト
     {
@@ -70,6 +77,17 @@ export default defineConfig({
         },
         ]
       : []),
+    // グループの暗号化（#300）。スイッチ（E2EE_GROUP_ENCRYPTION）を on にした別のサーバーで流す（ほかのテストは off のまま）。
+    // 本番ビルドが必要で、E2E_GROUP_E2EE=true のときだけ有効
+    ...(process.env.E2E_GROUP_E2EE
+      ? [
+          {
+            name: "group-e2ee",
+            use: { ...devices["Desktop Chrome"], baseURL: E2E_GROUP_E2EE_ORIGIN },
+            testDir: "./e2e/group-e2ee",
+          },
+        ]
+      : []),
   ],
   webServer: [
     ...(process.env.E2E_OFFLINE
@@ -77,6 +95,16 @@ export default defineConfig({
           {
             command: `BETTER_AUTH_URL=${E2E_OFFLINE_ORIGIN} E2E_TEST=true npx next start -p ${E2E_OFFLINE_PORT}`,
             url: E2E_OFFLINE_ORIGIN,
+            reuseExistingServer,
+            timeout: 120 * 1000,
+          },
+        ]
+      : []),
+    ...(process.env.E2E_GROUP_E2EE
+      ? [
+          {
+            command: `BETTER_AUTH_URL=${E2E_GROUP_E2EE_ORIGIN} E2EE_GROUP_ENCRYPTION=on E2E_TEST=true npx next start -p ${E2E_GROUP_E2EE_PORT}`,
+            url: E2E_GROUP_E2EE_ORIGIN,
             reuseExistingServer,
             timeout: 120 * 1000,
           },

@@ -62,7 +62,15 @@ export interface SyncContextValue extends SyncEngineState {
   groupKeyring:
     | Pick<
         GroupKeyring,
-        "getView" | "openOwnIdentity" | "refresh" | "withCurrentKey" | "noteJoinRequest" | "hasJoinRequest"
+        | "getView"
+        | "openOwnIdentity"
+        | "refresh"
+        | "withCurrentKey"
+        | "noteJoinRequest"
+        | "hasJoinRequest"
+        | "noteRekeyRequest"
+        | "settleRekeyRequest"
+        | "rekeyRequestedAt"
       >
     | undefined
   /** 自分が承認できる、グループへの申し込みの件数（グループの ID ごと。0 件のグループは入らない。#300） */

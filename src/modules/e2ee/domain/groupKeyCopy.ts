@@ -50,12 +50,26 @@ export interface JoinRequestCopy {
   isSettled: boolean
 }
 
+/** この端末から出した、鍵の渡し直しの申し込み（design.md の「偽の鍵を受け取らない」の 5）。承認で届く鍵を、1 回だけ受け取る手がかり */
+export interface RekeyRequestCopy {
+  groupId: string
+  /** 申し込みに使った公開鍵。替わったら、この申し込みでは受け取らない */
+  publicKey: string
+  /** 申し込む前から届いていた、公開鍵で包まれた鍵。承認では必ず新しいものに替わるので、これは受け取らない */
+  seenSealed: readonly string[]
+  requestedAt: number
+  /** サーバーが受け付けたと確かめた */
+  isSent: boolean
+}
+
 export interface GroupKeyCopies {
   groups: readonly GroupKeyCopy[]
   /** 本人の包みを読み直す（抜けた・消えたグループがあるか、知らない鍵の値の行が届いた） */
   isStale: boolean
   /** 前の版の端末が書いた記録にはない */
   joinRequests?: readonly JoinRequestCopy[]
+  /** 1 つのグループに 1 つまで。前の版の端末が書いた記録にはない */
+  rekeyRequests?: readonly RekeyRequestCopy[]
 }
 
 export const NO_GROUP_KEYS: GroupKeyCopies = { groups: [], isStale: false }

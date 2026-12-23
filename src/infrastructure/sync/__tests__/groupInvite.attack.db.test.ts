@@ -1,6 +1,5 @@
 // @vitest-environment node
 import "fake-indexeddb/auto"
-import { eq } from "drizzle-orm"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { createItem } from "@/infrastructure/local/catalogRepository"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
@@ -24,16 +23,13 @@ vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/infrastructure/auth/groupInviteMail", () => ({ sendGroupInviteMail: vi.fn(async () => "sent") }))
 
 describe.skipIf(!TEST_DB_URL)("招待の期限と申し込みの記録（実 DB）", () => {
-  let db: typeof import("@/infrastructure/db/drizzle/client").db
-  let schema: typeof import("@/infrastructure/db/drizzle/schema")
   let fixture: ReturnType<typeof createE2eeFixture>
   let groups: ReturnType<typeof createEncryptedGroups>
   let apps: ReturnType<typeof createGroupApps>
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
-    db = (await import("@/infrastructure/db/drizzle/client")).db
-    schema = await import("@/infrastructure/db/drizzle/schema")
+    const { db } = await import("@/infrastructure/db/drizzle/client")
     const routers = (await import("@/infrastructure/trpc/routers")).appRouter
     fixture = createE2eeFixture(db)
     groups = createEncryptedGroups(db, fixture)
@@ -63,14 +59,13 @@ describe.skipIf(!TEST_DB_URL)("招待の期限と申し込みの記録（実 DB�
     const [invite] = await guest.caller.groupInvites.listReceived()
     await requestJoin(guest.keyring, guest.caller.groupInvites, invite.id)
 
-    // 招待の 7 日が過ぎ、掃除の前に申し込んだ端末が同期する
-    await db
-      .update(schema.groupEmailInvites)
-      .set({ expiresAt: new Date(Date.now() - 1000) })
-      .where(eq(schema.groupEmailInvites.groupId, groupId))
+    // 招待の 7 日が過ぎ、掃除の前に申し込んだ端末が同期する（期限を過ぎた招待は一覧に出ない）。
+    // DB の行を期限切れにすると、同じ DB を使うほかのテストの掃除がいつでも消せるので、端末への応答だけを替える
+    // （招待し直しは、期限を過ぎた行にも過ぎていない行にも、同じ行の期限を延ばすだけ）
+    guest.api.listReceivedInvites.mockResolvedValue([])
     await guest.engine.sync()
     await guest.engine.sync()
-
+    guest.api.listReceivedInvites.mockImplementation(() => guest.caller.groupInvites.listReceived())
     await owner.caller.groupInvites.invite({ groupId, email: address })
     // 前の申し込みが残っていて「承認を待っています」だが、端末の記録は片づいているので、画面は「この端末でも受け取る」を出す
     expect(await guest.caller.groupInvites.listReceived()).toMatchObject([{ id: invite.id, requested: true }])

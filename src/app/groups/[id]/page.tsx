@@ -5,6 +5,9 @@ import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { EncryptedInvites } from "@/components/features/groups/EncryptedInvites"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
+import { GroupKeyHandover } from "@/components/features/groups/GroupKeyHandover"
+import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/groups/GroupKeyWaiting"
+import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
@@ -24,6 +27,7 @@ import {
   Check,
   Copy,
   Crown,
+  KeyRound,
   LogOut,
   MoreVertical,
   Pencil,
@@ -39,6 +43,13 @@ import { useEffect, useState } from "react"
 
 /** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
+
+/** 鍵の渡し方のシート。required は、渡さないと抜けられない（外せない）と断られたとき */
+type Handover = "closed" | "open" | "required"
+
+/** サーバーからの型は user オブジェクトにネストされている */
+const memberNameOf = (member: GroupMember | { user: { name: string } }) =>
+  "user" in member ? member.user.name : member.userName
 
 const isConflict = (error: unknown) => (error as { data?: { code?: unknown } | null } | null)?.data?.code === "CONFLICT"
 
@@ -57,6 +68,7 @@ export default function GroupDetailPage() {
   const [losesData, setLosesData] = useState(false)
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [showInviteSheet, setShowInviteSheet] = useState(false)
+  const [handover, setHandover] = useState<Handover>("closed")
   const [isRegeneratingCode, setIsRegeneratingCode] = useState(false)
   const [isTogglingInvite, setIsTogglingInvite] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
@@ -78,14 +90,17 @@ export default function GroupDetailPage() {
     syncNow,
     sealName,
     isEncrypted,
+    isCheckingEncryption,
+    keyStatus,
   } = useGroup({ groupId })
 
   const isLoading = isGroupLoading
   // メンバー情報からオーナーかどうかを判定
   const myMembership = members?.find((m) => m.userId === user?.id)
   const isOwner = myMembership?.role === "owner"
-  // 暗号化したグループでは、8 文字のコードを使わず、オーナーだけが招待する（#300）
-  const canInvite = !isEncrypted || isOwner
+  // 暗号化したグループでは、8 文字のコードを使わず、オーナーだけが招待する（#300）。
+  // どちらのグループか分かるまでは、使えないコードを出さないように、招待を出さない
+  const canInvite = !isCheckingEncryption && (!isEncrypted || isOwner)
   const inviteEnabled = group?.inviteEnabled ?? true
   // 招待コードの有効期限（サーバーのグループのみ。ゲストのローカルグループには無い）
   const inviteCodeExpiresAt =
@@ -227,13 +242,17 @@ export default function GroupDetailPage() {
     setLosesData(false)
   }
 
-  /** 外す・抜けるの失敗を知らせる */
-  const showRemovalError = (error: unknown, phrase: string) => {
-    if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
-      showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
-    } else {
-      showError(phrase)
-    }
+  /** 鍵待ちの人を、「鍵を渡してもらう」のある鍵待ちの知らせに移す（出ていなければ何もしない） */
+  const focusKeyWaiting = () => {
+    const heading = document.getElementById(GROUP_KEY_WAITING_ID)
+    heading?.scrollIntoView?.({ block: "center" })
+    heading?.focus()
+  }
+
+  /** 鍵待ちの人が、鍵を失わせる削除をやめて、鍵を渡してもらうほうに進む */
+  const goToKeyWaiting = () => {
+    closeDeleteConfirm()
+    focusKeyWaiting()
   }
 
   const handleLeaveGroup = async () => {
@@ -246,7 +265,14 @@ export default function GroupDetailPage() {
       router.push("/groups")
     } catch (error) {
       console.error("Failed to leave group:", error)
-      showRemovalError(error, "退出できませんでした")
+      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+        // 自分が、鍵を持つ最後の人。渡すまで抜けられないので、渡し方の案内を開く
+        showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
+        setShowLeaveConfirm(false)
+        setHandover("required")
+      } else {
+        showError("退出できませんでした")
+      }
       setIsProcessing(false)
     }
   }
@@ -259,7 +285,17 @@ export default function GroupDetailPage() {
       setRemoveMemberTarget(null)
     } catch (error) {
       console.error("Failed to remove member:", error)
-      showRemovalError(error, "メンバーを削除できませんでした")
+      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+        // 外そうとした人が、鍵を持つ最後の人。自分は鍵待ちなので、先にその人から渡してもらう
+        showToast({
+          tone: "error",
+          message: `鍵を持っているのは${memberNameOf(removeMemberTarget)}さんだけです。先に、鍵を渡してもらってください`,
+        })
+        setRemoveMemberTarget(null)
+        focusKeyWaiting()
+      } else {
+        showError("メンバーを削除できませんでした")
+      }
     } finally {
       setIsProcessing(false)
     }
@@ -387,6 +423,20 @@ export default function GroupDetailPage() {
                       メンバーを招待
                     </button>
                   )}
+                  {keyStatus === "held" && (members?.length ?? 0) > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false)
+                        setHandover("open")
+                      }}
+                      className="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                      data-testid="group-menu-handover"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                      メンバーに鍵を渡す
+                    </button>
+                  )}
                   {isOwner ? (
                     <button
                       type="button"
@@ -431,7 +481,19 @@ export default function GroupDetailPage() {
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
           {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
-          {user && isOwner && isEncrypted && (
+          {user && !isEncrypted && !isCheckingEncryption && (
+            <GroupReadiness
+              groupId={groupId}
+              userId={user.id}
+              members={(members ?? []).map((member) => ({ userId: member.userId, name: memberNameOf(member as GroupMember) }))}
+              disabled={offlineDisabled}
+            />
+          )}
+          {user && isEncrypted && (
+            <GroupKeyWaiting groupId={groupId} userId={user.id} disabled={offlineDisabled} onReceived={refetchGroup} />
+          )}
+          {/* 参加はオーナーだけ、鍵の渡し直しは鍵を持つメンバーならだれでも承認できる（承認できるものだけが出る） */}
+          {user && isEncrypted && (
             <JoinRequests groupId={groupId} userId={user.id} disabled={offlineDisabled} onApproved={refetchGroup} />
           )}
           {/* メンバー一覧 */}
@@ -456,8 +518,7 @@ export default function GroupDetailPage() {
             </div>
             <ul className="divide-y divide-gray-100 rounded-xl bg-white shadow-sm">
               {members?.map((member) => {
-                // サーバーからの型は user オブジェクトにネストされている
-                const memberName = "user" in member ? member.user.name : (member as GroupMember).userName
+                const memberName = memberNameOf(member as GroupMember)
                 const memberEmail = "user" in member ? member.user.email : (member as GroupMember).userEmail
                 return (
                   <li key={member.id} className="flex items-center justify-between p-4" data-testid={`group-member-${member.userId}`}>
@@ -502,7 +563,7 @@ export default function GroupDetailPage() {
           </section>
 
           {/* 招待コード */}
-          {isOwner && !isEncrypted && (
+          {isOwner && !isEncrypted && !isCheckingEncryption && (
             <section>
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-500">
@@ -615,7 +676,7 @@ export default function GroupDetailPage() {
                 onQrClosed={refetchGroup}
               />
             )
-          ) : !inviteEnabled ? (
+          ) : isCheckingEncryption ? null : !inviteEnabled ? (
             <div className="rounded-lg bg-yellow-50 p-4 text-center">
               <p className="text-sm font-medium text-yellow-800">
                 招待が一時停止中です
@@ -693,6 +754,11 @@ export default function GroupDetailPage() {
             <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
               先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
             </p>
+          )}
+          {losesData && keyStatus === "waiting" && (
+            <Button className="w-full" onClick={goToKeyWaiting} disabled={isProcessing} data-testid="group-delete-ask-key">
+              鍵を渡してもらう
+            </Button>
           )}
           <div className="flex gap-2 pt-2">
             <Button
@@ -778,6 +844,20 @@ export default function GroupDetailPage() {
             </Button>
           </div>
         </div>
+      </BottomSheet>
+
+      {/* 鍵の渡し方（ほかのシートを閉じて開くので、背景を止める順が後になるように最後に置く） */}
+      <BottomSheet isOpen={handover !== "closed"} onClose={() => setHandover("closed")} title="メンバーに鍵を渡す">
+        {/* 閉じる動きを待たずに外して、QR コードを画面から消す */}
+        {handover !== "closed" && user && (
+          <GroupKeyHandover
+            groupId={groupId}
+            userId={user.id}
+            isOwner={isOwner}
+            isRequired={handover === "required"}
+            disabled={offlineDisabled}
+          />
+        )}
       </BottomSheet>
     </AppLayout>
   )

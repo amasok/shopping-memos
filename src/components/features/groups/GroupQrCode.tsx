@@ -9,6 +9,7 @@ import { useSync } from "@/contexts/SyncContext"
 import { createQrInvite } from "@/modules/e2ee/application/client/groupQr"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { QR_INVITE_TTL_MS } from "@/modules/e2ee/domain/groupInvite"
+import type { QrPurpose } from "./GroupQrScanner"
 import { inviteErrorMessage } from "./inviteMessages"
 import { retryWithNewKey } from "./retryWithNewKey"
 
@@ -32,7 +33,21 @@ type State = { kind: "creating" } | { kind: "shown"; drawing: Drawing } | { kind
  * グループの招待の QR コード（#300。design-invite.md の「QR コード」）。開いている間だけ使え、閉じると無効にする。
  * QR の秘密は、図にしたら残さない
  */
-export function GroupQrCode({ groupId, userId, onClose }: { groupId: string; userId: string; onClose: () => void }) {
+export function GroupQrCode({
+  groupId,
+  userId,
+  purpose = "join",
+  isOwner = false,
+  onClose,
+}: {
+  groupId: string
+  userId: string
+  /** rekey は、鍵のないメンバーに渡すとき（オーナーでないメンバーの QR では、新しい人は参加できない） */
+  purpose?: QrPurpose
+  /** 鍵を渡す QR コードでも、オーナーのものなら新しい人が参加できるので、そう知らせる */
+  isOwner?: boolean
+  onClose: () => void
+}) {
   const api = useE2eeApi(userId)
   const { sync, groupKeyring } = useSync()
   const [attempt, setAttempt] = useState(0)
@@ -76,7 +91,7 @@ export function GroupQrCode({ groupId, userId, onClose }: { groupId: string; use
   return (
     <div className="space-y-4 text-center" data-testid="group-qr">
       {/* 押したボタンが消えるので、見出しに移す（作り直すときも） */}
-      <StepHeading key={attempt}>QR コードで招待</StepHeading>
+      <StepHeading key={attempt}>{purpose === "rekey" ? "QR コードで鍵を渡す" : "QR コードで招待"}</StepHeading>
       <p role="status" className="sr-only">
         {state.kind === "shown" && "QR コードを表示しました"}
       </p>
@@ -89,7 +104,7 @@ export function GroupQrCode({ groupId, userId, onClose }: { groupId: string; use
         <>
           <svg
             role="img"
-            aria-label="グループに参加するための QR コード"
+            aria-label={purpose === "rekey" ? "鍵を渡すための QR コード" : "グループに参加するための QR コード"}
             viewBox={`0 0 ${state.drawing.size} ${state.drawing.size}`}
             shapeRendering="crispEdges"
             className="mx-auto w-full max-w-64 rounded-lg border border-gray-200 bg-white"
@@ -101,8 +116,11 @@ export function GroupQrCode({ groupId, userId, onClose }: { groupId: string; use
           </svg>
           <p className="text-sm font-semibold text-red-600">まわりの人に見せないでください</p>
           <p className="text-left text-sm text-gray-600">
-            参加する人に、アプリの「グループ管理」→「参加」→「QR コードを読み取る」で読んでもらってください。承認なしですぐ参加できます。10
-            分たつか、この画面を閉じると使えなくなります。
+            {purpose === "rekey"
+              ? "鍵を受け取るメンバーに、このグループの画面の「QR コードを読み取る」で読んでもらってください。"
+              : "参加する人に、アプリの「グループ管理」→「参加」→「QR コードを読み取る」で読んでもらってください。承認なしですぐ参加できます。"}
+            {purpose === "rekey" && isOwner && "メンバーでない人が読むと、承認なしでグループに参加します。"}
+            10 分たつか、この画面を閉じると使えなくなります。
           </p>
         </>
       )}

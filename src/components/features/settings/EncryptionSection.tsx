@@ -289,6 +289,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
           守られるものと、守られないもの
         </summary>
         <p className="text-sm font-bold leading-relaxed text-red-700">{E2EE_MESSAGES.loss}</p>
+        <p className="mt-2 text-sm leading-relaxed text-gray-700">{E2EE_MESSAGES.groupLoss}</p>
         <h3 className="mt-3 text-sm font-bold text-gray-900">守られるもの</h3>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-gray-700">
           {PROTECTED.map((text) => (

@@ -97,7 +97,7 @@ beforeEach(async () => {
   state.ownKey = { version: 1, key: device.dataKey }
   state.keyring = {
     openOwnIdentity: async () => device.identity,
-    getView: () => ({ currentKey: () => null }),
+    getView: () => ({ currentKey: () => null, isMember: () => false }),
     withCurrentKey: (_: string, work: (k: GroupKey) => unknown) => work(key),
     noteJoinRequest: async () => {},
     hasJoinRequest: async () => true,

@@ -248,8 +248,8 @@ export default function GroupsPage() {
               userId={user.id}
               disabled={onlineOnly.disabled}
               onClose={closeJoinSheet}
-              onJoined={(name) => {
-                showToast({ message: `「${name}」に参加しました` })
+              onJoined={(name, isMember) => {
+                showToast({ message: isMember ? `「${name}」の鍵を受け取りました` : `「${name}」に参加しました` })
                 void refetchGroups()
               }}
             />

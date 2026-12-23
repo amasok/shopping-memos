@@ -56,6 +56,9 @@ const OWN_RECHECK_MS = 60_000
 /** 続けて 1 行も進まなかったら打ち切る回数 */
 const MAX_IDLE_ROUNDS = 3
 
+/** 1 回の同期で、1 つのグループに回る上限。サーバーが「進んだ」と答え続けても、同期を終わらせる（残りは次の同期で続ける） */
+export const MAX_FINISH_ROUNDS = 200
+
 /** もう一度状態を見てから決め直せばよい断り */
 const START_LATER = new Set<string | null>([
   E2EE_ERRORS.groupNotReady,
@@ -159,11 +162,11 @@ export function createGroupMigration(params: {
     return access && key?.keyId === access.keyId ? { key, access } : null
   }
 
-  /** 平文の行がなくなるまで続け、切り替え済みになったら true。止められたか、鍵を使えなければ false */
+  /** 平文の行がなくなるまで続け、切り替え済みになったら true。止められたか、鍵を使えないか、回る上限に達したら false */
   async function finish(groupId: string, shouldStop: () => boolean): Promise<boolean> {
     let idle = 0
     let seen = ""
-    for (;;) {
+    for (let round = 0; round < MAX_FINISH_ROUNDS; round += 1) {
       const current = shouldStop() ? null : await currentAccess(groupId)
       if (!current) return false
       const { key, access } = current
@@ -187,6 +190,7 @@ export function createGroupMigration(params: {
       }
       if (idle >= MAX_IDLE_ROUNDS) throw new MigrationStalledError()
     }
+    return false
   }
 
   /** 1 つのグループの失敗でほかを止めず、最後に、最初の失敗を投げる */

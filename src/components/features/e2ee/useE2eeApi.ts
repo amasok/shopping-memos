@@ -92,6 +92,8 @@ export function useE2eeApi(userId: string | null) {
         cancel: (input: InviteInputs["cancel"]) => client.groupInvites.cancel.mutate({ ...input, expectedUserId }),
         requestJoin: (input: InviteInputs["requestJoin"]) =>
           client.groupInvites.requestJoin.mutate({ ...input, expectedUserId }),
+        requestRekey: (input: InviteInputs["requestRekey"]) =>
+          client.groupInvites.requestRekey.mutate({ ...input, expectedUserId }),
         decline: (input: InviteInputs["decline"]) => client.groupInvites.decline.mutate({ ...input, expectedUserId }),
         listRequests: (input: InviteInputs["listRequests"]) =>
           client.groupInvites.listRequests.query({ ...input, expectedUserId }),

@@ -16,7 +16,9 @@ import {
   type GroupKeyCopy,
   type GroupKeyStore,
   type JoinRequestCopy,
+  type RekeyRequestCopy,
 } from "../../domain/groupKeyCopy"
+import { JOIN_REQUEST_TTL_MS } from "../../domain/groupInvite"
 import type { DeviceKeys } from "./deviceKeys"
 import { openChain, receiveChain, wipe, type ServerChainLink } from "./groupChain"
 
@@ -89,6 +91,10 @@ export interface GroupKeyView {
   goneKey(keyId: string): GroupValueKey | null
 }
 
+/** 鍵待ちか（自分の鍵は開いているのに、メンバーのグループの今の鍵を持っていない） */
+export const isWaitingForKey = (view: GroupKeyView, groupId: string): boolean =>
+  view.isReady() && view.isMember(groupId) && !view.isPlain(groupId) && view.currentKey(groupId) === null
+
 /** 今もメンバーのグループの、知っている状態 */
 export type MemberGroup = Pick<GroupKeyCopy, "groupId" | "state" | "plainSynced" | "rotationNeeded">
 
@@ -154,13 +160,19 @@ function replaceCopy(copies: GroupKeyCopies, next: GroupKeyCopy): GroupKeyCopies
   return { ...copies, groups: [...others, next] }
 }
 
+const withoutRekey = (copies: GroupKeyCopies, groupId: string): GroupKeyCopies => ({
+  ...copies,
+  rekeyRequests: copies.rekeyRequests?.filter((request) => request.groupId !== groupId),
+})
+
 export function createGroupKeyring(params: {
   userId: string
   api: GroupKeyApi
   keys: Pick<DeviceKeys, "currentKey">
   store: GroupKeyStore
+  now?: () => number
 }) {
-  const { userId, api, keys, store } = params
+  const { userId, api, keys, store, now: clock = Date.now } = params
   let loaded: Loaded = { copies: NO_GROUP_KEYS, dataKey: null, held: new Map() }
   const listeners = new Set<() => void>()
   /** 自分が承認できる申し込みの件数（最後の同期の応答。0 件のグループは入れない） */
@@ -279,6 +291,9 @@ export function createGroupKeyring(params: {
     if (mine !== loads) await latest
   }
 
+  /** 渡し直しの申し込みの期限の内か（期限の切れた申し込みは、サーバーでも承認できない） */
+  const isRekeyActive = (request: RekeyRequestCopy): boolean => clock() - request.requestedAt < JOIN_REQUEST_TTL_MS
+
   async function update(change: (current: GroupKeyCopies) => GroupKeyCopies): Promise<void> {
     await store.update(change)
     await load()
@@ -307,17 +322,24 @@ export function createGroupKeyring(params: {
       const before = copiesBefore.groups.find((copy) => copy.groupId === groupId)
       const copy = base(before ?? newCopy(groupId))
       const joinRequest = joinRequestFor(copy, copiesBefore)
+      const rekeyRequest = copiesBefore.rekeyRequests?.find((request) => request.groupId === groupId && isRekeyActive(request))
       let usedRequest: string | null = null
+      let isRekeyed = false
       const received = await receiveChain({
         dataKey: key.key,
         userId,
         groupId,
         local: copy.chain,
         server: chain,
-        trustsFirstKey(version) {
+        trustsFirstKey({ version, sealed, publicKey }) {
           if (version === 1 && copy.plainSynced && copy.knownVersion === 0) return true
           // 抜けた後に入り直したときも、知っている版より古い鍵は受け取らない
-          if (!joinRequest || version < copy.knownVersion) return false
+          if (version < copy.knownVersion) return false
+          if (rekeyRequest?.publicKey === publicKey && !rekeyRequest.seenSealed.includes(sealed)) {
+            isRekeyed = true
+            return true
+          }
+          if (!joinRequest) return false
           usedRequest = joinRequest.inviteId
           return true
         },
@@ -337,9 +359,14 @@ export function createGroupKeyring(params: {
         const left = copies.joinRequests?.filter(({ inviteId }) => inviteId !== usedRequest)
         // 申し込みの手がかりは 1 回だけ使う。ほかのグループの鍵を受け取るのに、先に使われていたらやり直す
         const isRequestGone = usedRequest !== null && left?.length === copies.joinRequests?.length
-        isOvertaken = !isSame(now, before) || isRequestGone
-        if (isOvertaken || isSame(now, next)) return copies
-        return replaceCopy(usedRequest === null ? copies : { ...copies, joinRequests: left }, next)
+        const isRekeyGone = isRekeyed && !copies.rekeyRequests?.some((request) => isSame(request, rekeyRequest))
+        isOvertaken = !isSame(now, before) || isRequestGone || isRekeyGone
+        if (isOvertaken) return copies
+        // 今の鍵が届いたら（QR など、ほかの道でも）、渡し直しの手がかりを残さない
+        const isDone = (isRekeyed || current !== undefined) && copies.rekeyRequests?.some((request) => request.groupId === groupId)
+        if (isSame(now, next) && !isDone) return copies
+        const rest: GroupKeyCopies = usedRequest === null ? copies : { ...copies, joinRequests: left }
+        return replaceCopy(isDone ? withoutRekey(rest, groupId) : rest, next)
       })
       if (!isOvertaken) return
     }
@@ -492,6 +519,42 @@ export function createGroupKeyring(params: {
     hasJoinRequest: async (inviteId: string): Promise<boolean> =>
       (await store.read()).joinRequests?.some((request) => request.inviteId === inviteId && !request.isSettled) ?? false,
 
+    /**
+     * 鍵の渡し直しを申し込む前に呼ぶ。承認で届く鍵を、この端末で 1 回だけ受け取れるようにする。
+     * 送り直すときは、前に覚えた「申し込む前から届いていた鍵」のまま使う（その間に承認されて届いた鍵を受け取れるように）。
+     * 期限の切れた記録は使わず、覚え直す
+     */
+    async noteRekeyRequest(groupId: string, publicKey: string): Promise<void> {
+      const { chain } = await api.getState({ groupId })
+      const seenSealed = chain.flatMap(({ sealed }) => (sealed ? [sealed] : []))
+      await update((copies) => {
+        const known = copies.rekeyRequests?.find((request) => request.groupId === groupId)
+        if (known?.publicKey === publicKey && isRekeyActive(known)) return copies
+        const others = copies.rekeyRequests?.filter((request) => request.groupId !== groupId) ?? []
+        const request = { groupId, publicKey, seenSealed, requestedAt: clock(), isSent: false }
+        return { ...copies, rekeyRequests: [...others, request] }
+      })
+    },
+
+    /** 渡し直しの申し込みを、サーバーが受け付けたか断ったかを覚える。断られても、前に受け付けられた申し込みは残す */
+    settleRekeyRequest: (groupId: string, isAccepted: boolean): Promise<void> =>
+      update((copies) => {
+        const request = copies.rekeyRequests?.find((other) => other.groupId === groupId)
+        if (!request || (!isAccepted && request.isSent)) return copies
+        const { rekeyRequests: others = [], ...rest } = withoutRekey(copies, groupId)
+        return { ...rest, rekeyRequests: isAccepted ? [...others, { ...request, requestedAt: clock(), isSent: true }] : others }
+      }),
+
+    /**
+     * この端末から、今の公開鍵で渡し直しを申し込んだ日時。受け付けられていない・期限が切れた・もう鍵が届いた・
+     * 申し込んだ後に公開鍵が替わった（承認されても受け取れない）なら null
+     */
+    async rekeyRequestedAt(groupId: string, publicKey: string): Promise<number | null> {
+      const request = (await store.read()).rekeyRequests?.find((other) => other.groupId === groupId)
+      if (!request?.isSent || request.publicKey !== publicKey || !isRekeyActive(request)) return null
+      return request.requestedAt
+    },
+
     /** 自分が承認できる申し込みの件数（グループごと。替わると別のオブジェクトになる） */
     getRequestCounts: (): ReadonlyMap<string, number> => requestCounts,
 
@@ -549,6 +612,9 @@ export function createGroupKeyring(params: {
           (request) => !request.isSettled || next.groups.some((copy) => mayBeJoined(copy, request))
         )
         if (joinRequests) next.joinRequests = joinRequests
+        // サーバーは、抜けた人の申し込みを消す。戻されたときは申し込み直してもらう
+        const rekeyRequests = copies.rekeyRequests?.filter(({ groupId }) => members.has(groupId))
+        if (rekeyRequests) next.rekeyRequests = rekeyRequests
         return isSame(copies, next) ? copies : next
       })
       const counts = new Map((states ?? []).flatMap((state) => state.approvableRequests > 0 ? [[state.id, state.approvableRequests]] : []))

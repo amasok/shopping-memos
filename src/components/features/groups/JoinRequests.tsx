@@ -14,7 +14,10 @@ import { ConfirmationNumber } from "./ConfirmationNumber"
 import { inviteErrorMessage } from "./inviteMessages"
 import { retryWithNewKey } from "./retryWithNewKey"
 
-/** 暗号化したグループへの、参加の申し込みの承認（オーナーだけ。#300。design-invite.md の「メールと承認」） */
+/**
+ * 暗号化したグループの、申し込みの承認（#300）。参加はオーナーだけ（design-invite.md の「メールと承認」）、鍵の渡し直しは
+ * 鍵を持つメンバーならだれでも承認できる（design.md の D6）。自分が承認できるものだけを、サーバーが返す
+ */
 export function JoinRequests({
   groupId,
   userId,
@@ -39,8 +42,7 @@ export function JoinRequests({
   const { data, isError, refetch } = useQuery({
     queryKey,
     queryFn: async () => {
-      const all = await api.groupInvites.listRequests({ groupId })
-      const requests = await withConfirmationNumbers(all.filter(({ kind }) => kind === "join"))
+      const requests = await withConfirmationNumbers(await api.groupInvites.listRequests({ groupId }))
       // 見せていた番号が替わったら、承認の前にもう一度確かめてもらう
       const before = queryClient.getQueryData<{ userId: string; confirmation: string | null; isChanged: boolean }[]>(queryKey)
       return requests.map((request) => {
@@ -67,6 +69,8 @@ export function JoinRequests({
   }, [count, disabled, refetch])
 
   const nameOf = ({ name, email }: Pick<Request, "name" | "email">) => name || email
+  /** 鍵をなくしたメンバーからの申し込みか */
+  const isRekey = ({ kind }: Pick<Request, "kind">) => kind === "rekey"
 
   const run = async (request: Request, work: () => Promise<unknown>) => {
     setBusyId(request.userId)
@@ -89,7 +93,9 @@ export function JoinRequests({
     run(request, async () => {
       if (!groupKeyring) throw new GroupKeyWaitingError()
       await retryWithNewKey(sync, () => approveRequest(groupKeyring, api.groupInvites, groupId, request))
-      showToast({ message: `${nameOf(request)}さんが参加しました` })
+      showToast({
+        message: isRekey(request) ? `${nameOf(request)}さんに鍵を渡しました` : `${nameOf(request)}さんが参加しました`,
+      })
     })
 
   // 申し込みがあると知らせておいて、読めなかったときに何も出ないままにしない
@@ -118,9 +124,14 @@ export function JoinRequests({
           <li key={request.userId} className="rounded-xl bg-white p-4 shadow-sm" data-testid="join-request">
             <p className="break-words font-semibold text-gray-900">{request.name || "（名前なし）"}</p>
             <p className="break-all text-sm text-gray-500">{request.email}</p>
+            {isRekey(request) && (
+              <p className="mt-1 text-sm text-gray-700">グループのメンバーです。鍵を渡してほしいと申し込んでいます</p>
+            )}
             {request.confirmation === null ? (
               <p className="mt-2 text-sm font-medium text-red-600">
-                この申し込みは承認できません。断って、もう一度招待してください
+                {isRekey(request)
+                  ? "この申し込みは承認できません。断って、もう一度申し込んでもらってください"
+                  : "この申し込みは承認できません。断って、もう一度招待してください"}
               </p>
             ) : (
               <>
@@ -131,7 +142,9 @@ export function JoinRequests({
                 )}
                 <ConfirmationNumber value={request.confirmation} />
                 <p className="mt-1 text-sm text-gray-500">
-                  招待した人の申し込みか、名前とアドレスを確かめてから承認してください。電話などで番号を確かめると、より安全です
+                  {isRekey(request)
+                    ? "本人が申し込んだのか、確かめてから承認してください。電話などで番号を確かめると、より安全です"
+                    : "招待した人の申し込みか、名前とアドレスを確かめてから承認してください。電話などで番号を確かめると、より安全です"}
                 </p>
               </>
             )}
@@ -167,7 +180,11 @@ export function JoinRequests({
           if (target) void run(target, () => api.groupInvites.reject({ groupId, userId: target.userId }))
         }}
         title="申し込みを断る"
-        message={`${rejecting ? nameOf(rejecting) : ""}さんの申し込みを断りますか？この人への招待も取り消されます。`}
+        message={`${rejecting ? nameOf(rejecting) : ""}さんの申し込みを断りますか？${
+          rejecting && isRekey(rejecting)
+            ? "メンバーのままで、もう一度申し込めます。"
+            : "この人への招待も取り消されます。"
+        }`}
         confirmLabel="断る"
         confirmVariant="danger"
       />

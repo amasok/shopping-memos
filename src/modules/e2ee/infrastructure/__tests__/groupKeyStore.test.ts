@@ -34,6 +34,19 @@ describe("userGroupKeyStore", () => {
     expect((await store.read()).groups.map(({ groupId }) => groupId).sort()).toEqual(["g1", "g2"])
   })
 
+  it("参加と渡し直しの申し込みの記録も、書いたとおりに読める", async () => {
+    await getUserDb(USER).open()
+    const store = userGroupKeyStore(USER)
+    const copies = {
+      groups: [copyOf("g1")],
+      isStale: false,
+      joinRequests: [{ inviteId: "i1", memberOf: [], isSettled: false }],
+      rekeyRequests: [{ groupId: "g1", publicKey: "pk", seenSealed: ["s"], requestedAt: 1, isSent: true }],
+    }
+    await store.update(() => copies)
+    expect(await store.read()).toEqual(copies)
+  })
+
   it("端末の DB がなければ、読み書きのために作らない", async () => {
     const store = userGroupKeyStore(USER)
     expect(await store.update(adding("g1"))).toEqual(NO_GROUP_KEYS)
