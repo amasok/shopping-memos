@@ -14,12 +14,22 @@ import {
 /** 認証の記録の掃除の動かし方（#306 の D6）。消える行は login-history.db.test.ts で確かめる */
 const NOW = new Date("2026-12-22T03:00:00.000Z")
 const HOUR = 60 * 60 * 1000
-const TABLES = ["login_events", "otp_events", "auth_record_views", "auth_sessions", "auth_verifications"]
+const TABLES = [
+  "login_events",
+  "otp_events",
+  "auth_record_views",
+  "auth_sessions",
+  "auth_verifications",
+  // グループの招待と QR（#300）。対の申し込みは、消えた招待があるときだけ消す
+  "group_email_invites",
+  "group_qr_invites",
+]
 
 /** delete した表の名前を記録する偽の DB。failing の表では DB のエラーになる */
 function fakeDb(failing: string[] = []) {
   const deleted: string[] = []
   const db = {
+    transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
     delete(table: Table) {
       const name = getTableName(table)
       return {
@@ -43,7 +53,7 @@ beforeEach(() => {
 afterEach(() => log.mockRestore())
 
 describe("認証の記録の掃除", () => {
-  it("5 つの表を 1 つずつ消す", async () => {
+  it("7 つの表を 1 つずつ消す", async () => {
     const { db, deleted } = fakeDb()
     await purgeAuthRecords(db, NOW)
     expect(deleted).toEqual(TABLES)

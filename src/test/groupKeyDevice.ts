@@ -19,7 +19,11 @@ import {
   type IdentityKey,
 } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import { KeyResetService } from "@/modules/e2ee/application/services/KeyResetService"
+import { DrizzleKeySetRepository } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import type { RegisterIdentityInput } from "@/shared/schemas/groupKeys"
+
+const DAY_MS = 24 * 60 * 60 * 1000
 
 /** グループの鍵（#300）の実 DB のテストで使う、端末の役。鍵と包みは本物の暗号の部品で作る */
 export interface TestDevice {
@@ -97,6 +101,21 @@ export async function startInput(key: GroupKey, by: TestDevice, others: readonly
 /** 今の鍵を持つことの証し */
 export async function accessOf(key: GroupKey) {
   return { groupId: key.groupId, keyId: key.keyId, accessValue: await deriveGroupAccessValue(key) }
+}
+
+/** 登録した公開鍵の持ち主だと示す入力（参加・渡し直しの申し込み） */
+export function applicant({ identity }: TestDevice) {
+  return { identityProof: identity.proof, publicKey: identity.publicKey }
+}
+
+/** 作り直しを、猶予が過ぎた申し込みがあるものとして実行する（本物の service を通す） */
+export async function runReset(db: DrizzleDB, userId: string): Promise<{ generation: number }> {
+  const now = Date.now()
+  await db
+    .update(schema.e2eeKeySets)
+    .set({ resetRequestedAt: new Date(now - 8 * DAY_MS), resetExecuteAfter: new Date(now - DAY_MS / 24) })
+    .where(eq(schema.e2eeKeySets.userId, userId))
+  return new KeyResetService({ repository: new DrizzleKeySetRepository(db) }).execute(userId)
 }
 
 /** current の次の版の鍵と、入れ替えの入力 */

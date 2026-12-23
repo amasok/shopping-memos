@@ -13,6 +13,10 @@ vi.mock(
     groupRepository: { findByUserId: state.findByUserId },
   }),
 )
+vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", async (orig) => ({
+  ...(await orig<typeof import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")>()),
+  readKeySet: async () => null,
+}))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({
   dataMergeService: { merge: state.merge },
 }))

@@ -23,6 +23,8 @@ const REMOVED = [
   "catalog.getItems", "catalog.getItem", "catalog.createItem", "catalog.updateItem", "catalog.deleteItem",
   "catalog.markItemAsPurchased", "catalog.markItemAsUnpurchased", "catalog.getTag", "catalog.createTag",
   "catalog.updateTag", "catalog.deleteTag",
+  // 招待リンク（#300）
+  "identity.inviteMember", "identity.acceptInvite",
 ]
 const GID = "22222222-2222-4222-8222-222222222222"
 const headers = { "content-type": "application/json", "x-real-ip": "198.51.100.9" }

@@ -151,5 +151,22 @@ describe.skipIf(!TEST_DB_URL)("移行済みの判定・包みの掃除・status�
       expect((column.versions["2"] ?? 0) - (before.columns[i].versions["2"] ?? 0)).toBe(expected)
     })
     for (const secret of ["牛乳", "e1.", item, migrated]) expect(JSON.stringify(after)).not.toContain(secret)
+
+    // 消えたグループの鍵の値は、平文にも個人の鍵の値にも数えない。グループは状態ごとに数える（#300）
+    const group = await fixture.group(migrated)
+    await tx
+      .update(schema.groups)
+      .set({ encryptionStartedAt: new Date(), migratedAt: new Date(), rotationNeededAt: new Date() })
+      .where(eq(schema.groups.id, group))
+    await fixture.rows(migrated, null, `e1.g${"k".repeat(16)}.${"A".repeat(40)}`)
+    const later = await readE2eeStatus(tx)
+    const [name, nameBefore] = [later.columns[0], after.columns[0]]
+    expect(name.groupEncrypted - nameBefore.groupEncrypted).toBe(1)
+    expect([name.plaintext, name.encrypted]).toEqual([nameBefore.plaintext, nameBefore.encrypted])
+    expect(later.groups).toEqual({
+      ...after.groups,
+      encrypted: after.groups.encrypted + 1,
+      rotationNeeded: after.groups.rotationNeeded + 1,
+    })
   }
 })

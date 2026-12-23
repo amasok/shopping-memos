@@ -329,6 +329,77 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     expect(results[0].sentLast24h).toBe(71)
   })
 
+  describe("グループの招待のメールの上限（#300）", () => {
+    // 全体の上限はほかの記録も数えるので、テストごとに離れた時計で確かめる
+    let days = 100
+    const setupInvite = () => {
+      const { repo } = setup()
+      const address = () => {
+        const email = `${crypto.randomUUID()}@example.com`
+        hashes.push(repo.hashEmail(email))
+        return email
+      }
+      days += 10
+      return { repo, address, ip: () => crypto.randomUUID(), now: new Date(Date.now() + days * DAY) }
+    }
+
+    it("アカウントや IP を増やして同時に送っても、全体で 30 通を超えない", async () => {
+      const { repo, address, ip, now } = setupInvite()
+      const results = await Promise.all(
+        Array.from({ length: 50 }, () => repo.guardGroupInvite({ inviter: address(), recipient: address(), ip: ip() }, now))
+      )
+      expect(results.filter((r) => r === "send")).toHaveLength(30)
+      expect(results.filter((r) => r === "unavailable")).toHaveLength(20)
+      // 24 時間たてば、また送れる
+      const later = new Date(now.getTime() + DAY + MIN)
+      expect(await repo.guardGroupInvite({ inviter: address(), recipient: address(), ip: ip() }, later)).toBe("send")
+    })
+
+    it("同時に送っても、送る人は 10 通、IP は 20 通を超えない", async () => {
+      const bySender = setupInvite()
+      const inviter = bySender.address()
+      const sent = await Promise.all(
+        Array.from({ length: 15 }, () =>
+          bySender.repo.guardGroupInvite({ inviter, recipient: bySender.address(), ip: bySender.ip() }, bySender.now)
+        )
+      )
+      expect(sent.filter((r) => r === "send")).toHaveLength(10)
+
+      const byIp = setupInvite()
+      const ip = byIp.ip()
+      const fromIp = await Promise.all(
+        Array.from({ length: 25 }, () =>
+          byIp.repo.guardGroupInvite({ inviter: byIp.address(), recipient: byIp.address(), ip }, byIp.now)
+        )
+      )
+      expect(fromIp.filter((r) => r === "send")).toHaveLength(20)
+    })
+
+    it("宛先は 3 通まで。当たったときも送る人の回数に数え、招待した人の残りから見分けられない", async () => {
+      const { repo, address, ip, now } = setupInvite()
+      const recipient = address()
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => repo.guardGroupInvite({ inviter: address(), recipient, ip: ip() }, now))
+      )
+      expect(results.sort()).toEqual(["send", "send", "send", "silent", "silent"])
+      const inviter = address()
+      for (let i = 0; i < 10; i++) {
+        expect(await repo.guardGroupInvite({ inviter, recipient, ip: ip() }, now)).toBe("silent")
+      }
+      expect(await repo.guardGroupInvite({ inviter, recipient, ip: ip() }, now)).toBe("unavailable")
+    })
+
+    it("記録にアドレスは残らず、送ったぶんだけが送信数の監視に入る", async () => {
+      const { repo, address, ip, now } = setupInvite()
+      const [inviter, recipient] = [address(), address()]
+      for (let i = 0; i < 4; i++) await repo.guardGroupInvite({ inviter, recipient, ip: ip() }, now)
+      const logged = [...(await rows(repo, inviter)), ...(await rows(repo, recipient))]
+      expect(logged).toHaveLength(7)
+      expect(JSON.stringify(logged)).not.toContain("@example.com")
+      expect((await repo.checkAlert(now)).sentLast24h).toBe(3)
+    })
+  })
+
   it("掃除は、送信のついでにプロセス（インスタンス）ごとに 1 日 1 回だけ呼ぶ", async () => {
     // 同じ DB をほかのテストのファイルも並列に使うので、DB の行ではなく呼び出しの回数で確かめる
     const { repo, email } = setup()

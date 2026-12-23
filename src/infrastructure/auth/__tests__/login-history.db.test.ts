@@ -439,8 +439,9 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const remove = vi.spyOn(appDb, "delete")
       const page = await caller.pull({ protocolVersion: 2 })
       await vi.waitFor(async () => expect(await historyOf(user)).toHaveLength(0), { timeout: 10_000 })
-      // 5 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように）
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(5), { timeout: 10_000 })
+      // 6 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように。
+      // メールの招待は、対になる申し込みと一緒にトランザクションの中で消すので数えない）
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(6), { timeout: 10_000 })
 
       // 次の日。削除がすべて DB のエラーになる
       await addHistory(user, ago(91))
@@ -454,7 +455,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
         },
       })) as never)
       const next = await caller.pull({ protocolVersion: 2 })
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(5), { timeout: 10_000 })
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(6), { timeout: 10_000 })
       expect(next.changes).toEqual(page.changes)
       expect(next.memberships).toEqual(page.memberships)
       expect(logs()).toContain("の削除に失敗しました")

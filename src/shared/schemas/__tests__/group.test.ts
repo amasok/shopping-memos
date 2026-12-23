@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest"
 import {
   createGroupSchema,
-  inviteMemberSchema,
-  acceptInviteSchema,
+  updateGroupSchema,
   groupRoleSchema,
   setInviteEnabledSchema,
   joinByInviteCodeSchema,
@@ -37,39 +36,37 @@ describe("createGroupSchema", () => {
   })
 })
 
-describe("inviteMemberSchema", () => {
-  it("有効なgroupIdを受け入れる", () => {
-    const input = { groupId: "550e8400-e29b-41d4-a716-446655440000" }
+describe("グループの名前の暗号文 (#300)", () => {
+  const KEY = "A".repeat(16)
+  const OTHER = "B".repeat(16)
+  const id = "550e8400-e29b-41d4-a716-446655440000"
+  const value = (keyId: string, bytes = 64) => `e1.g${keyId}.${Buffer.alloc(bytes, 1).toString("base64url")}`
+  const b32 = Buffer.alloc(32, 2).toString("base64url")
 
-    const result = inviteMemberSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
+  it("50 文字を超える暗号文でも、名前の変更に使える", () => {
+    expect(value(KEY).length).toBeGreaterThan(50)
+    expect(updateGroupSchema.safeParse({ id, name: value(KEY) }).success).toBe(true)
   })
 
-  it("無効なUUIDを拒否する", () => {
-    const input = { groupId: "invalid" }
-
-    const result = inviteMemberSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-})
-
-describe("acceptInviteSchema", () => {
-  it("有効なトークンを受け入れる", () => {
-    const input = { token: "abc123xyz" }
-
-    const result = acceptInviteSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
+  it("大きすぎる暗号文と、暗号文に見せかけた長い平文を断る", () => {
+    expect(updateGroupSchema.safeParse({ id, name: value(KEY, 4000) }).success).toBe(false)
+    expect(updateGroupSchema.safeParse({ id, name: `e1.g${KEY}.${"あ".repeat(60)}` }).success).toBe(false)
   })
 
-  it("空のトークンを拒否する", () => {
-    const input = { token: "" }
+  it("鍵を付けずに作るときは、暗号文の名前を断る", () => {
+    expect(createGroupSchema.safeParse({ name: value(KEY) }).success).toBe(false)
+  })
 
-    const result = acceptInviteSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
+  it("鍵を付けて作るときは、その鍵の名前だけを受け付ける", () => {
+    const self = {
+      publicKey: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString("base64url"),
+      selfWrapped: `w1.${Buffer.alloc(60, 1).toString("base64url")}`,
+      memberProof: b32,
+    }
+    const encryption = { groupId: id, identityProof: b32, keyId: KEY, accessHash: b32, self }
+    expect(createGroupSchema.safeParse({ name: value(KEY), encryption }).success).toBe(true)
+    expect(createGroupSchema.safeParse({ name: value(OTHER), encryption }).success).toBe(false)
+    expect(createGroupSchema.safeParse({ name: "家族", encryption }).success).toBe(false)
   })
 })
 

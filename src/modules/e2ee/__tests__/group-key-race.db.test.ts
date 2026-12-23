@@ -7,6 +7,7 @@ import {
   encryptRows,
   identityInput,
   rotation,
+  runReset,
   startInput,
   type TestDevice,
 } from "@/test/groupKeyDevice"
@@ -234,17 +235,8 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
       const { devices, groupId, key } = await startedGroup(2)
       const [a, b] = devices
       const { next, input } = await rotation(key, a, [b])
-      // 作り直しの実行のうち、鍵の組を FOR UPDATE で取って世代を上げ、公開鍵と包みを消すところ（1.7 で service に入る）
-      const reset = db.transaction(async (tx) => {
-        await tx.select().from(schema.e2eeKeySets).where(eq(schema.e2eeKeySets.userId, b.userId)).for("update")
-        await tx
-          .update(schema.e2eeKeySets)
-          .set({ generation: 2, authKeyHash: null })
-          .where(eq(schema.e2eeKeySets.userId, b.userId))
-        await tx.delete(schema.e2eeIdentityKeys).where(eq(schema.e2eeIdentityKeys.userId, b.userId))
-        await tx.delete(schema.e2eeGroupKeyWraps).where(eq(schema.e2eeGroupKeyWraps.userId, b.userId))
-      })
-      const [rotated] = await Promise.allSettled([keys.rotate(a.userId, input), reset])
+      const [rotated, reset] = await Promise.allSettled([keys.rotate(a.userId, input), runReset(db, b.userId)])
+      expect(reset).toMatchObject({ status: "fulfilled", value: { generation: 2 } })
       // どちらが先でも、作り直した B あての包みは残らない
       const all = [...(await wrapsOf(key.keyId)), ...(await wrapsOf(next.keyId))]
       expect(all.filter((w) => w.userId === b.userId)).toEqual([])
@@ -260,16 +252,65 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
   })
 
   it("切り替えを始めるのと、メンバーが抜けるのが重なっても、止まらずに終わる", async () => {
-    const leave = (userId: string) => db.delete(schema.groupMembers).where(eq(schema.groupMembers.userId, userId))
+    const { groupRepository } = await import("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository")
     for (let i = 0; i < ROUNDS; i++) {
       const [a, b] = [await device(), await device()]
       const groupId = await fixture.group(a.userId, b.userId)
       const input = await startInput(generateGroupKey(groupId, 1), a, [b])
-      const [started] = await Promise.allSettled([keys.start(a.userId, input), leave(b.userId)])
+      const [started, left] = await Promise.allSettled([
+        keys.start(a.userId, input),
+        groupRepository.removeMember(groupId, b.userId),
+      ])
+      expect(left.status).toBe("fulfilled")
+      // 切り替えの後に抜けたなら、鍵の入れ替えを待つ
+      if (started.status === "fulfilled") expect((await groupOf(groupId)).rotationNeededAt).not.toBeNull()
       if (started.status === "rejected") {
         expect(started.reason).toMatchObject({ code: "E2EE_GROUP_MEMBERS_CHANGED" })
         expect((await groupOf(groupId)).encryptionStartedAt).toBeNull()
       }
+    }
+  })
+
+  it("切り替えの完了と、メンバーの作り直しが、同じ操作の記録を消しても、デッドロックにならない", async () => {
+    // 利用者の索引（user_id, synced_at）の順に消す計画を選ばせる。行の入った順（グループの側が消す順）とは逆になる
+    const postgres = (await import("postgres")).default
+    const application = `reversed_${crypto.randomUUID().slice(0, 8)}`
+    const planned = postgres(TEST_DB_URL!, {
+      max: 2, prepare: false, onnotice: () => {},
+      connection: { application_name: application, enable_seqscan: "off", enable_bitmapscan: "off", jit: "off" } as never,
+    })
+    const plannedDb = (await import("drizzle-orm/postgres-js")).drizzle(planned, { schema })
+    const { devices, groupId, key } = await startedGroup(2)
+    const [a, b] = devices
+    const access = await accessOf(key)
+    const { rows } = await migration.pendingRows(a.userId, access, 100)
+    await migration.reencrypt(a.userId, access, (await encryptRows(key, rows)) as never)
+    const [entityId, now] = [crypto.randomUUID(), Date.now()]
+    await db.insert(schema.items).values({ id: entityId, name: `e1.g${key.keyId}.${"A".repeat(40)}`, userId: a.userId, groupId })
+    const operations = Array.from({ length: 9 }, (_, i) => ({
+      id: crypto.randomUUID(), userId: b.userId, entity: "item", entityId, operation: "update", payload: "{}",
+      syncedAt: new Date(now - i * 1000),
+    }))
+    await db.insert(schema.syncOperations).values(operations)
+    try {
+      const completing = new GroupMigrationService({ repository: new DrizzleGroupKeyRepository(plannedDb) })
+      let results!: Promise<PromiseSettledResult<unknown>[]>
+      // 真ん中の行を押さえて、両方が途中まで進んで待つのを確かめてから放す
+      await client.begin(async (tx) => {
+        await tx`SELECT id FROM sync_operations WHERE id = ${operations[4].id} FOR UPDATE`
+        results = Promise.allSettled([completing.complete(a.userId, access), runReset(plannedDb, b.userId)])
+        await expect
+          .poll(
+            async () =>
+              (await client`SELECT 1 FROM pg_stat_activity WHERE application_name = ${application} AND wait_event_type = 'Lock'`).length,
+            { timeout: 10_000 }
+          )
+          .toBe(2)
+      })
+      expect((await results).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"])
+      expect(await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, b.userId))).toEqual([])
+    } finally {
+      await planned.end()
     }
   })
 
