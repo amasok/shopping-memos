@@ -67,9 +67,9 @@ async function snapshotRemaining(sql: postgres.Sql) {
 }
 
 describe("migration 0014 の SQL", () => {
-  it("3 つの表の DROP だけで、CASCADE も IF EXISTS も付けない", () => {
+  it("ロックの待ちの上限と 3 つの表の DROP だけで、CASCADE も IF EXISTS も付けない", () => {
     const statements = readStatements(TARGET_TAG).map((statement) => statement.replace(/^\s*--.*$/gm, "").trim())
-    expect(statements).toEqual(DROPPED.map((name) => `DROP TABLE "${name}";`))
+    expect(statements).toEqual(["SET LOCAL lock_timeout = '5s';", ...DROPPED.map((name) => `DROP TABLE "${name}";`)])
   })
 })
 

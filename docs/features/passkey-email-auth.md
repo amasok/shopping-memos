@@ -446,8 +446,9 @@ Preview の URL は、develop ブランチの固定 URL（#347 から `list-dev.
 
 - `users.email_verified`・`users.image` の列の DROP と、`users.name` の `NOT NULL DEFAULT ''`
 - Google の環境変数と `AUTH_SECRET`（`.env.example` の記述を含む）、Google Cloud Console の OAuth クライアントの削除
+- 「各リリースの共通手順」で作った Neon のバックアップのブランチが残っていれば消す（中の Auth.js の表は、本番の DROP では消えない）
 - ログイン画面の移行の案内（`src/components/auth/otpMessages.ts`）の削除
-- `AGENTS.md`・`docs/INFRASTRUCTURE.md` などに残る Auth.js・Google ログインの記述の更新、#49 の本文の更新
+- `AGENTS.md`・`docs/INFRASTRUCTURE.md`・`docs/design-doc.md`（構成の図と認証の行）などに残る Auth.js・Google ログインの記述の更新、#49 の本文の更新
 
 **そのほか**
 
