@@ -321,6 +321,124 @@ describe("行が端末から消えた後の変更", () => {
   })
 })
 
+describe("端末がまだ状態を知らないグループ", () => {
+  /** 前の版のアプリが、平文のグループの行と変更を残した DB */
+  async function leftByOldApp() {
+    const device = await setup()
+    await db.items.add({ id: ITEM, name: "有精卵", quantity: 1, tagIds: [], groupId: GROUP, createdAt: new Date(TIME), updatedAt: new Date(TIME) })
+    await db.syncQueue.add({
+      id: crypto.randomUUID(), seq: 1, entity: "item", entityId: ITEM, type: "update", patch: { name: "有精卵" },
+      clientTime: TIME, status: "pending", retryCount: 0, groupScoped: true,
+    } as SyncQueueItem)
+    return device
+  }
+
+  it("切り替え済みになっていたら、平文を一度も送らずに状態と鍵を取り、今の鍵で送る", async () => {
+    const device = await leftByOldApp()
+    const key = generateGroupKey(GROUP, 1)
+    await device.server.putKey(key, "self")
+    await engine.sync()
+    expect(await nameOf(key, device.accepted[0])).toBe("有精卵")
+    expect(JSON.stringify(device.push.mock.calls)).not.toContain("有精卵")
+    expect(await queue()).toEqual([])
+  })
+
+  it("平文のままなら、状態を 1 回確かめて、今までどおり送る", async () => {
+    const device = await leftByOldApp()
+    device.server.addPlain(GROUP)
+    await engine.sync()
+    await engine.sync()
+    expect(device.accepted.map(({ patch }) => patch)).toEqual([{ name: "有精卵" }])
+    expect(device.server.api.getState).toHaveBeenCalledTimes(1)
+  })
+
+  it("状態を取れなければ、待たせたまま残す", async () => {
+    const device = await leftByOldApp()
+    await device.server.putKey(generateGroupKey(GROUP, 1), "none")
+    device.server.api.getState.mockRejectedValue(new Error("network"))
+    await engine.sync()
+    expect(device.accepted).toEqual([])
+    expect(engine.getState()).toMatchObject({ pendingCount: 1, failedCount: 0 })
+    expect((await db.items.get(ITEM))?.name).toBe("有精卵")
+  })
+
+  it("切り替わった後に消えていたら、個人の商品の変更として送る", async () => {
+    const device = await leftByOldApp()
+    await device.server.putKey(generateGroupKey(GROUP, 1), "self")
+    device.server.groups.get(GROUP)!.isMember = false
+    device.push.mockClear()
+    // 移行済みの利用者の個人の行に、平文は書けない
+    const strict = device.push.getMockImplementation()!
+    device.push.mockImplementationOnce(async ({ operations }) => ({
+      serverTime: TIME,
+      results: operations.map(({ opId }) => ({ opId, status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" }) as SyncPushResult),
+    }))
+    device.push.mockImplementation(strict)
+    await engine.sync()
+    await engine.sync()
+    const [{ entityId, patch }] = device.accepted
+    expect(await openRow(device.personal, "items", entityId, (patch as { name: string }).name)).toBe("有精卵")
+    expect(await queue()).toEqual([])
+  })
+})
+
+describe("同じ商品に、送信できなかった変更が残っているとき", () => {
+  /** グループが消えて、同じ商品に failed の変更が 1 件残る */
+  async function withFailed(write: (device: Device) => Promise<unknown>) {
+    const device = await encrypted()
+    await device.receive({ items: [serverItem(await groupValue(device.key, { table: "items", column: "name", rowId: ITEM }, "卵"))] })
+    await updateItem(device.store, { id: ITEM, name: "古い変更" })
+    await db.syncQueue.toCollection().modify({ status: "failed", lastError: "conflict" })
+    device.server.groups.get(GROUP)!.rotationNeeded = true
+    await write(device)
+    await engine.sync()
+    expect(await statuses()).toEqual(["failed", "waitingForKey"])
+    device.server.groups.get(GROUP)!.isMember = false
+    await device.receive()
+    return device
+  }
+
+  it("消えたグループの商品の名前の変更を、個人の変更として送る", async () => {
+    const device = await withFailed(({ store }) => updateItem(store, { id: ITEM, name: "玄米" }))
+    const [{ entityId, patch }] = device.accepted
+    expect(await openRow(device.personal, "items", entityId, (patch as { name: string }).name)).toBe("玄米")
+    expect(await statuses()).toEqual(["failed"])
+  })
+
+  it("値のない変更（削除）も 1 回だけ送り、同期が終わる", async () => {
+    const device = await withFailed(({ store }) => deleteItem(store, ITEM))
+    expect(device.accepted.map(({ type }) => type)).toEqual(["delete"])
+    expect(await statuses()).toEqual(["failed"])
+    expect(engine.getState().isSyncing).toBe(false)
+  })
+})
+
+describe("同期の途中で鍵が閉じる", () => {
+  it("消えたグループの変更も、送信できなかった変更にせずに待たせ、開くと送る", async () => {
+    const device = await encrypted()
+    await device.server.putKey(generateGroupKey(OTHER_GROUP, 1), "self")
+    await device.receive()
+    await createItem(device.store, egg)
+    await createItem(device.store, { ...egg, name: "塩", groupId: OTHER_GROUP })
+    await db.syncQueue.toCollection().modify({ status: "waitingForKey" })
+    device.server.groups.get(GROUP)!.isMember = false
+    await device.keyring.observe(...device.server.pulled())
+    await device.keyring.refresh()
+    await db.items.clear()
+    device.server.api.getState.mockImplementationOnce(async () => {
+      device.close()
+      throw new Error("network")
+    })
+    await engine.sync()
+    // 「塩」はもう今の鍵の値なので、状態を確かめ直せれば、鍵が閉じていても送れる
+    expect(await queue()).toMatchObject([{ status: "waitingForKey", groupId: GROUP }])
+    device.open()
+    await engine.sync()
+    expect(device.accepted).toHaveLength(2)
+    expect(await queue()).toEqual([])
+  })
+})
+
 describe("サーバーの偽り", () => {
   it("個人の商品にグループの ID を付けても、積んだ個人の値をグループの鍵で包み直さない", async () => {
     const device = await encrypted()

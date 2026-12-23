@@ -38,6 +38,8 @@ const scopeOfGroup = (groupId: string | undefined): OperationScope =>
  * わからなければ個人とみなす（グループの行ならサーバーが断るだけで、平文は漏れない）
  */
 export async function scopeOfOperation(db: ShoppingMemosDB, op: SyncQueueItem): Promise<OperationScope> {
+  // 消えたグループの操作を、個人の行への操作として包み直した（groupQueue.ts）。同じ行のほかの操作の印で、元に戻さない
+  if (op.groupScoped === false) return { isPersonal: true }
   let entityId: unknown = op.entityId
   let row: { groupId?: string } | undefined
   if (op.entity === "listItem") {

@@ -6,6 +6,7 @@ import { queryItems } from "@/hooks/data/catalogQueries"
 import { createItem, updateItem } from "@/infrastructure/local/catalogRepository"
 import { createClock } from "@/infrastructure/local/clock"
 import type { LocalStore } from "@/infrastructure/local/repository"
+import { addNewItemToList, createList } from "@/infrastructure/local/shoppingRepository"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { ShoppingMemosDB } from "@/lib/db"
 import { createFakeKeys, createFakeServer } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
@@ -135,6 +136,19 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
     await a.engine.sync()
     expect(await openServerName(next, item.id)).toBe("卵")
     expect(await a.local.syncQueue.count()).toBe(0)
+  })
+
+  it("オフラインで作ったリストとその商品も、入れ替わった鍵で順に保存される", async () => {
+    const { devices, groupId, key } = await groups.encrypted(2)
+    const a = await openApp(devices[0])
+    const list = await createList(a.store, { name: "週末", groupId })
+    const bread = await addNewItemToList(a.store, { listId: list.id, name: "パン", quantity: 1 })
+    const next = await rotate(devices[1], key, [devices[0]])
+    await a.engine.sync()
+    expect(await a.local.syncQueue.toArray()).toEqual([])
+    const [row] = await db.select().from(schema.listItems).where(eq(schema.listItems.listId, list.id))
+    expect(await openRow(next, "list_items", row.id, row.name)).toBe("パン")
+    expect(row.id).toBe(bread.id)
   })
 
   // Scenario: 鍵の入れ替えの間に変えた名前は失われない

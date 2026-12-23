@@ -242,7 +242,71 @@ describe("createGroupKeyring", () => {
     expect(view.goneKey(gone.keyId)).not.toBeNull()
     expect(view.currentKey(GROUP)).toBeNull()
     expect(view.goneKey(left.keyId)).toBeNull()
-    expect(memory.state.copies.groups.map(({ groupId }) => groupId)).toEqual([GROUP])
+    // 抜けたグループは、包みを消して、暗号化したグループだったという記録だけを残す
+    expect(memory.state.copies.groups.find(({ groupId }) => groupId === OTHER)).toMatchObject({
+      isMember: false, hasLeft: true, state: "encrypted", knownVersion: 1, chain: [],
+    })
+    expect(view.isGone(GROUP)).toBe(true)
+    expect(view.isGone(OTHER)).toBe(false)
+  })
+
+  it("所属から外してから平文のグループとして戻されても、平文とはみなさず、偽の版 1 の鍵も受け取らない", async () => {
+    server.addPlain(GROUP)
+    const keyring = newKeyring()
+    await pullAndRefresh(keyring)
+    await server.putKey(generateGroupKey(GROUP, 1), "self")
+    await pullAndRefresh(keyring)
+    server.groups.delete(GROUP)
+    await pullAndRefresh(keyring)
+
+    server.addPlain(GROUP)
+    await pullAndRefresh(keyring)
+    expect(keyring.getView().isPlain(GROUP)).toBe(false)
+    await server.putKey(generateGroupKey(GROUP, 1), "sealed")
+    await pullAndRefresh(keyring)
+    expect(keyring.getView().currentKey(GROUP)).toBeNull()
+  })
+
+  it("同じ版に偽の段を混ぜられても、持っている鍵を失わず、後から届く本物の鍵も受け取る", async () => {
+    const v1 = generateGroupKey(GROUP, 1)
+    const v2 = generateGroupKey(GROUP, 2)
+    await server.putKey(v1, "none")
+    await server.putKey(v2, "self", v1)
+    const { chain } = server.groups.get(GROUP)!
+    const empty = { previousWrapped: null, selfWrapped: null, sealed: null }
+    for (const version of [2, 3]) chain.unshift({ ...empty, keyId: generateGroupKey(GROUP, version).keyId, version })
+    const keyring = newKeyring()
+    await pullAndRefresh(keyring)
+    await keyring.refresh([GROUP])
+    expect(keyring.getView().keyOf(GROUP, v1.keyId)).not.toBeNull()
+    expect(keyring.getView().keyOf(GROUP, v2.keyId)).not.toBeNull()
+
+    const v3 = generateGroupKey(GROUP, 3)
+    const v4 = generateGroupKey(GROUP, 4)
+    await server.putKey(v3, "none", v2)
+    await server.putKey(v4, "sealed", v3)
+    await pullAndRefresh(keyring)
+    expect(keyring.getView().currentKey(GROUP)?.keyId).toBe(v4.keyId)
+    expect(keyring.getView().keyOf(GROUP, v1.keyId)).not.toBeNull()
+    // 開けなかった段は、写しに残さない
+    expect(memory.state.copies.groups[0].chain.map(({ keyId }) => keyId)).toEqual([v4, v3, v2, v1].map(({ keyId }) => keyId))
+  })
+
+  it("信じなかった偽の版 2 の後でも、本物の版 2 の鍵を受け取る", async () => {
+    const v1 = generateGroupKey(GROUP, 1)
+    await server.putKey(v1, "self")
+    const keyring = newKeyring()
+    await pullAndRefresh(keyring)
+    const honest = [...server.groups.get(GROUP)!.chain]
+    await server.putKey(generateGroupKey(GROUP, 2), "sealed")
+    await pullAndRefresh(keyring)
+    expect(keyring.getView().currentKey(GROUP)).toBeNull()
+
+    server.groups.get(GROUP)!.chain = honest
+    const real = generateGroupKey(GROUP, 2)
+    await server.putKey(real, "sealed", v1)
+    await pullAndRefresh(keyring)
+    expect(keyring.getView().currentKey(GROUP)?.keyId).toBe(real.keyId)
   })
 
   it("今もあるグループの鍵は、個人の行の鍵として返さない", async () => {

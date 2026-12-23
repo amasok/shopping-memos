@@ -62,7 +62,9 @@ export interface GroupKeyView {
   /** 切り替えが終わったと知っている（平文の値は受け取らない） */
   isEncrypted(groupId: string): boolean
   isMember(groupId: string): boolean
-  /** もうないグループで、残った行を読む鍵を持っている */
+  /** 状態を一度でも確かめたグループか（抜けた・消えたグループも含む） */
+  isKnown(groupId: string): boolean
+  /** もうないグループ。抜けたと確かめたものは除く（isStale の間は、どちらかまだ分からない） */
   isGone(groupId: string): boolean
   /** 本人の包みを読み直す必要が残っている（消えたグループの鍵が、まだ届いていないかもしれない） */
   isStale(): boolean
@@ -114,6 +116,7 @@ function withServerState(
   return {
     ...copy,
     isMember: true,
+    hasLeft: undefined,
     state: laterState(copy.state, server.state),
     currentKeyId: server.currentKeyId ?? copy.currentKeyId,
     rotationNeeded: server.rotationNeeded,
@@ -159,7 +162,11 @@ export function createGroupKeyring(params: {
     isPlain: (groupId) => (copyOf(groupId)?.state ?? "plain") === "plain",
     isEncrypted: (groupId) => copyOf(groupId)?.state === "encrypted",
     isMember: (groupId) => copyOf(groupId)?.isMember ?? false,
-    isGone: (groupId) => copyOf(groupId)?.isMember === false,
+    isKnown: (groupId) => copyOf(groupId) !== undefined,
+    isGone(groupId) {
+      const copy = copyOf(groupId)
+      return copy !== undefined && !copy.isMember && !copy.hasLeft
+    },
     isStale: () => loaded.copies.isStale,
     isRotating: (groupId) => copyOf(groupId)?.rotationNeeded ?? false,
     currentKeyId: (groupId) => copyOf(groupId)?.currentKeyId ?? null,
@@ -341,9 +348,14 @@ export function createGroupKeyring(params: {
     try {
       server = await api.getState({ groupId })
     } catch (error) {
-      // 抜けたか、消えた。次の pull の所属グループの一覧で片づける
-      if (codeOf(error) === E2EE_ERRORS.groupNotMember) return
-      throw error
+      if (codeOf(error) !== E2EE_ERRORS.groupNotMember) throw error
+      // 抜けたか、消えた。知っているグループは、次の pull の所属グループの一覧で片づける。知らないグループは一覧の差に
+      // 出ないので、ここで覚えて、どちらなのかを本人の包みで確かめる
+      await store.update((copies) => {
+        if (copies.groups.some((copy) => copy.groupId === groupId)) return copies
+        return { groups: [...copies.groups, { ...newCopy(groupId), isMember: false }], isStale: true }
+      })
+      return
     }
     const key = openKey()
     if (!key) {
@@ -360,7 +372,7 @@ export function createGroupKeyring(params: {
     await saveWrap(key, groupId)
   }
 
-  /** 本人の包みを読み直し、消えたグループの鍵を受け取り、抜けたグループの写しを消す */
+  /** 本人の包みを読み直し、消えたグループの鍵を受け取り、抜けたグループの包みの写しを消す */
   async function refreshWraps(key: ValueKey, identity: (wraps: MyWraps) => Promise<IdentityKey | null>): Promise<void> {
     const wraps = await api.listMyWraps()
     const memberIds = new Set((await store.read()).groups.filter((copy) => copy.isMember).map((copy) => copy.groupId))
@@ -369,15 +381,24 @@ export function createGroupKeyring(params: {
       await receive(key, groupId, chain, () => identity(wraps), (copy) => ({
         ...copy,
         isMember: false,
+        hasLeft: undefined,
         state: "encrypted",
       }))
     }
     if (openKey()?.key !== key.key) return
-    const goneIds = new Set(gone.map(({ groupId }) => groupId))
+    const received = new Set(gone.map(({ groupId }) => groupId))
+    const listed = new Set(wraps.groups.map(({ groupId }) => groupId))
     await store.update((copies) => ({
-      isStale: false,
+      // 読んでいる間に、ほかのタブが消えたグループに気づいた。その鍵はまだ受け取っていないので、もう一度読む
+      isStale: copies.groups.some(
+        ({ groupId, isMember }) => !isMember && listed.has(groupId) && !received.has(groupId)
+      ),
       // サーバーは、抜けた人の包みを消し、消えたグループの包みは残す
-      groups: copies.groups.filter(({ groupId, isMember }) => isMember || goneIds.has(groupId)),
+      groups: copies.groups.map((copy) =>
+        copy.isMember || listed.has(copy.groupId)
+          ? copy
+          : { ...copy, hasLeft: true, plainSynced: false, chain: [], hasUnsavedWrap: false }
+      ),
     }))
   }
 
@@ -407,7 +428,7 @@ export function createGroupKeyring(params: {
           const server = stateOf.get(groupId)
           if (!server) {
             // 状態を返さない前の版のサーバー。知らないグループを平文とは決めない
-            if (known.has(groupId)) known.set(groupId, { ...copy, isMember: true })
+            if (known.has(groupId)) known.set(groupId, { ...copy, isMember: true, hasLeft: undefined })
             continue
           }
           const next = withServerState(copy, server)
@@ -415,11 +436,9 @@ export function createGroupKeyring(params: {
         }
         for (const copy of copies.groups) {
           if (members.has(copy.groupId) || !copy.isMember) continue
-          if (copy.state === "plain") known.delete(copy.groupId)
-          else {
-            isStale = true
-            known.set(copy.groupId, { ...copy, isMember: false, rotationNeeded: false, hasUnsavedWrap: false })
-          }
+          // 平文と知っていたグループも、知らない間に切り替わってから消えたのかもしれないので、本人の包みを読む
+          isStale = true
+          known.set(copy.groupId, { ...copy, isMember: false, rotationNeeded: false, hasUnsavedWrap: false })
         }
         const next: GroupKeyCopies = { groups: [...known.values()], isStale }
         return isSame(copies, next) ? copies : next

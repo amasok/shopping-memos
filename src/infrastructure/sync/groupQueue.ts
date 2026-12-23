@@ -42,8 +42,8 @@ const groupKeyIdsOf = (op: SyncQueueItem) =>
 
 /** もうないグループの操作。行は個人のものになったので、個人の鍵で包み直す */
 function verdictOfGone(op: SyncQueueItem, { groups, personal }: QueueKeys): Verdict {
-  // 抜けたのか、グループが消えたのかは、本人の包みを読み直すまで分からない
-  if (groups!.isStale() || !personal) return "wait"
+  // 抜けたのか、グループが消えたのかは、本人の包みを読み直すまで分からない。同期の途中で鍵が閉じたときも待つ
+  if (groups!.isStale() || !personal || !groups!.isReady()) return "wait"
   return groupKeyIdsOf(op).every((keyId) => groups!.goneKey(keyId)) ? "reseal" : "lost"
 }
 
@@ -62,8 +62,12 @@ function verdictOf(op: SyncQueueItem, scope: OperationScope, keys: QueueKeys): V
   // 積んだときとは別のグループの行にされていたら、中身を移さない
   const isMoved = op.groupId !== undefined && op.groupId !== groupId
   if (!groups.isMember(groupId)) {
-    if (groups.isGone(groupId)) return isResend ? "send" : verdictOfGone(op, keys)
-    return isWaiting ? "lost" : "send"
+    if (isResend) return "send"
+    // 状態をまだ確かめていない（前の版のアプリが積んだ後の、最初の同期など）。送る前に確かめる
+    if (!groups.isKnown(groupId)) return "wait"
+    // 平文のグループから抜けた・消えたなら、今までどおり送って、サーバーに断らせる
+    if (groups.isPlain(groupId) && !isWaiting) return "send"
+    return groups.isGone(groupId) ? verdictOfGone(op, keys) : "lost"
   }
   if (isWaiting && unconfirmed.has(groupId)) return "wait"
   if (groups.isPlain(groupId)) return isWaiting || keyIds.length > 0 ? "wait" : "send"
@@ -140,7 +144,12 @@ export async function groupsToConfirm(db: ShoppingMemosDB, keys: QueueKeys): Pro
   const groupIds = new Set<string>()
   for (const op of await db.syncQueue.filter(({ status }) => UNSENT.has(status)).toArray()) {
     const scope = await scopeOfOperation(db, op)
-    if (!scope.groupId || !keys.groups.isMember(scope.groupId)) continue
+    if (!scope.groupId) continue
+    if (!keys.groups.isKnown(scope.groupId)) {
+      groupIds.add(scope.groupId)
+      continue
+    }
+    if (!keys.groups.isMember(scope.groupId)) continue
     if (op.status === "waitingForKey" || verdictOf(op, scope, confirming) === "wait") groupIds.add(scope.groupId)
   }
   return [...groupIds]
@@ -160,6 +169,8 @@ async function resealPatch(
     const cell = { table, column, rowId: op.entityId } as E2eeCell
     const envelope = parseE1Envelope(value)
     let plain = value
+    // もう個人の鍵の値（前の世代のものは sealQueue が積み直す）
+    if (envelope?.scope === "personal" && !("keyId" in to)) continue
     if (envelope) {
       const from = envelope.scope === "group" ? keyOf(envelope.keyId) : null
       if (!from) throw new Error("変更の値を解く鍵がありません")
@@ -185,7 +196,7 @@ async function resealed(op: SyncQueueItem, scope: OperationScope, keys: QueueKey
     const patch = op.patch && (await resealPatch(op, keys.personal!, groups.goneKey))
     // 消えたグループの中には作れないので、個人の行として作る
     if (patch && op.type === "create") delete patch.groupId
-    return { patch, groupId: undefined, groupScoped: undefined }
+    return { patch, groupId: undefined, groupScoped: false }
   } catch {
     return null
   }
@@ -205,6 +216,8 @@ export async function resealQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise
       const verdict = verdictOf(op, scope, keys)
       if (verdict !== "reseal" && verdict !== "lost") continue
       const next = verdict === "reseal" ? await resealed(op, scope, keys) : null
+      // 包み直している間に鍵が閉じた。解けない値とは限らないので、次の同期まで待たせる
+      if (verdict === "reseal" && !next && !keys.groups.isReady()) continue
       await db.transaction("rw", db.syncQueue, async () => {
         const current = await db.syncQueue.get(op.id)
         if (JSON.stringify(current) !== JSON.stringify(op)) {
@@ -242,16 +255,27 @@ const reasonOf = (reason: string | undefined) => reason?.replace(/^rejected:/, "
 export const isGoneGroupRefusal = (op: SyncQueueItem, reason: string | undefined): boolean =>
   reasonOf(reason) === E2EE_WRITE_REJECTIONS.keyOutdated && groupKeyIdsOf(op).length > 0
 
-/** グループの鍵が合わずに断られた操作の、行のスコープ（送れなかった変更にせず、鍵を待つ）。ほかの断りなら null */
-export async function scopeOfGroupKeyRefusal(
-  db: ShoppingMemosDB,
-  op: SyncQueueItem,
-  reason: string | undefined
-): Promise<OperationScope | null> {
-  const isGone = isGoneGroupRefusal(op, reason)
-  if (!isGone && !TO_WAIT.has(reasonOf(reason) ?? "")) return null
-  const scope = await scopeOfOperation(db, op)
-  return isGone || scope.groupId !== undefined ? scope : null
+/** 先の操作が断られたせいかもしれない断り（作るはずのリストがまだない、など） */
+const TO_FOLLOW = new Set(["not_found", "invalid_reference"])
+
+/**
+ * 1 回の push で断られた操作を、鍵が合わなかったもの（送れなかった変更にせず、鍵を待つ）と、ほかの断りに分ける。
+ * 鍵が合わずに断られた操作の後の、同じスコープの操作が、対象がないと断られたら、一緒に待たせて順に送り直す。
+ * 積んだ順に呼ぶ。鍵を待たせるなら行のスコープ、ほかの断りなら null を返す
+ */
+export function createRefusalSorter(db: ShoppingMemosDB) {
+  const refusedLanes = new Set<string>()
+  return async (op: SyncQueueItem, received: string | undefined): Promise<OperationScope | null> => {
+    const reason = reasonOf(received) ?? ""
+    const isGone = isGoneGroupRefusal(op, received)
+    const isFollower = refusedLanes.size > 0 && TO_FOLLOW.has(reason)
+    if (!isGone && !isFollower && !TO_WAIT.has(reason)) return null
+    const scope = await scopeOfOperation(db, op)
+    const isRefused = isFollower ? refusedLanes.has(laneOf(scope)) : isGone || scope.groupId !== undefined
+    if (!isRefused) return null
+    refusedLanes.add(laneOf(scope))
+    return scope
+  }
 }
 
 /**

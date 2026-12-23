@@ -22,12 +22,12 @@ import { TABLE_OF, UNSENT_STATUSES, applyServerChanges, removeGroupData, type Se
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
 import {
+  createRefusalSorter,
   groupsToConfirm,
   holdOperationsOf,
   isGoneGroupRefusal,
   pickOperations,
   resealQueue,
-  scopeOfGroupKeyRefusal,
   type QueueKeys,
 } from "./groupQueue"
 import { hasPersonalPlaintext, sealLocalRows, sealQueue, toStoredChanges } from "./personalValues"
@@ -158,6 +158,9 @@ class SyncStop extends Error {
 
 /** 鍵が使えなくなったので、同期をここでやめる（失敗ではない。鍵を開き直すと、また始まる） */
 class KeyUnusable extends Error {}
+
+/** 1 回送るまでに、キューを書き換え直す回数の上限（ほかのタブが積むたびに 1 回ふえる） */
+const MAX_REWRITES = 50
 
 export class SyncEngine {
   private state: SyncEngineState = {
@@ -477,6 +480,7 @@ export class SyncEngine {
     await db.syncQueue.where("status").equals("inflight").modify({ status: "pending" })
     // 入力ごと拒否されたら、半分ずつに分けて送り直し、1 件で拒否されたものだけを failed にする
     let limit: number = REQUEST_LIMITS.pushOperations
+    let rewrites = 0
     for (;;) {
       if (this.stopped) return
       if (cipher?.key && sealing) await sealQueue(db, cipher.key)
@@ -507,7 +511,14 @@ export class SyncEngine {
       const batch = await plan.run(() =>
         db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], takeBatch)
       )
-      if (batch === null) continue
+      if (batch === null) {
+        // 書き換えても送れる形にならない操作があっても、ロックを持ったまま回り続けない。残りは次の同期で送る
+        rewrites += 1
+        if (rewrites <= MAX_REWRITES) continue
+        console.error("Sync push stopped: queued operations kept changing before they could be sent")
+        return
+      }
+      rewrites = 0
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)
 
@@ -590,6 +601,7 @@ export class SyncEngine {
     const rows: SyncPushResult[] = []
     let retried = 0
     let refetch = false
+    const scopeOfRefusal = createRefusalSorter(db)
     await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems, db.meta], async () => {
       if (held) await setMeta(db, "heldPlaintext", true)
       for (const op of batch) {
@@ -599,7 +611,7 @@ export class SyncEngine {
           retried += 1
           await db.syncQueue.update(op.id, { status: "pending" })
         } else if (outcome === "failed") {
-          const refused = this.options.groupKeys ? await scopeOfGroupKeyRefusal(db, op, result?.reason) : null
+          const refused = this.options.groupKeys ? await scopeOfRefusal(op, result?.reason) : null
           if (refused) {
             this.hasGroupRefusals = true
             if (refused.groupId) this.unconfirmedGroups.add(refused.groupId)

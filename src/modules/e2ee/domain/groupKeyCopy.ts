@@ -16,8 +16,13 @@ export interface GroupChainLink {
 
 export interface GroupKeyCopy {
   groupId: string
-  /** 今もメンバーか。false なら、消えたグループ（残った行を読むために、鍵だけを持つ） */
+  /** 今もメンバーか。false なら、消えたグループ（残った行を読むために、鍵だけを持つ）か、抜けたグループ（hasLeft） */
   isMember: boolean
+  /**
+   * 抜けたと確かめた。包みは消すが、記録は残す（消すと、戻されたときに知らないグループになり、サーバーが平文だと
+   * 偽るだけで平文を送り、偽の版 1 の鍵も受け取ってしまう）
+   */
+  hasLeft?: boolean
   /** 知っている状態。平文には戻らないので、進む向きにだけ変える */
   state: GroupEncryptionState
   /** この端末が、平文のグループとして同期したことがある（最初の鍵を受け取る手がかり） */

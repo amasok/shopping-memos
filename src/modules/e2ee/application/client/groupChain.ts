@@ -36,8 +36,11 @@ async function tryOpen(open: () => Promise<GroupKey>): Promise<GroupKey | null> 
 const newestFirst = <T extends { version: number }>(links: readonly T[]): T[] =>
   [...links].sort((a, b) => b.version - a.version)
 
+const idOf = ({ keyId, version }: { keyId: string; version: number }) => `${version}:${keyId}`
+
 /**
  * 本人の包みと鎖で開ける鍵を、新しい版から順にすべて開く。公開鍵で包まれたもの（sealed）は使わない。
+ * サーバーは同じ版に偽の段を混ぜられるので、開けない段は飛ばし、1 つ上の版で開けた鍵を全部試す。
  * 呼んだ側が、使い終わったら wipe で消す
  */
 export async function openChain(
@@ -46,31 +49,45 @@ export async function openChain(
   groupId: string,
   chain: readonly GroupChainLink[]
 ): Promise<GroupKey[]> {
-  const opened: GroupKey[] = []
-  let above: { key: GroupKey; previousWrapped: string | null } | null = null
+  const opened: { key: GroupKey; previousWrapped: string | null }[] = []
   for (const { keyId, version, selfWrapped, previousWrapped } of newestFirst(chain)) {
     let key: GroupKey | null = null
     if (selfWrapped) key = await tryOpen(() => openSelfWrap(dataKey, userId, { groupId, keyId, version }, selfWrapped))
-    if (!key && above?.previousWrapped && above.key.version === version + 1) {
-      const { key: next, previousWrapped: wrapped } = above
-      key = await tryOpen(() => openPreviousKey(next, { keyId, wrapped }))
+    for (const above of opened) {
+      if (key) break
+      const wrapped = above.previousWrapped
+      if (wrapped && above.key.version === version + 1) key = await tryOpen(() => openPreviousKey(above.key, { keyId, wrapped }))
     }
-    if (key) opened.push(key)
-    above = key && { key, previousWrapped }
+    if (key) opened.push({ key, previousWrapped })
   }
-  return opened
+  return opened.map(({ key }) => key)
 }
 
-/** その版から古いほうへの鎖（connectsToHeldKey に渡す形）。途中の版がなければ、そこまで */
-function linksBelow(chain: readonly GroupChainLink[], version: number): PreviousKeyLink[] {
+/** 届いた鍵から to の版まで下りる鎖（connectsToHeldKey に渡す形）。同じ版の段が複数あれば、開けるものを選ぶ */
+async function linksBelow(chain: readonly GroupChainLink[], from: GroupKey, to: number): Promise<PreviousKeyLink[]> {
   const links: PreviousKeyLink[] = []
-  for (let current = version; current > 1; current--) {
-    const wrapped = chain.find((link) => link.version === current)?.previousWrapped
-    const previous = chain.find((link) => link.version === current - 1)
-    if (!wrapped || !previous) break
-    links.push({ keyId: previous.keyId, wrapped })
+  const opened: GroupKey[] = []
+  try {
+    let key = from
+    while (key.version > to) {
+      const wrapped = chain.find((link) => idOf(link) === idOf(key))?.previousWrapped
+      let previous: GroupKey | null = null
+      for (const { keyId, version } of wrapped ? chain : []) {
+        if (version !== key.version - 1) continue
+        const above = key
+        previous = await tryOpen(() => openPreviousKey(above, { keyId, wrapped: wrapped! }))
+        if (!previous) continue
+        links.push({ keyId, wrapped: wrapped! })
+        opened.push(previous)
+        break
+      }
+      if (!previous) break
+      key = previous
+    }
+    return links
+  } finally {
+    wipe(opened)
   }
-  return links
 }
 
 /**
@@ -84,7 +101,6 @@ async function mergeChain(
   local: readonly GroupChainLink[],
   server: readonly ServerChainLink[]
 ): Promise<GroupChainLink[]> {
-  const idOf = ({ keyId, version }: GroupChainLink) => `${version}:${keyId}`
   const merged = new Map(local.map((link) => [idOf(link), link]))
   for (const { keyId, version, previousWrapped, selfWrapped } of server) {
     const link = { keyId, version, previousWrapped, selfWrapped }
@@ -121,7 +137,8 @@ export interface ReceiveOptions {
 /**
  * サーバーの鎖を受け取り、確かめられた鍵だけを本人の包みにして足す。
  * 公開鍵で包まれて届いた鍵は、だれでも作れるので、解けただけでは受け取らない。すでに持つ鍵に鎖で行き着くか、
- * 最初の版 1 のときだけ受け取る。held は、最後に開けた鍵の全部（呼んだ側が wipe で消す）
+ * 最初の版 1 のときだけ受け取る。返す鎖に足すのは開けた段だけ（開けない段は、次に状態を取るときにまた届く）。
+ * held は、最後に開けた鍵の全部（呼んだ側が wipe で消す）
  */
 export async function receiveChain(options: ReceiveOptions): Promise<{ chain: GroupChainLink[]; held: GroupKey[] }> {
   const { dataKey, userId, groupId, local, server, trustsFirstKey } = options
@@ -136,7 +153,7 @@ export async function receiveChain(options: ReceiveOptions): Promise<{ chain: Gr
     if (!candidate) continue
     try {
       const isTrusted = newest
-        ? await connectsToHeldKey(candidate, linksBelow(chain, version), newest)
+        ? await connectsToHeldKey(candidate, await linksBelow(chain, candidate, newest.version), newest)
         : version === 1 && trustsFirstKey
       if (!isTrusted) continue
       const selfWrapped = await wrapForSelf(dataKey, userId, candidate)
@@ -147,5 +164,6 @@ export async function receiveChain(options: ReceiveOptions): Promise<{ chain: Gr
     wipe(held)
     held = await openChain(dataKey, userId, groupId, chain)
   }
-  return { chain, held }
+  const kept = new Set([...local, ...held].map(idOf))
+  return { chain: chain.filter((link) => kept.has(idOf(link))), held }
 }
