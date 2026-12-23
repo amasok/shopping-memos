@@ -204,7 +204,7 @@ export async function POST(request: Request) {
             await db.delete(tags).where(inArray(tags.userId, userIds))
           }
 
-          // ユーザー削除 (cascade でaccounts, sessionsも削除される)
+          // ユーザー削除 (cascade で auth_sessions・auth_accounts・passkeys なども削除される)
           await db.delete(users).where(inArray(users.id, userIds))
         }
 

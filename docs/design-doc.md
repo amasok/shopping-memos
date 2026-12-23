@@ -203,7 +203,8 @@ sequenceDiagram
 
 | 表 | 役割 |
 |----|------|
-| users / accounts / sessions / verification_tokens | Auth.js |
+| users | 利用者 |
+| auth_sessions / auth_accounts / auth_verifications / passkeys / rate_limits | Better Auth（ログイン）。前の Auth.js の表 accounts / sessions / verification_tokens は migration 0014 で消した（#61） |
 | groups / group_members / invite_links / invite_code_attempts | グループ・メンバー・招待・招待コードの総当たり対策 |
 | items / tags / item_tags | カタログ。`groupId` が null なら個人用 |
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |

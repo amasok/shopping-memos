@@ -256,16 +256,16 @@ Resend の無料枠（100 通/日）を使い切られると、パスキー未�
 
 **contract（A6）: 本番で安定を確認してから（R1b のリリースから 2 週間後を目安）、古いものを削除する**
 
-- `sessions`, `accounts`（Google の連携の行を含む）, `verification_tokens` を DROP する
+- `sessions`, `accounts`（Google の連携の行を含む）, `verification_tokens` を DROP する（済み。migration `0014_61_drop_authjs_tables`。残りは「## 実装ステップ」の「A6 の残り」）
 - `users.email_verified`（timestamp）を DROP し、`users.image` を NULL にする（Google のアバター URL は表示しなくなっている）。`users.name` に `NOT NULL DEFAULT ''` を付ける
 - contract の後は、Auth.js のデプロイには戻せない（下記「### ロールバック」）
 
 ### accounts テーブルの扱い
 
-- 現在の `accounts` には、既存の家族の Google 連携の行（`provider = 'google'`、アクセストークンやリフレッシュトークンを含む）が入っている
+- 消す前の `accounts` には、既存の家族の Google 連携の行（`provider = 'google'`、アクセストークンやリフレッシュトークンを含む）が入っている
 - **expand（A2）では触らない**。Better Auth は別テーブルの `auth_accounts` を使う。そのため、旧デプロイに Promote で戻しても Google ログインがそのまま動く
 - Google の行は `auth_accounts` に移さない。Google ログインは廃止するので、トークンを持ち続ける理由がない。メール OTP とパスキーのログインは、`auth_accounts` に行がなくても動く（パスキーは `passkeys` テーブル。OTP はメールアドレスで `users` を引く）。Better Auth が内部で行を作る場合は、それに任せる
-- **contract（A6）で `accounts` を DROP する**。同時に Google Cloud Console の OAuth クライアントを削除し、トークンも無効にする
+- **contract（A6）で `accounts` を DROP する**（migration 0014）。Google Cloud Console の OAuth クライアントも削除し、トークンを無効にする（こちらは未実施。表の DROP だけでは、発行済みのトークンは無効にならない）
 
 ### クライアント
 
@@ -441,6 +441,15 @@ Preview の URL は、develop ブランチの固定 URL（#347 から `list-dev.
 | A4 | `feat: 初回ログイン時の表示名設定を追加` | `/onboarding`、`name === ''` のときの誘導、`identity.updateProfile`、設定画面のアカウント節（表示名・メール・すべての端末からログアウト） | A3 | ~300 |
 | A5 | `feat: パスキーの登録・ログイン・管理を追加` | passkey プラグイン（`userVerification: "required"`）、ログイン画面のパスキーボタンと Conditional UI、登録提案のボトムシート、設定画面のパスキー一覧・追加・削除（fresh session を要求）、追加・削除時のメール通知、プレビュー環境での無効化 | A4、**本番ドメインの確定** | ~450 |
 | A6 | `chore: 旧認証テーブルを削除しGoogle関連を撤去（contract）` | contract のマイグレーション、`next.config.ts` の Google 画像ドメインの削除、移行の案内と告知バナーの削除、`docs/INFRASTRUCTURE.md` / `AGENTS.md`（Prisma → Drizzle の記述修正も含む）/ `.env.example` の更新、#49 の本文更新 | A5、R1b から 2 週間 | ~250 |
+
+**A6 の残り**（Auth.js の表の DROP は migration 0014 で済み。`users.image` の値は #306 の migration 0013 で NULL にした）
+
+- `users.email_verified`・`users.image` の列の DROP と、`users.name` の `NOT NULL DEFAULT ''`
+- Google の環境変数と `AUTH_SECRET`（`.env.example` の記述を含む）、Google Cloud Console の OAuth クライアントの削除
+- ログイン画面の移行の案内（`src/components/auth/otpMessages.ts`）の削除
+- `AGENTS.md`・`docs/INFRASTRUCTURE.md` などに残る Auth.js・Google ログインの記述の更新、#49 の本文の更新
+
+**そのほか**
 
 - A3 が 500 行を超えそうなら、「A3a: サーバー側の切り替え（ログイン画面は最小限のフォーム）」と「A3b: OTP 乱用対策とログイン画面の仕上げ」に分ける。ただし、**A3b がマージされるまで develop から main へは出さない**（乱用対策なしで本番に出さない）
 - Turnstile は A3 に含める（ウィジェット、サーバー側の検証、チャレンジの段階の切り替え、CSP の調整）。CSP は強制している（#71）ので、Turnstile を入れるときは `script-src` と `frame-src` に `https://challenges.cloudflare.com` を足さないと動かない（今は `frame-src 'none'`）。Preview と E2E では Cloudflare のテスト用サイトキー（常に成功するもの）を使う
