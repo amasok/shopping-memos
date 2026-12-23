@@ -1,6 +1,13 @@
+import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import type { GroupEncryptionState } from "@/shared/schemas/sync"
+import type { E2eeCell } from "../../domain/encryptedColumns"
 import {
+  decryptValue,
   deriveGroupAccessValue,
+  E2eeCryptoError,
+  encryptValue,
+  importPublicKey,
+  type GroupValueKey,
   hashSecretValue,
   memberProof,
   openSelfWrap,
@@ -35,13 +42,45 @@ export interface Recipient {
 
 export const codeOf = (error: unknown): string | null => (error instanceof Error ? error.message : null)
 
-/** 包んだ鍵が元に戻らない。サーバーには送らない（message に鍵や値を入れない） */
+export class GroupNameTooLongError extends Error {
+  constructor() {
+    super(`名前は${TEXT_LIMITS.groupName}文字以内です`)
+    this.name = "GroupNameTooLongError"
+  }
+}
+
+/** 包んだ鍵や値が元に戻らない。サーバーには送らない（message に鍵や値を入れない） */
 export class GroupKeyWrapError extends Error {
   /** 通信はできているので、オフラインとは数えない（SyncEngine の httpStatusOf） */
   readonly data = { httpStatus: 500 }
   constructor() {
     super("グループの鍵を包めませんでした")
     this.name = "GroupKeyWrapError"
+  }
+}
+
+/** 値を包み、解いて元に戻ることを確かめる（対になっていないサロゲートは、UTF-8 にするときに置き換わる） */
+export async function sealChecked(key: ValueKey | GroupValueKey, cell: E2eeCell, plain: string): Promise<string> {
+  const sealed = await encryptValue(key, cell, plain)
+  const asUtf8 = new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(plain))
+  if ((await decryptValue(key, cell, sealed)) !== asUtf8) throw new GroupKeyWrapError()
+  return sealed
+}
+
+/** グループの名前を包む。包むとサーバーは文字数を数えられないので、平文と同じ上限をここで確かめる */
+export async function sealNameOf(groupId: string, key: GroupValueKey, name: string): Promise<string> {
+  if (name.length > TEXT_LIMITS.groupName) throw new GroupNameTooLongError()
+  return sealChecked(key, { table: "groups", column: "name", rowId: groupId }, name)
+}
+
+/** 包める公開鍵か（形の違うものがあっても、ほかの人やほかのグループを止めない） */
+export async function isUsablePublicKey(publicKey: string): Promise<boolean> {
+  try {
+    await importPublicKey(publicKey)
+    return true
+  } catch (error) {
+    if (error instanceof E2eeCryptoError) return false
+    throw error
   }
 }
 

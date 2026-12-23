@@ -2,6 +2,7 @@ import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
   assertSameKey,
   codeOf,
+  isUsablePublicKey,
   ownHandover,
   sealForOthers,
   type GroupMembersState,
@@ -10,9 +11,7 @@ import {
 import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
 import {
   deriveGroupAccessValue,
-  E2eeCryptoError,
   generateGroupKey,
-  importPublicKey,
   openPreviousKey,
   verifyMemberProof,
   wrapPreviousKey,
@@ -33,17 +32,6 @@ export interface GroupRotationApi {
 
 /** メンバーか公開鍵が替わって断られたとき、読み直してやり直す回数 */
 const MAX_TRIES = 3
-
-/** 包める公開鍵か（形の違うものがあっても、ほかの人の入れ替えを止めない） */
-async function isUsablePublicKey(publicKey: string): Promise<boolean> {
-  try {
-    await importPublicKey(publicKey)
-    return true
-  } catch (error) {
-    if (error instanceof E2eeCryptoError) return false
-    throw error
-  }
-}
 
 /**
  * 今の鍵の包みのあるメンバーを、新しい鍵を渡す人と、除く人に分ける。公開鍵の証しは、今の鍵を持つ人だけが作れるので、

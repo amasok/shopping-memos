@@ -48,12 +48,13 @@ export function createGroupApps(callerOf: (userId: string) => Caller) {
       }
       const keyring = createGroupKeyring({ userId, api, keys: fake.keys, store: createGroupKeyStore(async () => local) })
       const clock = { offset: 0 }
+      const getGroups = vi.fn(() => caller.identity.getGroups())
       const engine = new SyncEngine({
         db: local,
         transport: {
           push: (input: SyncPushInput) => caller.sync.push(input),
           pull: (input: SyncPullInput) => caller.sync.pull(input),
-          getGroups: () => caller.identity.getGroups(),
+          getGroups,
         },
         e2ee: session,
         groupKeys: keyring,
@@ -73,7 +74,7 @@ export function createGroupApps(callerOf: (userId: string) => Caller) {
       }
       await engine.sync()
       return {
-        local, engine, store, api, keyring, caller, keys: fake.keys,
+        local, engine, store, api, getGroups, keyring, caller, keys: fake.keys,
         /** 商品の名前（画面に出る形） */
         names: async (groupId?: string) =>
           (await queryItems(store, { groupId, includeInActiveLists: true })).map(({ name }) => name),

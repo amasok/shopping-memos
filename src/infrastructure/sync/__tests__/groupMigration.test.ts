@@ -77,6 +77,10 @@ describe("切り替えを始める", () => {
   it.each([
     ["スイッチが off", { startAllowed: false }],
     ["準備がまだの人がいる", { members: [{ userId: OTHER, publicKey: null, memberProof: null, ready: false, hasWrap: false }] }],
+    [
+      "公開鍵の形が壊れた人がいる",
+      { members: [{ userId: OTHER, publicKey: "broken", memberProof: null, ready: true, hasWrap: false }] },
+    ],
   ])("%s なら始めず、しばらくサーバーに尋ねない", async (_, over) => {
     const t = await setup("plain", over)
     await t.migration.startGroups(go)

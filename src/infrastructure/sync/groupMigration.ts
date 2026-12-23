@@ -3,6 +3,7 @@ import { MigrationStalledError } from "@/modules/e2ee/application/client/e2eeSes
 import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
   codeOf,
+  isUsablePublicKey,
   ownHandover,
   sealForOthers,
   type GroupMembersState,
@@ -111,7 +112,7 @@ export function createGroupMigration(params: {
     let isOwnReady = false
     for (const { userId: memberId, publicKey, ready } of members) {
       if (memberId === userId) isOwnReady = ready
-      else if (ready && publicKey) others.push({ userId: memberId, publicKey })
+      else if (ready && publicKey && (await isUsablePublicKey(publicKey))) others.push({ userId: memberId, publicKey })
       else return wait(groupId)
     }
     const identity = isOwnReady ? await keyring.openOwnIdentity() : null

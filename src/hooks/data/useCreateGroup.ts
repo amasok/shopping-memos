@@ -26,19 +26,23 @@ export function useCreateGroup(): (name: string) => Promise<void> {
   const { groupKeyring } = useSync()
   const userId = user?.id
   /** 送ったが、作れたか分からない入力。同じ名前で送り直すときに使い、同じグループを 2 つ作らない */
-  const uncertain = useRef<{ userId: string; name: string; input: NewEncryptedGroup } | null>(null)
+  const uncertain = useRef<{ userId: string; name: string; keyVersion: number; input: NewEncryptedGroup } | null>(null)
 
   return useCallback(
     async (name) => {
       const own = userId ? deviceKeys.currentKey(userId) : null
+      // 個人の鍵が替わったら（作り直し）、前の鍵で包んだ入力は使わない
+      if (own && uncertain.current && uncertain.current.keyVersion !== own.version) uncertain.current = null
       const kept = uncertain.current
       let input = kept && kept.userId === userId && kept.name === name ? kept.input : null
+      let keyVersion = kept?.keyVersion ?? 0
       if (!input && userId && own && groupKeyring) {
         const identity = await groupKeyring.openOwnIdentity()
         input = identity && (await createNewGroup(userId, own, identity, name))
+        keyVersion = own.version
       }
       if (input && userId) {
-        uncertain.current = { userId, name, input }
+        uncertain.current = { userId, name, keyVersion, input }
         try {
           await client.identity.createGroup.mutate(input)
           uncertain.current = null

@@ -147,6 +147,38 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
     expect(await b.local.syncQueue.count()).toBe(0)
   })
 
+  it("pull の後にほかの端末が切り替えを終えても、その同期の終わりには、グループの名前が読める", async () => {
+    const { devices, groupId } = await plainGroup(2)
+    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    const [a, b] = [await apps.open(devices[0]), await apps.open(devices[1])]
+    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    a.recheck()
+    b.recheck()
+    // B が始める直前に、A が切り替えを終える
+    const { groupKeys } = routers.createCaller({ userId: devices[1].userId })
+    vi.mocked(b.api.start).mockImplementation(async (input) => {
+      await a.engine.sync()
+      return groupKeys.start(input)
+    })
+    await b.engine.sync()
+    expect(b.api.start).toHaveBeenCalledTimes(1)
+    expect((await groupRow(groupId)).migratedAt).not.toBeNull()
+    expect(await b.groupNames()).toEqual(["家族"])
+  })
+
+  it("切り替えの直後にグループの一覧を取れなければ、その同期の中でもう一度取る", async () => {
+    const { devices } = await plainGroup(1)
+    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    const a = await apps.open(devices[0])
+    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    a.recheck()
+    const { identity } = routers.createCaller({ userId: devices[0].userId })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    a.getGroups.mockImplementationOnce(() => identity.getGroups()).mockRejectedValueOnce(new Error("network"))
+    await a.engine.sync()
+    expect(await a.groupNames()).toEqual(["家族"])
+  })
+
   // Scenario: スイッチが off なら切り替わらない
   it("スイッチが off なら平文のままで、同期のたびに状態を尋ねない", async () => {
     vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")

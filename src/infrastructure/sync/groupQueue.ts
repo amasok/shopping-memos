@@ -1,6 +1,7 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
+import { sealChecked } from "@/modules/e2ee/application/client/groupHandover"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
-import { decryptValue, encryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { decryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
 import { needsCompoundBackfill } from "./backfillCompoundPatch"
@@ -178,7 +179,7 @@ async function resealPatch(
       if ("keyId" in to && to.keyId === from.keyId) continue
       plain = await decryptValue(from, cell, value)
     }
-    patch[column] = await encryptValue(to, cell, plain)
+    patch[column] = await sealChecked(to, cell, plain)
   }
   return patch
 }

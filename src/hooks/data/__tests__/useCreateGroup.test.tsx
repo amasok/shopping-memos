@@ -91,6 +91,21 @@ describe("useCreateGroup", () => {
     expect(sent(1).encryption!.groupId).not.toBe(sent(0).encryption!.groupId)
   })
 
+  it("51 文字以上の名前は、暗号文でも平文でも送らずに断る", async () => {
+    await expect(createHook()("a".repeat(51))).rejects.toThrow("50文字以内")
+    expect(h.create).not.toHaveBeenCalled()
+  })
+
+  it("応答を失った後に個人の鍵を作り直したら、前の鍵の入力は使わない", async () => {
+    h.create.mockRejectedValueOnce(new Error("Failed to fetch"))
+    const create = createHook()
+    await expect(create("家族")).rejects.toThrow()
+    device = await createDeviceKeys(USER, 2)
+    h.key = { version: 2, key: device.dataKey } satisfies ValueKey
+    await create("家族")
+    expect(sent(1).encryption!.groupId).not.toBe(sent(0).encryption!.groupId)
+  })
+
   it("鍵の受け取りに失敗しても、作成は成功とする（次の同期で受け取る）", async () => {
     keyring.refresh.mockRejectedValue(new Error("network"))
     await expect(createHook()("家族")).resolves.toBeUndefined()

@@ -17,7 +17,7 @@ import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructu
 import { WritePlan } from "@/infrastructure/local/rowCipher"
 import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
-import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
+import { E1_PREFIX, E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { TABLE_OF, UNSENT_STATUSES, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
@@ -382,12 +382,14 @@ export class SyncEngine {
         this.rerun = true
       }
       if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
+      let migration: { error: unknown } | null = null
       if (e2ee && key && cipher?.sealing && !this.stopped) {
         // 個人のデータの移行が進まなくても、始まっているグループの切り替えは続ける
-        const migration = await e2ee.migrate(() => this.stopped).then(() => null, (error: unknown) => ({ error }))
+        migration = await e2ee.migrate(() => this.stopped).then(() => null, (error: unknown) => ({ error }))
         await this.switchGroups(e2ee, cipher, keepLocalError)
-        if (migration) throw migration.error
       }
+      await this.refreshPlainGroupNames().catch(keepLocalError)
+      if (migration) throw migration.error
       // push と pull はできたので、端末の中の失敗（容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
       if (localError !== null) return this.handleError(classifySyncError(localError), localError, true)
@@ -768,7 +770,7 @@ export class SyncEngine {
    * 取得に失敗しても同期は失敗にせず、前のキャッシュを残す。getGroups は ownerId を返さないので空にする（表示だけに使う）
    */
   private async refreshGroupCache(): Promise<void> {
-    const { db, transport } = this.options
+    const { transport } = this.options
     if (!transport.getGroups) return
     let rows: GroupCacheRow[]
     try {
@@ -777,6 +779,23 @@ export class SyncEngine {
       console.warn("Group cache refresh failed:", error)
       return
     }
+    await this.saveGroupCache(rows)
+  }
+
+  /**
+   * 切り替え済みと知ったグループの名前が、写しでは平文のままなら取り直す（そのままだと「読めない値」と出る。#300）。
+   * 自分で切り替えたときも、pull の後にほかの端末が切り替えたと知ったときも、ここで直る。取れなければ失敗にして再試行させる
+   */
+  private async refreshPlainGroupNames(): Promise<void> {
+    const { db, transport, groupKeys } = this.options
+    if (!groupKeys || !transport.getGroups || this.stopped) return
+    const view = groupKeys.getView()
+    const isOutdated = (await db.groups.toArray()).some(({ id, name }) => view.isEncrypted(id) && !name.startsWith(E1_PREFIX))
+    if (isOutdated) await this.saveGroupCache(await transport.getGroups())
+  }
+
+  private async saveGroupCache(rows: readonly GroupCacheRow[]): Promise<void> {
+    const { db } = this.options
     const ids = new Set(rows.map((r) => r.id))
     await db.transaction("rw", db.groups, async () => {
       const stale = (await db.groups.toCollection().primaryKeys()).filter((id) => !ids.has(id))

@@ -1,5 +1,6 @@
 import type { ShoppingMemosDB } from "@/lib/db"
 import { KeyClosedError } from "@/modules/e2ee/application/client/e2eeSession"
+import { sealNameOf } from "@/modules/e2ee/application/client/groupHandover"
 import { GroupKeyWaitingError, type GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { hideEncrypted } from "@/modules/e2ee/application/client/recordCipher"
 import { readableText } from "@/modules/e2ee/application/client/readableText"
@@ -237,7 +238,7 @@ export async function sealGroupName(
   name: string
 ): Promise<string> {
   const key = groupSealingKey(groups, groupId)
-  return key ? encryptValue(key, { table: "groups", column: "name", rowId: groupId }, name) : name
+  return key ? sealNameOf(groupId, key, name) : name
 }
 
 // ---- 書き込み ----

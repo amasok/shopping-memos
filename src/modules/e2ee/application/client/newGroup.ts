@@ -1,15 +1,7 @@
 import type { CreateGroupInput } from "@/shared/schemas/group"
-import {
-  decryptValue,
-  encryptValue,
-  generateGroupKey,
-  importGroupValueKey,
-  type IdentityKey,
-  type ValueKey,
-} from "../../domain/crypto"
-import type { E2eeCell } from "../../domain/encryptedColumns"
+import { generateGroupKey, importGroupValueKey, type IdentityKey, type ValueKey } from "../../domain/crypto"
 import { wipe } from "./groupChain"
-import { GroupKeyWrapError, ownHandover } from "./groupHandover"
+import { ownHandover, sealNameOf } from "./groupHandover"
 
 export type NewEncryptedGroup = CreateGroupInput & { encryption: NonNullable<CreateGroupInput["encryption"]> }
 
@@ -26,12 +18,8 @@ export async function createNewGroup(
   const groupId = crypto.randomUUID()
   const key = generateGroupKey(groupId, 1)
   try {
-    const valueKey = await importGroupValueKey(key)
-    const cell: E2eeCell = { table: "groups", column: "name", rowId: groupId }
-    const sealedName = await encryptValue(valueKey, cell, name)
-    if ((await decryptValue(valueKey, cell, sealedName)) !== name.toWellFormed()) throw new GroupKeyWrapError()
     return {
-      name: sealedName,
+      name: await sealNameOf(groupId, await importGroupValueKey(key), name),
       encryption: {
         groupId,
         identityProof: identity.proof,
