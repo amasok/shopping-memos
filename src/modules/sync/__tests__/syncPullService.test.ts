@@ -28,7 +28,7 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
       then: (resolve: (v: unknown) => unknown) => {
         if (tableName === "group_members") return resolve([{ groupId: "g1" }])
         if (tableName === "item_tags") return resolve(state.links)
-        if (tableName === "e2ee_key_sets") return resolve([])
+        if (tableName === "e2ee_key_sets" || tableName === "groups") return resolve([])
         state.fetched.push(tableName)
         return resolve((state.rows[tableName] ?? []).slice(0, limit).map((r) => ({ ...r, parentDeletedAt: null })))
       },

@@ -28,6 +28,7 @@ vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => (
 
 import { syncRouter } from "../sync"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
+import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 
 const OP = "11111111-1111-4111-8111-111111111111"
 const ENT = "33333333-3333-4333-8333-333333333333"
@@ -61,8 +62,15 @@ describe("sync.push", () => {
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD（PRECONDITION_FAILED）で、何も適用しない", async () => {
     await expect(push(0)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
-    await expect(push(4)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(push(5)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pushService).not.toHaveBeenCalled()
+  })
+
+  it("版 4 は受け付けるが、端末が名乗る版は 3 のまま（#300 の段階 1）", async () => {
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    await push(4)
+    expect(pushService).toHaveBeenCalledWith(expect.any(String), expect.any(Array), 4)
+    expect(SYNC_PROTOCOL_VERSION).toBe(3)
   })
 
   it("暗号化を始めた利用者の古い版（ClientTooOldError）は CLIENT_TOO_OLD にする（#299）", async () => {
@@ -130,7 +138,7 @@ describe("sync.pull（#62 O5）", () => {
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
-    await expect(caller().pull({ protocolVersion: 4 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(caller().pull({ protocolVersion: 5 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pullService).not.toHaveBeenCalled()
   })
 

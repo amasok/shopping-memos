@@ -12,7 +12,8 @@ import { ownedOrInGroups, type DbExecutor } from "@/infrastructure/db/ownership"
 import { z } from "@/shared/schemas/z"
 import { OLDEST_SYNC_PROTOCOL_VERSION, type SyncPullEntity, type SyncPullOutput } from "@/shared/schemas/sync"
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { assertClientVersion } from "../e2eeRules"
+import { readGroupStates } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { assertClientVersion, assertGroupClientVersion } from "../e2eeRules"
 
 /**
  * sync.pull（#62 O5）: 前回からの差分を、カーソルで少しずつ返す
@@ -206,6 +207,9 @@ export class SyncPullService {
       // 返したり、新しい世代の行に古い世代を付けて返したりしない
       const keySet = await readKeySet(tx, userId)
       assertClientVersion(keySet, protocolVersion)
+      // グループの状態も行を読んだ後に読む（#300）。端末は、手元と違うときだけ groupKeys.getState を呼ぶ
+      const groupStates = groupIds.length > 0 ? await readGroupStates(tx, userId, new Date()) : []
+      for (const { group } of groupStates) assertGroupClientVersion(group, protocolVersion)
 
       const [{ now }] = (await tx.execute(sql`SELECT now() AS now`)) as unknown as [{ now: Date | string }]
       return {
@@ -213,6 +217,7 @@ export class SyncPullService {
         e2eeGeneration: keySet?.generation ?? null,
         changes,
         memberships: { groupIds },
+        groupStates: groupStates.map(({ output }) => output),
         nextCursor: encodeCursor(next),
         hasMore,
       }

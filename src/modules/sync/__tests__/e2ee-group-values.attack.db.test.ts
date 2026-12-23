@@ -4,8 +4,8 @@ import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { createE2eeFixture, e1, e1g, type KeyState } from "@/test/e2eeDb"
 
 /**
- * グループの鍵の値（`e1.g`）が、受け付けの規則ができるまで（#300 の 1.5）どの経路・どの列からも入らないこと。
- * zod を通さずにサービスを直接呼んで、規則の側でも止まることを確かめる
+ * グループの鍵の値（`e1.g`）が、個人の行と、切り替えの始まっていないグループの行に、どの経路・どの列からも
+ * 入らないこと（#300 の 1.5）
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */

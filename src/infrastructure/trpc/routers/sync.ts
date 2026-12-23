@@ -31,7 +31,7 @@ function assertSupportedVersion(protocolVersion: number): void {
   if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(protocolVersion)) throw clientTooOld()
 }
 
-/** 暗号化を始めた利用者の古い版（ClientTooOldError。#299）を CLIENT_TOO_OLD にする */
+/** 暗号化を始めた利用者・暗号化したグループに入った利用者の古い版（ClientTooOldError。#299・#300）を CLIENT_TOO_OLD にする */
 async function withClientVersion<T>(work: Promise<T>): Promise<T> {
   try {
     return await work
