@@ -35,7 +35,6 @@ const syncColumns = () => ({
 
 /**
  * ユーザー
- * NextAuthから同期
  */
 export const users = pgTable(
   "users",
@@ -47,7 +46,7 @@ export const users = pgTable(
     // 正規化したアドレスの HMAC-SHA256（EMAIL_LOOKUP_KEY。src/infrastructure/crypto/emailLookup.ts）。
     // メールでユーザーを探すときはこの列で引く
     emailHash: text("email_hash").notNull(),
-    // Auth.js 用（timestamp）。contract（#61 A6）で削除する
+    // Auth.js 用（timestamp）。使っていない。contract（#61 A6 の残り）で削除する
     emailVerified: timestamp("email_verified"),
     // Better Auth 用（boolean。#61 A2 の expand で追加し、email_verified から写した）
     emailVerifiedFlag: boolean("email_verified_flag").default(false).notNull(),
@@ -63,60 +62,10 @@ export const users = pgTable(
   (table) => [uniqueIndex("users_email_hash_idx").on(table.emailHash)]
 )
 
-/**
- * アカウント（OAuth連携）
- * Auth.js 用（#61 A3a で使わなくなった。Auth.js のデプロイに戻せるよう A6 の contract まで残す）
- */
-export const accounts = pgTable(
-  "accounts",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    type: text("type").notNull(),
-    provider: text("provider").notNull(),
-    providerAccountId: text("provider_account_id").notNull(),
-    refresh_token: text("refresh_token"),
-    access_token: text("access_token"),
-    expires_at: integer("expires_at"),
-    token_type: text("token_type"),
-    scope: text("scope"),
-    id_token: text("id_token"),
-    session_state: text("session_state"),
-  },
-  (table) => [primaryKey({ columns: [table.provider, table.providerAccountId] })]
-)
-
-/**
- * セッション
- * NextAuth用
- */
-export const sessions = pgTable("sessions", {
-  sessionToken: text("session_token").primaryKey(),
-  userId: text("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  expires: timestamp("expires").notNull(),
-})
-
-/**
- * 検証トークン
- * NextAuth用（メール認証など）
- */
-export const verificationTokens = pgTable(
-  "verification_tokens",
-  {
-    identifier: text("identifier").notNull(),
-    token: text("token").notNull(),
-    expires: timestamp("expires").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.identifier, table.token] })]
-)
-
 // ------------------------------------------------------------
 // Better Auth（#61。docs/features/passkey-email-auth.md の「### DB スキーマ」）
-// A2 の expand で追加。移行の間は Auth.js のテーブル（accounts / sessions / verification_tokens）と
-// 共存させるため、別の名前にする。key は Better Auth のフィールド名に合わせる（drizzleAdapter が key で引く）
+// A2 の expand で追加。Auth.js のテーブル（accounts / sessions / verification_tokens。0014 の migration で消した）と
+// 重ならないよう、auth_ を付けた名前にした。key は Better Auth のフィールド名に合わせる（drizzleAdapter が key で引く）
 // ------------------------------------------------------------
 
 /**

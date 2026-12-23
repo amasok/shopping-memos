@@ -435,27 +435,8 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 })
 
-export const accounts = pgTable('accounts', {
-  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  type: text('type').notNull(),
-  provider: text('provider').notNull(),
-  providerAccountId: text('provider_account_id').notNull(),
-  refreshToken: text('refresh_token'),
-  accessToken: text('access_token'),
-  expiresAt: integer('expires_at'),
-  tokenType: text('token_type'),
-  scope: text('scope'),
-  idToken: text('id_token'),
-  sessionState: text('session_state'),
-}, (table) => ({
-  pk: primaryKey({ columns: [table.provider, table.providerAccountId] }),
-}))
-
-export const sessions = pgTable('sessions', {
-  sessionToken: text('session_token').primaryKey(),
-  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  expires: timestamp('expires').notNull(),
-})
+// ログインの表（auth_sessions・auth_accounts・auth_verifications・passkeys・rate_limits）は Better Auth 用。
+// 定義は schema.ts を見る。前の Auth.js の表（accounts・sessions・verification_tokens）は migration 0014 で消した（#61）
 
 export const groups = pgTable('groups', {
   id: text('id').primaryKey(),
