@@ -70,6 +70,7 @@ export function useGroups() {
     enabled: isLoggedIn && !isAuthLoading && !useCache,
   })
   const cachedGroups = useOpenedGroups(useCache ? localGroups : undefined)
+  const serverGroups = useOpenedGroups(useCache ? undefined : serverQuery.data)
 
   if (useCache) {
     return {
@@ -82,8 +83,8 @@ export function useGroups() {
 
   if (isLoggedIn) {
     return {
-      groups: serverQuery.data ?? [],
-      isLoading: serverQuery.isLoading || isAuthLoading,
+      groups: serverGroups ?? [],
+      isLoading: serverQuery.isLoading || (serverQuery.data !== undefined && serverGroups === undefined) || isAuthLoading,
       error: serverQuery.error,
       refetch: serverQuery.refetch,
     }
@@ -154,6 +155,8 @@ export function useGroup(options: UseGroupOptions) {
   const storedName = groupsQuery.data?.find((g) => g.id === groupId)?.name
   const sealName = useCallback(
     async (name: string) => {
+      // 端末の写しをまだ読み終えていない。平文のグループとは決めない
+      if (groupKeys === null) throw new GroupKeyWaitingError()
       const isKnownPlain = groupKeys?.isPlain(groupId) ?? true
       // 端末がまだ切り替えを知らなくても、サーバーの名前が暗号文なら、平文で上書きしない
       if (name === UNREADABLE_TEXT || (isKnownPlain && storedName?.startsWith(E1_PREFIX))) throw new GroupKeyWaitingError()

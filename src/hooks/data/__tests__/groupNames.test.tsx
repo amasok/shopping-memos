@@ -18,10 +18,11 @@ const state = vi.hoisted(() => ({
   serverGroups: [] as unknown[],
   userDb: null as unknown,
   engine: null as unknown,
+  isMergeCompleted: true,
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "user-1" }, isLoading: false }) }))
 vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: undefined }) }))
-vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: true }) }))
+vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({
     engine: state.engine, requestSync: () => {}, sync: async () => {}, lastSyncAt: at, groupKeys: state.groupKeys,
@@ -72,6 +73,7 @@ beforeEach(async () => {
   state.engine = { getClock: () => createClock(0) }
   state.groupKeys = undefined
   state.serverGroups = []
+  state.isMergeCompleted = true
 })
 afterEach(async () => {
   await db.delete()
@@ -98,6 +100,22 @@ describe("グループの名前", () => {
     })
     await waitFor(() => expect(result.current.list.groups.map((g) => g.name)).toEqual([shown, "友だち"]))
     await waitFor(() => expect(result.current.own.group?.name).toBe(shown))
+    expect(seen.filter((text) => text.startsWith("e1."))).toEqual([])
+  })
+
+  it("マージの前にサーバーから読む一覧にも、暗号文を出さない", async () => {
+    state.isMergeCompleted = false
+    state.groupKeys = await viewOf(true)
+    state.serverGroups = [{ id: GROUP, name: await nameValue() }]
+    const seen: string[] = []
+    const { result } = renderHook(() => {
+      const list = useGroups()
+      seen.push(...list.groups.map((g) => g.name))
+      return list
+    })
+    expect(result.current.isLoading).toBe(true)
+    await waitFor(() => expect(result.current.groups.map((g) => g.name)).toEqual(["家族"]))
+    expect(result.current.isLoading).toBe(false)
     expect(seen.filter((text) => text.startsWith("e1."))).toEqual([])
   })
 
@@ -130,9 +148,15 @@ describe("名前の変更で送る値", () => {
       unmount()
     }
     state.groupKeys = await viewOf(true)
-    const { result } = renderHook(useOwnGroup)
+    const { result, unmount } = renderHook(useOwnGroup)
     await waitFor(() => expect(result.current.isLoading).toBe(false))
     await expect(result.current.sealName(UNREADABLE_TEXT)).rejects.toThrow(GroupKeyWaitingError)
+    unmount()
+    // 端末の写しを読み終えるまでは、サーバーが平文の名前を返しても、平文のグループとは決めない
+    state.groupKeys = null
+    state.serverGroups = [{ id: GROUP, name: "家族" }]
+    const loading = renderHook(useOwnGroup)
+    await expect(loading.result.current.sealName("実家")).rejects.toThrow(GroupKeyWaitingError)
   })
 })
 
