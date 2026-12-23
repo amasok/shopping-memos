@@ -73,6 +73,7 @@ GK(版 n) の受け渡し
 | `e2ee_key_sets` に足す列 | `group_encrypted_at`（暗号化したグループに一度でも入った時刻。グループが消えても残す） |
 | `group_qr_invites` | `id`・`group_id`（cascade）・`lookup_hash`（一意）・`key_id`・`wrapped`・`created_by`・`expires_at` |
 | `group_email_invites` | `id`・`group_id`（cascade）・`email_hash`・`email`（暗号化）・`created_by`・`expires_at`。一意は (`group_id`, `email_hash`) |
+| `otp_events` の `kind` | `group_invite_requested`・`group_invite_sent` を許す（招待のメールの回数と監視。`design-invite.md`） |
 | `group_join_requests` | (`group_id`, `user_id`) が主キー（cascade）・`kind`（`join`・`rekey`）・`public_key`・`requested_at` |
 
 - 包みと鎖は、本人の分だけを返す。グループを消した後も、本人の包みは返す（`listMyWraps`。消えたグループの行を、新しい端末でも読むため）。公開鍵と証しは、同じグループのメンバーにだけ返す
