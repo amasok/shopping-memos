@@ -63,14 +63,16 @@ describe.skipIf(!TEST_DB_URL)("招待の期限と申し込みの記録（実 DB�
     const [invite] = await guest.caller.groupInvites.listReceived()
     await requestJoin(guest.keyring, guest.caller.groupInvites, invite.id)
 
-    // 招待の 7 日が過ぎ、掃除の前に申し込んだ端末が同期する
+    // 招待の 7 日が過ぎ、掃除の前に申し込んだ端末が同期する（期限を過ぎた招待は一覧に出ない）。
+    // DB の行を期限切れのまま長く置くと、同じ DB を使うほかのテストの掃除が消すので、行を変えるのは招待し直す直前にする
+    guest.api.listReceivedInvites.mockResolvedValue([])
+    await guest.engine.sync()
+    await guest.engine.sync()
+    guest.api.listReceivedInvites.mockImplementation(() => guest.caller.groupInvites.listReceived())
     await db
       .update(schema.groupEmailInvites)
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(schema.groupEmailInvites.groupId, groupId))
-    await guest.engine.sync()
-    await guest.engine.sync()
-
     await owner.caller.groupInvites.invite({ groupId, email: address })
     // 前の申し込みが残っていて「承認を待っています」だが、端末の記録は片づいているので、画面は「この端末でも受け取る」を出す
     expect(await guest.caller.groupInvites.listReceived()).toMatchObject([{ id: invite.id, requested: true }])
