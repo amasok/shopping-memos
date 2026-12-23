@@ -262,11 +262,12 @@ export async function holdOperationsOf(db: ShoppingMemosDB, groups: GroupKeyView
   const encrypted = new Set(removed.filter((groupId) => !groups.isPlain(groupId)))
   if (encrypted.size === 0) return
   await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems], async () => {
-    for (const op of await db.syncQueue.where("status").equals("pending").toArray()) {
+    // もう待っている操作にも、行が消えた後に見分けられるよう、グループの ID を付ける（前の版のアプリは付けていない）
+    for (const op of await db.syncQueue.where("status").anyOf([...UNSENT]).toArray()) {
       const { groupId } = await scopeOfOperation(db, op)
       if (!groupId || !encrypted.has(groupId)) continue
       // 送ったが答えの届かなかった操作は、同じ ID で送り直して結果を確かめる
-      const isResend = op.attempted && !hasPlainValues(op)
+      const isResend = op.status === "pending" && op.attempted && !hasPlainValues(op)
       await db.syncQueue.update(op.id, { groupId, groupScoped: true, ...(isResend ? {} : { status: "waitingForKey" }) })
     }
   })
