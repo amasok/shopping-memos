@@ -53,6 +53,35 @@ function stepIndex(command: string): number {
   return e2e.steps.findIndex((s) => s.run?.includes(command))
 }
 
+describe("CI ワークフローの Test ジョブ（実 DB のテストも流す）", () => {
+  const test = workflow.jobs.test
+  const migrate = test.steps.findIndex((s) => s.run?.includes("db:migrate"))
+  const coverage = test.steps.findIndex((s) => s.run?.includes("test:coverage"))
+
+  it("Postgres サービスを起動し、テストの前にマイグレーションを適用する", () => {
+    expect(test.services?.postgres?.image).toMatch(/^postgres:/)
+    expect(migrate).toBeGreaterThanOrEqual(0)
+    expect(coverage).toBeGreaterThan(migrate)
+  })
+
+  it("実 DB のテストが飛ばされないよう、接続先を渡す。secret は使わない", () => {
+    const env = test.steps[coverage].env ?? {}
+    for (const name of ["DATABASE_URL", "OWNERSHIP_DB_TEST_URL", "DB_TEST_URL"]) {
+      expect(env[name]).toMatch(/@127\.0\.0\.1:5432\//)
+    }
+    expect(test.steps[migrate].env?.DATABASE_URL).toBe(env.DATABASE_URL)
+    expect(JSON.stringify(test)).not.toContain("secrets.")
+  })
+
+  it("テスト用の鍵は scripts/test-db.sh と同じ値にする", () => {
+    const script = readFileSync(path.resolve(__dirname, "../../scripts/test-db.sh"), "utf-8")
+    const env = test.steps[coverage].env ?? {}
+    for (const name of ["FIELD_ENCRYPTION_KEYS", "FIELD_ENCRYPTION_ACTIVE_KEY", "EMAIL_LOOKUP_KEY"]) {
+      expect(script).toContain(`export ${name}="${env[name]}"`)
+    }
+  })
+})
+
 describe("CI ワークフローの E2E ジョブ", () => {
   it("E2E ジョブが定義されている", () => {
     expect(e2e).toBeDefined()

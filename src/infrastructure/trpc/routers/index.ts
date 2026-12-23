@@ -4,6 +4,7 @@ import { catalogRouter } from "./catalog"
 import { syncRouter } from "./sync"
 import { e2eeRouter } from "./e2ee"
 import { groupKeysRouter } from "./groupKeys"
+import { groupInvitesRouter } from "./groupInvites"
 
 /**
  * アプリケーションルーター
@@ -15,6 +16,7 @@ export const appRouter = router({
   sync: syncRouter,
   e2ee: e2eeRouter,
   groupKeys: groupKeysRouter,
+  groupInvites: groupInvitesRouter,
 })
 
 /**

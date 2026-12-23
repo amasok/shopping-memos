@@ -20,6 +20,10 @@ export type OtpEventKind =
   | "passkey_registered"
   /** パスキーの追加・削除の通知を送った（#61 A5。送信数の監視に数える） */
   | "passkey_notified"
+  /** グループの招待のメールを送ろうとした（#300。招待した人のアドレスと IP。送る人・IP の上限に数える） */
+  | "group_invite_requested"
+  /** グループの招待のメールを送った（#300。宛先。宛先・全体の上限と、送信数の監視に数える） */
+  | "group_invite_sent"
 
 export interface OtpEventRecord {
   kind: OtpEventKind

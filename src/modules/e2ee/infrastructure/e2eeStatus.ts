@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm"
 import type { BackfillDb } from "@/infrastructure/crypto/backfill"
 import { decryptField, ENVELOPE_SQL_PATTERN, fieldAad } from "@/infrastructure/crypto/fieldCipher"
 import { currentFieldKeyring } from "@/infrastructure/crypto/keyring"
-import { parsePersonalEnvelope } from "@/shared/schemas/e2ee"
+import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import { E2EE_COLUMNS, type E2eeRowTable } from "../domain/encryptedColumns"
 
 /**
@@ -16,8 +16,10 @@ const SCAN_BATCH = 500
 export interface E2eeColumnStatus {
   /** `<テーブル>.<列>` */
   column: string
-  /** 個人の行の `e1.` の値 */
+  /** 個人の行の `e1.p` の値 */
   encrypted: number
+  /** 個人の行に残る、消えたグループの鍵の `e1.g` の値（#300） */
+  groupEncrypted: number
   /** 個人の行の平文の値 */
   plaintext: number
   /** `e1.` の版（鍵の世代）→ 件数 */
@@ -27,6 +29,8 @@ export interface E2eeColumnStatus {
 export interface E2eeStatus {
   columns: E2eeColumnStatus[]
   users: { noKeys: number; ready: number; encrypting: number; migrated: number }
+  /** グループの状態ごとの件数と、そのうち鍵の入れ替えを待っている件数（#300） */
+  groups: { plain: number; switching: number; encrypted: number; rotationNeeded: number }
 }
 
 /** 1 つの文を、statement_timeout を付けた短いトランザクションで流す（backfill.ts と同じ） */
@@ -48,7 +52,13 @@ async function readColumn(db: BackfillDb, table: E2eeRowTable, column: string): 
   const keyring = currentFieldKeyring()
   const aad = fieldAad(table, column)
   const col = sql.identifier(column)
-  const status: E2eeColumnStatus = { column: `${table}.${column}`, encrypted: 0, plaintext: 0, versions: {} }
+  const status: E2eeColumnStatus = {
+    column: `${table}.${column}`,
+    encrypted: 0,
+    groupEncrypted: 0,
+    plaintext: 0,
+    versions: {},
+  }
   let cursor = ""
   for (;;) {
     const rows: { id: string; value: string }[] = await run(
@@ -62,12 +72,14 @@ async function readColumn(db: BackfillDb, table: E2eeRowTable, column: string): 
       } catch {
         continue
       }
-      const envelope = parsePersonalEnvelope(value)
-      if (envelope) {
+      const envelope = parseE1Envelope(value)
+      if (!envelope) {
+        status.plaintext++
+      } else if (envelope.scope === "group") {
+        status.groupEncrypted++
+      } else {
         status.encrypted++
         status.versions[envelope.version] = (status.versions[envelope.version] ?? 0) + 1
-      } else {
-        status.plaintext++
       }
     }
     if (rows.length < SCAN_BATCH) return status
@@ -92,5 +104,19 @@ export async function readE2eeStatus(db: BackfillDb): Promise<E2eeStatus> {
       FROM users u LEFT JOIN e2ee_key_sets k ON k.user_id = u.id`
   )
   const { noKeys, ready, encrypting, migrated } = users
-  return { columns, users: { noKeys, ready, encrypting, migrated } }
+  const [groups] = await run<E2eeStatus["groups"]>(
+    db,
+    sql`SELECT
+      count(*) FILTER (WHERE encryption_started_at IS NULL)::int AS "plain",
+      count(*) FILTER (WHERE encryption_started_at IS NOT NULL AND migrated_at IS NULL)::int AS "switching",
+      count(*) FILTER (WHERE encryption_started_at IS NOT NULL AND migrated_at IS NOT NULL)::int AS "encrypted",
+      count(*) FILTER (WHERE rotation_needed_at IS NOT NULL)::int AS "rotationNeeded"
+      FROM groups`
+  )
+  const { plain, switching, encrypted, rotationNeeded } = groups
+  return {
+    columns,
+    users: { noKeys, ready, encrypting, migrated },
+    groups: { plain, switching, encrypted, rotationNeeded },
+  }
 }

@@ -311,6 +311,24 @@ export const E2EE_ERRORS = {
   groupKeyWaiting: "E2EE_GROUP_KEY_WAITING",
   /** 同じ ID の鍵がある */
   groupKeyExists: "E2EE_GROUP_KEY_EXISTS",
+
+  // グループの招待と参加（#300。groupInvites ルーター。design-invite.md）
+  /** オーナーだけができる操作 */
+  groupNotOwner: "E2EE_GROUP_NOT_OWNER",
+  /** すでにメンバーの人への招待・メンバーからの参加の申し込み */
+  groupAlreadyMember: "E2EE_GROUP_ALREADY_MEMBER",
+  /** 有効な招待が、グループごとの上限に達している */
+  groupInviteLimit: "E2EE_GROUP_INVITE_LIMIT",
+  /** 本人あての有効な招待がない（ない・ほかの人あて・期限切れ・取り消しを区別しない） */
+  groupInviteInvalid: "E2EE_GROUP_INVITE_INVALID",
+  /** 承認できる申し込みがない（取り下げ・期限切れ・承認できる人でない、を区別しない） */
+  groupRequestNotFound: "E2EE_GROUP_REQUEST_NOT_FOUND",
+  /** 使えない QR コード（理由を区別しない） */
+  groupQrInvalid: "E2EE_GROUP_QR_INVALID",
+  /** ほかにメンバーがいる間、鍵を持つ最後の人は抜けられない */
+  groupLastKeyHolder: "E2EE_GROUP_LAST_KEY_HOLDER",
+  /** 鍵待ちのオーナーがグループを消すと、読めなくなるものがある（確かめてから、もう一度送る） */
+  groupDeleteLosesData: "E2EE_GROUP_DELETE_LOSES_DATA",
 } as const
 
 export type E2eeErrorCode = (typeof E2EE_ERRORS)[keyof typeof E2EE_ERRORS]

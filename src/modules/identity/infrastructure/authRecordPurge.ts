@@ -4,6 +4,7 @@ import { after } from "next/server"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { authRecordViews, authSessions, authVerifications, loginEvents } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
+import { purgeExpiredEmailInvites, purgeExpiredQrInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
 import { AUTH_RECORD_VIEW_RETENTION_MS, LOGIN_HISTORY_POLICY } from "../domain/services/loginHistoryPolicy"
 import { purgeExpiredOtpEvents } from "./OtpEventRepository"
 
@@ -12,7 +13,7 @@ type Db = PostgresJsDatabase<typeof schema>
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * 期限を過ぎた認証の記録を消す（#306 の design D6）。1 つずつ別の文で消し、1 つが失敗しても残りは続ける。
+ * 期限を過ぎた認証の記録と、グループの招待（#300）を消す（#306 の design D6）。1 つずつ別の文で消し、1 つが失敗しても残りは続ける。
  * 失敗しても投げない（ログに出すだけ）。
  * now は実際の時刻を渡す（セッションと検証の expires_at は、Better Auth が実際の時刻で書いて確かめるため）
  */
@@ -30,6 +31,8 @@ export async function purgeAuthRecords(db: Db, now: Date): Promise<void> {
     ],
     ["セッション", () => db.delete(authSessions).where(lt(authSessions.expiresAt, now))],
     ["検証", () => db.delete(authVerifications).where(lt(authVerifications.expiresAt, now))],
+    ["グループの招待", () => purgeExpiredEmailInvites(db, now)],
+    ["グループの QR", () => purgeExpiredQrInvites(db, now)],
   ]
   for (const [label, run] of steps) {
     try {

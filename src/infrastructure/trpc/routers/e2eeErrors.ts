@@ -31,6 +31,14 @@ const TRPC_CODES: Record<E2eeErrorCode, TRPCError["code"]> = {
   [E2EE_ERRORS.groupAccessInvalid]: "FORBIDDEN",
   [E2EE_ERRORS.groupKeyWaiting]: "PRECONDITION_FAILED",
   [E2EE_ERRORS.groupKeyExists]: "CONFLICT",
+  [E2EE_ERRORS.groupNotOwner]: "FORBIDDEN",
+  [E2EE_ERRORS.groupAlreadyMember]: "CONFLICT",
+  [E2EE_ERRORS.groupInviteLimit]: "PRECONDITION_FAILED",
+  [E2EE_ERRORS.groupInviteInvalid]: "BAD_REQUEST",
+  [E2EE_ERRORS.groupRequestNotFound]: "NOT_FOUND",
+  [E2EE_ERRORS.groupQrInvalid]: "BAD_REQUEST",
+  [E2EE_ERRORS.groupLastKeyHolder]: "PRECONDITION_FAILED",
+  [E2EE_ERRORS.groupDeleteLosesData]: "PRECONDITION_FAILED",
 }
 
 /** E2eeError を、符号だけを message に持つ TRPCError にする */

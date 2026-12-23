@@ -8,6 +8,11 @@ import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import {
+  GROUP_INVITE_MAIL_POLICY,
+  decideGroupInviteMail,
+  type GroupInviteMailDecision,
+} from "../domain/services/groupInviteMailPolicy"
+import {
   OTP_POLICY,
   decideSend,
   decideVerify,
@@ -181,7 +186,8 @@ export class OtpEventRepository {
   /**
    * 送信数の監視（A3b）。直近 24 時間の送信が 70 通を超え、直近 24 時間に知らせていなければ、alerted を記録して
    * { alert: true } を返す。固定のキーの advisory lock の中で判定するので、同時の送信でも 1 回だけ。
-   * 送信はログインのコード（sent）とパスキーの通知（passkey_notified。#61 A5）を合わせて数える
+   * 送信はログインのコード（sent）・パスキーの通知（passkey_notified。#61 A5）・グループの招待（group_invite_sent。#300）を
+   * 合わせて数える
    */
   async checkAlert(now: Date = new Date()): Promise<{ alert: boolean; sentLast24h: number }> {
     const since = new Date(now.getTime() - OTP_POLICY.windowMs)
@@ -192,7 +198,7 @@ export class OtpEventRepository {
         .from(otpEvents)
         .where(
           and(
-            inArray(otpEvents.kind, ["sent", "passkey_notified"]),
+            inArray(otpEvents.kind, ["sent", "passkey_notified", "group_invite_sent"]),
             gt(otpEvents.createdAt, since),
             lte(otpEvents.createdAt, now)
           )
@@ -238,6 +244,44 @@ export class OtpEventRepository {
   /** パスキーの追加・削除の通知を送った（送信数の監視に数える。#61 A5 の D4） */
   async recordPasskeyNotified(email: string, now: Date = new Date()): Promise<void> {
     await this.insert(this.db, this.hashEmail(email), UNKNOWN_IP_KEY, "passkey_notified", now)
+  }
+
+  /**
+   * グループの招待のメールを送ってよいかを決め、記録する（#300。design-invite.md の「送信の記録」）。
+   * 4 つの上限の判定と記録を、固定のキーの同じ advisory lock の中の 1 つのトランザクションで行う（同時の要求が、どれも
+   * 上限の手前と数えて送るのを防ぐ）。メールはこの後に送る。
+   * 宛先の上限に当たったときも、送る人・IP の回数には数える（応答の違いから、宛先の上限を見分けられないように）
+   */
+  async guardGroupInvite(
+    { inviter, recipient, ip }: { inviter: string; recipient: string; ip: string },
+    now: Date = new Date()
+  ): Promise<GroupInviteMailDecision> {
+    const inviterHash = this.hashEmail(inviter)
+    const recipientHash = this.hashEmail(recipient)
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('otp-events:group-invite', 0))`)
+      const { windowMs } = GROUP_INVITE_MAIL_POLICY
+      const since = new Date(now.getTime() - windowMs)
+      // now はロックを待つ前の時刻で、サーバーごとの時計もずれる。先にロックを取った要求の記録が now より後でも数える
+      const until = new Date(now.getTime() + windowMs)
+      const countOf = async (kind: OtpEventKind, condition?: SQL) => {
+        const [row] = await tx
+          .select({ n: count() })
+          .from(otpEvents)
+          .where(and(eq(otpEvents.kind, kind), condition, gt(otpEvents.createdAt, since), lte(otpEvents.createdAt, until)))
+        return row?.n ?? 0
+      }
+      const decision = decideGroupInviteMail({
+        total: await countOf("group_invite_sent"),
+        sender: await countOf("group_invite_requested", eq(otpEvents.emailHash, inviterHash)),
+        ip: await countOf("group_invite_requested", this.fromIpCondition(ip)),
+        recipient: await countOf("group_invite_sent", eq(otpEvents.emailHash, recipientHash)),
+      })
+      if (decision === "unavailable") return decision
+      await this.insert(tx, inviterHash, ip, "group_invite_requested", now)
+      if (decision === "send") await this.insert(tx, recipientHash, UNKNOWN_IP_KEY, "group_invite_sent", now)
+      return decision
+    })
   }
 
   private async countPasskeyRegistrations(

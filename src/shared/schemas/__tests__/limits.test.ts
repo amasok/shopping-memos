@@ -9,7 +9,6 @@ import {
 } from "../limits"
 import { createItemSchema, updateItemSchema } from "../item"
 import { addNewItemToListSchema, createListSchema } from "../list"
-import { acceptInviteSchema } from "../group"
 import {
   syncMergeInputSchema,
   syncPullInputSchema,
@@ -112,13 +111,6 @@ describe("入力の上限（#72）", () => {
 
     it("0 以下は従来どおり拒否する", () => {
       expect(createItemSchema.safeParse({ name: "牛乳", quantity: 0 }).success).toBe(false)
-    })
-  })
-
-  describe("招待トークン", () => {
-    it("長すぎるトークンを拒否する", () => {
-      expect(acceptInviteSchema.safeParse({ token: "a".repeat(REQUEST_LIMITS.inviteToken) }).success).toBe(true)
-      expect(acceptInviteSchema.safeParse({ token: "a".repeat(REQUEST_LIMITS.inviteToken + 1) }).success).toBe(false)
     })
   })
 

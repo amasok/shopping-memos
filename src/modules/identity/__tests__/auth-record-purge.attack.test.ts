@@ -10,6 +10,7 @@ const NOW = new Date("2026-12-22T03:00:00.000Z")
 function fakeDb() {
   let deletes = 0
   const db = {
+    transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
     delete: () => ({
       where() {
         deletes++
@@ -25,13 +26,13 @@ describe("認証の記録の掃除の回数", () => {
   it("同時に何度呼んでも、掃除は 1 回だけ", async () => {
     const { db, count } = fakeDb()
     await Promise.all(Array.from({ length: 20 }, () => purgeAuthRecordsDaily(db, NOW)))
-    expect(count()).toBe(5)
+    expect(count()).toBe(7)
   })
 
   it("時計が戻っても、何度も掃除しない", async () => {
     const { db, count } = fakeDb()
     await purgeAuthRecordsDaily(db, NOW)
     await purgeAuthRecordsDaily(db, new Date(NOW.getTime() - 60 * 60 * 1000))
-    expect(count()).toBe(5)
+    expect(count()).toBe(7)
   })
 })

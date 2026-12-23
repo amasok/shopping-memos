@@ -4,13 +4,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 const repo = vi.hoisted(() => ({
   findByUserId: vi.fn(), createWithOwner: vi.fn(), isOwner: vi.fn(), isMember: vi.fn(), update: vi.fn(),
   delete: vi.fn(), findById: vi.fn(), regenerateInviteCode: vi.fn(), setInviteEnabled: vi.fn(),
-  findMembers: vi.fn(), createInvite: vi.fn(), findInviteByToken: vi.fn(), acceptInvite: vi.fn(),
-  recordInviteCodeAttempt: vi.fn(), findByInviteCode: vi.fn(), addMember: vi.fn(), removeMember: vi.fn(),
+  findMembers: vi.fn(), createEncrypted: vi.fn(),
+  recordInviteCodeAttempt: vi.fn(), findByInviteCode: vi.fn(), addMemberToPlainGroup: vi.fn(), removeMember: vi.fn(),
 }))
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository", () => ({ groupRepository: repo }))
 
 import { identityRouter } from "../identity"
+import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
+import { GroupNameRejectedError } from "@/modules/identity/domain/errors"
 import { INVITE_CODE_MAX_ATTEMPTS } from "@/modules/identity/domain/entities/InviteCode"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
@@ -66,7 +68,7 @@ describe("identity: グループ", () => {
   it("deleteGroup はオーナーなら削除する", async () => {
     repo.isOwner.mockResolvedValue(true)
     expect(await caller().deleteGroup({ id: G })).toEqual({ success: true })
-    expect(repo.delete).toHaveBeenCalledWith(G)
+    expect(repo.delete).toHaveBeenCalledWith(G, { confirmDataLoss: false })
   })
 })
 
@@ -144,83 +146,29 @@ describe("identity: メンバー", () => {
   })
 })
 
-describe("identity.inviteMember", () => {
-  it("オーナー以外は FORBIDDEN", async () => {
-    repo.isOwner.mockResolvedValue(false)
-    await expect(caller().inviteMember({ groupId: G })).rejects.toMatchObject({ code: "FORBIDDEN" })
-  })
-
-  it("招待が停止中なら BAD_REQUEST", async () => {
+describe("identity: 暗号化したグループ (#300)", () => {
+  it("切り替え済みのグループに平文の名前を送ると、理由の符号で断る", async () => {
     repo.isOwner.mockResolvedValue(true)
-    repo.findById.mockResolvedValue({ inviteEnabled: false })
-    await expect(caller().inviteMember({ groupId: G })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    repo.update.mockRejectedValue(new GroupNameRejectedError("E2EE_PLAINTEXT_REJECTED"))
+    await expect(caller().updateGroup({ id: G, name: "家族" })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "E2EE_PLAINTEXT_REJECTED",
+    })
   })
 
-  it("64 文字のトークンと 7 日後の期限で招待を作る", async () => {
+  it("鍵を持つ最後の人は外せないと、符号で返す", async () => {
+    repo.isOwner.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    repo.removeMember.mockRejectedValue(new E2eeError("E2EE_GROUP_LAST_KEY_HOLDER"))
+    await expect(caller().removeMember({ groupId: G, userId: U })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "E2EE_GROUP_LAST_KEY_HOLDER",
+    })
+  })
+
+  it("deleteGroup は、読めなくなるものがあると確かめたかを渡す", async () => {
     repo.isOwner.mockResolvedValue(true)
-    repo.findById.mockResolvedValue({ inviteEnabled: true })
-    repo.createInvite.mockImplementation(async (i: { token: string; expiresAt: Date }) => i)
-    const res = await caller().inviteMember({ groupId: G })
-    expect(res.token).toMatch(/^[0-9a-f]{64}$/)
-    const diff = res.expiresAt.getTime() - Date.now()
-    expect(diff).toBeGreaterThan(6.9 * day)
-    expect(diff).toBeLessThan(7.1 * day)
-  })
-})
-
-describe("identity.acceptInvite", () => {
-  const valid = { id: "inv", groupId: G, expiresAt: new Date(Date.now() + day), usedAt: null }
-
-  it("トークンが見つからなければ NOT_FOUND", async () => {
-    repo.findInviteByToken.mockResolvedValue(null)
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "NOT_FOUND" })
-  })
-
-  it("期限切れなら BAD_REQUEST", async () => {
-    repo.findInviteByToken.mockResolvedValue({ ...valid, expiresAt: new Date(Date.now() - 1000) })
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("有効期限") })
-  })
-
-  it("使用済みなら BAD_REQUEST", async () => {
-    repo.findInviteByToken.mockResolvedValue({ ...valid, usedAt: new Date() })
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("使用") })
-  })
-
-  it("すでにメンバーなら BAD_REQUEST", async () => {
-    repo.findInviteByToken.mockResolvedValue(valid)
-    repo.isMember.mockResolvedValue(true)
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
-    expect(repo.acceptInvite).not.toHaveBeenCalled()
-  })
-
-  it("同時に参加された一意制約違反は『既にメンバー』にする", async () => {
-    repo.findInviteByToken.mockResolvedValue(valid)
-    repo.isMember.mockResolvedValue(false)
-    repo.acceptInvite.mockRejectedValue({ code: "23505" })
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("メンバー") })
-  })
-
-  it("一意制約以外のエラーはそのまま投げる", async () => {
-    repo.findInviteByToken.mockResolvedValue(valid)
-    repo.isMember.mockResolvedValue(false)
-    repo.acceptInvite.mockRejectedValue(new Error("db down"))
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toThrow("db down")
-  })
-
-  it("先に別のユーザーが使っていたら（確保できなかったら）BAD_REQUEST", async () => {
-    repo.findInviteByToken.mockResolvedValue(valid)
-    repo.isMember.mockResolvedValue(false)
-    repo.acceptInvite.mockResolvedValue(false)
-    await expect(caller().acceptInvite({ token: "t" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("使用") })
-  })
-
-  it("承認できたらグループを返す", async () => {
-    repo.findInviteByToken.mockResolvedValue(valid)
-    repo.isMember.mockResolvedValue(false)
-    repo.acceptInvite.mockResolvedValue(true)
-    repo.findById.mockResolvedValue({ id: G })
-    expect(await caller().acceptInvite({ token: "t" })).toEqual({ id: G })
-    expect(repo.acceptInvite).toHaveBeenCalledWith(expect.objectContaining({ inviteId: "inv", groupId: G, userId: me }))
+    await caller().deleteGroup({ id: G, confirmDataLoss: true })
+    expect(repo.delete).toHaveBeenCalledWith(G, { confirmDataLoss: true })
   })
 })
 
@@ -257,15 +205,27 @@ describe("identity.joinByInviteCode", () => {
     repo.findByInviteCode.mockResolvedValue(group)
     repo.isMember.mockResolvedValue(true)
     await expect(caller().joinByInviteCode({ inviteCode: "ABCDEFGH" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
-    expect(repo.addMember).not.toHaveBeenCalled()
+    expect(repo.addMemberToPlainGroup).not.toHaveBeenCalled()
+  })
+
+  it("切り替えの始まったグループには参加できず、使えないコードと同じ文で断る（#300）", async () => {
+    repo.recordInviteCodeAttempt.mockResolvedValue(1)
+    repo.findByInviteCode.mockResolvedValue(group)
+    repo.isMember.mockResolvedValue(false)
+    repo.addMemberToPlainGroup.mockResolvedValue(false)
+    await expect(caller().joinByInviteCode({ inviteCode: "ABCDEFGH" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("招待コードが無効"),
+    })
   })
 
   it("参加できたら member として追加してグループを返す", async () => {
     repo.recordInviteCodeAttempt.mockResolvedValue(1)
     repo.findByInviteCode.mockResolvedValue(group)
     repo.isMember.mockResolvedValue(false)
+    repo.addMemberToPlainGroup.mockResolvedValue(true)
     expect(await caller().joinByInviteCode({ inviteCode: "ABCDEFGH" })).toEqual(group)
-    expect(repo.addMember).toHaveBeenCalledWith(expect.objectContaining({ groupId: G, userId: me, role: "member" }))
+    expect(repo.addMemberToPlainGroup).toHaveBeenCalledWith(expect.objectContaining({ groupId: G, userId: me, role: "member" }))
   })
 })
 

@@ -11,6 +11,7 @@ import {
   groupValue,
   identityInput,
   rotation,
+  runReset,
   startInput,
   type TestDevice,
 } from "@/test/groupKeyDevice"
@@ -508,13 +509,14 @@ describe.skipIf(!TEST_DB_URL)("groupKeys ルーター（実 DB）", () => {
     it("作り直しの後に、写しの鍵を新しい公開鍵と DK で登録し直すと、渡し直しは要らない", async () => {
       const { devices, groupId, key } = await startedGroup(2)
       const [, b] = devices
-      // 作り直しの実行（1.7 で、公開鍵と包みも消す）
-      await db.delete(schema.e2eeGroupKeyWraps).where(eq(schema.e2eeGroupKeyWraps.userId, b.userId))
-      await db.update(schema.e2eeKeySets).set({ generation: 2 }).where(eq(schema.e2eeKeySets.userId, b.userId))
+      await runReset(db, b.userId)
+      expect(await identityOf(b.userId)).toBeUndefined()
+      expect((await wrapsOf(key.keyId)).map((w) => w.userId)).not.toContain(b.userId)
+      // 前に暗号化したグループに入った印は残り、古いアプリは更新に進む
+      expect((await keySetOf(b.userId)).groupEncryptedAt).not.toBeNull()
       const renewed = await createDevice(db, b.userId, 2)
       const { publicKey, selfWrapped, memberProof } = (await distribution(key, renewed, [])).self
       const input = { ...(await accessOf(key)), publicKey, selfWrapped, memberProof }
-      // 前の世代の公開鍵は、ないものとして扱う
       await expect(caller(b.userId).rewrapAfterReset(input)).rejects.toMatchObject({ message: "E2EE_IDENTITY_MISSING" })
       await caller(b.userId).registerIdentity(await identityInput(renewed))
       await expect(

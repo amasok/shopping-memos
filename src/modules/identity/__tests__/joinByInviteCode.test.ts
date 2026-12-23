@@ -22,7 +22,7 @@ vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository",
     recordInviteCodeAttempt: state.recordInviteCodeAttempt,
     findByInviteCode: state.findByInviteCode,
     isMember: state.isMemberFn,
-    addMember: state.addMember,
+    addMemberToPlainGroup: state.addMember,
   },
 }))
 
@@ -47,7 +47,7 @@ beforeEach(() => {
   state.recordInviteCodeAttempt.mockReset().mockImplementation(async () => state.attempts)
   state.findByInviteCode.mockReset().mockImplementation(async () => state.group)
   state.isMemberFn.mockReset().mockImplementation(async () => state.isMember)
-  state.addMember.mockReset().mockResolvedValue(undefined)
+  state.addMember.mockReset().mockResolvedValue(true)
 })
 
 describe("identity.joinByInviteCode (#67)", () => {

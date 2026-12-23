@@ -60,8 +60,6 @@ export const REQUEST_LIMITS = {
    * itemIds と checkedEntryIds の 2000 件で約 78KB。ほかの操作（recordBytes）とは別にする
    */
   compoundRecordBytes: 96 * 1024,
-  /** 招待トークンの長さ */
-  inviteToken: 200,
   /**
    * サーバーが受け付ける tRPC の HTTP バッチ 1 回の呼び出し数。
    * クライアント（clientBatchSize）より大きくして、maxItems を持たない古い JS が残っていても 400 にならない余裕を持たせる

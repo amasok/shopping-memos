@@ -36,6 +36,6 @@
 
 ## 実 DB のテスト（#151）
 
-- `npm run test:db` で `src/**/*.db.test.ts` を全部流す。docker の postgres に一時 DB を作り、migrate して、終わったら消す。CI では流さない（通常の `test:run` ではスキップされる）
+- `npm run test:db` で `src/**/*.db.test.ts` を全部流す。docker の postgres に一時 DB を作り、migrate して、終わったら消す。通常の `test:run` ではスキップされる。CI では Test ジョブがカバレッジ付きで一緒に流す（手元の `npm run test:coverage` だけだと実 DB の分が抜けて、基準を下回る）
 
 コード例・モックの書き方は `testing-patterns` スキル、TDD の進め方は `tdd-guide` エージェントを参照。

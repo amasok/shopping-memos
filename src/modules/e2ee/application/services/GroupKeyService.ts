@@ -15,8 +15,8 @@ import type {
   OwnChainKey,
   StoredIdentity,
 } from "../../domain/repositories/GroupKeyRepository"
-import { requireGroupAccess, withMemberLock } from "./groupKeyGuards"
-import { E2eeError, matchesHash } from "./keySetGuards"
+import { requireGroupAccess, requireIdentityProof, withMemberLock } from "./groupKeyGuards"
+import { E2eeError } from "./keySetGuards"
 
 /** グループの鍵の状態。包みと鎖は本人の分だけ、公開鍵と証しは同じグループのメンバーにだけ返す */
 export interface GroupKeyStateView {
@@ -61,7 +61,7 @@ function toWraps(userId: string, { self, others }: Recipients): GroupKeyWrap[] {
 }
 
 /** 応答を受け取れなかった端末の送り直しか（同じ鍵が、このグループの今の鍵になっている） */
-async function isInstalled(locked: LockedGroup, keyId: string, version: number, accessHash: string): Promise<boolean> {
+export async function isInstalled(locked: LockedGroup, keyId: string, version: number, accessHash: string): Promise<boolean> {
   if (locked.group.currentKeyId !== keyId) return false
   const key = await locked.key(keyId)
   return key !== null && key.version === version && key.accessHash === accessHash
@@ -96,9 +96,7 @@ export class GroupKeyService {
     const lock = { keySets: "all", group: "update" } as const
     return withMemberLock(this.deps.repository, userId, input.groupId, lock, async (locked) => {
       const identities = await locked.identities(locked.memberIds)
-      const own = identities.get(userId)
-      if (!own) throw new E2eeError(E2EE_ERRORS.identityMissing)
-      if (!matchesHash(input.identityProof, own.proofHash)) throw new E2eeError(E2EE_ERRORS.identityProofInvalid)
+      requireIdentityProof(identities.get(userId), input.identityProof)
 
       if (locked.group.encryptionStartedAt) {
         if (await isInstalled(locked, keyId, 1, accessHash)) return { keyId }

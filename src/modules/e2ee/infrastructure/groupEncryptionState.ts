@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, ne, or, sql } from "drizzle-orm"
+import { and, asc, eq, exists, gt, inArray, isNotNull, ne, notExists, or, sql, type SQL } from "drizzle-orm"
 import {
   e2eeGroupKeys,
   e2eeGroupKeyWraps,
@@ -84,16 +84,12 @@ export async function readGroupStates(
 }
 
 /**
- * 自分が承認できる申し込みの件数。承認できるのは、鍵を持つ人（どれかの版の self と、今の鍵の包みがある人）だけ
- * - 参加（join）: 自分がオーナーで、申し込んだ人のアドレスへの有効な招待がある
+ * 自分が承認できる申し込みの条件（group_join_requests と groups を結んだ問い合わせに付ける）。件数・一覧・承認・断りで共用する。
+ * 承認できるのは、鍵を持つ人（どれかの版の self と、今の鍵の包みがある人）だけ
+ * - 参加（join）: 自分がオーナーで、申し込んだ人のアドレスへの有効な招待があり、まだメンバーでない
  * - 渡し直し（rekey）: 申し込んだ人が、今もメンバー
  */
-async function countApprovableRequests(
-  executor: Reader,
-  userId: string,
-  groupIds: readonly string[],
-  now: Date
-): Promise<Map<string, number>> {
+export function approvableRequestCondition(executor: Reader, userId: string, now: Date): SQL | undefined {
   const one = { one: sql`1` }
   const holdsCurrent = executor
     .select(one)
@@ -129,24 +125,30 @@ async function countApprovableRequests(
     .select(one)
     .from(groupMembers)
     .where(and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, groupJoinRequests.userId)))
+  return and(
+    ne(groupJoinRequests.userId, userId),
+    gt(groupJoinRequests.requestedAt, new Date(now.getTime() - JOIN_REQUEST_TTL_MS)),
+    exists(holdsCurrent),
+    exists(holdsSelf),
+    or(
+      and(eq(groupJoinRequests.kind, "join"), exists(ownedByMe), exists(invited), notExists(stillMember)),
+      and(eq(groupJoinRequests.kind, "rekey"), exists(stillMember))
+    )
+  )
+}
 
+/** 自分が承認できる申し込みの、グループごとの件数 */
+async function countApprovableRequests(
+  executor: Reader,
+  userId: string,
+  groupIds: readonly string[],
+  now: Date
+): Promise<Map<string, number>> {
   const rows = await executor
     .select({ groupId: groups.id, count: sql<number>`count(*)::int` })
     .from(groupJoinRequests)
     .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
-    .where(
-      and(
-        inArray(groups.id, [...groupIds]),
-        ne(groupJoinRequests.userId, userId),
-        gt(groupJoinRequests.requestedAt, new Date(now.getTime() - JOIN_REQUEST_TTL_MS)),
-        exists(holdsCurrent),
-        exists(holdsSelf),
-        or(
-          and(eq(groupJoinRequests.kind, "join"), exists(ownedByMe), exists(invited)),
-          and(eq(groupJoinRequests.kind, "rekey"), exists(stillMember))
-        )
-      )
-    )
+    .where(and(inArray(groups.id, [...groupIds]), approvableRequestCondition(executor, userId, now)))
     .groupBy(groups.id)
   return new Map(rows.map((row) => [row.groupId, row.count]))
 }

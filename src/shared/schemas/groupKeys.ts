@@ -25,8 +25,8 @@ const SEALED_KEY_BYTES = 125
 /** 1 つの要求で送れる、相手や証しの数 */
 const MAX_ENTRIES = 200
 
-const groupIdSchema = z.string().uuid()
-const userIdSchema = z.string().min(1).max(100)
+export const groupIdSchema = z.string().uuid()
+export const userIdSchema = z.string().min(1).max(100)
 const generationSchema = z.number().int().min(1).max(MAX_KEY_VERSION)
 
 export const groupKeyIdSchema = z.string().regex(GROUP_KEY_ID_PATTERN)
@@ -38,17 +38,17 @@ export const publicKeySchema = z
   .refine((value) => base64UrlByteLength(value) === PUBLIC_KEY_BYTES)
 
 /** `g1.<base64url(一時の公開鍵 ‖ IV ‖ 暗号文 ‖ タグ)>` */
-const sealedKeySchema = z
+export const sealedKeySchema = z
   .string()
   .regex(/^g1\.[A-Za-z0-9_-]{167}$/)
   .refine((value) => base64UrlByteLength(value.slice(3)) === SEALED_KEY_BYTES)
 
 /** グループの鍵（32 バイト）を包んだ `w1.` */
-const groupKeyWrapSchema = keyWrapSchema.refine(
+export const groupKeyWrapSchema = keyWrapSchema.refine(
   (value) => base64UrlByteLength(value.slice(3)) === GROUP_KEY_WRAP_BYTES
 )
 
-const selfWrapSchema = z
+export const selfWrapSchema = z
   .object({ publicKey: publicKeySchema, selfWrapped: groupKeyWrapSchema, memberProof: bytes32Schema })
   .strict()
 
@@ -57,7 +57,7 @@ const sealedWrapSchema = z
   .strict()
 
 /** 今のグループの鍵を持つことを示す、どの要求にも共通の入力 */
-const accessShape = {
+export const accessShape = {
   groupId: groupIdSchema,
   /** 端末が今の鍵だと思っている鍵 */
   keyId: groupKeyIdSchema,

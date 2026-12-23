@@ -86,6 +86,12 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
         "申し込みのとおり、個人のデータを消し、前の暗号化の鍵を使えなくしました。グループのデータとアカウントは残っています。",
         "続けて使うには、アプリを開いて新しい鍵を準備してください。",
       ])
+    case "group-invite":
+      return buildContent("グループに招待されています", [
+        `「${notice.inviterName}」さんから、買い物メモのグループに招待されています。`,
+        `次のアドレスを開いて、このメールアドレスでログインし、グループの画面で参加を申し込んでください。招待は 7 日で無効になります。\n${notice.appUrl}`,
+        "心当たりがなければ、このメールは無視してください。",
+      ])
     case "otp-locked":
       return buildContent("ログインを一時的に制限しました", [
         "ログインの試行が繰り返されたため、一時的に制限しました。心当たりがなければ問題ありません。",
