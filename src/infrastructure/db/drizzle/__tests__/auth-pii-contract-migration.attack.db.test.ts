@@ -164,6 +164,13 @@ describe.skipIf(!TEST_DB_URL)("migration 0013 への攻撃（実 DB）", () => {
       (await sql`SELECT count(*)::int AS n FROM auth_verifications WHERE identifier = 'legacy'`)[0].n as number
     expect(await legacyCount()).toBeGreaterThan(1)
 
+    // 今のコードは今のスキーマの全部の表を読むので、残りのマイグレーションも当てる
+    const journal: { entries: Array<{ idx: number; tag: string }> } = JSON.parse(
+      readFileSync(path.join(MIGRATIONS_DIR, "meta/_journal.json"), "utf8")
+    )
+    const target = journal.entries.find((e) => e.tag === TARGET_TAG)!
+    for (const entry of journal.entries.filter((e) => e.idx > target.idx)) await applyMigration(sql, entry.tag)
+
     const status = await runBackfill(db, "status")
     expect(status.action).toBe("status")
 

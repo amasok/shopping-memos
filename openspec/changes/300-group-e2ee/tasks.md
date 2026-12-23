@@ -6,9 +6,9 @@
 
 PR 1（1.1〜1.3）と PR 2（1.4〜1.7）に分ける。
 
-- [ ] 1.1 #299 の specs（`openspec/changes/299-personal-e2ee/specs/`）の「グループの行の値は平文」の文と Scenario を、「グループの行は group-e2ee の仕様に従う」に直す。`npm run spec:validate` を通す
-- [ ] 1.2 `src/modules/e2ee/domain/crypto/` に、公開鍵の組・`g1.` の包み・GK から導く鍵・鎖・証し・QR の秘密・確認番号を作る。`value.ts`・`src/shared/schemas/e2ee.ts` の `parseE1Envelope` を `g` に広げ、個人の値だけを期待する呼び出し元をすべて直す。jsdom と Node で流す（「サーバーが作った偽の鍵は受け取らない」「すり替えられた公開鍵には鍵を渡さない」の部品の分）
-- [ ] 1.3 `schema.ts` に表 6 つと、`groups`・`e2ee_key_sets` の列、`otp_events` の `kind` の 2 つの値を足し、migration を作る（expand）
+- [x] 1.1 #299 の specs（`openspec/changes/299-personal-e2ee/specs/`）の「グループの行の値は平文」の文と Scenario を、「グループの行は group-e2ee の仕様に従う」に直す。`npm run spec:validate` を通す
+- [x] 1.2 `src/modules/e2ee/domain/crypto/` に、公開鍵の組・`g1.` の包み・GK から導く鍵・鎖・証し・QR の秘密・確認番号を作る。`value.ts`・`src/shared/schemas/e2ee.ts` の `parseE1Envelope` を `g` に広げ、個人の値だけを期待する呼び出し元をすべて直す。jsdom と Node で流す（「サーバーが作った偽の鍵は受け取らない」「すり替えられた公開鍵には鍵を渡さない」の部品の分）
+- [x] 1.3 `schema.ts` に表 6 つと、`groups`・`e2ee_key_sets` の列、`otp_events` の `kind` の 2 つの値を足し、migration を作る（expand）
 - [ ] 1.4 `groupKeys` ルーターとリポジトリに `registerIdentity`（`authKey` が要る）・`getState`・`listMyWraps`・`start`・`pendingRows`・`reencrypt`・`complete`・`rotate`・`saveSelfWrap`・`rewrapAfterReset`（作り直しの後に、写しの GK を新しい鍵で包んで登録する）を作る（「全員の準備がそろうまで切り替わらない」「2 台が同時に始めても鍵は 1 つ」「メンバーでない人は包みも公開鍵も読めない」「入れ替えが同時に起きても鍵は 1 つ」「鍵を持つことを示せない要求は断られる」「入れ替えと作り直しが重なっても、開けない包みは入らない」）
 - [ ] 1.5 `e2eeRules.ts`・`SyncPushService.ts`・`SyncPullService.ts`・`DataMergeService.ts`・`src/shared/schemas/sync.ts` に、版 4・グループの状態・鍵の版の規則を足す（「切り替え済みのグループに平文は書けない」「前の鍵の値は断られる」「古いアプリは更新に進む」「切り替えの完了と平文の送信が重なっても平文は残らない」）
 - [ ] 1.6 メールの招待の作成・一覧・取り消し・本人への表示と、メールの文面、参加と渡し直しの申し込み・承認・断り、QR の作成・取得・参加と、`createGroup`・`updateGroup`・`removeMember`・`joinByInviteCode` の変更、使っていない参加の道の断りを作る。回数の制限と、`checkAlert`・期限の掃除への追加もする（「全体の上限に当たったら招待だけを残す」「すでにメンバーの人は招待も申し込みもできない」「QR で参加した人の招待は残らない」「期限の切れた招待の申し込みは承認できない」「切り替えの始まったグループではコードが断られる」「承認されるまでデータもグループの名前も取れない」「期限の切れた QR では参加できない」「招待したアドレスの人だけが申し込める」「招待の応答から登録の有無は分からない」「招待のメールは上限を超えて送らない」「リンクに見える表示名はメールに入らない」「外された人は前の招待や QR で戻れない」「渡し直しは鍵を持つメンバーならだれでも承認できる」「渡し直しは断られてもすぐ申し込み直せる」「外された人の申し込みは残らない」「メンバーの QR では新しい人は参加できない」「鍵待ちのオーナーでもメンバーを外せる」「鍵を持つ最後の人は抜けられない」「平文のグループは今のコードですぐ参加できる」のサーバーの分）
