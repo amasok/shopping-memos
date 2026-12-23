@@ -2,14 +2,14 @@
 
 ### Requirement: 個人のデータの値を端末で暗号化する
 
-ログイン中で鍵を持つ利用者の端末は、個人の行（`group_id` が NULL）の `items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo` を、サーバーに送る前に、個人のデータの鍵で AES-256-GCM で暗号化した `e1.p<版>.<本体>` の形にしなければならない（MUST）。AAD にはテーブル・列・行の ID を入れる。グループの行の値は平文のまま送る。NULL は NULL のまま送る。画面には復号した値を出し、結果は平文のときと同じにする。
+ログイン中で鍵を持つ利用者の端末は、個人の行（`group_id` が NULL）の `items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo` を、サーバーに送る前に、個人のデータの鍵で AES-256-GCM で暗号化した `e1.p<版>.<本体>` の形にしなければならない（MUST）。AAD にはテーブル・列・行の ID を入れる。グループの行は group-e2ee の仕様に従う。NULL は NULL のまま送る。画面には復号した値を出し、結果は平文のときと同じにする。
 
 #### Scenario: 個人の商品の名前とメモは e1 の形で送られる
 - **WHEN** 鍵を持つ利用者が、個人の商品「牛乳」をメモ「低脂肪」で作って同期する
 - **THEN** sync.push の patch の `name`・`memo` は `e1.p1.` で始まり「牛乳」「低脂肪」を含まず、サーバーの DB の値を `s1.` から解いても `e1.` の文字列で、端末の画面には「牛乳」「低脂肪」が出る
 
-#### Scenario: グループの商品の名前は平文で送られる
-- **WHEN** 鍵を持つ利用者が、グループの商品「卵」を作って同期する
+#### Scenario: 平文のグループの商品の名前は平文で送られる
+- **WHEN** 鍵を持つ利用者が、暗号化の切り替えが始まっていないグループの商品「卵」を作って同期する
 - **THEN** sync.push の patch の `name` は「卵」
 
 #### Scenario: 別の行の暗号文に付け替えられた値は解けない
@@ -118,7 +118,7 @@
 
 ### Requirement: サーバーは値の形と大きさだけを確かめる
 
-サーバーは、sync.push・sync.merge・`e2ee.reencrypt` で届いた暗号化する列の値を、`e1.` なら形（`e1.p<版>.<base64url>`）・本体が 28 バイト以上で「列の上限のバイト数 + 28」以下・版が利用者の今の世代と同じことで、平文なら UTF-8 のバイト数が列の上限のバイト数（今の文字数の上限の 3 倍）以下であることで確かめなければならない（MUST）。合わない値の操作は rejected にし、ほかの操作は止めない。グループの行の `e1.` の値と、鍵のない利用者の `e1.` の値は断る。
+サーバーは、sync.push・sync.merge・`e2ee.reencrypt` で届いた暗号化する列の値を、`e1.` なら形（`e1.p<版>.<base64url>`）・本体が 28 バイト以上で「列の上限のバイト数 + 28」以下・版が利用者の今の世代と同じことで、平文なら UTF-8 のバイト数が列の上限のバイト数（今の文字数の上限の 3 倍）以下であることで確かめなければならない（MUST）。合わない値の操作は rejected にし、ほかの操作は止めない。個人の行への、鍵のない利用者の `e1.` の値は断る。グループの行の値は group-e2ee の仕様に従う。
 
 #### Scenario: 上限の文字数の日本語の名前は平文でも通る
 - **WHEN** 鍵のない利用者が、100 文字の日本語の名前の商品を送る
@@ -132,8 +132,8 @@
 - **WHEN** 本体が 300 + 28 バイトを超える `e1.` の名前を送る
 - **THEN** その操作は rejected になる
 
-#### Scenario: グループの行の e1 の値は断る
-- **WHEN** グループの商品の名前に `e1.` の値を送る
+#### Scenario: 平文のグループの行の e1 の値は断る
+- **WHEN** 暗号化の切り替えが始まっていないグループの商品の名前に `e1.` の値を送る
 - **THEN** その操作は `E2EE_NOT_ALLOWED_IN_GROUP` で rejected になる
 
 #### Scenario: 今の世代でない e1 の値は断る
@@ -172,8 +172,8 @@
 - **WHEN** `migrated_at` のある利用者が、個人の商品の名前に平文を送る
 - **THEN** その操作は `E2EE_PLAINTEXT_REJECTED` で rejected になり、行は変わらない
 
-#### Scenario: 移行済みでもグループの行には平文を書ける
-- **WHEN** `migrated_at` のある利用者が、グループの商品の名前に平文を送る
+#### Scenario: 移行済みの利用者も平文のグループの行には平文を書ける
+- **WHEN** `migrated_at` のある利用者が、暗号化の切り替えが始まっていないグループの商品の名前に平文を送る
 - **THEN** 操作は applied になる
 
 #### Scenario: 移行済みの判定と同時に届いた平文は残らない
@@ -204,8 +204,8 @@
 - **WHEN** 平文の名前の論理削除された個人の商品がある利用者の移行が終わる
 - **THEN** その行の `name` も `e1.` になる
 
-#### Scenario: グループを消すとその行は個人の行として移行される
-- **WHEN** 移行済みの利用者が作ったグループを消す
+#### Scenario: 平文のグループを消すとその行は個人の行として移行される
+- **WHEN** 移行済みの利用者が作った、暗号化の切り替えが始まっていないグループを消す
 - **THEN** そのグループのリストの商品の `group_id` も NULL になり、関係する行の `updated_at` が進み、その利用者の `migrated_at` は NULL に戻り、次に鍵を開いた端末がその行を暗号化し直す
 
 #### Scenario: 途中で閉じても続きから移行する
@@ -214,7 +214,7 @@
 
 ### Requirement: 暗号化し直しと移行済みの判定のサーバーの規則
 
-サーバーは、`reencrypt` を、本人の個人の行で、`updated_at` が送られた `baseUpdatedAt` と同じで、列の今の値が平文で、送られた値が今の世代の `e1.` の行にだけ当てなければならない（MUST）。`field_modified_at` は変えずに `updated_at` を進める。グループを消したときは、そのグループの行を個人の行にして `updated_at` を進め、持ち主の `migrated_at` を NULL に戻す。`completeMigration` は、利用者の鍵の組の行をロックしてから、対象が 0 件のときだけ `migrated_at` を入れ、同じトランザクションで、その利用者の `created_at` が `migrated_at` より前の `sync_operations` を消す。
+サーバーは、`reencrypt` を、本人の個人の行で、`updated_at` が送られた `baseUpdatedAt` と同じで、列の今の値が平文で、送られた値が今の世代の `e1.` の行にだけ当てなければならない（MUST）。`field_modified_at` は変えずに `updated_at` を進める。平文のグループを消したときは、そのグループの行を個人の行にして `updated_at` を進め、持ち主の `migrated_at` を NULL に戻す。暗号化したグループを消したときは group-e2ee の仕様に従う。`completeMigration` は、利用者の鍵の組の行をロックしてから、対象が 0 件のときだけ `migrated_at` を入れ、同じトランザクションで、その利用者の `created_at` が `migrated_at` より前の `sync_operations` を消す。
 
 #### Scenario: 読んだ後に書き換えられた行は上書きしない
 - **WHEN** `pendingRows` で平文「牛乳」を受け取った後、ほかの端末が名前を「豆乳」に変えてから、`reencrypt` が届く
