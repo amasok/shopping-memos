@@ -18,5 +18,6 @@ export { useListMutations } from "./useListMutations"
 export { useHistory } from "./useHistory"
 export { useHistoryMutations } from "./useHistoryMutations"
 
-// グループ（クエリ）
+// グループ（クエリ + 作成）
 export { useGroups, useGroup } from "./useGroups"
+export { useCreateGroup } from "./useCreateGroup"

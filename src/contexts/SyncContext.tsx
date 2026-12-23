@@ -58,6 +58,8 @@ export interface SyncContextValue extends SyncEngineState {
    * （暗号化したグループを知らないまま平文で書かないよう、読み終えるまで端末の DB を使わせない）。ゲストなら undefined
    */
   groupKeys: GroupKeyView | null | undefined
+  /** グループの作成と名前の変更で、公開鍵の組と、待たずに今の鍵を読む（#300）。ゲストなら undefined */
+  groupKeyring: Pick<GroupKeyring, "getView" | "openOwnIdentity" | "refresh"> | undefined
   /** 手動で同期する（push → pull） */
   sync: () => Promise<void>
   /** ローカルへの書き込みの後に呼ぶ（2 秒のデバウンスで同期） */
@@ -265,6 +267,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         sealingKey: running?.session.sealingKey,
         openKey: running?.session.currentKey,
         groupKeys: groupKeyring && loadedKeyring !== groupKeyring ? null : groupKeyView,
+        groupKeyring,
         sync,
         requestSync,
         discardFailed,

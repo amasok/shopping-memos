@@ -110,7 +110,7 @@ export function useGroup(options: UseGroupOptions) {
   const { groupId } = options
   const { useServer, isAuthLoading } = useDataSource()
   const { mode } = useCatalogSource()
-  const { sync, groupKeys } = useSync()
+  const { sync, groupKeys, groupKeyring } = useSync()
   /**
    * グループの変更（tRPC。オンラインだけ）の後に、所属グループのキャッシュを新しくする（merge 済みのときだけ同期する。#62 O7）。
    * 待たない（画面の遷移を止めない）
@@ -157,12 +157,14 @@ export function useGroup(options: UseGroupOptions) {
     async (name: string) => {
       // 端末の写しをまだ読み終えていない。平文のグループとは決めない
       if (groupKeys === null) throw new GroupKeyWaitingError()
-      const isKnownPlain = groupKeys?.isPlain(groupId) ?? true
+      // 同期の直後に包み直すときは、描画を待たずに、受け取ったばかりの鍵を使う
+      const view = groupKeyring?.getView() ?? groupKeys
+      const isKnownPlain = view?.isPlain(groupId) ?? true
       // 端末がまだ切り替えを知らなくても、サーバーの名前が暗号文なら、平文で上書きしない
       if (name === UNREADABLE_TEXT || (isKnownPlain && storedName?.startsWith(E1_PREFIX))) throw new GroupKeyWaitingError()
-      return sealGroupName(groupKeys, groupId, name)
+      return sealGroupName(view, groupId, name)
     },
-    [groupKeys, groupId, storedName]
+    [groupKeys, groupKeyring, groupId, storedName]
   )
 
   if (useServer) {
@@ -178,6 +180,8 @@ export function useGroup(options: UseGroupOptions) {
         await membersQuery.refetch()
       },
       syncGroups,
+      /** 同期を終わるまで待つ（名前を今の鍵で包み直す前に、鍵を受け取る。#300） */
+      syncNow: sync,
       sealName,
     }
   }
@@ -189,6 +193,7 @@ export function useGroup(options: UseGroupOptions) {
     error: null,
     refetch: async () => {},
     syncGroups,
+    syncNow: sync,
     sealName,
   }
 }

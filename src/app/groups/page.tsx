@@ -7,7 +7,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
-import { useGroups } from "@/hooks/data"
+import { useCreateGroup, useGroups } from "@/hooks/data"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { ChevronRight, LogIn, Plus, UserPlus, Users } from "lucide-react"
@@ -39,7 +39,7 @@ export default function GroupsPage() {
     await login()
   }
 
-  const createGroupMutation = trpc.identity.createGroup.useMutation()
+  const createGroup = useCreateGroup()
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -48,9 +48,7 @@ export default function GroupsPage() {
     setIsCreating(true)
     try {
       // サーバーでグループを作成
-      await createGroupMutation.mutateAsync({
-        name: newGroupName.trim(),
-      })
+      await createGroup(newGroupName.trim())
 
       // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
       // 以前はゲスト DB にも書いていたが、ログイン中はどこからも読まれないのでやめた
