@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto"
 import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
-import { e2eeKeySets, e2eeKeyWraps, passkeys, syncOperations } from "@/infrastructure/db/drizzle/schema"
+import {
+  e2eeGroupKeyWraps,
+  e2eeIdentityKeys,
+  e2eeKeySets,
+  e2eeKeyWraps,
+  groupJoinRequests,
+  passkeys,
+  syncOperations,
+} from "@/infrastructure/db/drizzle/schema"
 import type {
   KeySet,
   KeySetRepository,
@@ -14,6 +22,7 @@ import type {
   ReencryptedRow,
   StoredKeyWrap,
 } from "../domain/repositories/KeySetRepository"
+import { deleteOperations } from "./operationLog"
 import { deletePersonalRows, findPlaintextRows, reencryptPersonalRows } from "./personalRows"
 
 type Db = PostgresJsDatabase<typeof schema>
@@ -28,6 +37,7 @@ const keySetColumns = {
   resetRequestedAt: e2eeKeySets.resetRequestedAt,
   resetExecuteAfter: e2eeKeySets.resetExecuteAfter,
   resetCancelledAt: e2eeKeySets.resetCancelledAt,
+  groupEncryptedAt: e2eeKeySets.groupEncryptedAt,
 }
 
 /**
@@ -227,6 +237,11 @@ class LockedDrizzleKeySet implements LockedKeySet {
       .update(e2eeKeyWraps)
       .set({ deletedAt: now })
       .where(and(eq(e2eeKeyWraps.userId, this.userId), isNull(e2eeKeyWraps.deletedAt)))
+    // DK が替わるので、公開鍵の組と、本人のグループの鍵の包みも開けなくなる。グループには「鍵待ち」で残る（#300）。
+    // 「暗号化したグループに入った」印（groupEncryptedAt）は残す
+    await this.tx.delete(e2eeIdentityKeys).where(eq(e2eeIdentityKeys.userId, this.userId))
+    await this.tx.delete(e2eeGroupKeyWraps).where(eq(e2eeGroupKeyWraps.userId, this.userId))
+    await this.tx.delete(groupJoinRequests).where(eq(groupJoinRequests.userId, this.userId))
     await this.updateKeySet({
       generation,
       authKeyHash: null,
@@ -242,7 +257,7 @@ class LockedDrizzleKeySet implements LockedKeySet {
   }
 
   private async deleteSyncOperations(): Promise<void> {
-    await this.tx.delete(syncOperations).where(eq(syncOperations.userId, this.userId))
+    await deleteOperations(this.tx, eq(syncOperations.userId, this.userId))
   }
 }
 

@@ -4,7 +4,7 @@ import { getMeta } from "@/lib/db/meta"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
-import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
+import { E2EE_WRITE_REJECTIONS, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
@@ -59,7 +59,7 @@ export function hasOutdatedValues(op: SyncQueueItem, generation: number): boolea
   if (op.status === "failed" && !op.lastError?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated)) return false
   return E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]].some((column) => {
     const value = op.patch?.[column]
-    return typeof value === "string" && (parseE1Envelope(value)?.version ?? generation) < generation
+    return typeof value === "string" && (parsePersonalEnvelope(value)?.version ?? generation) < generation
   })
 }
 
@@ -76,7 +76,7 @@ async function requeueOutdated(db: ShoppingMemosDB, key: ValueKey): Promise<void
       for (const column of E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]]) {
         if (typeof patch[column] !== "string") continue
         const value = row?.[column]
-        const version = typeof value === "string" ? parseE1Envelope(value)?.version : undefined
+        const version = typeof value === "string" ? parsePersonalEnvelope(value)?.version : undefined
         if (value === UNREADABLE_TEXT || (version !== undefined && version !== key.version)) readable = false
         else patch[column] = value ?? null
       }

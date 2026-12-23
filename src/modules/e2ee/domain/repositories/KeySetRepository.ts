@@ -1,4 +1,4 @@
-import type { E2eeTable } from "../encryptedColumns"
+import type { E2eeRowTable } from "../encryptedColumns"
 
 /** 利用者の個人の鍵の組（#299。design.md の D1）。サーバーは鍵を持たず、包みとハッシュだけを置く */
 export interface KeySet {
@@ -11,6 +11,8 @@ export interface KeySet {
   resetRequestedAt: Date | null
   resetExecuteAfter: Date | null
   resetCancelledAt: Date | null
+  /** 暗号化したグループに一度でも入った時刻（#300）。グループが消えても残る */
+  groupEncryptedAt: Date | null
 }
 
 export type KeyWrapKind = "passkey" | "recovery" | "account"
@@ -44,7 +46,7 @@ export interface StoredKeyWrap extends NewKeyWrap {
 
 /** 平文の値が残っている個人の行。values は平文の列だけ */
 export interface PlaintextRow {
-  table: E2eeTable
+  table: E2eeRowTable
   id: string
   /** マイクロ秒までの文字列。reencrypt の baseUpdatedAt にそのまま返す */
   updatedAt: string
@@ -53,7 +55,7 @@ export interface PlaintextRow {
 
 /** 個人の行に書く、端末が暗号化した値 */
 export interface ReencryptedRow {
-  table: E2eeTable
+  table: E2eeRowTable
   id: string
   baseUpdatedAt: string
   values: Record<string, string | undefined>
@@ -91,7 +93,10 @@ export interface LockedKeySet {
   requestReset(now: Date, executeAfter: Date): Promise<void>
   /** 作り直しの申し込みを消し、取り消した時刻を入れる */
   cancelReset(now: Date): Promise<void>
-  /** 本人の個人の行と操作の記録を消し、包みを論理削除して、鍵のない generation の組にする。グループの行は残す */
+  /**
+   * 本人の個人の行と操作の記録を消し、包みを論理削除して、鍵のない generation の組にする。グループの行は残す。
+   * 公開鍵の組・グループの鍵の本人の包み・本人の申し込みも消す（グループには「鍵待ち」で残る。#300）
+   */
   executeReset(generation: number, now: Date): Promise<void>
 }
 

@@ -17,8 +17,6 @@ export type {
   CreateGroupInput,
   UpdateGroupInput,
   DeleteGroupInput,
-  InviteMemberInput,
-  AcceptInviteInput,
   RemoveMemberInput,
   GetGroupsQuery,
   GetGroupMembersQuery,

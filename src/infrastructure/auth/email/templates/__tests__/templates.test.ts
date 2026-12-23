@@ -131,6 +131,15 @@ describe("通知のメール", () => {
     expect(mail.text).toContain("ログインコードと通知のメールの送信数が 71 通")
   })
 
+  it("グループの招待は、招待した人の表示名とアプリの URL だけを入れ、グループの名前は入れない（#300）", () => {
+    const mail = renderNoticeEmail({ kind: "group-invite", inviterName: `<b>太郎</b>`, appUrl: "https://app.example" })
+    expect(mail.subject).toBe("【買い物メモ】グループに招待されています")
+    expect(mail.text).toContain("「<b>太郎</b>」さんから")
+    expect(mail.text.match(/https?:\/\/\S+/g)).toEqual(["https://app.example"])
+    expect(mail.html).not.toContain("<b>太郎")
+    expect(mail.html).toContain("&lt;b&gt;太郎")
+  })
+
   it("管理者のアラートは送信数としきい値を含む", () => {
     const mail = renderNoticeEmail({ kind: "otp-alert", sentCount: 71, threshold: 70 })
     expect(mail.text).toContain("71")

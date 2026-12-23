@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
-import { createE2eeFixture, e1, type KeyState } from "@/test/e2eeDb"
+import { createE2eeFixture, e1, e1g, type KeyState } from "@/test/e2eeDb"
 
 /**
  * 利用者の鍵の状態ごとの同期の受け付け（#299 の 1.7）を実 DB で確かめる
@@ -84,6 +84,22 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
           status: "rejected",
           reason: "E2EE_NOT_ALLOWED_IN_GROUP",
         })
+      }
+    )
+
+    it.each<KeyState>(["noKeys", "ready", "encrypting", "migrated"])(
+      "%s の利用者の個人の行にも平文のグループの行にも、グループの鍵の e1.g の値は入らない（#300）",
+      async (state) => {
+        const user = await fixture.user(state)
+        const group = await fixture.group(user)
+        const own = await fixture.rows(user, null, e1())
+        for (const create of [createItem(e1g()), createItem(e1g(), group)]) {
+          expect(await push1(user, create)).toMatchObject({ status: "rejected" })
+          expect(await itemRow(create.entityId)).toBeUndefined()
+        }
+        const update = op({ entity: "item", type: "update", entityId: own.item, patch: { memo: e1g() } })
+        expect(await push1(user, update)).toMatchObject({ status: "rejected" })
+        expect((await itemRow(own.item)).memo).toBe(e1())
       }
     )
 

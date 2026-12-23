@@ -2,7 +2,7 @@ import {
   E2EE_ERRORS,
   ENCRYPTED_COLUMN_BYTE_LIMITS,
   isWithinEncryptedTextLimit,
-  parseE1Envelope,
+  parsePersonalEnvelope,
   type E2eeReencryptRow,
 } from "@/shared/schemas/e2ee"
 import type { KeySetRepository, PlaintextRow } from "../../domain/repositories/KeySetRepository"
@@ -14,7 +14,7 @@ function hasOnlyCurrentValues(row: E2eeReencryptRow, generation: number): boolea
   return Object.entries(row.values).every(
     ([column, value]) =>
       value === undefined ||
-      (parseE1Envelope(value)?.version === generation && isWithinEncryptedTextLimit(value, limits[column]))
+      (parsePersonalEnvelope(value)?.version === generation && isWithinEncryptedTextLimit(value, limits[column]))
   )
 }
 

@@ -93,6 +93,7 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
   return { db: { ...tx, transaction: async (cb: (t: unknown) => unknown) => cb(tx) } }
 })
 
+vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/plainGroups")).plainGroups)
 vi.mock("@/infrastructure/db/ownership", () => ({
   canAccessScope: async (_tx: unknown, scope: { userId: string | null; groupId: string | null }, userId: string) =>
     scope.groupId ? state.members.has(`${scope.groupId}:${userId}`) : scope.userId === userId,

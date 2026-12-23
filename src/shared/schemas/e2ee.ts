@@ -6,14 +6,20 @@ import { TEXT_LIMITS } from "./limits"
  * サーバーは中身を読めないので、ここで見るのは形と大きさだけ（design.md の D3）
  */
 
-/** 端末で暗号化した値の印。`e1.p<版>.<base64url(IV ‖ 暗号文 ‖ タグ)>` */
+/**
+ * 端末で暗号化した値の印。本体は base64url(IV ‖ 暗号文 ‖ タグ)
+ * - 個人の鍵の値: `e1.p<版>.<本体>`
+ * - グループの鍵の値（#300）: `e1.g<鍵の ID>.<本体>`
+ */
 export const E1_PREFIX = "e1."
-const E1_PATTERN = /^e1\.p([1-9][0-9]*)\.([A-Za-z0-9_-]+)$/
+const E1_PATTERN = /^e1\.(?:p([1-9][0-9]*)|g([A-Za-z0-9_-]{16}))\.([A-Za-z0-9_-]+)$/
 
+/** グループの鍵の ID（96 ビットの乱数の base64url。E1_PATTERN の `g` の後と同じ） */
+export const GROUP_KEY_ID_PATTERN = /^[A-Za-z0-9_-]{16}$/
 /** AES-GCM の IV（12 バイト）とタグ（16 バイト） */
 export const ENVELOPE_OVERHEAD_BYTES = 28
 /** 鍵の版（世代）の上限。DB の integer に収まる値だけを版として扱う */
-const MAX_KEY_VERSION = 2 ** 31 - 1
+export const MAX_KEY_VERSION = 2 ** 31 - 1
 
 /**
  * 暗号化する列の平文の上限（UTF-8 のバイト数）。今の文字数の上限（UTF-16 の単位）の 3 倍なので、
@@ -24,6 +30,7 @@ export const TEXT_BYTE_LIMITS = {
   listName: TEXT_LIMITS.listName * 3,
   listItemName: TEXT_LIMITS.listItemName * 3,
   tagName: TEXT_LIMITS.tagName * 3,
+  groupName: TEXT_LIMITS.groupName * 3,
   location: TEXT_LIMITS.location * 3,
   memo: TEXT_LIMITS.memo * 3,
 } as const
@@ -34,44 +41,66 @@ export const ENCRYPTED_COLUMN_BYTE_LIMITS = {
   tags: { name: TEXT_BYTE_LIMITS.tagName },
   shopping_lists: { name: TEXT_BYTE_LIMITS.listName, location: TEXT_BYTE_LIMITS.location },
   list_items: { name: TEXT_BYTE_LIMITS.listItemName, memo: TEXT_BYTE_LIMITS.memo },
+  groups: { name: TEXT_BYTE_LIMITS.groupName },
 } as const
 
 /** 最後の文字の余りのビットが 0 になる文字（文字数を 4 で割った余りごと） */
 const BASE64URL_LAST_CHARS: Record<number, string | undefined> = { 2: "AQgw", 3: "AEIMQUYcgkosw048" }
 
 /** base64url（詰め物なし）の値の元のバイト数。あり得ない長さか、余りのビットが 0 でなければ null（端末が復号できない） */
-function base64UrlByteLength(value: string): number | null {
+export function base64UrlByteLength(value: string): number | null {
   const rest = value.length % 4
   if (rest === 1) return null
   if (BASE64URL_LAST_CHARS[rest]?.includes(value.slice(-1)) === false) return null
   return Math.floor((value.length * 3) / 4)
 }
 
-export interface E1Envelope {
+/** 個人の鍵で暗号化した値 */
+export interface PersonalEnvelope {
+  scope: "personal"
   /** 鍵の版（個人の鍵の世代） */
   version: number
   /** 本体（IV ‖ 暗号文 ‖ タグ）のバイト数 */
   bodyBytes: number
 }
 
-/** `e1.` の値の形を読む。形が合わなければ null（復号はしない） */
+/** グループの鍵で暗号化した値（#300） */
+export interface GroupEnvelope {
+  scope: "group"
+  /** グループの鍵の ID（96 ビットの乱数の base64url） */
+  keyId: string
+  /** 本体（IV ‖ 暗号文 ‖ タグ）のバイト数 */
+  bodyBytes: number
+}
+
+export type E1Envelope = PersonalEnvelope | GroupEnvelope
+
+/** `e1.` の値の形を読む。個人の鍵の値かグループの鍵の値かは scope で見分ける。形が合わなければ null（復号はしない） */
 export function parseE1Envelope(value: string): E1Envelope | null {
   const match = E1_PATTERN.exec(value)
   if (!match) return null
-  const version = Number(match[1])
-  const bodyBytes = base64UrlByteLength(match[2])
-  if (version > MAX_KEY_VERSION || bodyBytes === null || bodyBytes < ENVELOPE_OVERHEAD_BYTES) return null
-  return { version, bodyBytes }
+  const [, versionText, keyId, body] = match
+  const bodyBytes = base64UrlByteLength(body)
+  if (bodyBytes === null || bodyBytes < ENVELOPE_OVERHEAD_BYTES) return null
+  if (keyId !== undefined) return { scope: "group", keyId, bodyBytes }
+  const version = Number(versionText)
+  return version > MAX_KEY_VERSION ? null : { scope: "personal", version, bodyBytes }
 }
 
-/** `e1.` の値の形か */
-export function isE1Envelope(value: string): boolean {
-  return parseE1Envelope(value) !== null
+/** 個人の鍵の値（`e1.p`）だけを読む。グループの鍵の値（`e1.g`）は null */
+export function parsePersonalEnvelope(value: string): PersonalEnvelope | null {
+  const envelope = parseE1Envelope(value)
+  return envelope?.scope === "personal" ? envelope : null
+}
+
+/** 個人の鍵の値（`e1.p`）の形か */
+export function isPersonalEnvelope(value: string): boolean {
+  return parsePersonalEnvelope(value) !== null
 }
 
 /**
  * 暗号化する列の値の大きさと形が正しいか。`e1.` で始まるなら形と本体の大きさ、ほかは平文として UTF-8 のバイト数を見る。
- * 版が利用者の今の世代と同じか・平文を書いてよいかは、利用者の状態を読む側で確かめる
+ * 今の鍵の値か・平文を書いてよいかは、利用者とグループの状態を読む側（sync の e2eeRules）で確かめる
  */
 export function isWithinEncryptedTextLimit(value: string, maxBytes: number): boolean {
   if (value.startsWith(E1_PREFIX)) {
@@ -106,7 +135,7 @@ export const keyWrapSchema = z
   .refine((value) => (base64UrlByteLength(value.slice(3)) ?? 0) > ENVELOPE_OVERHEAD_BYTES)
 
 /** 32 バイトの値の base64url（詰め物なし）。最後の文字の余りのビットは 0 */
-const bytes32Schema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
+export const bytes32Schema = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
 
 /** AK から導いた authKey。ログ・エラーに出さない */
 export const authKeySchema = bytes32Schema
@@ -169,10 +198,10 @@ export const e2eePendingRowsInputSchema = z
   })
   .strict()
 
-const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
+export const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
 
 /** 1 つのテーブルの行。values は暗号化する列だけ（ほかの列は strict で断る）で、1 つ以上 */
-function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, columns: S) {
+export function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, columns: S) {
   return z
     .object({
       table: z.literal(table),
@@ -187,17 +216,18 @@ function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, colum
     .strict()
 }
 
+/** 個人とグループの両方にある表の行 */
+export const reencryptRowOptions = [
+  reencryptRow("items", { name: encryptedValue, memo: encryptedValue }),
+  reencryptRow("tags", { name: encryptedValue }),
+  reencryptRow("shopping_lists", { name: encryptedValue, location: encryptedValue }),
+  reencryptRow("list_items", { name: encryptedValue, memo: encryptedValue }),
+] as const
+
 export const e2eeReencryptInputSchema = z
   .object({
     rows: z
-      .array(
-        z.discriminatedUnion("table", [
-          reencryptRow("items", { name: encryptedValue, memo: encryptedValue }),
-          reencryptRow("tags", { name: encryptedValue }),
-          reencryptRow("shopping_lists", { name: encryptedValue, location: encryptedValue }),
-          reencryptRow("list_items", { name: encryptedValue, memo: encryptedValue }),
-        ])
-      )
+      .array(z.discriminatedUnion("table", reencryptRowOptions))
       .min(1)
       .max(E2EE_MIGRATION_BATCH),
     expectedUserId: expectedUserIdSchema,
@@ -215,13 +245,15 @@ export const e2eeCancelResetInputSchema = z.object({ authKey: authKeySchema }).s
 
 /** 暗号化する列の値を断る理由（sync.push の rejected の reason） */
 export const E2EE_WRITE_REJECTIONS = {
-  /** グループの行に `e1.` の値（#300 まで） */
+  /** 平文のグループの行に `e1.` の値、またはグループの行に個人の鍵の値 */
   notAllowedInGroup: "E2EE_NOT_ALLOWED_IN_GROUP",
+  /** 今のグループの鍵でない `e1.g` の値、または鍵の入れ替えを待っているグループへの書き込み（#300） */
+  groupKeyOutdated: "E2EE_GROUP_KEY_OUTDATED",
   /** 鍵のない利用者の `e1.` の値 */
   noKeys: "E2EE_NO_KEYS",
   /** 今の世代でない `e1.` の値 */
   keyOutdated: "E2EE_KEY_OUTDATED",
-  /** 移行済みの利用者の個人の行に平文 */
+  /** 移行済みの利用者の個人の行か、切り替え済みのグループの行に平文 */
   plaintextRejected: "E2EE_PLAINTEXT_REJECTED",
 } as const
 
@@ -249,6 +281,54 @@ export const E2EE_ERRORS = {
   resetExpired: "E2EE_RESET_EXPIRED",
   /** 取り消しから 30 日たっていない */
   resetCooldown: "E2EE_RESET_COOLDOWN",
+
+  // グループの鍵（#300。groupKeys ルーター）
+  /** 公開鍵が P-256 の点でない */
+  publicKeyInvalid: "E2EE_PUBLIC_KEY_INVALID",
+  /** 今の世代の公開鍵を登録していない */
+  identityMissing: "E2EE_IDENTITY_MISSING",
+  /** ほかの端末が先に公開鍵を登録したか、登録が替わった */
+  identityChanged: "E2EE_IDENTITY_CHANGED",
+  /** 登録した秘密鍵を持つことを示せない */
+  identityProofInvalid: "E2EE_IDENTITY_PROOF_INVALID",
+  /** グループがないか、メンバーでない（どちらかは区別しない） */
+  groupNotMember: "E2EE_GROUP_NOT_MEMBER",
+  /** スイッチが off なので、新しく切り替えを始めない */
+  groupEncryptionOff: "E2EE_GROUP_ENCRYPTION_OFF",
+  /** 準備がまだのメンバーがいる */
+  groupNotReady: "E2EE_GROUP_NOT_READY",
+  /** ほかの端末が先に切り替えを始めた */
+  groupAlreadyStarted: "E2EE_GROUP_ALREADY_STARTED",
+  /** 平文のグループ */
+  groupNotStarted: "E2EE_GROUP_NOT_STARTED",
+  /** 包みの相手か公開鍵が、今のメンバーと違う（読み直してやり直す） */
+  groupMembersChanged: "E2EE_GROUP_MEMBERS_CHANGED",
+  /** 今の鍵が替わったか、入れ替えを待っている（読み直してやり直す） */
+  groupKeyOutdated: "E2EE_GROUP_KEY_OUTDATED",
+  /** 今のグループの鍵を持つことを示せない */
+  groupAccessInvalid: "E2EE_GROUP_ACCESS_INVALID",
+  /** 今の鍵の包みが本人にない（鍵待ち） */
+  groupKeyWaiting: "E2EE_GROUP_KEY_WAITING",
+  /** 同じ ID の鍵がある */
+  groupKeyExists: "E2EE_GROUP_KEY_EXISTS",
+
+  // グループの招待と参加（#300。groupInvites ルーター。design-invite.md）
+  /** オーナーだけができる操作 */
+  groupNotOwner: "E2EE_GROUP_NOT_OWNER",
+  /** すでにメンバーの人への招待・メンバーからの参加の申し込み */
+  groupAlreadyMember: "E2EE_GROUP_ALREADY_MEMBER",
+  /** 有効な招待が、グループごとの上限に達している */
+  groupInviteLimit: "E2EE_GROUP_INVITE_LIMIT",
+  /** 本人あての有効な招待がない（ない・ほかの人あて・期限切れ・取り消しを区別しない） */
+  groupInviteInvalid: "E2EE_GROUP_INVITE_INVALID",
+  /** 承認できる申し込みがない（取り下げ・期限切れ・承認できる人でない、を区別しない） */
+  groupRequestNotFound: "E2EE_GROUP_REQUEST_NOT_FOUND",
+  /** 使えない QR コード（理由を区別しない） */
+  groupQrInvalid: "E2EE_GROUP_QR_INVALID",
+  /** ほかにメンバーがいる間、鍵を持つ最後の人は抜けられない */
+  groupLastKeyHolder: "E2EE_GROUP_LAST_KEY_HOLDER",
+  /** 鍵待ちのオーナーがグループを消すと、読めなくなるものがある（確かめてから、もう一度送る） */
+  groupDeleteLosesData: "E2EE_GROUP_DELETE_LOSES_DATA",
 } as const
 
 export type E2eeErrorCode = (typeof E2EE_ERRORS)[keyof typeof E2EE_ERRORS]

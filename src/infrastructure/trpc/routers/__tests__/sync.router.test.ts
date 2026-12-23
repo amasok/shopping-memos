@@ -10,6 +10,7 @@ const groupRepo = vi.hoisted(() => ({ findByUserId: vi.fn() }))
 const merge = vi.hoisted(() => vi.fn())
 const recordUserSeen = vi.hoisted(() => vi.fn())
 const purgeAuthRecordsInBackground = vi.hoisted(() => vi.fn())
+const readKeySet = vi.hoisted(() => vi.fn())
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/modules/sync/infrastructure/repositories/DrizzleSyncRepository", () => ({ syncRepository: syncRepo }))
@@ -19,6 +20,10 @@ vi.mock("@/modules/identity/infrastructure/repositories/userActivity", async (or
   recordUserSeen,
 }))
 vi.mock("@/modules/identity/infrastructure/authRecordPurge", () => ({ purgeAuthRecordsInBackground }))
+vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", async (orig) => ({
+  ...(await orig<typeof import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")>()),
+  readKeySet,
+}))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({ dataMergeService: { merge } }))
 vi.mock("@/modules/sync/application/services/SyncPushService", () => ({ syncPushService: { push: pushService } }))
 vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => ({
@@ -28,6 +33,7 @@ vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => (
 
 import { syncRouter } from "../sync"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
+import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 
 const OP = "11111111-1111-4111-8111-111111111111"
 const ENT = "33333333-3333-4333-8333-333333333333"
@@ -37,6 +43,7 @@ const caller = () => syncRouter.createCaller({ userId: "user-1" } as never)
 beforeEach(() => {
   vi.resetAllMocks()
   resetRateLimiters()
+  readKeySet.mockResolvedValue(null)
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
@@ -61,8 +68,15 @@ describe("sync.push", () => {
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD（PRECONDITION_FAILED）で、何も適用しない", async () => {
     await expect(push(0)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
-    await expect(push(4)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(push(5)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pushService).not.toHaveBeenCalled()
+  })
+
+  it("版 4 は受け付けるが、端末が名乗る版は 3 のまま（#300 の段階 1）", async () => {
+    pushService.mockResolvedValue({ serverTime: "t", results: [] })
+    await push(4)
+    expect(pushService).toHaveBeenCalledWith(expect.any(String), expect.any(Array), 4)
+    expect(SYNC_PROTOCOL_VERSION).toBe(3)
   })
 
   it("暗号化を始めた利用者の古い版（ClientTooOldError）は CLIENT_TOO_OLD にする（#299）", async () => {
@@ -130,7 +144,7 @@ describe("sync.pull（#62 O5）", () => {
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
-    await expect(caller().pull({ protocolVersion: 4 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+    await expect(caller().pull({ protocolVersion: 5 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pullService).not.toHaveBeenCalled()
   })
 
@@ -182,6 +196,17 @@ describe("sync.merge", () => {
     expect(res.mergeResult).toMatchObject({ success: true, notImportedCount: 0, notImported: [], errors: [] })
     expect(res.idMappings).toEqual({ tags: {} })
     expect(syncRepo.getChangedEntities).toHaveBeenCalledWith([G1])
+  })
+
+  it("取り込みの間に所属するグループの切り替えが始まったら、版 3 にはその行を返さずに断る（#300）", async () => {
+    merge.mockResolvedValue(okResult)
+    groupRepo.findByUserId.mockResolvedValue([{ id: G1 }])
+    syncRepo.getChangedEntities.mockResolvedValue({ items: [{ id: ENT }], tags: [], lists: [], listItems: [], history: [] })
+    readKeySet.mockResolvedValue({ encryptionStartedAt: new Date(), groupEncryptedAt: new Date() })
+    await expect(caller().merge({ protocolVersion: 3, data: empty })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
+    await expect(caller().merge({ protocolVersion: 4, data: empty })).resolves.toMatchObject({
+      serverData: { items: [{ id: ENT }] },
+    })
   })
 
   it("形式が不正な要素は取り込めなかった件数に数え、成功扱いにしない", async () => {

@@ -43,6 +43,7 @@ const REASON_TEXT = new Map<string, string>(Object.entries({
   [INVALID_INPUT_ERROR]: "内容が正しくありません",
   // 暗号化した値の拒否（#299）
   [E2EE_WRITE_REJECTIONS.keyOutdated]: "暗号化の鍵が新しくなりました。この変更は送れません",
+  [E2EE_WRITE_REJECTIONS.groupKeyOutdated]: "グループの暗号化の鍵が新しくなりました。この変更は送れません",
   [E2EE_WRITE_REJECTIONS.notAllowedInGroup]: "グループのデータは暗号化して送れません",
   [E2EE_WRITE_REJECTIONS.noKeys]: "暗号化の鍵が準備されていません",
   [E2EE_WRITE_REJECTIONS.plaintextRejected]: "暗号化されていない変更は送れません",

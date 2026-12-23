@@ -27,9 +27,13 @@ import {
   type SyncPushOutput,
   type SyncPushResult,
 } from "@/shared/schemas/sync"
+import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { lockKeySetForWrite, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { assertClientVersion, rejectEncryptedColumns } from "../e2eeRules"
+import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
+import { idSchema } from "@/shared/schemas/common"
+import { assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
@@ -61,6 +65,8 @@ import {
  * - 使えない行（他人・所属外のグループ）は、ないのと同じに扱い rejected にする。serverRow は返さない（#69）
  * - 未来の操作時刻は serverTime に丸める
  * - 操作ごとに、最初に利用者の鍵の組の行をロックし、その状態で版と `e1.`・平文の受け付けを決める（#299。e2eeRules）
+ * - 続けて、行のグループの行を共有でロックする（#300）。切り替えの完了・鍵の入れ替えは FOR UPDATE で取るので、
+ *   間に平文や古い鍵の値が入らない。ロックの順は「鍵の組 → グループの行 → データの行」
  *
  * DB のエラーなど予期しない失敗は、そのまま投げる（リクエスト全体が 500 になり、クライアントがまとめて再送する。
  * 適用済みの操作は再送で duplicate になる）
@@ -75,6 +81,55 @@ type Row = Record<string, unknown> & {
 }
 
 type Outcome = Omit<SyncPushResult, "opId">
+
+/** 行のグループを読んだ後に、そのグループの行ができた（別の端末がリストを作った直後など）ときにやり直す回数 */
+const SCOPE_CHANGE_MAX_ATTEMPTS = 5
+
+/** 行のグループが、ロックしたグループに入っていない。トランザクションごとやり直す */
+class ScopeChangedError extends Error {
+  constructor() {
+    super("行のグループが替わりました")
+    this.name = "ScopeChangedError"
+  }
+}
+
+/** 1 つの操作の間、ロックしてある利用者とグループの状態（#299・#300） */
+class LockedState {
+  constructor(
+    readonly keySet: KeySet | null,
+    private readonly groups: ReadonlyMap<string, GroupEncryption>,
+    private readonly protocolVersion: number
+  ) {}
+
+  /** 操作の記録に中身を残さない。移行済みの利用者（#299）と、切り替えの始まったグループへの操作（#300） */
+  get hidesPatch(): boolean {
+    return !!this.keySet?.migratedAt || [...this.groups.values()].some((group) => group.encryptionStartedAt !== null)
+  }
+
+  /** 使えるとわかったスコープの、グループの状態。古い版の端末には、切り替えの始まったグループを読み書きさせない */
+  groupOf({ groupId }: OwnerScope): GroupEncryption | null {
+    if (!groupId) return null
+    const group = this.groups.get(groupId)
+    if (!group) throw new ScopeChangedError()
+    assertGroupClientVersion(group, this.protocolVersion)
+    return group
+  }
+}
+
+/** 操作が書くかもしれない行の、グループの ID（ロックしない。ロックの後に LockedState.groupOf で確かめる） */
+async function findTargetGroupIds(tx: DbExecutor, op: SyncPushOperation): Promise<string[]> {
+  const fromPatch = (field: string) => {
+    const id = op.type === "create" ? idSchema.safeParse(op.patch?.[field]) : null
+    return id?.success ? [id.data] : []
+  }
+  if (op.entity === "listItem") {
+    const [ref] = await tx.select({ listId: listItems.listId }).from(listItems).where(eq(listItems.id, op.entityId))
+    return findListGroupIds(tx, [...(ref ? [ref.listId] : []), ...fromPatch("listId")])
+  }
+  const table = TABLES[op.entity]
+  const [row] = await tx.select({ groupId: table.groupId }).from(table).where(eq(table.id, op.entityId))
+  return [...(row?.groupId ? [row.groupId] : []), ...fromPatch("groupId")]
+}
 
 /** ロック済みのリストの行を、完了・取り消しの手順に渡す形にする */
 const lockedList = (row: Row): LockedList => ({
@@ -190,7 +245,22 @@ export class SyncPushService {
     }
   }
 
-  private applyOne(
+  private async applyOne(
+    userId: string,
+    op: SyncPushOperation,
+    serverMs: number,
+    protocolVersion: number
+  ): Promise<Outcome> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.applyInTransaction(userId, op, serverMs, protocolVersion)
+      } catch (error) {
+        if (!(error instanceof ScopeChangedError) || attempt >= SCOPE_CHANGE_MAX_ATTEMPTS) throw error
+      }
+    }
+  }
+
+  private applyInTransaction(
     userId: string,
     op: SyncPushOperation,
     serverMs: number,
@@ -203,8 +273,13 @@ export class SyncPushService {
       const keySet = await lockKeySetForWrite(tx, userId)
       // 途中で暗号化が始まったら、残りの操作は当てずに要求ごと断る（当てた分は、更新の後の再送で duplicate になる）
       assertClientVersion(keySet, protocolVersion)
-      // 移行済みの利用者の記録には patch を残さない（断った平文が、操作の記録に残らないように。#299）
-      const patchToLog = keySet?.migratedAt ? undefined : op.patch
+      const locked = new LockedState(
+        keySet,
+        await lockGroupsForWrite(tx, await findTargetGroupIds(tx, op)),
+        protocolVersion
+      )
+      // 断った平文が、操作の記録に残らないように、中身を残さないことがある
+      const patchToLog = locked.hidesPatch ? undefined : op.patch
 
       // 冪等化: 先に操作を記録する。同じ opId が処理中なら、そのコミットを待ってから重複になる
       const [inserted] = await tx
@@ -233,7 +308,7 @@ export class SyncPushService {
 
       let outcome: Outcome
       try {
-        outcome = await this.apply(tx, userId, op, serverMs, keySet)
+        outcome = await this.apply(tx, userId, op, serverMs, locked)
       } catch (error) {
         // リポジトリの「対象なし」（UPDATE が 0 行。DB のエラーではないのでトランザクションは続けられる）は、
         // 決まって失敗する操作なので rejected にする（500 にすると、再送でもキュー全体が止まり続ける）
@@ -244,12 +319,16 @@ export class SyncPushService {
         }
       }
 
-      // 結果を記録する（rejected / conflict の件数を後から数えられるように）
+      // 結果を記録する（rejected / conflict の件数を後から数えられるように）。
+      // 暗号化したグループに入ったことのある人の、当てなかった操作は、そのグループの平文かもしれないので中身を残さない（#300）。
+      // 断る理由は問わない（断ったリストに続く商品は、親がないので、not_found ではなく別の理由になる）
+      const mayBeGroupPlaintext =
+        (outcome.status === "rejected" || outcome.status === "conflict") && !!keySet?.groupEncryptedAt
       await tx
         .update(syncOperations)
         .set({
           payload: JSON.stringify({
-            patch: patchToLog,
+            patch: mayBeGroupPlaintext ? undefined : patchToLog,
             fieldTimes: op.fieldTimes,
             clientTime: op.clientTime,
             status: outcome.status,
@@ -266,7 +345,7 @@ export class SyncPushService {
     userId: string,
     op: SyncPushOperation,
     serverMs: number,
-    keySet: KeySet | null
+    locked: LockedState
   ): Promise<Outcome> {
     // リストのアイテムは親のリストで判定する。親が削除済みなら、アイテムも削除済みと同じに扱う。
     // ロックは「親のリスト → リストのアイテム」の順に取る（リストの削除・完了と同じ順。逆だとデッドロックになる）。
@@ -284,6 +363,10 @@ export class SyncPushService {
     // 使えない行は、ないのと同じに扱う（存在の有無を漏らさない）
     const usable = scope !== null && (await canAccessScope(tx, scope, userId))
     const deleted = !!row && (row.deletedAt !== null || (op.entity === "listItem" && (!parent || parent.deletedAt !== null)))
+    const group = scope && usable ? locked.groupOf(scope) : null
+    // 鍵の入れ替えが済むまでは、値を持たない操作（チェック・削除など）も断る（#300）
+    if (group?.rotationNeededAt) return rejected(E2EE_WRITE_REJECTIONS.groupKeyOutdated)
+    const { keySet } = locked
 
     switch (op.type) {
       case "create": {
@@ -294,13 +377,13 @@ export class SyncPushService {
           // 同じ ID の行があれば、フィールド単位の更新として扱う（作成の再送など）
           const fields = updatableFields(op.entity)
           const patch = Object.fromEntries(Object.entries(op.patch ?? {}).filter(([k]) => fields.includes(k)))
-          return this.update(tx, { ...op, patch }, row, deleted, serverMs, keySet)
+          return this.update(tx, { ...op, patch }, row, deleted, serverMs, { keySet, group })
         }
-        return this.create(tx, userId, op, parsed.data, clampTime(op.clientTime, serverMs), serverMs, keySet)
+        return this.create(tx, userId, op, parsed.data, clampTime(op.clientTime, serverMs), serverMs, locked)
       }
       case "update": {
         if (!row || !usable) return rejected("not_found")
-        return this.update(tx, op, row, deleted, serverMs, keySet)
+        return this.update(tx, op, row, deleted, serverMs, { keySet, group })
       }
       case "delete": {
         if (!row || !usable) return rejected("not_found")
@@ -312,7 +395,7 @@ export class SyncPushService {
         if (op.entity !== "list" || !parsed.success) return rejected("invalid_patch")
         if (!row || !usable) return rejected("not_found")
         if (deleted) return this.deletedList(tx, row)
-        const denied = rejectEncryptedColumns(keySet, row.groupId, [parsed.data.location])
+        const denied = rejectEncryptedColumns(keySet, group, [parsed.data.location])
         if (denied) return rejected(denied)
         return this.finishShopping(tx, row, parsed.data, clampTime(op.clientTime, serverMs))
       }
@@ -409,7 +492,7 @@ export class SyncPushService {
     patch: unknown,
     opTime: string,
     serverMs: number,
-    keySet: KeySet | null
+    locked: LockedState
   ): Promise<Outcome> {
     const times = Object.fromEntries(CREATED_FIELDS[op.entity].map((f) => [f, opTime]))
     const id = op.entityId
@@ -418,8 +501,9 @@ export class SyncPushService {
       const p = patch as ListItemCreatePatch
       const list = await findList(tx, p.listId)
       if (!list || !(await canAccessScope(tx, list, userId))) return rejected("invalid_reference")
+      const group = locked.groupOf(list)
       if (list.status !== ListStatus.IN_PROGRESS) return rejected("list_completed")
-      const denied = rejectEncryptedColumns(keySet, list.groupId, [p.name, p.memo])
+      const denied = rejectEncryptedColumns(locked.keySet, group, [p.name, p.memo])
       if (denied) return rejected(denied)
       if (!(await areTagsInScope(p.tagIds, list, { executor: tx }))) return rejected("invalid_reference")
       await tx.insert(listItems).values({
@@ -442,7 +526,7 @@ export class SyncPushService {
     const scope = { userId, groupId }
     if (groupId && !(await canAccessScope(tx, scope, userId))) return rejected("forbidden")
     const { name, memo } = patch as { name?: string; memo?: string | null }
-    const denied = rejectEncryptedColumns(keySet, groupId, [name, memo])
+    const denied = rejectEncryptedColumns(locked.keySet, locked.groupOf(scope), [name, memo])
     if (denied) return rejected(denied)
 
     switch (op.entity) {
@@ -490,7 +574,7 @@ export class SyncPushService {
     row: Row,
     deleted: boolean,
     serverMs: number,
-    keySet: KeySet | null
+    { keySet, group }: { keySet: KeySet | null; group: GroupEncryption | null }
   ): Promise<Outcome> {
     // 削除済み（リストのアイテムは親のリストの削除も）への更新は適用しない（削除が勝つ）。クライアントはローカルの行を消す
     if (deleted) {
@@ -499,8 +583,7 @@ export class SyncPushService {
     const parsed = updatePatchSchemas[op.entity].safeParse(op.patch ?? {})
     if (!parsed.success) return rejected("invalid_patch")
     const patch = parsed.data as Record<string, unknown>
-    // リストの商品の更新は、暗号化する列を持たない（checked だけ）ので、行のグループで判定できる
-    const denied = rejectEncryptedColumns(keySet, row.groupId, [patch.name, patch.memo])
+    const denied = rejectEncryptedColumns(keySet, group, [patch.name, patch.memo])
     if (denied) return rejected(denied)
 
     if (op.entity === "listItem") {

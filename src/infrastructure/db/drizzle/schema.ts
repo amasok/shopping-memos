@@ -170,6 +170,7 @@ export const rateLimits = pgTable("rate_limits", {
  * - ip_hash: ip の HMAC（crypto/keyedHash.ts）。回数の計算・照合はこの列だけで行い、ip は読まない。
  *   'legacy' は、暗号化の切り替えの前の行（0013 の migration で入れた。30 日で消える）
  * - kind: sent（送信）/ attempted（照合の前に記録）/ locked / unlocked / notified（本人への制限の通知）/ alerted（管理者への知らせ）
+ *   / group_invite_requested（グループの招待のメールを頼んだ人）/ group_invite_sent（その宛先。#300。design-invite.md の「送信の記録」）
  * 判定には直近 24 時間、保持は 30 日
  */
 export const otpEvents = pgTable(
@@ -202,7 +203,7 @@ export const otpEvents = pgTable(
     check(
       "otp_events_kind_check",
       // passkey_registered・passkey_notified は #61 A5（パスキーの登録の回数・通知の送信数の監視）
-      sql`${table.kind} in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified')`
+      sql`${table.kind} in ('sent', 'attempted', 'locked', 'unlocked', 'notified', 'alerted', 'passkey_registered', 'passkey_notified', 'group_invite_requested', 'group_invite_sent')`
     ),
     check("otp_events_email_hash_check", sql`${table.kind} = 'alerted' or ${table.emailHash} is not null`),
   ]
@@ -274,6 +275,13 @@ export const groups = pgTable(
       .notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
+    // 暗号化の状態（#300。design-migration.md の「グループの状態」）。どれも NULL なら平文のグループ
+    // 今の鍵の ID（e2ee_group_keys.id）
+    currentKeyId: text("current_key_id"),
+    encryptionStartedAt: timestamp("encryption_started_at"),
+    migratedAt: timestamp("migrated_at"),
+    // メンバーが抜けて、鍵の入れ替えを待っている
+    rotationNeededAt: timestamp("rotation_needed_at"),
   },
   (table) => [uniqueIndex("groups_invite_code_idx").on(table.inviteCode)]
 )
@@ -498,6 +506,8 @@ export const e2eeKeySets = pgTable("e2ee_key_sets", {
   resetRequestedAt: timestamp("reset_requested_at"),
   resetExecuteAfter: timestamp("reset_execute_after"),
   resetCancelledAt: timestamp("reset_cancelled_at"),
+  // 暗号化したグループに一度でも入った時刻（#300）。グループが消えても残す（個人の行に `e1.g` が残るため）
+  groupEncryptedAt: timestamp("group_encrypted_at"),
 })
 
 /**
@@ -527,6 +537,157 @@ export const e2eeKeyWraps = pgTable(
     uniqueIndex("e2ee_key_wraps_active_idx")
       .on(table.userId, table.kind, table.ref, table.target, table.targetVersion)
       .where(sql`${table.deletedAt} is null`),
+  ]
+)
+
+// ------------------------------------------------------------
+// グループのデータの E2EE（#300。design.md の D2）。鍵そのものは置かない
+// ------------------------------------------------------------
+
+/**
+ * 利用者の公開鍵の組（グループの鍵を受け取るため）。利用者ごとに 1 行
+ * - generation: 個人の鍵の世代（e2ee_key_sets.generation と同じでなければ使わない）
+ * - wrappedPrivateKey: 本人の DK で包んだ秘密鍵（`w1.`）
+ * - proofHash: 秘密鍵から導いた「本人の値」の SHA-256
+ */
+export const e2eeIdentityKeys = pgTable("e2ee_identity_keys", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  generation: integer("generation").notNull(),
+  publicKey: text("public_key").notNull(),
+  wrappedPrivateKey: text("wrapped_private_key").notNull(),
+  proofHash: text("proof_hash").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+})
+
+/**
+ * グループの鍵（中身は置かない）。使われなくなっても消さない
+ * - id: 鍵の ID（値の `e1.g<鍵の ID>` に入る）
+ * - groupId: 外部キーにしない。グループを消した後も、残った行を読むために残す
+ * - previousWrapped: この鍵で包んだ 1 つ前の版の鍵（版 1 は NULL）
+ * - accessHash: 鍵から導いた「通行の値」の SHA-256
+ */
+export const e2eeGroupKeys = pgTable(
+  "e2ee_group_keys",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id").notNull(),
+    version: integer("version").notNull(),
+    previousWrapped: text("previous_wrapped"),
+    accessHash: text("access_hash").notNull(),
+    // 作った人がいなくなっても、ほかのメンバーが使う鍵は残す
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("e2ee_group_keys_group_version_idx").on(table.groupId, table.version)]
+)
+
+/**
+ * メンバーごとの、グループの鍵の包み
+ * - sealed: 公開鍵で包んで届いたもの（`g1.`）。selfWrapped: 本人の DK で包み直したもの（`w1.`）。どちらかは必ずある
+ * - memberProof: 包んだときの公開鍵の証し（グループの鍵で作った HMAC）
+ */
+export const e2eeGroupKeyWraps = pgTable(
+  "e2ee_group_key_wraps",
+  {
+    keyId: text("key_id")
+      .notNull()
+      .references(() => e2eeGroupKeys.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sealed: text("sealed"),
+    selfWrapped: text("self_wrapped"),
+    memberProof: text("member_proof").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.keyId, table.userId] }),
+    index("e2ee_group_key_wraps_user_idx").on(table.userId),
+    check("e2ee_group_key_wraps_wrap_check", sql`${table.sealed} is not null or ${table.selfWrapped} is not null`),
+  ]
+)
+
+/**
+ * QR コードの招待（10 分）
+ * - lookupHash: QR の秘密から導いた「照合の値」の SHA-256。秘密そのものは届かない
+ * - wrapped: QR の秘密から導いた鍵で包んだ、グループの鍵（keyId の鍵）
+ */
+export const groupQrInvites = pgTable(
+  "group_qr_invites",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    lookupHash: text("lookup_hash").notNull(),
+    keyId: text("key_id")
+      .notNull()
+      .references(() => e2eeGroupKeys.id, { onDelete: "cascade" }),
+    wrapped: text("wrapped").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("group_qr_invites_lookup_idx").on(table.lookupHash),
+    index("group_qr_invites_group_idx").on(table.groupId),
+    // 期限の掃除に使う
+    index("group_qr_invites_expires_idx").on(table.expiresAt),
+  ]
+)
+
+/**
+ * メールの招待（7 日）
+ * - emailHash: 正規化したアドレスの HMAC（users.email_hash と同じ作り方）。招待された人を探すときはこの列で引く
+ * - email: 暗号文。オーナーに見せるためだけに持つ
+ */
+export const groupEmailInvites = pgTable(
+  "group_email_invites",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    emailHash: text("email_hash").notNull(),
+    email: encryptedText("group_email_invites", "email").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("group_email_invites_group_email_idx").on(table.groupId, table.emailHash),
+    // ログイン中の人あての招待を探す
+    index("group_email_invites_email_idx").on(table.emailHash),
+    // 期限の掃除に使う
+    index("group_email_invites_expires_idx").on(table.expiresAt),
+  ]
+)
+
+/**
+ * 参加（join）と、鍵の渡し直し（rekey）の申し込み。グループと利用者の組に 1 つ
+ * - publicKey: 申し込んだときの公開鍵。承認するときに、今の登録と同じことを確かめる
+ */
+export const groupJoinRequests = pgTable(
+  "group_join_requests",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    publicKey: text("public_key").notNull(),
+    requestedAt: timestamp("requested_at").defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.groupId, table.userId] }),
+    index("group_join_requests_user_idx").on(table.userId),
+    check("group_join_requests_kind_check", sql`${table.kind} in ('join', 'rekey')`),
   ]
 )
 

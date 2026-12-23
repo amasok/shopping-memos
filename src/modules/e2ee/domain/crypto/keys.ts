@@ -80,7 +80,15 @@ export async function deriveAuthKey(accountKey: Bytes, userId: string): Promise<
 
 /** サーバーに置く SHA-256(authKey)。base64url。ハッシュの入力は authKey の 32 バイト（文字列ではない） */
 export async function hashAuthKey(authKey: string): Promise<string> {
-  const bytes = fromBase64Url(authKey)
+  return hashSecretValue(authKey)
+}
+
+/**
+ * 鍵を持つことを示す値（authKey・本人の値・通行の値・QR の照合の値）の、サーバーに置く SHA-256。base64url。
+ * どれも 32 バイトで、ハッシュの入力は値のバイト列（文字列ではない）
+ */
+export async function hashSecretValue(value: string): Promise<string> {
+  const bytes = fromBase64Url(value)
   assertKeyBytes(bytes)
   return toBase64Url(await sha256(bytes))
 }

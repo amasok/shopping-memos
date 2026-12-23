@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import type { SQL } from "drizzle-orm"
 
 /**
- * #73-2 / #73-3: グループ作成と招待リンクの承認をトランザクションにする
+ * #73-3: グループ作成をトランザクションにする
  *
  * 疑似 DB: transaction のコールバックに渡す tx での書き込みを記録し、例外が出たら捨てる（ロールバック）
  */
@@ -11,9 +10,6 @@ const state = vi.hoisted(() => ({
   /** n 回目の groups の INSERT で投げるエラー（1 始まり） */
   groupInsertErrors: new Map<number, unknown>(),
   memberInsertError: null as unknown,
-  /** 招待リンクの UPDATE ... RETURNING の結果 */
-  claimRows: [] as unknown[],
-  updateWhere: [] as Array<{ sql: string; params: unknown[] }>,
   groupInserts: 0,
   transactions: 0,
 }))
@@ -21,8 +17,6 @@ const state = vi.hoisted(() => ({
 vi.mock("@/infrastructure/db/drizzle/client", async () => {
   const { getTableName: tn } = await import("drizzle-orm")
   const name = (t: unknown) => tn(t as Parameters<typeof tn>[0])
-  const { PgDialect: Dialect } = await import("drizzle-orm/pg-core")
-  const d = new Dialect()
 
   const makeTx = (pending: typeof state.committed) => ({
     insert: (t: unknown) => ({
@@ -42,20 +36,6 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
         p.returning = () => p
         return p
       },
-    }),
-    update: (t: unknown) => ({
-      set: (values: Record<string, unknown>) => ({
-        where: (w: SQL) => {
-          const q = d.sqlToQuery(w)
-          state.updateWhere.push({ sql: q.sql, params: q.params })
-          return {
-            returning: async () => {
-              if (state.claimRows.length > 0) pending.push({ op: "update", table: name(t), values })
-              return state.claimRows
-            },
-          }
-        },
-      }),
     }),
   })
 
@@ -83,8 +63,6 @@ beforeEach(() => {
   state.committed = []
   state.groupInsertErrors = new Map()
   state.memberInsertError = null
-  state.claimRows = []
-  state.updateWhere = []
   state.groupInserts = 0
   state.transactions = 0
 })
@@ -130,43 +108,5 @@ describe("createWithOwner (#73-3)", () => {
 
     await expect(repo.createWithOwner(createInput)).rejects.toThrow()
     expect(state.transactions).toBe(1)
-  })
-})
-
-describe("acceptInvite (#73-2)", () => {
-  const input = { inviteId: "inv1", groupId: "g1", userId: "u2", memberId: "m1" }
-
-  it("未使用・期限内の招待リンクを確保できたら、同じトランザクションでメンバーを追加する", async () => {
-    state.claimRows = [{ id: "inv1" }]
-
-    expect(await repo.acceptInvite(input)).toBe(true)
-    expect(state.transactions).toBe(1)
-    expect(state.committed.map((r) => `${r.op}:${r.table}`)).toEqual(["update:invite_links", "insert:group_members"])
-    expect(state.committed[1].values).toMatchObject({ id: "m1", groupId: "g1", userId: "u2", role: "member" })
-  })
-
-  it("確保の条件に「未使用」と「期限内」を含める（確認と使用の間に別のユーザーが使っても 1 人だけ）", async () => {
-    state.claimRows = [{ id: "inv1" }]
-    await repo.acceptInvite(input)
-
-    const where = state.updateWhere[0].sql
-    expect(where).toContain('"used_at" is null')
-    expect(where).toMatch(/"expires_at" > \$\d/)
-    expect(state.updateWhere[0].params).toContain("inv1")
-  })
-
-  it("確保できなければ（使用済み・期限切れ）false を返し、メンバーを追加しない", async () => {
-    state.claimRows = []
-
-    expect(await repo.acceptInvite(input)).toBe(false)
-    expect(state.committed).toEqual([])
-  })
-
-  it("メンバーの追加に失敗したら、招待リンクも未使用のまま戻る", async () => {
-    state.claimRows = [{ id: "inv1" }]
-    state.memberInsertError = uniqueViolation("group_members_group_user_idx")
-
-    await expect(repo.acceptInvite(input)).rejects.toThrow()
-    expect(state.committed).toEqual([])
   })
 })

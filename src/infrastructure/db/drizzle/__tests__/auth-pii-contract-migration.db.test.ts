@@ -243,7 +243,9 @@ describe.skipIf(!TEST_DB_URL)("平文の残った DB に migration 0013 を当�
       await purgeAuthRecords(db, new Date(Date.now() + 2 * DAY))
       expect(await sql`SELECT id FROM otp_events WHERE id = 'old'`).toHaveLength(0)
       expect(await sql`SELECT id FROM otp_events WHERE id = 'locked'`).toHaveLength(1)
-      expect(log).not.toHaveBeenCalled()
+      // この DB には、あとの migration で足すグループの招待の表（#300）がまだない。ほかの掃除は止まらない
+      const failures = log.mock.calls.map(([message]) => String(message)).filter((message) => !message.includes("グループの"))
+      expect(failures).toEqual([])
     } finally {
       log.mockRestore()
     }
