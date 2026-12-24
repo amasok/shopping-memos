@@ -12,7 +12,7 @@ vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository",
 
 import { identityRouter } from "../identity"
 import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
-import { GroupNameRejectedError } from "@/modules/identity/domain/errors"
+import { GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import { INVITE_CODE_MAX_ATTEMPTS } from "@/modules/identity/domain/entities/InviteCode"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
@@ -162,6 +162,15 @@ describe("identity: 暗号化したグループ (#300)", () => {
     await expect(caller().removeMember({ groupId: G, userId: U })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
       message: "E2EE_GROUP_LAST_KEY_HOLDER",
+    })
+  })
+
+  it("確かめた後に引き継いでオーナーになった人は、オーナーと同じ文で断る（#360）", async () => {
+    repo.isOwner.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    repo.removeMember.mockRejectedValue(new GroupOwnerRemovalError())
+    await expect(caller().removeMember({ groupId: G, userId: U })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "オーナーは削除できません。グループを削除してください。",
     })
   })
 

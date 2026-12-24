@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { openWithPasskey } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import {
@@ -26,6 +26,7 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => state.merge }))
 vi.mock("next/navigation", () => ({ usePathname: () => state.pathname, useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("@/infrastructure/auth/client", () => ({ authClient: { useListPasskeys: () => ({ data: [] }) } }))
+vi.mock("@/components/features/account/AccountDeletionBanner", () => ({ AccountDeletionBanner: () => <p>退会の知らせ</p> }))
 vi.mock("@/lib/featureFlags", () => ({ isPasskeyEnabled: () => true }))
 vi.mock("@/lib/auth/webauthnSupport", () => ({ supportsWebAuthn: () => true }))
 vi.mock("@/modules/e2ee/infrastructure/webauthnPrf", () => ({ evaluatePrf: state.evaluatePrf }))
@@ -91,8 +92,8 @@ describe("鍵のない利用者", () => {
     await waitFor(() => expect(server.identity).not.toBeNull())
   })
 
-  it("設定画面では出さない（ログアウトできるように）", async () => {
-    state.pathname = "/settings"
+  it.each(["/settings", "/settings/delete-account"])("%s では出さない（ログアウト・退会できるように）", async (path) => {
+    state.pathname = path
     await renderGate()
     expect(screen.queryByTestId("key-setup")).toBeNull()
   })
@@ -136,6 +137,16 @@ describe("鍵のある利用者", () => {
     expect(state.evaluatePrf).toHaveBeenCalledWith([PASSKEY_A])
     expect(server.api.addWrap).not.toHaveBeenCalled()
     expect(screen.queryByTestId("key-unlock")).toBeNull()
+  })
+
+  // Scenario: 鍵をなくした人も取り消せる（#360）
+  it("鍵を開けない人にも、画面を覆う鍵の画面の中に退会の知らせを出す", async () => {
+    await server.prepare()
+    await renderGate()
+    const notice = within(screen.getByTestId("key-unlock")).getByText("退会の知らせ")
+    // <dialog> は開くと最初のボタンか入力に焦点を移すので、鍵を開く操作より後ろに置く
+    const open = screen.getByRole("button", { name: "復旧キーで開く" })
+    expect(open.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("PRF が返らないパスキーでは復旧キーを求める", async () => {

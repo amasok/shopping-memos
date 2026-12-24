@@ -16,10 +16,10 @@ import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
 import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { expelMember, releaseGroupRows } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { expelMember, releaseGroupRows, type ReleaseOptions } from "@/modules/e2ee/infrastructure/encryptedGroup"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { rejectEncryptedColumns } from "@/modules/sync/application/e2eeRules"
-import { GroupNameRejectedError } from "../../domain/errors"
+import { GroupNameRejectedError, GroupOwnerRemovalError } from "../../domain/errors"
 import type { GroupRepository } from "../../domain/repositories/GroupRepository"
 import type { Group, GroupWithMemberCount, CreateGroupInput, UpdateGroupInput } from "../../domain/entities/Group"
 
@@ -51,6 +51,57 @@ import type { GroupMemberWithUser, CreateGroupMemberInput } from "../../domain/e
 async function lockGroupForUpdate(tx: DbTransaction, id: string): Promise<GroupEncryption | undefined> {
   const [state] = await tx.select(groupEncryptionColumns).from(groups).where(eq(groups.id, id)).for("update")
   return state
+}
+
+/** グループの行の持ち主（リストの商品は、親のリストの持ち主のものになる） */
+export async function findRowOwners(tx: DbTransaction, groupId: string): Promise<string[]> {
+  const owners = new Set<string>()
+  for (const table of [items, tags, shoppingLists]) {
+    const rows = await tx.selectDistinct({ userId: table.userId }).from(table).where(eq(table.groupId, groupId))
+    for (const { userId } of rows) if (userId) owners.add(userId)
+  }
+  return [...owners]
+}
+
+/** 平文のグループの行を、作った人の個人の行にする */
+async function releasePlainRows(tx: DbTransaction, id: string): Promise<void> {
+  // 論理削除された行も含めて個人の行にし、updated_at を進めて次の pull に出す。field_modified_at は変えない
+  const personal = { groupId: null, updatedAt: sql`now()` }
+  const lists = await tx
+    .update(shoppingLists)
+    .set(personal)
+    .where(eq(shoppingLists.groupId, id))
+    .returning({ id: shoppingLists.id, userId: shoppingLists.userId })
+  const movedTags = await tx.update(tags).set(personal).where(eq(tags.groupId, id)).returning({ userId: tags.userId })
+  const movedItems = await tx.update(items).set(personal).where(eq(items.groupId, id)).returning({ userId: items.userId })
+  // list_items.group_id には外部キーがない。グループのリストの商品は、自分の group_id が違っていても対象にする
+  await tx
+    .update(listItems)
+    .set(personal)
+    .where(or(eq(listItems.groupId, id), inArray(listItems.listId, lists.map((list) => list.id))))
+  const owners = new Set([...lists, ...movedTags, ...movedItems].flatMap(({ userId }) => userId ?? []))
+  await reopenMigration(tx, [...owners])
+}
+
+/**
+ * グループの行を個人の行にして、グループを消す。グループの削除と、退会の実行（#360）で使う。
+ * メンバー・行の持ち主の鍵の組（ID の順）とグループの行（FOR UPDATE）は、呼ぶ側がロックしておく
+ * @param ownerId 切り替えの始まったグループで、ほかに受け取る人のいない行を受け取る人
+ */
+export async function releaseAndDeleteGroup(
+  tx: DbTransaction,
+  group: GroupEncryption,
+  ownerId: string | null,
+  options: ReleaseOptions
+): Promise<void> {
+  if (group.encryptionStartedAt) {
+    if (!ownerId) throw new Error("オーナーのいないグループは削除できません")
+    await releaseGroupRows(tx, group, ownerId, options)
+  } else {
+    await releasePlainRows(tx, group.id)
+  }
+  // 鍵と包みは、残った行を読むために残す（e2ee_group_keys.group_id は外部キーでない）
+  await tx.delete(groups).where(eq(groups.id, group.id))
 }
 
 /**
@@ -206,46 +257,21 @@ export class DrizzleGroupRepository implements GroupRepository {
     // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
     await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     // sync.push と同じく「鍵の組 → グループ → 行」の順にロックする。書き込めるのはメンバーだけなので、メンバーも止める
-    const locked = new Set([...(await this.findMemberIds(tx, id)), ...(await this.findRowOwners(tx, id))])
+    const locked = new Set([...(await this.findMemberIds(tx, id)), ...(await findRowOwners(tx, id))])
     for (const userId of [...locked].sort()) await lockOutWrites(tx, userId)
     // グループの行を取り、新しい行の追加（外部キーの共有ロック）を止めてから、持ち主とメンバーを確かめ直す
     const state = await lockGroupForUpdate(tx, id)
-    const owners = await this.findRowOwners(tx, id)
+    const owners = await findRowOwners(tx, id)
     const members = await this.findMemberIds(tx, id)
     if ([...owners, ...members].some((userId) => !locked.has(userId))) return false
+    if (!state) return true
 
-    if (state?.encryptionStartedAt) {
-      const [groupOwner] = await tx
-        .select({ userId: groupMembers.userId })
-        .from(groupMembers)
-        .where(and(eq(groupMembers.groupId, id), eq(groupMembers.role, "owner")))
-      if (!groupOwner) throw new Error("オーナーのいないグループは削除できません")
-      await releaseGroupRows(tx, state, groupOwner.userId, options)
-    } else {
-      await this.releasePlainRows(tx, id, owners)
-    }
-    // 鍵と包みは、残った行を読むために残す（e2ee_group_keys.group_id は外部キーでない）
-    await tx.delete(groups).where(eq(groups.id, id))
+    const [groupOwner] = await tx
+      .select({ userId: groupMembers.userId })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.groupId, id), eq(groupMembers.role, "owner")))
+    await releaseAndDeleteGroup(tx, state, groupOwner?.userId ?? null, options)
     return true
-  }
-
-  /** 平文のグループの行を、作った人の個人の行にする */
-  private async releasePlainRows(tx: DbTransaction, id: string, owners: readonly string[]): Promise<void> {
-    // 論理削除された行も含めて個人の行にし、updated_at を進めて次の pull に出す。field_modified_at は変えない
-    const personal = { groupId: null, updatedAt: sql`now()` }
-    const lists = await tx
-      .update(shoppingLists)
-      .set(personal)
-      .where(eq(shoppingLists.groupId, id))
-      .returning({ id: shoppingLists.id })
-    await tx.update(tags).set(personal).where(eq(tags.groupId, id))
-    await tx.update(items).set(personal).where(eq(items.groupId, id))
-    // list_items.group_id には外部キーがない。グループのリストの商品は、自分の group_id が違っていても対象にする
-    await tx
-      .update(listItems)
-      .set(personal)
-      .where(or(eq(listItems.groupId, id), inArray(listItems.listId, lists.map((list) => list.id))))
-    await reopenMigration(tx, owners)
   }
 
   private async findMemberIds(tx: DbTransaction, groupId: string): Promise<string[]> {
@@ -254,16 +280,6 @@ export class DrizzleGroupRepository implements GroupRepository {
       .from(groupMembers)
       .where(eq(groupMembers.groupId, groupId))
     return rows.map((row) => row.userId)
-  }
-
-  /** グループの行の持ち主（リストの商品は、親のリストの持ち主のものになる） */
-  private async findRowOwners(tx: DbTransaction, groupId: string): Promise<string[]> {
-    const owners = new Set<string>()
-    for (const table of [items, tags, shoppingLists]) {
-      const rows = await tx.selectDistinct({ userId: table.userId }).from(table).where(eq(table.groupId, groupId))
-      for (const { userId } of rows) if (userId) owners.add(userId)
-    }
-    return [...owners]
   }
 
   async regenerateInviteCode(id: string): Promise<Group> {
@@ -344,6 +360,13 @@ export class DrizzleGroupRepository implements GroupRepository {
       // ほかの処理と同じく「鍵の組 → グループの行」の順にロックする
       await lockKeySet(tx, userId)
       const state = await lockGroupForUpdate(tx, groupId)
+      // 呼ぶ側がオーナーでないことを確かめた後に、前のオーナーの退会で引き継いでいるかもしれない（#360）。
+      // 外すと、オーナーのいないグループが残る
+      const [member] = await tx
+        .select({ role: groupMembers.role })
+        .from(groupMembers)
+        .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+      if (member?.role === "owner") throw new GroupOwnerRemovalError()
       if (state?.encryptionStartedAt) {
         await expelMember(tx, state, await readMemberIds(tx, groupId), userId, new Date())
         return

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, sql } from "drizzle-orm"
+import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import {
@@ -63,6 +63,19 @@ async function deleteJoinRequestsFor(tx: DbTransaction, groupId: string, emailHa
       inArray(groupJoinRequests.userId, tx.select({ id: users.id }).from(users).where(eq(users.emailHash, emailHash)))
     )
   )
+}
+
+/**
+ * 退会する人あての招待・その人が出した招待と、対になる参加の申し込み、本人の申し込みを消す（#360 の design D6）。
+ * 招待には外部キーのない email_hash しかないので、利用者を消しても残る
+ */
+export async function clearDepartingUserInvites(tx: DbTransaction, userId: string): Promise<void> {
+  const invites = await tx
+    .delete(groupEmailInvites)
+    .where(or(eq(groupEmailInvites.createdBy, userId), inArray(groupEmailInvites.emailHash, emailHashOf(tx, userId))))
+    .returning({ groupId: groupEmailInvites.groupId, emailHash: groupEmailInvites.emailHash })
+  for (const { groupId, emailHash } of invites) await deleteJoinRequestsFor(tx, groupId, emailHash)
+  await tx.delete(groupJoinRequests).where(eq(groupJoinRequests.userId, userId))
 }
 
 /** 期限の切れたメールの招待と、対になる参加の申し込みを消す（登録していない人のアドレスを残さない） */

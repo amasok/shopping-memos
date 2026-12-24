@@ -35,7 +35,7 @@ function formatJst(date: Date): string {
   return jstFormat.format(date)
 }
 
-/** パスキーの追加・削除、暗号化の鍵の包みの変更、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
+/** パスキーの追加・削除、暗号化の鍵の包みの変更、退会、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
 export function renderNoticeEmail(notice: EmailNotice): EmailContent {
   switch (notice.kind) {
     case "passkey-added":
@@ -85,6 +85,31 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       return buildContent("個人のデータを消しました", [
         "申し込みのとおり、個人のデータを消し、前の暗号化の鍵を使えなくしました。グループのデータとアカウントは残っています。",
         "続けて使うには、アプリを開いて新しい鍵を準備してください。",
+      ])
+    case "account-deletion-requested":
+      return buildContent("退会の申し込みがありました", [
+        `退会の申し込みがありました。${formatJst(notice.executeAfter)} 以降に、アカウントとデータが消えます。それまでは、アプリにログインして「取り消す」を押すと取り消せます。`,
+        "心当たりがなければ、すぐに取り消し、設定画面の［すべての端末からログアウト］を押してください。",
+      ])
+    case "account-deletion-cancelled":
+      return buildContent("退会の申し込みが取り消されました", [
+        "退会の申し込みが取り消されました。アカウントとデータは消えません。",
+        "心当たりがなければ、設定画面の［すべての端末からログアウト］を押してください。",
+      ])
+    case "account-deletion-postponed":
+      return buildContent("退会の日を延ばしました", [
+        `暗号化したグループの鍵を持つのがあなただけになったため、退会を ${formatJst(notice.executeAfter)} 以降に延ばしました。ほかのメンバーがデータを読めなくならないように、ほかのメンバーにアプリでグループの画面を開いてもらうか、鍵を渡してください。渡さなくても、この日を過ぎると退会します。`,
+      ])
+    case "account-deletion-executed":
+      return buildContent("退会が完了しました", [
+        "退会が完了し、アカウントとデータを消しました。",
+        "お使いの端末に残ったデータは、その端末でアプリを開くと消えます。「ログインの有効期限が切れました」と出たら、「消す」を押してください。",
+        "端末に残ったパスキーは使えません。端末の設定から消せます。",
+      ])
+    case "group-key-loss":
+      return buildContent("グループのデータを読めなくなることがあります", [
+        `参加しているグループの 1 つで、鍵を持つ最後のメンバーが退会を申し込みました。${formatJst(notice.executeAfter)} 以降に、そのグループのデータを読めなくなることがあります。`,
+        "それまでに、アプリでグループの画面を開いてください。商品の名前が読めないときは「鍵を渡してもらう」を押し、承認してもらってください。",
       ])
     case "group-invite":
       return buildContent("グループに招待されています", [

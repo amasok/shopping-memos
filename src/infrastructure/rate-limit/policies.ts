@@ -37,6 +37,18 @@ export const policies = {
    * 取り消しは数えない（セッションだけを持つ他人が枠を使い切って、本人の取り消しを止められないように）
    */
   e2eeReset: createLimiter({ name: "e2eeReset", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
+  /**
+   * accountDeletion.request: ユーザーごとに 24 時間 3 回（#360）。内容の誤りと二重の申し込みは数えない
+   * （同時に届いた二重の申し込みは、数えることがある）。
+   * 取り消しは数えない（セッションだけを持つ他人が枠を使い切って、本人の取り消しを止められないように）
+   */
+  accountDeletion: createLimiter({ name: "accountDeletion", limit: 3, windowSec: 86400, store: "redis-or-memory" }),
+  /**
+   * 退会でグループを読めなくなりうることを、残るメンバーに知らせるメール（#360 の design D5）: グループごとに 24 時間に 1 回、
+   * 申し込む人ごとに 24 時間 20 通。申し込みと取り消しのくり返しで、送信サービスの 1 日の上限（ログインのコードと共用）を使い切らせない
+   */
+  groupKeyLossPerGroup: createLimiter({ name: "groupKeyLossGroup", limit: 1, windowSec: 86400, store: "redis-or-memory" }),
+  groupKeyLossPerRequester: createLimiter({ name: "groupKeyLossUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

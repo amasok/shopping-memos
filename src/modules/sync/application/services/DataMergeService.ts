@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
+import { DepartedUserError, describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import { createdFieldTimes, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
@@ -621,7 +621,7 @@ export class DataMergeService {
         errors,
       }
     } catch (error) {
-      if (error instanceof ClientTooOldError) throw error
+      if (error instanceof ClientTooOldError || error instanceof DepartedUserError) throw error
       // トランザクションごとロールバックされ、何も取り込まれていない
       return {
         success: false,

@@ -18,7 +18,7 @@ import {
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { userProfileRepository } from "@/modules/identity/infrastructure/repositories/DrizzleUserProfileRepository"
 import { EncryptedGroupService } from "@/modules/identity/application/services/EncryptedGroupService"
-import { GroupNameRejectedError } from "@/modules/identity/domain/errors"
+import { GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import {
   INVITE_CODE_ATTEMPT_WINDOW_MS,
   INVITE_CODE_MAX_ATTEMPTS,
@@ -250,7 +250,12 @@ export const identityRouter = router({
         })
       }
 
-      await withClientErrors(groupRepository.removeMember(input.groupId, input.userId))
+      try {
+        await withClientErrors(groupRepository.removeMember(input.groupId, input.userId))
+      } catch (error) {
+        if (error instanceof GroupOwnerRemovalError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message })
+        throw error
+      }
       return { success: true }
     }),
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import { AccountDeletionProvider } from "@/contexts/AccountDeletionContext"
 import { AuthProvider } from "@/contexts/AuthContext"
 import { GroupProvider } from "@/contexts/GroupContext"
 import { DataMergeProvider } from "@/contexts/DataMergeContext"
@@ -26,10 +27,12 @@ export function Providers({ children }: { children: ReactNode }) {
                 <SessionRecovery />
                 <GroupProvider>
                   <DBProvider>
-                    {children}
-                    <DataMergeStatus />
-                    <OnboardingGate />
-                    <PostLoginPrompts />
+                    <AccountDeletionProvider>
+                      {children}
+                      <DataMergeStatus />
+                      <OnboardingGate />
+                      <PostLoginPrompts />
+                    </AccountDeletionProvider>
                   </DBProvider>
                 </GroupProvider>
               </SyncProvider>

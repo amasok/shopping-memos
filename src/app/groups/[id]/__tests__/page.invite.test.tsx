@@ -14,7 +14,8 @@ const group = {
 
 vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: false, hint: null }) }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
-vi.mock("@/components/features/groups/EncryptedInvites", () => ({ EncryptedInvites: () => <p>暗号化したグループの招待</p> }))
+vi.mock("@/components/features/groups/GroupDepartureNotice", () => ({ GroupDepartureNotice: () => null }))
+vi.mock("@/components/features/groups/EncryptedInvites",() => ({ EncryptedInvites: () => <p>暗号化したグループの招待</p> }))
 vi.mock("@/components/features/groups/JoinRequests", () => ({ JoinRequests: () => <p>承認待ち</p> }))
 vi.mock("@/components/features/groups/GroupReadiness", () => ({
   GroupReadiness: ({ members }: { members: { name: string }[] }) => <p>準備の表示 {members.map((m) => m.name).join()}</p>,

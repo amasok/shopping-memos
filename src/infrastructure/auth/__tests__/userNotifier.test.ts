@@ -60,4 +60,21 @@ describe("本人への通知", () => {
     release()
     await tasks[0]
   })
+
+  it("何人かへの通知は、1 人 1 通ずつ順に送り、1 人に送れなくても次へ進む（#360）", async () => {
+    let sending = 0
+    sendNotice.mockImplementation(async () => {
+      expect(++sending).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      sending--
+    })
+    const notice = { kind: "e2ee-reset-cancelled" } as const
+    const missing = async () => null
+    const broken = async () => Promise.reject(new Error("db"))
+    await notifier().notifyUsers("通知", [async () => "a@example.com", broken, missing, async () => "b@example.com"], notice)
+    expect(sendNotice.mock.calls).toEqual([[{ to: "a@example.com", notice }], [{ to: "b@example.com", notice }]])
+    expect(otpEvents.recordPasskeyNotified).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(1)
+    sendNotice.mockReset()
+  })
 })

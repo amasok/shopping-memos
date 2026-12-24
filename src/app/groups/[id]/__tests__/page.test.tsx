@@ -35,6 +35,11 @@ vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
+vi.mock("@/components/features/groups/GroupDepartureNotice", () => ({
+  GroupDepartureNotice: ({ groupId, userId, disabled }: { groupId: string; userId: string; disabled: boolean }) => (
+    <p>{`退会の知らせ ${groupId} ${userId} ${disabled ? "尋ねない" : "尋ねる"}`}</p>
+  ),
+}))
 vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
@@ -302,6 +307,15 @@ describe("オフラインのときのグループの詳細の操作（#62 O9 の
     }
     fireEvent.click(screen.getByTestId("group-menu-button"))
     expect(screen.getByTestId("group-menu-delete")).toBeDisabled()
+  })
+
+  it("メンバーの画面にも退会の知らせを置き、オフラインでは尋ねない（#360）", () => {
+    h.userId = "member-1"
+    const { rerender } = renderPage()
+    expect(screen.getByText("退会の知らせ g1 member-1 尋ねる")).toBeInTheDocument()
+    onlineOnly.disabled = true
+    rerender(ui())
+    expect(screen.getByText("退会の知らせ g1 member-1 尋ねない")).toBeInTheDocument()
   })
 
   it("メンバーはオフラインで退出が押せない", () => {

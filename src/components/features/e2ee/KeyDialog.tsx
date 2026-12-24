@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react"
 import Link from "next/link"
+import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
 
 interface KeyDialogProps {
   title: string
@@ -64,6 +65,11 @@ export function KeyDialog({ title, onClose, closeLabel = "閉じる", testId, ch
           )}
         </div>
         {children}
+        {/* 画面全体を覆ってヘッダーの知らせを隠すので、鍵をなくした人も取り消せるように、ここにも出す（#360）。
+            見た目は一番上。開いたときに「取り消す」へ焦点が移らないよう、並びは最後に置く */}
+        <div className="order-first">
+          <AccountDeletionBanner />
+        </div>
       </div>
     </dialog>
   )

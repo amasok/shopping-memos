@@ -45,6 +45,19 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("ログアウトするか期限が切れるまで残し")
   })
 
+  // Scenario: 退会で残るものがプライバシーポリシーに出る（#360）
+  it("データの削除に、退会の期限・取り消し・グループに残るもの・記録の期間・控えが書いてあり、完全に削除とは書かない", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-deletion")
+    expect(section).toHaveTextContent("設定画面からいつでも退会を申し込めます。申し込みから 7 日後以降に")
+    expect(section).toHaveTextContent("それまでは、ログインして取り消せます")
+    expect(section).toHaveTextContent("退会した後もグループに残ります")
+    expect(section).toHaveTextContent("記録した日から 90 日、ログインコードの送信などの記録は 30 日")
+    expect(section).toHaveTextContent("同じ照合用の値と一緒に 1 年残します")
+    expect(section).toHaveTextContent("障害からの復旧のための控えに、一時的に残ることがあります")
+    expect(container).not.toHaveTextContent(/完全に\s*削除/)
+  })
+
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent("以前 Google でログインしていた場合は、 そのときに取得した名前・メールアドレス）")

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { and, count, desc, eq, gt, gte, max, ne, sql, type SQL } from "drizzle-orm"
+import { and, count, desc, eq, gt, gte, isNull, max, ne, or, sql, type SQL } from "drizzle-orm"
 import type { PgColumn } from "drizzle-orm/pg-core"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
-import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { emailLookupHash, findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { EncryptedValueError, rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { authRecordViews, authSessions, loginEvents, otpEvents } from "@/infrastructure/db/drizzle/schema"
@@ -19,6 +19,8 @@ type Db = PostgresJsDatabase<typeof schema>
  * - 残す期間を過ぎた記録（掃除の前の行）は返さない
  * - 復号できない値は { unreadable: true } にする。1 つの値のために全体を失敗にしない
  * - セッションのトークン・メールアドレス・ハッシュの値は、select もしない
+ * - 退会した人の残っているログイン履歴は、アドレスの HMAC で引き、departed の印を付ける（#360 の D7）。
+ *   同じアドレスで登録し直した人では、今の履歴と並ぶ
  */
 
 export const AUTH_RECORD_PAGE_SIZE = 500
@@ -42,8 +44,21 @@ export interface AuthRecordPage<T> {
   nextCursor: string | null
 }
 
+/** 記録の持ち主。userId は今の利用者（いなければ null）、lookupHash は退会した人の行を引く値（users.email_hash と同じ計算） */
+interface AuthRecordSubject {
+  userId: string | null
+  lookupHash: string
+}
+
 export interface AuthRecords {
-  logins?: AuthRecordPage<{ at: Date; method: string; ip: AuthRecordValue; userAgent: AuthRecordValue }>
+  /** departed は、退会した人の記録（利用者の ID を外した行）にだけ付く */
+  logins?: AuthRecordPage<{
+    at: Date
+    method: string
+    ip: AuthRecordValue
+    userAgent: AuthRecordValue
+    departed?: true
+  }>
   sessions?: AuthRecordPage<{ at: Date; expiresAt: Date; ip: AuthRecordValue; userAgent: AuthRecordValue }>
   otpEvents?: AuthRecordPage<{ at: Date; kind: string; ip: AuthRecordValue }>
   views?: AuthRecordPage<{ at: Date; reason: AuthRecordValue; ip: AuthRecordValue }>
@@ -110,25 +125,47 @@ function clip(value: AuthRecordValue): AuthRecordValue {
   return typeof value === "string" ? value.slice(0, LOGIN_HISTORY_POLICY.userAgentMaxLength) : value
 }
 
-async function readLogins(db: Db, userId: string, now: Date, cursor?: AuthRecordCursor) {
+/** 退会した人の行（利用者の ID がなく、アドレスの HMAC が同じ） */
+function departedRows(table: typeof loginEvents | typeof authRecordViews, lookupHash: string): SQL | undefined {
+  return and(isNull(table.userId), eq(table.emailHash, lookupHash))
+}
+
+/** 今の利用者の行と、同じアドレスで退会した人の行 */
+function subjectRows(
+  table: typeof loginEvents | typeof authRecordViews,
+  { userId, lookupHash }: AuthRecordSubject
+): SQL | undefined {
+  const departed = departedRows(table, lookupHash)
+  return userId === null ? departed : or(eq(table.userId, userId), departed)
+}
+
+function loginRetention(now: Date): SQL {
+  return gte(loginEvents.createdAt, new Date(now.getTime() - LOGIN_HISTORY_POLICY.retentionMs))
+}
+
+async function hasDepartedLogins(db: Db, lookupHash: string, now: Date): Promise<boolean> {
+  const rows = await db
+    .select({ id: loginEvents.id })
+    .from(loginEvents)
+    .where(and(departedRows(loginEvents, lookupHash), loginRetention(now)))
+    .limit(1)
+  return rows.length > 0
+}
+
+async function readLogins(db: Db, subject: AuthRecordSubject, now: Date, cursor?: AuthRecordCursor) {
   const { id, createdAt } = loginEvents
   const rows = await db
     .select({
       id,
       createdAt,
+      userId: loginEvents.userId,
       cursorAt: cursorTime(createdAt),
       method: loginEvents.method,
       ip: rawEncryptedValue(loginEvents.ip),
       userAgent: rawEncryptedValue(loginEvents.userAgent),
     })
     .from(loginEvents)
-    .where(
-      and(
-        eq(loginEvents.userId, userId),
-        gte(createdAt, new Date(now.getTime() - LOGIN_HISTORY_POLICY.retentionMs)),
-        olderThan(createdAt, id, cursor)
-      )
-    )
+    .where(and(subjectRows(loginEvents, subject), loginRetention(now), olderThan(createdAt, id, cursor)))
     .orderBy(desc(createdAt), desc(id))
     .limit(AUTH_RECORD_PAGE_SIZE + 1)
   return toPage(rows, (row) => ({
@@ -136,10 +173,13 @@ async function readLogins(db: Db, userId: string, now: Date, cursor?: AuthRecord
     method: row.method,
     ip: reveal(loginEvents.ip, row.ip),
     userAgent: reveal(loginEvents.userAgent, row.userAgent),
+    ...(row.userId === null && { departed: true as const }),
   }))
 }
 
-async function readSessions(db: Db, userId: string, now: Date, cursor?: AuthRecordCursor) {
+async function readSessions(db: Db, userId: string | null, now: Date, cursor?: AuthRecordCursor) {
+  // 退会した人のセッションは、利用者と一緒に消えている
+  if (userId === null) return { items: [], nextCursor: null }
   const { id, createdAt, expiresAt } = authSessions
   const rows = await db
     .select({
@@ -185,7 +225,7 @@ async function readOtpEvents(db: Db, emailHash: string, now: Date, cursor?: Auth
   return toPage(rows, (row) => ({ at: row.createdAt, kind: row.kind, ip: reveal(otpEvents.ip, row.ip) }))
 }
 
-async function readViews(db: Db, userId: string, viewId: string, now: Date, cursor?: AuthRecordCursor) {
+async function readViews(db: Db, subject: AuthRecordSubject, viewId: string, now: Date, cursor?: AuthRecordCursor) {
   const { id, createdAt } = authRecordViews
   const rows = await db
     .select({
@@ -198,7 +238,7 @@ async function readViews(db: Db, userId: string, viewId: string, now: Date, curs
     .from(authRecordViews)
     .where(
       and(
-        eq(authRecordViews.userId, userId),
+        subjectRows(authRecordViews, subject),
         ne(id, viewId),
         gte(createdAt, new Date(now.getTime() - AUTH_RECORD_VIEW_RETENTION_MS)),
         olderThan(createdAt, id, cursor)
@@ -223,29 +263,47 @@ async function readRecentViews(db: Db, viewId: string, now: Date): Promise<AuthR
   return { count: row?.count ?? 0, lastAt: row?.lastAt ?? null }
 }
 
-/** 閲覧を記録する。失敗したら例外（呼ぶ側は何も返さない） */
-async function recordView(db: Db, userId: string, { reason, ip }: AuthRecordRequest, now: Date): Promise<string> {
+/** 閲覧を記録する。退会した人なら、利用者の ID の代わりにアドレスの HMAC で残す。失敗したら例外（呼ぶ側は何も返さない） */
+async function recordView(
+  db: Db,
+  { userId, lookupHash }: AuthRecordSubject,
+  { reason, ip }: AuthRecordRequest,
+  now: Date
+): Promise<string> {
   const id = randomUUID()
-  await db.insert(authRecordViews).values({ id, userId, reason, ip, createdAt: now })
+  const owner = userId === null ? { emailHash: lookupHash } : { userId }
+  await db.insert(authRecordViews).values({ id, ...owner, reason, ip, createdAt: now })
   return id
 }
 
+async function isViewRecorded(db: Db, viewId: string): Promise<boolean> {
+  const rows = await db.select({ id: authRecordViews.id }).from(authRecordViews).where(eq(authRecordViews.id, viewId))
+  return rows.length > 0
+}
+
 /**
- * 閲覧を記録してから、認証の記録を読む。その利用者がいなければ null（閲覧も記録しない）。
+ * 閲覧を記録してから、認証の記録を読む。その利用者も、期限内の退会した人の履歴もなければ null（閲覧も記録しない）。
  * section を渡すと、その種類だけ（cursor があればその続き）を返す
  */
 export async function viewAuthRecords(db: Db, request: AuthRecordRequest, now: Date): Promise<AuthRecords | null> {
   const { email, emailHash, section, cursor } = request
+  const lookupHash = emailLookupHash(email)
+  if (lookupHash === null) return null
   const userId = await findUserIdByEmail(db, email)
-  if (userId === null) return null
-  const viewId = await recordView(db, userId, request, now)
+  if (userId === null && !(await hasDepartedLogins(db, lookupHash, now))) return null
+  const subject: AuthRecordSubject = { userId, lookupHash }
+  const viewId = await recordView(db, subject, request, now)
 
   const wants = (name: AuthRecordSection) => section === undefined || section === name
-  return {
-    ...(wants("logins") && { logins: await readLogins(db, userId, now, cursor) }),
+  const records: AuthRecords = {
+    ...(wants("logins") && { logins: await readLogins(db, subject, now, cursor) }),
     ...(wants("sessions") && { sessions: await readSessions(db, userId, now, cursor) }),
     ...(wants("otpEvents") && { otpEvents: await readOtpEvents(db, emailHash, now, cursor) }),
-    ...(wants("views") && { views: await readViews(db, userId, viewId, now, cursor) }),
+    ...(wants("views") && { views: await readViews(db, subject, viewId, now, cursor) }),
     recentViews: await readRecentViews(db, viewId, now),
   }
+  // 読んでいる間に退会が実行されると、閲覧の記録も利用者と一緒に消える。記録のない閲覧にしない
+  // （もう一度送れば、退会した人の記録として、アドレスの HMAC で残る）
+  if (!(await isViewRecorded(db, viewId))) throw new Error("閲覧の記録が、読んでいる間に消えました")
+  return records
 }
