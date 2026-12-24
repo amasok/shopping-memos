@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 
@@ -31,7 +32,6 @@ vi.mock("@/infrastructure/auth/notifyUserById", () => ({
 
 const DAY = 24 * 60 * 60 * 1000
 const ORIGIN = "http://localhost:3000"
-/** ほかのファイルの掃除と、互いの申し込みを実行しないように分ける */
 const ENVIRONMENT = "test-deletion-purge"
 
 describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
@@ -87,7 +87,6 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
   })
 
   const emailOf = (userId: string) => `${userId}@example.com`
-  /** 掃除は表の全体が対象なので、時刻は進めない（同時に動くほかのテストの、期限の前のセッションやコードを消さないように） */
   const run = () => purge.purgeAuthRecords(db, new Date())
 
   it("期限を過ぎた人だけが消え、申し込んでいない人・期限の前の人・取り消した人・別の環境で申し込んだ人は残る", async () => {
@@ -301,9 +300,11 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
       const tasks: Promise<unknown>[] = []
       const t = await setup(undefined, (task) => void tasks.push(task))
       await db.transaction(async (tx) => {
-        const { userId } = schema.accountDeletions
-        await tx.select().from(schema.accountDeletions).where(drizzle.eq(userId, departing)).for("update")
+        // 申し込みの行をつかむと、実行は待たずに飛ばす（skipLocked）。その次の、利用者の行で待たせる
+        await tx.select().from(schema.users).where(drizzle.eq(schema.users.id, departing)).for("update")
         expect(await t.login()).toBeTruthy()
+        // ログインが終わった今も、裏の実行は終わっていない
+        await waitUntilBlocked(Promise.all(tasks))
         expect(await deletions.exists(departing)).toBe(true)
       })
       await Promise.all(tasks)

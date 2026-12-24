@@ -309,16 +309,19 @@ describe("GET /api/ogp: 圧縮された応答", () => {
       mockFetch.mockResolvedValueOnce(encodedResponse(bomb, encoding))
       // decoder が実際に出力した量を数える（読むのをやめた後に展開が続いていないこと）
       const inflated: number[] = []
+      let closed: Promise<unknown> | undefined
       const original = zlib[factory] as (...args: unknown[]) => import("stream").Transform
       const spy = vi.spyOn(zlib, factory).mockImplementation(((...args: unknown[]) => {
         const stream = original(...args)
+        closed = new Promise((resolve) => stream.once("close", resolve))
         stream.on("data", (chunk: Buffer) => inflated.push(chunk.byteLength))
         return stream
       }) as never)
 
       const res = await GET(makeRequest("https://example.com/bomb"))
-      // destroy の後に非同期の展開が残っていないかを見るため、少し待ってから数える
-      await new Promise((r) => setTimeout(r, 50))
+      // 応答の後も展開が続いていれば、その分も数えられるように、decoder が閉じてから数える（途中でやめなければ、最後まで展開して閉じる）
+      expect(closed).toBeDefined()
+      await closed
       spy.mockRestore()
 
       expect(res.status).toBe(422)

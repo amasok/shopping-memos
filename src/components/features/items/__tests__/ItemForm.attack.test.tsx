@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * ItemForm の共有先の切り替えとタグ (#263) を壊しにいくテスト。
@@ -140,9 +141,12 @@ describe("ItemForm: 共有先を何度も切り替える (#263)", () => {
     fireEvent.change(input, { target: { value: "遅いタグ" } })
     fireEvent.keyDown(input, { key: "Enter" })
     click("職場")
-    resolve({ id: "slow-tag-of-g1" })
-    await waitFor(() => expect(h.createTag).toHaveBeenCalled())
-    await new Promise((r) => setTimeout(r, 0))
+    expect(h.createTag).toHaveBeenCalled()
+    // 作り終えた後の、選択に入れるかを決めるところまで進める
+    await act(async () => {
+      resolve({ id: "slow-tag-of-g1" })
+      await flushPromises()
+    })
     type("item-name-input", "卵")
     fireEvent.click(screen.getByTestId("item-submit"))
     await waitFor(() => expect(h.createItem).toHaveBeenCalled())

@@ -17,7 +17,7 @@ export function e1g(keyId = "AAAAAAAAAAAAAAA1", bytes = 40): string {
 
 /**
  * 1 つのスナップショットのトランザクションの中で work を流し、最後に捨てる。表の全体を数える・消す処理を、
- * 同時に動くほかのテストファイルの行と混ざらずに確かめるため
+ * 同じファイルのほかのテストの行に触れずに確かめるため
  */
 export async function rolledBack(db: DrizzleDB, work: (tx: DrizzleDB) => Promise<void>): Promise<void> {
   const rollback = new Error("rollback")

@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto"
 import Dexie from "dexie"
 import { expect, it, vi } from "vitest"
+import { ShoppingMemosDB } from "../index"
 import { getUserDb, userDbName } from "../userDb"
 import { DB_OPEN_TIMEOUT_MS, isDbBlocked } from "../versionEvents"
 
@@ -43,7 +44,11 @@ it("getUserDb の DB は、Service Worker を確かめ終わるまで、読み�
   const done: string[] = []
   const read = db.items.count().then(() => done.push("read"))
   const write = db.transaction("rw", db.meta, () => db.meta.put({ key: "cursor", value: "c1" })).then(() => done.push("write"))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  // 待つもののない DB で、後から始めた同じ読み書きが終わるまで待つ（待たずに進んでいれば、先に終わっている）
+  const other = new ShoppingMemosDB(`no-wait-${crypto.randomUUID()}`)
+  await other.items.count()
+  await other.transaction("rw", other.meta, () => other.meta.put({ key: "cursor", value: "c1" }))
+  await other.delete()
   expect(done).toEqual([])
   expect(await Dexie.getDatabaseNames()).not.toContain(userDbName(userId))
 

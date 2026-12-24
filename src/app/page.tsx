@@ -1,6 +1,6 @@
 "use client"
 
-import { listDetailHref } from "@/lib/routes"
+import { listDetailHref, newListHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { ItemForm } from "@/components/features/items/ItemForm"
 import { MemoText } from "@/components/features/items/MemoText"
@@ -207,11 +207,9 @@ export default function HomePage() {
   }
 
   const handleCreateList = () => {
-    // カンマはそのまま（itemIds=<A>,<B>）。ID は念のため符号化する
-    let query = `itemIds=${selection.selectedIds.map(encodeURIComponent).join(",")}`
-    if (selectedGroupId) query += `&groupId=${encodeURIComponent(selectedGroupId)}`
+    const href = newListHref({ itemIds: selection.selectedIds, groupId: selectedGroupId })
     clearSelection()
-    router.push(`/lists/new?${query}`)
+    router.push(href)
   }
 
   // 追加先は表示中のスコープの進行中のリスト（画面の下のリストと同じ順。#293）

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { flushPromises } from "@/test/settle"
 import { submitInOrder } from "../submitInOrder"
 
 /** 1 件ずつ順に送り、失敗で止める（#293。shopping「リストへの追加の途中の失敗と追加先のシートを閉じる操作」） */
@@ -32,7 +33,8 @@ describe("submitInOrder", () => {
     const order: string[] = []
     const send = async (id: string) => {
       order.push(`start ${id}`)
-      await new Promise((r) => setTimeout(r, 0))
+      // 待たずに次を送る実装なら、この間に次が始まる
+      await flushPromises()
       order.push(`end ${id}`)
     }
     await submitInOrder(["a", "b"], send)

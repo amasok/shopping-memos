@@ -72,6 +72,7 @@ describe.skipIf(!TEST_DB_URL)("migration 0015 への攻撃（実 DB）", () => {
     })
     await ready
     // 待ち続ける実装でも、テストが固まらないようにロックを離す（そのときは当たってしまい、下の期待で落ちる）
+    // eslint-disable-next-line no-restricted-syntax -- 固まったときだけ動く期限。通るときは待たない
     const giveUp = setTimeout(() => release(), 10_000)
     try {
       await expect(applyMigration(sql, TARGET_TAG)).rejects.toThrow(/lock timeout/)

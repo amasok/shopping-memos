@@ -32,7 +32,7 @@ vi.mock("@/infrastructure/trpc/client", () => ({
   },
 }))
 
-import { useGroup } from "../useGroups"
+import { useGroup, useGroups } from "../useGroups"
 
 const OWN = { id: "own", name: "家族" }
 const loading: Query = { isLoading: true, isFetching: true, error: null }
@@ -90,5 +90,27 @@ describe("開けないグループの詳細", () => {
     h.user = null
     h.isMergeCompleted = false
     expect(open("own")).toEqual({ id: null, isLoading: false })
+  })
+})
+
+describe("取れていないグループの一覧", () => {
+  const list = () => {
+    const { groups, isLoading, isUnknown } = renderHook(() => useGroups()).result.current
+    return { count: groups.length, isLoading, isUnknown }
+  }
+  beforeEach(() => {
+    h.isMergeCompleted = false
+  })
+
+  it("オフラインで止まったか失敗して一覧を取れていなければ、グループがないのではなく、わからないと返す", () => {
+    h.groups = { isLoading: false, isFetching: false, error: null }
+    expect(list()).toEqual({ count: 0, isLoading: false, isUnknown: true })
+    h.groups = { isLoading: false, isFetching: false, error: new Error("offline") }
+    expect(list()).toEqual({ count: 0, isLoading: false, isUnknown: true })
+  })
+
+  it("取れた一覧が空なら、グループがないと返す", () => {
+    h.groups = loaded([])
+    expect(list()).toEqual({ count: 0, isLoading: false, isUnknown: false })
   })
 })
