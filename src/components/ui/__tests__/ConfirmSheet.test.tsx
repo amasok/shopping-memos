@@ -95,6 +95,23 @@ describe("ConfirmSheet", () => {
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
+  it("より重い確認に変わったら、確定していた一番下をキャンセルにし、フォーカスもキャンセルに置く", async () => {
+    const onConfirm = vi.fn(async () => false)
+    const { rerender } = render(sheet({ actions: [{ label: "削除する", onConfirm }] }))
+    const before = button("削除する")
+    before.focus()
+    await press("削除する")
+    rerender(sheet({ actions: [{ label: "承知で削除", onConfirm }], isEscalated: true }))
+    // 押している途中の操作（押したまま・Enter の押し続け）が続かないよう、別のボタンにする
+    expect(before).not.toBeInTheDocument()
+    const row = button("キャンセル").parentElement!
+    expect([...row.children].map((child) => child.textContent)).toEqual(["承知で削除", "キャンセル"])
+    // 横に並べると、前の確定の場所に重なる
+    expect(row).not.toHaveClass("flex")
+    expect(button("キャンセル")).toHaveFocus()
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+
   it("押せない指定のボタンは押せず、キャンセルはできる", async () => {
     const onConfirm = vi.fn(async () => true)
     render(sheet({ actions: [{ label: "削除する", disabled: true, onConfirm }] }))

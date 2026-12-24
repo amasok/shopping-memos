@@ -490,6 +490,7 @@ export default function GroupDetailPage() {
         isOpen={showDeleteConfirm}
         onClose={closeDeleteConfirm}
         title="グループを削除"
+        isEscalated={losesData}
         actions={[
           {
             label: losesData ? "失うことを承知で削除" : "削除する",

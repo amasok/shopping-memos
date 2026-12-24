@@ -31,6 +31,11 @@ export interface ConfirmSheetProps {
   actions: ConfirmAction[]
   /** ボタンを縦に並べ、キャンセルを最後に置く */
   isStacked?: boolean
+  /**
+   * 押したあとに、同じシートのまま、より重い確認に変わった（失うものがあると断られたなど）。
+   * 前の確定を連打していても重い確定に届かないよう、確定を上の段に移して、前の場所にはキャンセルを置く
+   */
+  isEscalated?: boolean
   testId?: string
   cancelTestId?: string
 }
@@ -44,6 +49,7 @@ export function ConfirmSheet({
   error,
   actions,
   isStacked = false,
+  isEscalated = false,
   testId,
   cancelTestId,
 }: ConfirmSheetProps) {
@@ -76,10 +82,18 @@ export function ConfirmSheet({
     if (!isBusy) onClose()
   }
 
+  // Enter の押し続けも重い確定に届かないよう、フォーカスはキャンセルに置く（処理中は押せず、フォーカスも受けない）
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (isOpen && isEscalated && !isBusy) cancelRef.current?.focus()
+  }, [isOpen, isEscalated, isBusy])
+
+  const isColumn = isStacked || isEscalated
   const cancelButton = (
     <Button
+      ref={cancelRef}
       variant="ghost"
-      className={isStacked ? "w-full" : "flex-1"}
+      className={isColumn ? "w-full" : "flex-1"}
       onClick={close}
       disabled={isBusy}
       data-testid={cancelTestId}
@@ -97,14 +111,14 @@ export function ConfirmSheet({
             {error.message}
           </p>
         )}
-        <div className={isStacked ? "space-y-2" : "flex gap-2 pt-2"}>
-          {!isStacked && cancelButton}
+        <div className={isColumn ? "space-y-2" : "flex gap-2 pt-2"}>
+          {!isColumn && cancelButton}
           {actions.map((action, index) => (
             <Button
-              // 失敗のあとに文が変わっても、同じボタンのままにする
-              key={index}
+              // 失敗のあとに文が変わっても、同じボタンのままにする。重い確認に変わったときだけ、別のボタンにする
+              key={`${isEscalated}-${index}`}
               variant={action.variant ?? "danger"}
-              className={isStacked ? "w-full" : "flex-1"}
+              className={isColumn ? "w-full" : "flex-1"}
               onClick={() => void confirm(index)}
               disabled={isBusy || action.disabled}
               data-testid={action.testId}
@@ -112,7 +126,7 @@ export function ConfirmSheet({
               {isBusy && running === index ? (action.busyLabel ?? action.label) : action.label}
             </Button>
           ))}
-          {isStacked && cancelButton}
+          {isColumn && cancelButton}
         </div>
       </div>
     </BottomSheet>
