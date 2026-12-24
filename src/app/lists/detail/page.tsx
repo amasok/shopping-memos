@@ -13,7 +13,7 @@ import { BottomSheet, Button, Checkbox, FieldError, LoadingPage, PageContainer, 
 import { completedHistoryHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
-import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
+import { useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
 import { useFieldRule } from "@/hooks/useFieldRule"
 import { submitInOrder } from "@/lib/submitInOrder"
@@ -28,13 +28,8 @@ import {
   Undo2,
 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useRef, useState } from "react"
-
-/** 外すのを待っている商品（#257。知らせが消えるまで書き込みを待つ） */
-interface PendingRemoval {
-  id: string
-  name: string
-}
+import { Suspense, useEffect, useRef, useState } from "react"
+import { usePendingRemoval } from "./usePendingRemoval"
 
 export default function ShoppingListPage() {
   // useSearchParams は Suspense が必要（静的ルートとしてプリキャッシュするため）
@@ -64,14 +59,11 @@ function ShoppingListContent() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
+  // リストの削除の途中と失敗。上のダイアログと、下のチェック 0 件のダイアログで共通（同時には開かない）
   const [isDeletingList, setIsDeletingList] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  // 外した商品の ID（一覧から隠す）。外すのを待っている間と、書き込んだ後も隠す（#257）
-  const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(() => new Set())
   // チェック 0 件で完了を押したときの確認ダイアログ（179b）
   const [showNoCheckedConfirm, setShowNoCheckedConfirm] = useState(false)
-  const [isDeletingNoChecked, setIsDeletingNoChecked] = useState(false)
-  const [noCheckedError, setNoCheckedError] = useState<string | null>(null)
   // 完了の失敗（ほかの端末でチェックが外れていた場合など）
   const [completeError, setCompleteError] = useState<string | null>(null)
 
@@ -87,8 +79,18 @@ function ShoppingListContent() {
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: listGroupId })
 
   // ミューテーション
-  const { checkItem, removeItemFromList, addItemToList, addNewItemToList, updateList, deleteList, finishShopping } = useListMutations()
-  const { showToast, dismissToast, showError } = useToast()
+  const { checkItem, addItemToList, addNewItemToList, updateList, ...mutations } = useListMutations()
+  const { showError } = useToast()
+
+  // 外す（#257）。画面の移動・削除・完了は、待っている「外す」を書いてから実行するよう、runAfterRemovals からだけ使う
+  const { hiddenIds, remove: handleRemove, runAfterRemovals } = usePendingRemoval({
+    removeItem: mutations.removeItemFromList,
+    actions: {
+      deleteList: mutations.deleteList,
+      finishShopping: mutations.finishShopping,
+      goTo: (href: string) => router.push(href),
+    },
+  })
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
@@ -119,117 +121,7 @@ function ShoppingListContent() {
     }
   }
 
-  // 外す（#257）: すぐ一覧から隠し、知らせが消えるまで（TOAST_DURATION_MS）書き込みを待つ。
-  // 「元に戻す」なら何も書かない。待てるのは 1 つだけ（知らせが 1 つだけのため）
-  const pendingRemoval = useRef<PendingRemoval | null>(null)
-  const pendingToastId = useRef<number | null>(null)
-  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // 書き込み中の「外す」（すべて）。完了などは、これが終わるのを待ってから進む
-  const removalWrites = useRef<Promise<boolean>>(Promise.resolve(true))
-
-  const unhide = useCallback((id: string) => {
-    setHiddenIds((prev) => {
-      const next = new Set(prev)
-      next.delete(id)
-      return next
-    })
-  }, [])
-
-  /** 待っている「外す」を書かずにやめる（元に戻す・書き込みの失敗） */
-  const cancelPendingRemoval = useCallback(() => {
-    const target = pendingRemoval.current
-    if (!target) return
-    pendingRemoval.current = null
-    if (pendingTimer.current) {
-      clearTimeout(pendingTimer.current)
-      pendingTimer.current = null
-    }
-    unhide(target.id)
-  }, [unhide])
-
-  const writeRemoval = useCallback(
-    async (target: PendingRemoval): Promise<boolean> => {
-      try {
-        await removeItemFromList(target.id)
-      } catch (error) {
-        console.error("Failed to remove item:", error)
-        unhide(target.id)
-        showError("リストから外せませんでした")
-        return false
-      }
-      return true
-    },
-    [removeItemFromList, showError, unhide]
-  )
-
-  /**
-   * 待っている「外す」をすぐ書き、書き込み中のものも含めて終わるまで待つ。
-   * どれかが書けなかったら（商品は一覧に戻る）false を返す
-   */
-  const flushPendingRemoval = useCallback(async (): Promise<boolean> => {
-    const target = pendingRemoval.current
-    if (target) {
-      pendingRemoval.current = null
-      if (pendingTimer.current) {
-        clearTimeout(pendingTimer.current)
-        pendingTimer.current = null
-      }
-      // もう元に戻せないので、「元に戻す」の知らせを閉じる（出ていれば）
-      if (pendingToastId.current !== null) dismissToast(pendingToastId.current)
-      pendingToastId.current = null
-      // 書き込みはすぐ始め、書き込み中のほかの分とまとめて待てるようにする
-      const write = writeRemoval(target)
-      const previous = removalWrites.current
-      removalWrites.current = Promise.all([previous, write]).then(([a, b]) => a && b)
-    }
-    const writes = removalWrites.current
-    const ok = await writes
-    // 終わった失敗は次に持ち越さない（失敗は知らせ済みで、商品は一覧に戻っている）
-    if (removalWrites.current === writes) removalWrites.current = Promise.resolve(true)
-    return ok
-  }, [dismissToast, writeRemoval])
-
-  // 画面を離れるときは、待っている「外す」を書く（最新の関数を ref で持つ）
-  const flushRef = useRef(flushPendingRemoval)
-  useEffect(() => {
-    flushRef.current = flushPendingRemoval
-  }, [flushPendingRemoval])
-  useEffect(() => {
-    return () => {
-      void flushRef.current()
-    }
-  }, [])
-
-  const handleRemove = (item: PendingRemoval) => {
-    // 同じ商品を二度外さない（スワイプの途中でボタンも押したときなど）
-    if (hiddenIds.has(item.id) || pendingRemoval.current?.id === item.id) return
-
-    // 前に待っていた分はすぐ書く（知らせは後の分に置き換わる）
-    void flushPendingRemoval()
-
-    setHiddenIds((prev) => new Set(prev).add(item.id))
-    pendingRemoval.current = { id: item.id, name: item.name }
-    pendingTimer.current = setTimeout(() => {
-      void flushPendingRemoval()
-    }, TOAST_DURATION_MS)
-
-    pendingToastId.current = showToast({
-      message: `「${item.name}」をリストから外しました`,
-      action: {
-        label: "元に戻す",
-        onClick: () => {
-          if (pendingRemoval.current?.id !== item.id) return
-          pendingToastId.current = null
-          cancelPendingRemoval()
-        },
-      },
-    })
-  }
-
-  const handleBack = async () => {
-    await flushPendingRemoval()
-    router.push("/lists")
-  }
+  const handleBack = () => runAfterRemovals(({ goTo }) => goTo("/lists"))
 
   const handleSaveName = async () => {
     if (!editName.trim()) return
@@ -245,21 +137,24 @@ function ShoppingListContent() {
     setIsEditingName(false)
   }
 
-  const openDeleteConfirm = async () => {
-    // 商品の件数を正しく出すため、待っている「外す」を先に書く
-    await flushPendingRemoval()
-    setDeleteItemHandling("return")
-    setDeleteError(null)
-    setShowDeleteConfirm(true)
-  }
+  // 商品の件数を正しく出すため、待っている「外す」を先に書く
+  const openDeleteConfirm = () =>
+    runAfterRemovals(() => {
+      setDeleteItemHandling("return")
+      setDeleteError(null)
+      setShowDeleteConfirm(true)
+    })
 
-  // メニューからの削除: 「リストの商品ごと削除」ならリストと同じ名前の未購入の商品も消す（#191）
-  const handleDeleteList = async () => {
+  // リストの削除。メニュー（#191）と、チェック 0 件の完了（179b。履歴は作らない）の両方のダイアログから呼ぶ。
+  // deleteCatalogItems なら、リストと同じ名前の未購入の商品も消す
+  const handleDeleteList = async (deleteCatalogItems: boolean) => {
     setIsDeletingList(true)
     setDeleteError(null)
     try {
-      await deleteList(listId, { deleteCatalogItems: deleteItemHandling === "delete" })
-      router.push("/lists")
+      await runAfterRemovals(async ({ deleteList, goTo }) => {
+        await deleteList(listId, { deleteCatalogItems })
+        goTo("/lists")
+      })
     } catch (error) {
       console.error("Failed to delete list:", error)
       setDeleteError("リストを削除できませんでした。もう一度お試しください")
@@ -278,42 +173,30 @@ function ShoppingListContent() {
       completingRef.current = false
       setIsCompleting(false)
     }
-    // 隠した商品が履歴に入らないよう、待っている・書き込み中の「外す」が終わってから進む（書けなければ完了しない）
-    if (!(await flushPendingRemoval())) {
-      stop()
-      return
-    }
-    // チェック 0 件なら完了せず、リストの削除方法を選ばせる（179b「チェック 0 件の完了」）
-    if (checkedItems.length === 0) {
-      stop()
-      setNoCheckedError(null)
-      setShowNoCheckedConfirm(true)
-      return
-    }
-    setCompleteError(null)
-    try {
-      await finishShopping(listId, list?.name)
-      // 「元に戻す」の知らせは履歴の画面が出す（この画面は移ると無くなるため。#262）
-      router.push(completedHistoryHref(listId))
-    } catch (error) {
-      console.error("Failed to complete shopping:", error)
-      setCompleteError(error instanceof Error ? error.message : "")
-      stop()
-    }
-  }
-
-  // チェック 0 件の完了: 履歴は作らずにリストを削除する（deleteCatalogItems: リストと同じ名前の未購入の商品も消す）
-  const handleDeleteNoChecked = async (deleteCatalogItems: boolean) => {
-    setIsDeletingNoChecked(true)
-    setNoCheckedError(null)
-    try {
-      await deleteList(listId, { deleteCatalogItems })
-      router.push("/lists")
-    } catch (error) {
-      console.error("Failed to delete list:", error)
-      setNoCheckedError("リストを削除できませんでした。もう一度お試しください")
-      setIsDeletingNoChecked(false)
-    }
+    await runAfterRemovals(async ({ finishShopping, goTo }, allRemoved) => {
+      // 書けなかった「外す」があれば、隠した商品が履歴に入らないよう完了しない
+      if (!allRemoved) {
+        stop()
+        return
+      }
+      // チェック 0 件なら完了せず、リストの削除方法を選ばせる（179b「チェック 0 件の完了」）
+      if (checkedItems.length === 0) {
+        stop()
+        setDeleteError(null)
+        setShowNoCheckedConfirm(true)
+        return
+      }
+      setCompleteError(null)
+      try {
+        await finishShopping(listId, list?.name)
+        // 「元に戻す」の知らせは履歴の画面が出す（この画面は移ると無くなるため。#262）
+        goTo(completedHistoryHref(listId))
+      } catch (error) {
+        console.error("Failed to complete shopping:", error)
+        setCompleteError(error instanceof Error ? error.message : "")
+        stop()
+      }
+    })
   }
 
   const handleAddItems = async (data: {
@@ -347,7 +230,7 @@ function ShoppingListContent() {
   }
 
   // 自分で消したときと、id のない URL では、一覧に移るまで「見つかりません」を挟まない（#388）
-  const isLeaving = !list && (!listId || isDeletingList || isDeletingNoChecked)
+  const isLeaving = !list && (!listId || isDeletingList)
 
   if (isLoading || isLeaving) {
     return (
@@ -773,7 +656,7 @@ function ShoppingListContent() {
             <Button
               variant="danger"
               className="flex-1"
-              onClick={handleDeleteList}
+              onClick={() => handleDeleteList(deleteItemHandling === "delete")}
               disabled={isDeletingList}
               data-testid="list-delete-confirm"
             >
@@ -793,17 +676,17 @@ function ShoppingListContent() {
           <p className="text-gray-600">
             履歴は作らずに、このリストを削除します。リストの商品はどうしますか？
           </p>
-          {noCheckedError && (
+          {deleteError && (
             <p role="alert" className="text-sm text-red-700" data-testid="no-checked-error">
-              {noCheckedError}
+              {deleteError}
             </p>
           )}
           <div className="space-y-2">
             <Button
               variant="danger"
               className="w-full"
-              onClick={() => handleDeleteNoChecked(true)}
-              disabled={isDeletingNoChecked}
+              onClick={() => handleDeleteList(true)}
+              disabled={isDeletingList}
               data-testid="no-checked-delete-with-items"
             >
               リストの商品ごと削除
@@ -811,8 +694,8 @@ function ShoppingListContent() {
             <Button
               variant="secondary"
               className="w-full"
-              onClick={() => handleDeleteNoChecked(false)}
-              disabled={isDeletingNoChecked}
+              onClick={() => handleDeleteList(false)}
+              disabled={isDeletingList}
               data-testid="no-checked-delete-list-only"
             >
               リストだけ削除して商品は元に戻す
@@ -821,7 +704,7 @@ function ShoppingListContent() {
               variant="ghost"
               className="w-full"
               onClick={() => setShowNoCheckedConfirm(false)}
-              disabled={isDeletingNoChecked}
+              disabled={isDeletingList}
               data-testid="no-checked-cancel"
             >
               キャンセル
