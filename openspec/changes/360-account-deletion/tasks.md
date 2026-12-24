@@ -32,10 +32,10 @@
 
 触るファイル: `src/app/settings/page.tsx`、新しい `src/app/settings/delete-account/page.tsx`・`src/components/features/account/`・`GroupDepartureNotice.tsx`、`src/app/groups/[id]/page.tsx`、上の知らせを置くレイアウト、`src/app/privacy/page.tsx`
 
-- [ ] 4.1 退会の画面を作る（design-ui.md。「申し込むと 7 日後の日付が出てメールが届く」「選んでいないグループがあると申し込めない」「確かめないと申し込めない」「10 分を過ぎたログインでは申し込めない」の画面の分）
-- [ ] 4.2 上の知らせと取り消し、グループの画面の知らせを作る（「別の端末でも取り消せる」「消えるグループの画面に日付が出る」「残るメンバーに知らせが届く」の画面の分）
-- [ ] 4.3 プライバシーポリシーの文を替える（「退会で残るものがプライバシーポリシーに出る」）
-- [ ] 4.4 セッションのない端末の扱いを、退会した利用者で確かめる（「退会の後に開いた端末のデータが消える」）。E2E `e2e/auth/account-deletion.spec.ts` に、申し込み → 知らせ → 取り消しを 1 本足す
-- [ ] 4.5 `docs/operations/rollback.md` に戻し方と Preview の DB の Reset を、`ARCHITECTURE.md`・`PRD.md` に退会を書く
-- [ ] 4.6 `npm run lint`・`npm run test:run`・`npm run build`・`npm run spec:validate` と、`test:e2e:local` で関係する spec（settings・group-crud・login・account-deletion）を通す
+- [x] 4.1 退会の画面を作る（design-ui.md。「申し込むと 7 日後の日付が出てメールが届く」「選んでいないグループがあると申し込めない」「確かめないと申し込めない」「10 分を過ぎたログインでは申し込めない」の画面の分）
+- [x] 4.2 上の知らせと取り消し、グループの画面の知らせを作る（「別の端末でも取り消せる」「消えるグループの画面に日付が出る」「残るメンバーに知らせが届く」の画面の分）
+- [x] 4.3 プライバシーポリシーの文を替える（「退会で残るものがプライバシーポリシーに出る」）
+- [x] 4.4 セッションのない端末の扱いを、退会した利用者で確かめる（「退会の後に開いた端末のデータが消える」）。E2E `e2e/auth/account-deletion.spec.ts` に、申し込み → 知らせ → 取り消しを 1 本足す
+- [x] 4.5 `docs/operations/rollback.md` に戻し方と Preview の DB の Reset を、`ARCHITECTURE.md`・`PRD.md` に退会を書く
+- [x] 4.6 `npm run lint`・`npm run test:run`・`npm run build`・`npm run spec:validate` と、`test:e2e:local` で関係する spec（settings・group-crud・login・account-deletion）を通す
 - [ ] 4.7 リリース: develop へのマージを止める → ユーザーの確認 → `migrate-production.yml` → 成功を確かめる → main の PR をマージ → Preview の DB を Reset する

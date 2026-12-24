@@ -4,6 +4,7 @@ import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
@@ -475,8 +476,9 @@ function ShoppingListContent() {
           </div>
         </div>
         <FieldError id={nameRule.errorId} message={nameRule.error} className="mt-0 bg-red-50 px-4 py-2 text-center text-red-700" />
-        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
+        <AccountDeletionBanner />
       </header>
 
       {/* プログレスバー */}

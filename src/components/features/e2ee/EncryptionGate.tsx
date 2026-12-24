@@ -23,8 +23,8 @@ import { useResetCopy, useRetiredData } from "./useResetCopy"
 
 /** 出さないパス（ログイン・表示名の設定・オフラインのフォールバック・説明の文書） */
 const SKIP_PATHS = ["/login", ONBOARDING_PATH, "/~offline", "/privacy", "/terms"]
-/** 鍵が開いていなくても使える（ログアウト・鍵の作り直しのため） */
-const SETTINGS_PATH = "/settings"
+/** 鍵が開いていなくても使える（ログアウト・鍵の作り直し・退会のため） */
+const KEYLESS_PATHS = ["/settings", "/settings/delete-account"]
 
 type Flow =
   | { userId: string; kind: "setup" }
@@ -156,7 +156,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   }, [shouldTry, keySet, userId, api])
 
   function wantedFlow(): Flow | null {
-    if (userId === null || !isRestored || !isRetired || !usable || pathname === SETTINGS_PATH) return null
+    if (userId === null || !isRestored || !isRetired || !usable || KEYLESS_PATHS.includes(pathname)) return null
     // オフラインでは、ほかの案内は出ない（片づいたかも決まらない）
     if (!canStart && status !== "offline") return null
     if (current) {
@@ -172,7 +172,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   const isOutdated =
     flow?.kind === "unlock" &&
     (current !== null ? current.generation !== flow.keySet.generation : keySet !== undefined)
-  if (flow !== null && (flow.userId !== userId || pathname === SETTINGS_PATH || isOutdated)) setFlow(null)
+  if (flow !== null && (flow.userId !== userId || KEYLESS_PATHS.includes(pathname) || isOutdated)) setFlow(null)
   else if (flow === null) {
     const wanted = wantedFlow()
     if (wanted) setFlow(wanted)
@@ -181,7 +181,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
   if (userId === null) return null
 
   if (flow === null || flow.userId !== userId) {
-    if (!canStart || !ready || pathname === SETTINGS_PATH) return null
+    if (!canStart || !ready || KEYLESS_PATHS.includes(pathname)) return null
     if (retired.status === "failed") return <RetireFailedDialog onRetry={retired.retry} />
     // 書き戻すかを聞くのも、申し込みの知らせも、鍵を開いた後に出す
     if (!isOpen || !isRetired) return null

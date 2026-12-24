@@ -9,6 +9,8 @@ vi.mock("next/navigation", () => ({
 
 // オフラインの知らせは ConnectionBanner.test.tsx で確かめる（ここではコンテキストを要らなくする）
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
+// 退会の知らせの中身は AccountDeletionBanner.test.tsx で確かめる
+vi.mock("@/components/features/account/AccountDeletionBanner", () => ({ AccountDeletionBanner: () => <p>退会の知らせ</p> }))
 
 import { Header } from "../Header"
 
@@ -27,6 +29,11 @@ describe("Header", () => {
     const header = container.querySelector("header")!
     expect(header.className).toMatch(/pt-\[env\(safe-area-inset-top\)\]/)
     expect(header).toHaveClass("sticky", "top-0")
+  })
+
+  it.each([false, true])("退会の申し込みの知らせを、どちらの形でもヘッダーの中に出す（#360。戻るボタン: %s）", (showBackButton) => {
+    const { container } = render(<Header title="買いたいもの" showBackButton={showBackButton} />)
+    expect(container.querySelector("header")).toHaveTextContent("退会の知らせ")
   })
 
   it("ヘッダーはテーマの色で文字は白", () => {

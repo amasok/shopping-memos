@@ -10,7 +10,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月23日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月24日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -87,12 +87,22 @@ export default function PrivacyPolicyPage() {
               </p>
             </section>
 
-            <section className="mb-8">
+            <section className="mb-8" data-testid="privacy-deletion">
               <h2 className="text-lg font-bold text-gray-900 mb-3">6. データの削除</h2>
               <p className="text-gray-700 leading-relaxed">
-                ユーザーはいつでもアカウントを削除し、サーバーに保存されたデータを
-                完全に削除することができます。ゲストモードのデータは、ブラウザの
-                データを消去することで削除できます。
+                ユーザーは、設定画面からいつでも退会を申し込めます。申し込みから 7 日後以降に、アカウントと個人のデータをサーバーから削除します。それまでは、ログインして取り消せます。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                グループに追加した商品・タグ・リストは、ほかのメンバーが使い続けられるように、退会した後もグループに残ります。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                不正ログインの調査のため、ログインの履歴は記録した日から 90 日、ログインコードの送信などの記録は 30 日、退会した後も残し、期限を過ぎたものは順に削除します。このとき、メールアドレスは、元に戻せない照合用の値に変えています。運営者がこの記録を見たときは、見たことの記録を、同じ照合用の値と一緒に 1 年残します。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                削除したデータは、障害からの復旧のための控えに、一時的に残ることがあります。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                ゲストモードのデータは、ブラウザのデータを消去することで削除できます。
               </p>
             </section>
 
