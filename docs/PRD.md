@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD) - 買い物メモアプリ
 
+> **当時の資料。** 今の作りとは違う。今の構成は [design-doc.md](./design-doc.md)、振る舞いは `openspec/specs/` を見る。特に、本文の Google ログイン（Google OAuth）は廃止した。認証は Better Auth（メールのコードとパスキー）で、Google アカウントは要らない。
+
 ## 1. 概要
 
 ### 1.1 プロダクトビジョン
@@ -425,7 +427,7 @@ User ─┬─< UserGroup >─┬─ Group ─< InviteLink
 | バックエンド | Next.js API Routes (tRPC統合) |
 | サーバーDB | PostgreSQL |
 | ORM | Drizzle ORM |
-| 認証 | NextAuth v5 (Auth.js) + Google Provider + Drizzle Adapter |
+| 認証 | Better Auth（メールのコード + パスキー）+ Drizzle Adapter |
 | 分析 | Google Analytics 4（未実装） |
 | ホスティング | Vercel |
 | データベースホスティング | Neon |
