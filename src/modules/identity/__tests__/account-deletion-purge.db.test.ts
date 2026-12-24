@@ -195,9 +195,12 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
     const pull = () => syncRouter.createCaller({ userId: other }).pull({ protocolVersion: 2 })
     await deletions.failingDelete(stuck, async () => {
       expect(JSON.stringify(await pull())).toContain(item)
-      await vi.waitFor(async () => expect(await deletions.exists(departing)).toBe(false), { timeout: 10_000 })
+      // 実行の順は毎回違うので、成功と失敗の両方を待つ
+      await vi.waitFor(async () => {
+        expect(await deletions.exists(departing)).toBe(false)
+        expect(log.mock.calls.flat().join("\n")).toContain("退会の実行に失敗しました")
+      }, { timeout: 10_000 })
     })
-    expect(log.mock.calls.flat().join("\n")).toContain("退会の実行に失敗しました")
     expect(await deletions.exists(stuck)).toBe(true)
 
     // 掃除が終わらなくても、同期は待たずに応答する。掃除は 1 日 1 回なので日付を進めるが、最初の文で
