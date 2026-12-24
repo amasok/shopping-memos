@@ -27,7 +27,12 @@ export type PushStatus = "on" | "off" | "blocked" | "stopped" | "needs-install" 
 /** この端末の状態。target は、オンにできるときだけある */
 export interface DevicePush {
   status: PushStatus
-  target: { registration: ServiceWorkerRegistration; publicKey: string } | null
+  target: {
+    registration: ServiceWorkerRegistration
+    publicKey: string
+    /** 調べたときの pushOwner。解除に失敗した前の人の印なら、今の人が引き継いでよい */
+    owner: string | null
+  } | null
 }
 
 function readOwner(): string | null {
@@ -190,8 +195,8 @@ export async function inspectDevicePush(userId: string): Promise<DevicePush | nu
   if ((await ask(registration.active, { type: PUSH_SUPPORT_MESSAGE }, WORKER_ANSWER_TIMEOUT_MS)) !== true) {
     return cannot("outdated")
   }
-  const target = { registration, publicKey }
-  return { status: readOwner() === userId ? await resume(userId, target) : "off", target }
+  const target = { registration, publicKey, owner: readOwner() }
+  return { status: target.owner === userId ? await resume(userId, target) : "off", target }
 }
 
 /** オンにしている本人の購読を、今のセッションに登録し直す。消えていれば購読し直す */
@@ -229,12 +234,18 @@ async function resume(userId: string, target: NonNullable<DevicePush["target"]>)
 
 /**
  * 端末をオンにする。Safari は、押した処理の中ですぐ購読しないと断るので、購読の前に何も待たない。
- * 許可されなければ、"blocked"（断られた）か "off"（閉じただけ）。登録できなければ、購読を解いて例外にする
+ * 許可されなければ、"blocked"（断られた）か "off"（閉じただけ）。登録できなければ、購読を解いて例外にする。
+ * 調べた後に、別のタブでほかの人がオンにしていたら、その購読と印に触らず例外にする
  */
 export async function enableDevicePush(
   userId: string,
   target: NonNullable<DevicePush["target"]>
 ): Promise<"on" | "off" | "blocked"> {
+  const assertNotTaken = () => {
+    const owner = readOwner()
+    if (owner !== null && owner !== userId && owner !== target.owner) throw new Error("Push is owned by another user")
+  }
+  assertNotTaken()
   let subscription: PushSubscription
   try {
     subscription = await subscribe(target).catch((error: unknown) => resubscribe(target, error))
@@ -243,11 +254,13 @@ export async function enableDevicePush(
     if (Notification.permission === "default") return "off"
     throw error
   }
+  assertNotTaken()
   try {
     // サーバーに登録する前に書く。書けないまま登録すると、次の利用者のときに解けない
     localStorage.setItem(PUSH_OWNER_KEY, userId)
     await register(subscription, userId)
   } catch (error) {
+    assertNotTaken()
     await unsubscribe(subscription)
     clearOwner(userId)
     throw error
@@ -266,11 +279,17 @@ async function resubscribe(
   return subscribe(target)
 }
 
-/** 端末をオフにする。サーバーの登録と購読のどちらかを消せれば、もう届かない。どちらも消せなければ false */
+/**
+ * 端末をオフにする。サーバーの登録と購読のどちらかを消せれば、もう届かない。どちらも消せなければ false。
+ * 別のタブでほかの人がオンにしていたら、その購読に触らず false
+ */
 export async function disableDevicePush(userId: string): Promise<boolean> {
+  const isTaken = () => ![null, userId].includes(readOwner())
   const subscription = await currentSubscription(await currentRegistration())
+  if (isTaken()) return false
   if (subscription) {
     const isReleased = await succeedsWithin(releaseFromServer(subscription), SERVER_RELEASE_TIMEOUT_MS)
+    if (isTaken()) return false
     const isUnsubscribed = await unsubscribe(subscription)
     if (!isReleased && !isUnsubscribed) return false
   }

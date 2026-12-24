@@ -20,7 +20,11 @@ function deferred<T = void>() {
 }
 
 let browser: FakePushBrowser
-const target = () => ({ registration: browser.registration as unknown as ServiceWorkerRegistration, publicKey: KEY })
+const target = (inspectedOwner: string | null = null) => ({
+  registration: browser.registration as unknown as ServiceWorkerRegistration,
+  publicKey: KEY,
+  owner: inspectedOwner,
+})
 const status = async (userId: string) => (await inspectDevicePush(userId))?.status
 
 beforeEach(() => {
@@ -268,6 +272,40 @@ describe("オンとオフ", () => {
     await expect(enableDevicePush(A, target())).rejects.toThrow()
     expect(browser.subscription).toBeNull()
     expect(api.register).not.toHaveBeenCalled()
+  })
+
+  it("別のタブで今の人がオンにした後、前の人の古いタブで押しても、今の人の購読と印に触らない", async () => {
+    setOwner(B)
+    const { unsubscribe } = browser.seed(KEY)
+    await expect(enableDevicePush(A, target(A))).rejects.toThrow()
+    expect(await disableDevicePush(A)).toBe(false)
+    expect(browser.subscribe).not.toHaveBeenCalled()
+    expect(api.register).not.toHaveBeenCalled()
+
+    // オンにしている途中で替わったとき
+    localStorage.removeItem(PUSH_OWNER_KEY)
+    api.register.mockImplementation(async () => {
+      setOwner(B)
+      throw unauthorized
+    })
+    await expect(enableDevicePush(A, target())).rejects.toThrow()
+    // オフにしている途中で替わったとき
+    setOwner(A)
+    api.release.mockImplementation(async () => setOwner(B))
+    expect(await disableDevicePush(A)).toBe(false)
+
+    expect(unsubscribe).not.toHaveBeenCalled()
+    expect(owner()).toBe(B)
+  })
+
+  it("前の人の解除に失敗して印が残った端末でも、今の人がオンにできる", async () => {
+    setOwner(A)
+    browser.seed(KEY)
+    browser.unsubscribeResult = async () => false
+    const push = await inspectDevicePush(B)
+    expect(push).toMatchObject({ status: "off", target: { owner: A } })
+    expect(await enableDevicePush(B, push!.target!)).toBe("on")
+    expect(owner()).toBe(B)
   })
 
   it("前の鍵の購読が残っていても、解いてからオンにする", async () => {

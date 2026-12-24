@@ -127,6 +127,21 @@ describe("設定の「通知」", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
+  // Scenario: 古い Service Worker ではオンにさせない
+  it("前の版の Service Worker が答えなければ、更新の案内だけが出る", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true, advanceTimeDelta: 500 })
+    try {
+      browser.isSupportedWorker = false
+      render(settings())
+      await inspected()
+      await act(() => vi.advanceTimersByTimeAsync(3_000))
+      expect(await section()).toHaveTextContent("アプリを更新すると使えます。")
+      expect(screen.queryByRole("button")).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("購読し直せなければ「通知が止まっています」と、もう一度オンにするボタンが出る", async () => {
     localStorage.setItem(PUSH_OWNER_KEY, "u1")
     render(settings())

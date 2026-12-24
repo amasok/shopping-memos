@@ -58,7 +58,11 @@ export async function dispatchPush(
     const work = async () => {
       for (const { target, category } of queue) {
         if (deadline.aborted) return
-        if (await isGone(target, category, vapid, deadline)) await repository.deleteById(target.id)
+        if (!(await isGone(target, category, vapid, deadline))) continue
+        // 消せなくても、ほかの端末への送信は続ける（次に送ったときに、また消す）
+        await repository.deleteById(target.id).catch((error: unknown) => {
+          console.error(`[push] なくなった登録を消せませんでした: ${errorKind(error)}`)
+        })
       }
     }
     await Promise.all(Array.from({ length: CONCURRENCY }, work))

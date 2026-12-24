@@ -313,6 +313,21 @@ describe.skipIf(!TEST_DB_URL)("プッシュ（実 DB）", () => {
       expect((await registered(userId)).map(({ endpoint }) => endpoint)).toEqual([devices[1].endpoint])
     })
 
+    it("消えた登録を DB から消せなくても、残りの全部の端末に送り、ログに中身を出さない", async () => {
+      const { userId, devices } = await subscriber(10)
+      const { DrizzlePushSubscriptionRepository } = await import(
+        "@/modules/notifications/infrastructure/DrizzlePushSubscriptionRepository"
+      )
+      vi.spyOn(DrizzlePushSubscriptionRepository.prototype, "deleteById").mockRejectedValue(
+        new Error(`delete failed: ${devices[0].endpoint}`)
+      )
+      fetchMock.mockImplementation(async () => new Response(null, { status: 410 }))
+      await notify(userId, { kind: "passkey_added" })
+      await expect(runAfterResponse()).resolves.toBeUndefined()
+      expect(sentTo().sort()).toEqual(devices.map(({ endpoint }) => endpoint).sort())
+      expect(logged.join("\n")).not.toContain("delete failed")
+    })
+
     // Scenario: 転送を追わない / 配信元が落ちていても出来事は成功する
     it.each([
       ["転送", async () => new Response(null, { status: 302, headers: { location: "https://169.254.169.254/" } })],
