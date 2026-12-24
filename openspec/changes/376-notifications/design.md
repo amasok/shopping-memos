@@ -21,7 +21,7 @@
 | infrastructure | `runWithNotices.ts` | トランザクションとお知らせの書き込み（D3） |
 | infrastructure | `DrizzleNotificationRepository.ts` | 一覧・既読・掃除 |
 | infrastructure | `DrizzlePushSubscriptionRepository.ts`・`webPush.ts`・`dispatchPush.ts` | 登録・暗号化・送信（段階 3） |
-| API | `src/infrastructure/trpc/routers/notifications.ts` | D4・D6。「対応が済んだか」は e2ee の読み取りをここで組み合わせる |
+| API | `src/infrastructure/trpc/routers/notifications.ts` | D4・D6。「対応が済んだか」は e2ee と identity の読み取りをここで組み合わせる |
 
 ## D2: お知らせの表
 
@@ -31,7 +31,7 @@
 |---|---|
 | `id` | 主キー |
 | `user_id` | 受け取る人。`users` へ cascade |
-| `kind` | 種類。CHECK は付けない（種類を足すたびに制約の作り直し = contract になるため）。書くときは型で、読むときは zod で確かめ、知らない種類は飛ばす |
+| `kind` | 種類。CHECK は付けない（種類を足すたびに制約の作り直し = contract になるため）。書くときは型で確かめ、読むときは知っている種類だけを引く |
 | `group_id` | NOT NULL、既定は空文字。グループに関わらない種類では空文字。外部キーは付けない（消えたグループの知らせも残すため） |
 | `created_at`・`read_at` | 起きた時刻と、見た時刻（まだなら NULL） |
 
@@ -55,6 +55,7 @@
 | `group_ownership_received` | `accountDeletionExecution` の `leaveGroup` | 引き継いだ人 |
 | `group_removed` | `DrizzleGroupRepository.removeMember` | 外された人。**メンバーの行を実際に消したときだけ**。自分で抜けたときは入れない |
 | `group_deleted` | `deleteInTransaction`、退会の実行で消すグループ | 消した人（退会する人）を除くメンバー |
+| `group_key_loss` | 退会の `request`（作れたときだけ）と、実行の `postpone` | 鍵を持つ最後の人が抜けるグループの、残るメンバー（今のメールの `keyLossGroups` と同じ）。メールの量の上限はかけない |
 | `passkey_added` | `passkeyHooks` の `after` | 本人 |
 | `passkey_removed` | `server.ts` の `deleteOwnPasskey` | 本人 |
 | `key_passkey_added`・`key_passkey_removed`・`recovery_replaced` | `KeySetService` の `addPasskeyWrap`・`deletePasskeyWrap`・`replaceRecovery` | 本人 |
@@ -88,9 +89,10 @@
 | `notifications.markRead` | protected + `assertExpectedUser` | 一覧で受け取った `{ id, createdAt }` を 50 件まで。自分の行で、`created_at` が同じものだけに `read_at` を入れる。見た後に新しくなった行を、見たことにしない（時刻の前後で比べると、遅れてコミットされた行を見落とす）。`created_at` はミリ秒までにして、行き来で値を変えない |
 
 - 他人の利用者 ID を入力に取らない。ほかの人の行の ID を渡しても 0 件で、有無も分からない
-- **対応が済んだかは、行に書かず、読むときに調べる**。承認・断り・取り消し・期限切れ・脱退と道が多く、書き忘れが出るため。対応が要る 3 種類は、次があるときだけ「まだ」で、なければ `isDone: true` にし、件数にもホームにも入れない
+- **対応が済んだかは、行に書かず、読むときに調べる**。承認・断り・取り消し・期限切れ・脱退と道が多く、書き忘れが出るため。対応が要る 4 種類は、次があるときだけ「まだ」で、なければ `isDone: true` にし、件数にもホームにも入れない
   - `join_requested`・`rekey_requested`: そのグループに、自分が承認できる同じ種類の申し込みがある（`approvableRequestCondition`）
   - `invite_received`: 有効で、まだ参加を申し込んでいない招待がある（`listReceivedInvites`）
+  - `group_key_loss`: 自分が今もメンバーで、ほかの人の退会で今も読めなくなりうる（`findGroupNotice` の `key-loss` の判断を使い回す。同じグループに「消える」知らせもあるときは、画面はそちらだけを出すが、ここでは「まだ」にする）。取り消し・鍵の受け取り・グループの削除で済む
 - 画面では `NotificationsContext` が 1 つだけ持つ（`AccountDeletionContext` と同じ形）。取り直すのは、起動・画面に戻ったとき（前から 30 秒以上）・SW からプッシュの合図が来たときだけ。端末の DB には置かない
 
 ## D5: 送り方は Node の crypto で書く
