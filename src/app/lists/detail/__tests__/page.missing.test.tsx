@@ -52,7 +52,7 @@ describe("端末にないリストの画面", () => {
     expect(h.push).not.toHaveBeenCalled()
   })
 
-  it.each([
+  const removals: Array<[string, () => Promise<void>]> = [
     [
       "メニューからの削除",
       async () => {
@@ -68,7 +68,21 @@ describe("端末にないリストの画面", () => {
         fireEvent.click(await screen.findByTestId("no-checked-delete-list-only"))
       },
     ],
-  ])("%sでは、行が消えてから一覧に移るまで読み込み中にする", async (_, remove) => {
+  ]
+
+  it.each(removals)("%sが失敗した後にほかの端末で消えたら、読み込み中のままにしない", async (_, remove) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    h.deleteList.mockRejectedValue(new Error("offline"))
+    const { rerender } = render(<ShoppingListPage />)
+    await remove()
+    await screen.findByText("リストを削除できませんでした。もう一度お試しください")
+    h.list = null
+    rerender(<ShoppingListPage />)
+    expect(screen.getByText(NOT_FOUND)).toBeInTheDocument()
+    expect(h.push).not.toHaveBeenCalled()
+  })
+
+  it.each(removals)("%sでは、行が消えてから一覧に移るまで読み込み中にする", async (_, remove) => {
     let finish = () => {}
     h.deleteList.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)))
     const { rerender } = render(<ShoppingListPage />)

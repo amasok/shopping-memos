@@ -20,6 +20,11 @@ vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: 
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: h.isMergeCompleted }) }))
 vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ engine: null, sync: async () => {}, lastSyncAt: new Date() }) }))
 vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
+// 暗号化した名前を解き終えない（解いている途中の描画を見る）
+vi.mock("@/infrastructure/local/rowCipher", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  openGroupNames: () => new Promise(() => {}),
+}))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: {
     useUtils: () => ({}),
@@ -67,6 +72,17 @@ describe("開けないグループの詳細", () => {
     expect(open("own")).toEqual({ id: null, isLoading: true })
     h.user = null
     h.isAuthLoading = true
+    expect(open("own")).toEqual({ id: null, isLoading: true })
+  })
+
+  it("暗号化したグループの名前を解いている間は、一覧にあるグループを、ないと決めない", () => {
+    h.groups = loaded([{ id: "own", name: "e1.sealed" }])
+    expect(open("own")).toEqual({ id: null, isLoading: true })
+  })
+
+  it("ログイン中でも、ログインを確かめている間は、ないと決めない", () => {
+    h.isAuthLoading = true
+    h.groups = { isLoading: false, isFetching: false, error: null }
     expect(open("own")).toEqual({ id: null, isLoading: true })
   })
 
