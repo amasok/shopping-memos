@@ -50,7 +50,9 @@ async function openDevice(): Promise<string> {
   await show("gate")
   await screen.findByTestId("recovery-key-input")
   await openByRecoveryKey(key)
-  await waitFor(async () => expect((await deviceKeyStore.read(USER))?.generation).toBe(1))
+  // 鍵の保存が終わって画面が閉じるまで待つ。DB に見えただけで閉じると、ログアウトとみなされて、置いた鍵が消える（#386）
+  await waitFor(() => expect(screen.queryByTestId("key-unlock")).toBeNull())
+  expect((await deviceKeyStore.read(USER))?.generation).toBe(1)
   const at = new Date()
   await getUserDb(USER).tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
   return key
