@@ -19,9 +19,11 @@ export function HomeNotices({ groups }: { groups: readonly { id: string; name: s
 
   const { markRead } = notifications
   const waiting = notifications.notices.filter(({ isRead, isDone }) => !isRead && !isDone)
-  // 上の赤い知らせと二重に出さない。申し込みを読み終える前も、出してすぐ消えることがないよう待つ
-  const isDeletionElsewhere = deletion !== null && (deletion.isBannerShown || deletion.isLoading)
-  const candidates = waiting.filter(({ kind }) => !(kind === "deletion_requested" && isDeletionElsewhere))
+  // 退会の申し込みは、上の赤い知らせと二重に出さず、取り消した（申し込みがないと読めている）後も出さない。
+  // 読み終える前も、出してすぐ消えることがないよう待つ。読めなくて分からないとき（undefined）は出す
+  const isDeletionHidden =
+    deletion !== null && (deletion.isBannerShown || deletion.isLoading || deletion.status === null)
+  const candidates = waiting.filter(({ kind }) => !(kind === "deletion_requested" && isDeletionHidden))
   if (candidates.length === 0) return null
 
   const shown = candidates.slice(0, MAX_HOME_NOTICES)

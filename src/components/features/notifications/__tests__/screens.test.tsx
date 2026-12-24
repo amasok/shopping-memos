@@ -16,7 +16,11 @@ const h = vi.hoisted(() => ({
   auth: {} as { user: { id: string } | null; status: string; isLoading: boolean; login: () => Promise<void>; refresh: () => void },
   sync: { sessionExpired: false },
   isOffline: false,
-  deletion: null as null | { isBannerShown: boolean; isLoading: boolean },
+  deletion: null as null | {
+    status: { executeAfter: Date } | null | undefined
+    isBannerShown: boolean
+    isLoading: boolean
+  },
   rows: [] as Row[],
   list: vi.fn(),
   markRead: vi.fn(),
@@ -58,6 +62,8 @@ import { HomeNotices } from "../HomeNotices"
 import { NotificationBell } from "../NotificationBell"
 
 const GROUPS = [{ id: "g1", name: "見本の家族" }]
+/** 退会の申し込みがあるとき */
+const PENDING = { executeAfter: new Date(Date.UTC(2026, 11, 31)) }
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 24, 0, minute))
 const row = (id: string, overrides: Partial<Row> = {}): Row => ({
   id,
@@ -83,7 +89,7 @@ beforeEach(() => {
   h.auth = { user: { id: "u1" }, status: "authenticated", isLoading: false, login: vi.fn(async () => {}), refresh: vi.fn() }
   h.sync.sessionExpired = false
   h.isOffline = false
-  h.deletion = { isBannerShown: false, isLoading: false }
+  h.deletion = { status: null, isBannerShown: false, isLoading: false }
   h.rows = []
   h.list.mockReset().mockImplementation(async () => ({
     notices: h.rows.map((each) => ({ ...each })),
@@ -173,7 +179,7 @@ describe("ホーム", () => {
 
   // Scenario: 退会の申し込みは上の知らせと二重に出ない
   it("上の赤い知らせが出ている間は、退会の申し込みを出さず、「ほか」にも数えない", async () => {
-    h.deletion = { isBannerShown: true, isLoading: false }
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
     h.rows = [row("n0", { kind: "deletion_requested", groupId: null }), ...[3, 2, 1].map((n) => row(`n${n}`))]
     renderWithQuery(inApp(<Home />))
     await screen.findByTestId("home-notices")
@@ -183,15 +189,46 @@ describe("ホーム", () => {
     expect(bell()).toHaveAccessibleName("お知らせ 4 件")
   })
 
-  it("退会の申し込みを読み終える前は出さず、赤い知らせがないと分かったら出す", async () => {
-    h.deletion = { isBannerShown: false, isLoading: true }
+  it.each([
+    ["読み終える前", { status: undefined, isBannerShown: false, isLoading: true }, false],
+    ["申し込みがないと読めた", { status: null, isBannerShown: false, isLoading: false }, false],
+    ["申し込みがあり、赤い知らせが出ている", { status: PENDING, isBannerShown: true, isLoading: false }, false],
+    ["申し込みがあるが、赤い知らせは隠れている", { status: PENDING, isBannerShown: false, isLoading: false }, true],
+    ["読めなくて分からない", { status: undefined, isBannerShown: false, isLoading: false }, true],
+  ])("退会の状態が「%s」のとき、ホームに退会の申し込みを出すか", async (_, deletion, isShown) => {
+    h.deletion = deletion
+    h.rows = [row("n0", { kind: "deletion_requested", groupId: null })]
+    renderWithQuery(inApp(<Home />))
+    await waitFor(() => expect(bell()).toHaveAccessibleName("お知らせ 1 件"))
+    expect(screen.queryAllByTestId("notice-deletion_requested")).toHaveLength(isShown ? 1 : 0)
+  })
+
+  it("赤い知らせから取り消した後も、オフラインになっても、退会の申し込みをホームに出さない", async () => {
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
     h.rows = [row("n0", { kind: "deletion_requested", groupId: null })]
     const view = renderWithQuery(inApp(<Home />))
     await waitFor(() => expect(bell()).toHaveAccessibleName("お知らせ 1 件"))
-    expect(screen.queryByTestId("home-notices")).toBeNull()
-    h.deletion = { isBannerShown: false, isLoading: false }
+    h.deletion = { status: null, isBannerShown: false, isLoading: false }
     view.rerender(inApp(<Home />))
-    expect(screen.getByTestId("notice-deletion_requested")).toBeInTheDocument()
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    h.isOffline = true
+    view.rerender(inApp(<Home />))
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    expect(bell()).toHaveAccessibleName("お知らせ 1 件")
+  })
+
+  it("取り消し済みの申し込みは「ほか」に数えず、ベルの件数は、ホームの分と「ほか」にその 1 件を足した数になる", async () => {
+    h.deletion = { status: null, isBannerShown: false, isLoading: false }
+    h.rows = [
+      row("n0", { kind: "deletion_requested", groupId: null, createdAt: at(6) }),
+      ...[5, 4, 3, 2, 1].map((minute) => row(`n${minute}`, { createdAt: at(minute) })),
+    ]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices")).toHaveLength(3)
+    expect(screen.queryByTestId("notice-deletion_requested")).toBeNull()
+    expect(screen.getByTestId("home-notices-more")).toHaveTextContent("ほか 2 件を見る")
+    expect(bell()).toHaveAccessibleName("お知らせ 6 件")
   })
 
   // Scenario: 名前を引けないグループは名前のない文になる
@@ -270,7 +307,7 @@ describe("一覧", () => {
 
   // Scenario: 退会の申し込みは上の知らせと二重に出ない（一覧には出る）
   it("退会の申し込みは、上の赤い知らせが出ていても一覧には出す", async () => {
-    h.deletion = { isBannerShown: true, isLoading: false }
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
     h.rows = [row("n1", { kind: "deletion_requested", groupId: null })]
     renderWithQuery(inApp(<NotificationsPage />))
     const item = await screen.findByTestId("notice-deletion_requested")
