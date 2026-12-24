@@ -39,6 +39,18 @@ const sharedPatterns = [
   },
 ];
 
+// 実 DB のテストは、決まった時間だけ待たない（遅い機械では足りず、速い機械では無駄になる。#386）
+const FIXED_WAIT_MESSAGE =
+  "時間ではなく出来事を待ってください（ロック待ちは src/test/dbRace.ts の waitUntilBlocked、ほかは vi.waitFor か、その処理の Promise。#386）。どうしても要るときは、理由を書いて行ごとに外します";
+const fixedWaits = [
+  'Identifier[name="setTimeout"]',
+  'Identifier[name="setInterval"]',
+  'ImportDeclaration[source.value=/^(node:)?timers/]',
+  'ImportExpression[source.value=/^(node:)?timers/]',
+  "Literal[value=/pg_sleep/i]",
+  "TemplateElement[value.raw=/pg_sleep/i]",
+];
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -68,6 +80,12 @@ const eslintConfig = defineConfig([
           ],
         },
       ],
+    },
+  },
+  {
+    files: ["src/**/*.db.test.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", ...fixedWaits.map((selector) => ({ selector, message: FIXED_WAIT_MESSAGE }))],
     },
   },
   // Override default ignores of eslint-config-next.
