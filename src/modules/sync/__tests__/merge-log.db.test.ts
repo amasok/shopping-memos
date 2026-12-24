@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { createE2eeFixture, e1 } from "@/test/e2eeDb"
+import { sql } from "drizzle-orm"
+import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
 import type { MergeData } from "@/shared/schemas/sync"
 
 /**
  * sync.merge が残す同期の記録（sync_operations）を実 DB で確かめる（#90・#116・#388）。
- * 記録は取り込めた分だけ増え、失敗した分・取り込み済みの分は残らない
+ * 記録は取り込めた分だけ増え、失敗した分・取り込み済みの分は残らない。時間の上限を超えたら、行も記録も残らない（#404）
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -124,5 +125,58 @@ describe.skipIf(!TEST_DB_URL)("sync.merge の同期の記録（実 DB）", () =>
     expect(result).toMatchObject({ failedCount: 3, alreadyMergedCount: 0, idMappings: [] })
     expect(await logOf(user)).toEqual([`tag:create:${newTag}`, `item:create:${newItem}`].sort())
     expect(await logOf(owner)).toEqual(ownerLog)
+  })
+
+  describe("時間の上限（#404）", () => {
+    const limited = async (limits: { totalMs?: number; statementMs?: number }) => {
+      const { DataMergeService } = await import("../application/services/DataMergeService")
+      return new DataMergeService({ totalMs: 45_000, statementMs: 30_000, idleMs: 10_000, ...limits })
+    }
+    const dataOf = (tagId: string, itemId: string, nextId: string): MergeData => ({
+      tags: [tag(tagId)], items: [item(itemId, [tagId]), item(nextId)], lists: [], listItems: [], history: [],
+    })
+    const itemIdsOf = async (userId: string) =>
+      (await db.select().from(schema.items).where(eq(schema.items.userId, userId))).map((row) => row.id).sort()
+
+    it("上限を超えたら何も残さず、やり直すと 1 度だけ入る", async () => {
+      const user = await fixture.user()
+      const [tagId, itemId, nextId] = [id(), id(), id()]
+      const data = dataOf(tagId, itemId, nextId)
+
+      // 上限を 0 にすると、必ず超える
+      const service = await limited({ totalMs: 0 })
+      await expect(service.merge(user, data, undefined, PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
+      expect(await itemIdsOf(user)).toEqual([])
+      expect(await logOf(user)).toEqual([])
+
+      expect(await merge(user, data)).toMatchObject({ success: true, mergedCounts: { tags: 1, items: 2 } })
+      expect(await merge(user, data)).toMatchObject({ alreadyMergedCount: 3, failedCount: 0 })
+      expect(await itemIdsOf(user)).toEqual([itemId, nextId].sort())
+      expect(await logOf(user)).toHaveLength(3)
+    })
+
+    it("1 つの SQL がロックを待って時間切れになったら、全体を取り消し、設定は次のトランザクションに残らない", async () => {
+      const user = await fixture.user()
+      const [tagId, itemId, nextId] = [id(), id(), id()]
+      const { default: postgres } = await import("postgres")
+      const { drizzle } = await import("drizzle-orm/postgres-js")
+      // ほかの接続が、同じ ID の行を確定せずに持っている間に取り込む
+      const client = postgres(TEST_DB_URL!, { max: 1, prepare: false, onnotice: () => {} })
+      try {
+        await rolledBack(drizzle(client, { schema }), async (tx) => {
+          await tx.insert(schema.items).values({ id: itemId, name: "先客", userId: user })
+          const service = await limited({ statementMs: 200 })
+          await expect(service.merge(user, dataOf(tagId, itemId, nextId), undefined, PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
+        })
+      } finally {
+        await client.end()
+      }
+      expect(await itemIdsOf(user)).toEqual([])
+      expect(await logOf(user)).toEqual([])
+      const [setting] = await db.execute<{ value: string }>(sql`SELECT current_setting('statement_timeout') AS value`)
+      expect(setting.value).not.toBe("200ms")
+
+      expect(await merge(user, dataOf(tagId, itemId, nextId))).toMatchObject({ success: true, mergedCounts: { tags: 1, items: 2 } })
+    })
   })
 })

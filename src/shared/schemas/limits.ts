@@ -5,7 +5,7 @@ import { z } from "./z"
  *
  * - TEXT_LIMITS: 文字数・数量。サーバーのスキーマ（item / tag / list / sync）と UI（maxLength・数量ボタン）、
  *   ゲストデータの送信前の整形で共有する（#86）
- * - MERGE_LIMITS: sync.merge の件数。DataMergeContext の送信前の整形と共有する（#86）
+ * - MERGE_LIMITS: sync.merge でサーバーが受け取る件数（#86）。端末が 1 回に送る件数は MERGE_SEND_LIMITS（#404）
  * - REQUEST_LIMITS: 1 リクエストで発生させられる DB の処理量とデータの大きさ（#72）。
  *   レート制限の主な防御は WAF（#104）に任せる。push とパッチの値は offline-support.md「#72」に合わせる
  */
@@ -33,7 +33,21 @@ export const MERGE_LIMITS = {
   tagIdsPerEntity: 50,
 } as const
 
+/**
+ * 端末が sync.merge の 1 回で送る件数（#404）。サーバーは 1 件ごとに 4〜5 回（商品はタグ 1 つごとにさらに最大 4 回）
+ * DB と往復し、受け取る上限（MERGE_LIMITS）まで詰めると 2 万回を超えて 45 秒に収まらないことがあるので、5 分の 1 にする
+ */
+export const MERGE_SEND_LIMITS = {
+  items: 200,
+  tags: 100,
+  lists: 100,
+  listItems: 200,
+  history: 100,
+} as const
+
 export const REQUEST_LIMITS = {
+  /** sync.merge のユーザーごとの 1 時間の回数（#239）。端末は、分けた数がこれを超えないようにする（#404） */
+  mergeCallsPerHour: 20,
   /** アイテム・リストに付けるタグ、絞り込みに使うタグの数（merge と同じ値） */
   tagIds: MERGE_LIMITS.tagIdsPerEntity,
   /** リスト作成時に直接指定するアイテムの数 */

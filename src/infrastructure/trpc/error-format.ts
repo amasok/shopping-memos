@@ -3,9 +3,9 @@ import { DepartedUserError, DuplicateIdError, RowNotFoundError } from "@/infrast
 import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
 import { AccountDeletionRequestError, GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
-import { InvalidCursorError } from "@/modules/sync/application/errors"
+import { InvalidCursorError, MergeTimedOutError } from "@/modules/sync/application/errors"
 import { E2EE_ERRORS, type E2eeErrorCode } from "@/shared/schemas/e2ee"
-import { CLIENT_TOO_OLD } from "@/shared/schemas/sync"
+import { CLIENT_TOO_OLD, MERGE_TIMED_OUT } from "@/shared/schemas/sync"
 
 /** ログインしていない呼び出しに返す文言 */
 export const LOGIN_REQUIRED_MESSAGE = "ログインが必要です"
@@ -120,6 +120,8 @@ const CLIENT_ERRORS: readonly Rule[] = [
   // 退会の実行と重なった同期の書き込み（#360）。端末ではセッション切れと同じ扱いになる
   rule(DepartedUserError, "UNAUTHORIZED", LOGIN_REQUIRED_MESSAGE),
   rule(InvalidCursorError, "BAD_REQUEST"),
+  // 時間の上限を超えて取り消した取り込み（#404）。408 はブラウザーが自動で送り直すことがあるので使わない
+  rule(MergeTimedOutError, "SERVICE_UNAVAILABLE", MERGE_TIMED_OUT),
 ]
 
 /**
