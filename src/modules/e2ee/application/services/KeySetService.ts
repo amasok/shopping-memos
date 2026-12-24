@@ -23,7 +23,7 @@ export interface KeySetView extends Omit<KeySet, "authKeyHash" | "resetCancelled
 
 export interface KeySetServiceDeps {
   repository: KeySetRepository
-  /** 新しく暗号化を始めてよいか（環境変数 E2EE_START_ENCRYPTION が off でない） */
+  /** 新しく暗号化を始めてよいか（環境変数 E2EE_START_ENCRYPTION が未設定か on） */
   canStartEncryption: () => boolean
   now?: () => Date
 }

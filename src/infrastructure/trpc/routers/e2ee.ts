@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { notifyUserById } from "@/infrastructure/auth/notifyUserById"
+import { canStartPersonalEncryption } from "@/infrastructure/env/switches"
 import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { KeyResetService } from "@/modules/e2ee/application/services/KeyResetService"
@@ -27,7 +28,7 @@ const repository = new DrizzleKeySetRepository(db)
 const keySetService = new KeySetService({
   repository,
   // 問題が出たときに、新しく暗号化を始める人だけを止めるスイッチ（design.md の D7「戻し方」）
-  canStartEncryption: () => process.env.E2EE_START_ENCRYPTION !== "off",
+  canStartEncryption: () => canStartPersonalEncryption(),
 })
 const migrationService = new MigrationService({ repository })
 const keyResetService = new KeyResetService({ repository })

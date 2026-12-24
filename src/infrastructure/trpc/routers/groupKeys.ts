@@ -1,4 +1,5 @@
 import { db } from "@/infrastructure/db/drizzle/client"
+import { canStartGroupEncryption } from "@/infrastructure/env/switches"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { GroupKeyService } from "@/modules/e2ee/application/services/GroupKeyService"
 import { GroupMigrationService } from "@/modules/e2ee/application/services/GroupMigrationService"
@@ -26,7 +27,7 @@ const identityKeyService = new IdentityKeyService({ repository })
 const groupKeyService = new GroupKeyService({
   repository,
   // on のときだけ、新しく切り替えを始められる。切り替わったグループには効かない（design.md の D8）
-  canStart: () => process.env.E2EE_GROUP_ENCRYPTION === "on",
+  canStart: () => canStartGroupEncryption(),
 })
 const groupMigrationService = new GroupMigrationService({ repository })
 
