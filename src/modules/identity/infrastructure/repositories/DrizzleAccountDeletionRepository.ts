@@ -2,8 +2,7 @@ import { and, asc, eq, inArray, ne } from "drizzle-orm"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { accountDeletions, groupMembers, groups, users } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
-import { findKeyHolders } from "@/modules/e2ee/infrastructure/encryptedGroup"
-import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { groupChoicesSchema, type AccountDeletionErrorCode, type GroupChoice } from "@/shared/schemas/accountDeletion"
 import {
   executeAfterFrom,
