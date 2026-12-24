@@ -1,4 +1,4 @@
-import { and, asc, eq, lte } from "drizzle-orm"
+import { and, eq, lte, sql } from "drizzle-orm"
 import { notifyGroupKeyLoss } from "@/infrastructure/auth/groupKeyLossMail"
 import { notifyByEmail, notifyUserById } from "@/infrastructure/auth/notifyUserById"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
@@ -23,7 +23,7 @@ export interface DueDeletionOptions {
 }
 
 /**
- * 期限を過ぎた退会を、期限の古い順に 1 人ずつ実行し、メールを送る（#360 の design D6）。
+ * 期限を過ぎた退会を、毎回違う順に 1 人ずつ実行し、メールを送る（#360 の design D6）。
  * 1 人の失敗では止めない（次の掃除でやり直す）。ログには、だれの申し込みかを出さない
  */
 export async function executeDueAccountDeletions(
@@ -35,7 +35,8 @@ export async function executeDueAccountDeletions(
     .select({ userId: accountDeletions.userId })
     .from(accountDeletions)
     .where(and(eq(accountDeletions.environment, environment), lte(accountDeletions.executeAfter, now)))
-    .orderBy(asc(accountDeletions.executeAfter), asc(accountDeletions.userId))
+    // 決まった順だと、時間切れまでかかって失敗する人が毎回先頭になり、後ろの人がいつまでも実行されない
+    .orderBy(sql`random()`)
     .limit(MAX_CANDIDATES)
   let executions = 0
   for (const { userId } of due) {

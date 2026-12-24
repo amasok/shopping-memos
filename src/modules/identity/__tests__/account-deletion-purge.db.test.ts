@@ -122,6 +122,7 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
     await deletions.request(next)
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     await deletions.failingDelete(broken, () => run())
+    expect(log).toHaveBeenCalledTimes(1)
     expect([await deletions.exists(broken), await deletions.exists(next)]).toEqual([true, false])
     const lines = log.mock.calls.flat().map(String).join("\n")
     expect(lines).toContain("退会の実行に失敗しました")
@@ -130,6 +131,23 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
     await run()
     expect(await deletions.exists(broken)).toBe(false)
     expect(mails.map(({ to }) => to)).toEqual([emailOf(next), emailOf(broken)])
+  })
+
+  it("いちばん古い申し込みが毎回時間切れまでかかって失敗しても、何回かの掃除で後ろの人が実行される", async () => {
+    const { executeDueAccountDeletions } = await import("../infrastructure/accountDeletionPurge")
+    const [slow, next] = [await fixture.user(), await fixture.user()]
+    await deletions.request(slow, [], { executeAfter: new Date(Date.now() - 2 * DAY) })
+    await deletions.request(next)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await deletions.failingDelete(slow, async () => {
+      // 1 人を試すと 20 秒を過ぎる時計。2 人から選ぶので、60 回続けて外れることはまずない
+      for (let i = 0; i < 60 && (await deletions.exists(next)); i++) {
+        let time = -10_000
+        const clock = () => (time += 10_000)
+        await executeDueAccountDeletions(db, { now: new Date(), environment: ENVIRONMENT, clock })
+      }
+    })
+    expect([await deletions.exists(slow), await deletions.exists(next)]).toEqual([true, false])
   })
 
   it("2 つの掃除が同時に動いても、実行は 1 回で、完了のメールは 1 通", async () => {

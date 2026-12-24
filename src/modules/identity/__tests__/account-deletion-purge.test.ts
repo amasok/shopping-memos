@@ -37,7 +37,7 @@ describe("期限を過ぎた退会の実行", () => {
   })
   afterEach(() => log.mockRestore())
 
-  it("1 回に 5 人まで、古い順に実行する", async () => {
+  it("1 回に 5 人まで、読んだ順に実行する", async () => {
     await run(7)
     expect(executed()).toEqual(["user-0", "user-1", "user-2", "user-3", "user-4"])
     expect(m.execute).toHaveBeenCalledWith(expect.anything(), "user-0", { now: NOW, environment: "test" })

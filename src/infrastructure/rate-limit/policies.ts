@@ -38,7 +38,8 @@ export const policies = {
    */
   e2eeReset: createLimiter({ name: "e2eeReset", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
   /**
-   * accountDeletion.request: ユーザーごとに 24 時間 3 回（#360）。内容の誤りと二重の申し込みは数えない。
+   * accountDeletion.request: ユーザーごとに 24 時間 3 回（#360）。内容の誤りと二重の申し込みは数えない
+   * （同時に届いた二重の申し込みは、数えることがある）。
    * 取り消しは数えない（セッションだけを持つ他人が枠を使い切って、本人の取り消しを止められないように）
    */
   accountDeletion: createLimiter({ name: "accountDeletion", limit: 3, windowSec: 86400, store: "redis-or-memory" }),
