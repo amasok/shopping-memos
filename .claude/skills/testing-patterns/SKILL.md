@@ -124,6 +124,25 @@ it('存在しない ID の場合は null を返す', async () => {
 })
 ```
 
+## 実 DB のテスト（`*.db.test.ts`。#386）
+
+`npm run test:db` で流す。DB の作り方と環境変数は `scripts/test-db.sh`。
+
+- **DB はファイルごと**。`src/test/dbFileSetup.ts` が、migration 済みの DB を写した専用の DB を作り、`DB_TEST_URL`・`DATABASE_URL` をそこに向け、終わったら消す。ファイルに同じコードを書かない。ほかのファイルの行や掃除は気にしなくてよい（同じファイルのテストどうしは、今までどおり行を共有する）
+- **時間ではなく出来事を待つ**。`setTimeout`・`pg_sleep` などは ESLint が止める。どうしても要る所（固まったときの期限など）は、理由を書いて行ごとに外す
+  - 相手がロックを待つのを待つ: `waitUntilBlocked(処理の Promise)`（`src/test/dbRace.ts`）。待たずに終わったら、すぐ失敗する
+  - 途中で止める: トリガーや別のトランザクションで advisory lock を待たせ、確かめてから放す（`pg_sleep` で遅らせない）
+  - 「起きないこと」を見る: 起きるなら先に終わっているはずの処理（`runInBackground` に渡った Promise など）を全部待ってから確かめる
+  - 重なり方をずらす: `afterRoundTrips(db, 回数)`
+
+```typescript
+const done = db.transaction(async (tx) => {
+  await tx.select().from(groups).where(eq(groups.id, id)).for('update')
+  pushed = pushService.push(userId, [operation], 4)
+  await waitUntilBlocked(pushed) // 固定の 200 ミリ秒ではなく、本当に待っていることを確かめる
+})
+```
+
 ## テストが失敗したときの確認
 
 1. **テストの独立性を確認**

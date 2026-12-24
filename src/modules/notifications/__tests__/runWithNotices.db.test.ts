@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createNotices } from "@/test/noticesDb"
 
@@ -14,7 +15,6 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
   throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
 }
 
-/** 同時に動くほかのテストファイルの掃除（90 日）に消されないよう、最近の時刻にする */
 const BASE = Date.now() - 60 * 60 * 1000
 const at = (seconds: number) => new Date(BASE + seconds * 1000)
 
@@ -135,7 +135,7 @@ describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
     await ready
     let settled = false
     const adding = add().finally(() => (settled = true))
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await waitUntilBlocked(adding)
     expect(settled).toBe(false)
     release()
     await expect(Promise.all([departing, adding])).resolves.toBeDefined()

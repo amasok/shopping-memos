@@ -51,16 +51,23 @@ vi.mock("@/lib/db/guestData", () => ({
   ensureGuestDataMigrated: async () => true,
   clearLoginScopedState: () => {},
 }))
+/** AuthContext が呼ぶ、端末の DB を読み書きする関数。判定と後始末の列が全部終わるのを待つために数える */
+const work = await vi.hoisted(async () => (await import("@/test/settle")).trackWork())
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()
   return {
     ...actual,
-    cleanupUserDevice: async (userId: string, options: { abortIf?: () => boolean } = {}) => {
+    cleanupUserDevice: work.track(async (userId: string, options: { abortIf?: () => boolean } = {}) => {
       state.cleanupCalls.push(userId)
       if (state.gate) await state.gate
       if (state.cleanupFail) throw state.cleanupFail
       return actual.cleanupUserDevice(userId, { ...options, locks: null, timeoutMs: 200 })
-    },
+    }),
+    retryPendingUserDbDeletion: work.track(actual.retryPendingUserDbDeletion),
+    userDbExists: work.track(actual.userDbExists),
+    countQueue: work.track(actual.countQueue),
+    hasResetCopy: work.track(actual.hasResetCopy),
+    lockUserDevice: work.track(actual.lockUserDevice),
   }
 })
 
@@ -111,7 +118,8 @@ const renderProbe = () =>
     </AuthProvider>
   )
 const exists = (id: string) => Dexie.exists(userDbName(id))
-const tick = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms))
+/** 判定と後始末の列が空になるまで */
+const settle = () => act(() => work.idle())
 
 beforeEach(() => {
   localStorage.clear()
@@ -200,7 +208,7 @@ describe("ログアウトの攻撃", () => {
     })
     renderProbe()
     await act(async () => screen.getByText("logout-discard").click())
-    await tick(80)
+    await settle()
     expect(screen.getByTestId("expired")).toHaveTextContent("none")
     expect(state.cleanupCalls).toEqual([])
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
@@ -260,7 +268,7 @@ describe("違うユーザーへの切り替えの攻撃", () => {
     act(() => state.setSession({ data: sessionOf(A), isPending: false, error: null }))
     state.gate = null
     release()
-    await tick(200)
+    await settle()
     expect(await exists(A)).toBe(true)
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(known()?.id).toBe(A)
@@ -270,7 +278,7 @@ describe("違うユーザーへの切り替えの攻撃", () => {
     localStorage.setItem("lastKnownUser", JSON.stringify({ id: "../../x", name: "x", email: "x", verifiedAt: Date.now() }))
     state.session = { data: sessionOf(B), isPending: false, error: null }
     renderProbe()
-    await tick()
+    await settle()
     expect(state.cleanupCalls).toEqual([])
     expect(known()?.id).toBe(B)
   })
@@ -280,7 +288,7 @@ describe("違うユーザーへの切り替えの攻撃", () => {
     await getUserDb(A).syncQueue.add(op("qa"))
     state.session = { data: sessionOf("../evil"), isPending: false, error: null }
     renderProbe()
-    await tick()
+    await settle()
     // 保存されない（形の検証）ので、前のユーザー A が "offline" などに残らない
     expect(known()?.id).not.toBe("../evil")
   })
@@ -321,9 +329,9 @@ describe("セッション切れの攻撃", () => {
     renderProbe()
     await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
     act(() => state.setSession({ data: null, isPending: false, error: new TypeError("offline") }))
-    await tick()
+    await settle()
     act(() => state.setSession({ data: null, isPending: false, error: { status: 401 } }))
-    await tick(100)
+    await settle()
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(screen.getByTestId("expired")).toHaveTextContent(A)
   })
@@ -334,7 +342,7 @@ describe("セッション切れの攻撃", () => {
     const spy = vi.spyOn(Dexie, "getDatabaseNames").mockRejectedValue(new Error("idb broken"))
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     renderProbe()
-    await tick()
+    await settle()
     spy.mockRestore()
     expect(errors).toHaveBeenCalled()
     // 列が止まっていなければ、次の判定で未送信ありを検出できる

@@ -60,13 +60,9 @@ describe.skipIf(!TEST_DB_URL)("お知らせの掃除（実 DB）", () => {
     const userId = await fixture.user()
     const id = crypto.randomUUID()
     const createdAt = new Date(Date.now() - 91 * DAY)
+    await db.insert(schema.notifications).values({ id, userId, kind: "passkey_added", createdAt })
     await db.transaction(async (holder) => {
-      // 同時に動くほかのテストファイルの掃除に先に消されたら、入れ直す
-      let locked: unknown[] = []
-      while (locked.length === 0) {
-        await db.insert(schema.notifications).values({ id, userId, kind: "passkey_added", createdAt })
-        locked = await holder.select().from(schema.notifications).where(eq(schema.notifications.id, id)).for("update")
-      }
+      await holder.select().from(schema.notifications).where(eq(schema.notifications.id, id)).for("update")
       await db.transaction(async (tx) => {
         await tx.execute(sql`SET LOCAL lock_timeout = '1s'`)
         await purgeExpiredNotifications(tx, new Date())

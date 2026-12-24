@@ -8,10 +8,7 @@ import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
 const DAY = 24 * 60 * 60 * 1000
 
-/**
- * 同時に動くほかのテストファイルの掃除（purgeAuthRecords。環境は local）に、期限を過ぎた申し込みを実行されないように、
- * どの環境でもない値にする。掃除そのもののテストは、ファイルごとに別の値を渡す
- */
+/** 同じファイルのログインや同期のついでの掃除（環境は local）に、期限を過ぎた申し込みを実行されないように、どの環境でもない値にする */
 export const TEST_ENVIRONMENT = "test-execution"
 
 export type RowIds = { item: string; tag: string; list: string; listItem: string }

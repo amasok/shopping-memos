@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * 未送信の変更があるときのログアウトの確認を壊しにいくテスト（#62 O9 段階 3）。
@@ -92,16 +93,11 @@ describe("すべての端末からのログアウト（AccountActions）の未�
 
   it("同期が例外を投げても、ログアウトせず、ボタンが押せないままにならない", async () => {
     state.sync.mockRejectedValue(new Error("network"))
-    const unhandled: unknown[] = []
-    const handler = (e: PromiseRejectionEvent) => unhandled.push(e.reason)
-    window.addEventListener("unhandledrejection", handler)
     render(<AccountActions />)
     await click(screen.getByTestId("logout-all-devices-button"))
     await click(screen.getByTestId("logout-sync-then-logout"))
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20))
-    })
-    window.removeEventListener("unhandledrejection", handler)
+    // 未処理の拒否になれば、ここまでに Vitest が失敗にする
+    await act(flushPromises)
     expect(state.logoutAll).not.toHaveBeenCalled()
     expect(screen.getByTestId("logout-discard-then-logout")).not.toBeDisabled()
     // 失敗はユーザーに見えること（残った件数かエラーの知らせ）
@@ -142,10 +138,8 @@ describe("useLogoutFlow", () => {
     render(<Harness onLogout={logout} />)
     await click(screen.getByText("start"))
     await click(screen.getAllByText("ログアウト").at(-1)!)
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10))
-    })
-    expect(screen.getByText("failed")).toBeInTheDocument()
+    expect(await screen.findByText("failed")).toBeInTheDocument()
+    await act(flushPromises)
     expect(screen.queryByTestId("logout-unsent-dialog")).toBeNull()
   })
 })

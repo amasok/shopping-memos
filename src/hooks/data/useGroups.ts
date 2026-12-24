@@ -23,6 +23,8 @@ import { E1_PREFIX } from "@/shared/schemas/e2ee"
  * - ログイン中で merge 済み: ユーザー DB の所属グループのキャッシュ（同期の pull のたびに上書き。#62 O7）。
  *   refetch は同期（作成・参加などの後に呼ぶ）。初回の同期が終わるまでは読み込み中
  * - 未ログイン: グループなし
+ *
+ * isUnknown は、ログイン中なのに一覧を取れていないこと（通信の失敗・オフライン）。groups が空でも、所属していないとは言えない（#388）
  */
 export function useGroups() {
   const { isAuthLoading, user } = useDataSource()
@@ -76,6 +78,7 @@ export function useGroups() {
     return {
       groups: cachedGroups ?? [],
       isLoading: cachedGroups === undefined || awaitingFirstSync || isAuthLoading,
+      isUnknown: false,
       error: null,
       refetch: refetchCache,
     }
@@ -85,6 +88,7 @@ export function useGroups() {
     return {
       groups: serverGroups ?? [],
       isLoading: serverQuery.isLoading || (serverQuery.data !== undefined && serverGroups === undefined) || isAuthLoading,
+      isUnknown: serverQuery.data === undefined,
       error: serverQuery.error,
       refetch: serverQuery.refetch,
     }
@@ -93,6 +97,7 @@ export function useGroups() {
   return {
     groups: localGroups ?? [],
     isLoading: localGroups === undefined || isAuthLoading,
+    isUnknown: false,
     error: null,
     refetch: async () => {},
   }

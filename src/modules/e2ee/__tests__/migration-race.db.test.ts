@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
 import { MigrationService } from "../application/services/MigrationService"
 import { DrizzleKeySetRepository, createDailyWrapPurge, lockKeySetForWrite } from "../infrastructure/DrizzleKeySetRepository"
@@ -86,7 +87,7 @@ describe.skipIf(!TEST_DB_URL)("移行済みの判定・包みの掃除・status�
     let settled = false
     const complete = service.complete(user).finally(() => (settled = true))
     const checked = expect(complete).rejects.toMatchObject({ code: "E2EE_MIGRATION_INCOMPLETE" })
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await waitUntilBlocked(complete)
     expect(settled).toBe(false)
     release()
     await write

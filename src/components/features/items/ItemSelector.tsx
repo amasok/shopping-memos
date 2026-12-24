@@ -1,15 +1,14 @@
 "use client"
 
-import { TEXT_LIMITS } from "@/shared/schemas/limits"
-import { Badge, Button, Checkbox, FieldError } from "@/components/ui"
+import { Button, Checkbox } from "@/components/ui"
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
-import { useTagMutations } from "@/hooks/data"
-import { useFieldRule } from "@/hooks/useFieldRule"
 import { useToast } from "@/contexts/ToastContext"
+import { ItemMemoField, ItemNameField, ItemQuantityField, ItemTagField } from "./ItemFields"
 import { PartialSubmitError } from "./partialSubmit"
-import { Check, Minus, Package, Plus, X } from "lucide-react"
-import { useEffect, useId, useRef, useState } from "react"
+import { useItemFields } from "./useItemFields"
+import { Package, Plus, X } from "lucide-react"
+import { useRef, useState } from "react"
 import { withQuantity } from "@/lib/format"
 
 export type NewItemInput = {
@@ -83,13 +82,6 @@ export function ItemSelector({
   initialSelectedIds,
   emptySubmitLabel,
 }: ItemSelectorProps) {
-  // 入力の id は ItemForm と重ならないよう useId で作る（#264）
-  const fieldId = useId()
-  const nameInputId = `${fieldId}-name`
-  const memoInputId = `${fieldId}-memo`
-  // 数量・タグは入力が 1 つではないので、見出しを span にして group から指す（#284）
-  const quantityLabelId = `${fieldId}-quantity-label`
-  const tagsLabelId = `${fieldId}-tags-label`
   const [mode, setMode] = useState<"select" | "new">(
     existingItems.length > 0 ? "select" : "new"
   )
@@ -105,22 +97,9 @@ export function ItemSelector({
   const nextNewItemKey = useRef(0)
 
   // 新規入力フォームの状態
-  const [name, setName] = useState("")
-  const [memo, setMemo] = useState("")
-  const [quantity, setQuantity] = useState(1)
-  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
-  const [isAddingTag, setIsAddingTag] = useState(false)
-  const [newTagName, setNewTagName] = useState("")
+  const fields = useItemFields(groupId, tags)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // 書けない名前・メモの理由（#299）
-  const nameRule = useFieldRule("itemName")
-  const memoRule = useFieldRule("memo")
-  const tagRule = useFieldRule("tagName")
-  const closeTagInput = () => {
-    setNewTagName("")
-    setIsAddingTag(false)
-    tagRule.clear()
-  }
+  const { showError } = useToast()
 
   // 選んだ商品を一覧に合わせる（#256。shopping「リストの作成画面の初めの選択」）
   // - 一覧が後から届くときは、初めて空でない一覧が届いたときに 1 回だけ初めの選択を当てる。
@@ -135,21 +114,14 @@ export function ItemSelector({
     if (!initialApplied && existingItems.length > 0) {
       setInitialApplied(true)
       setSelectedIds(pickExisting(initialSelectedIds ?? [], existingItems))
-      if (!modeChosen && mode === "new" && name === "" && memo === "" && newItems.length === 0) setMode("select")
+      if (!modeChosen && mode === "new" && fields.name === "" && fields.memo === "" && newItems.length === 0) {
+        setMode("select")
+      }
     } else {
       const kept = pickExisting(selectedIds, existingItems)
       if (kept.length !== selectedIds.length) setSelectedIds(kept)
     }
   }
-
-  const { createTag } = useTagMutations()
-  const { showError } = useToast()
-
-  // タグの作成を待つ間にグループが変わったかを見るため、今のグループを控える (#263)
-  const groupIdRef = useRef(groupId)
-  useEffect(() => {
-    groupIdRef.current = groupId
-  }, [groupId])
 
   // タグでフィルタしたアイテム
   const filteredExistingItems =
@@ -198,76 +170,19 @@ export function ItemSelector({
     setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)))
   }
 
-  const handleQuantityChange = (delta: number) => {
-    setQuantity((prev) => Math.min(TEXT_LIMITS.quantityMax, Math.max(1, prev + delta)))
-  }
-
-  const handleTagToggle = (tagId: string) => {
-    setSelectedTagIds((prev) =>
-      prev.includes(tagId)
-        ? prev.filter((id) => id !== tagId)
-        : [...prev, tagId]
-    )
-  }
-
-  const handleAddTag = async () => {
-    const trimmed = newTagName.trim()
-    if (!trimmed) return
-
-    // 同じグループ（または個人）の既存タグだけを使う。別のグループのタグを付けない (#263)
-    const existing = tags.find((t) => t.name === trimmed && t.groupId === groupId)
-    if (existing) {
-      if (!selectedTagIds.includes(existing.id)) {
-        setSelectedTagIds((prev) => [...prev, existing.id])
-      }
-    } else {
-      if (!tagRule.check(trimmed)) return
-      const groupIdAtCreate = groupId
-      let newTag: Awaited<ReturnType<typeof createTag>>
-      try {
-        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
-      } catch (error) {
-        // 入力欄は残し、押し直せるようにする (#259)
-        console.error("Failed to create tag:", error)
-        showError("タグを追加できませんでした")
-        return
-      }
-      // 作っている間にグループが変わったら、前のグループのタグは選ばない (#263)
-      if (newTag && groupIdRef.current === groupIdAtCreate) {
-        setSelectedTagIds((prev) => [...prev, newTag.id])
-      }
-    }
-
-    closeTagInput()
-  }
-
   // 名前が入っていれば、新規入力のフォームの内容を新しい商品にして新規追加アイテムに移す（フォームは空にする）。
   // 書けない名前・メモなら移さずに欄に理由を出し、"invalid" を返す（#299）
   const commitPendingNewItem = (): KeyedNewItem | "invalid" | undefined => {
-    const trimmed = name.trim()
-    if (!trimmed) return undefined
-    const nameOk = nameRule.check(trimmed)
-    const memoOk = memoRule.check(memo.trim())
-    if (!nameOk || !memoOk) {
+    if (!fields.hasName) return undefined
+    if (!fields.check()) {
       // 理由が見えるように、入力の欄のあるタブに移る
       chooseMode("new")
       return "invalid"
     }
 
-    const item: KeyedNewItem = {
-      key: nextNewItemKey.current++,
-      name: trimmed,
-      quantity,
-      memo: memo.trim() || undefined,
-      tagIds: selectedTagIds,
-    }
+    const item: KeyedNewItem = { key: nextNewItemKey.current++, ...fields.values }
     setNewItems((prev) => [...prev, item])
-
-    // フォームをリセット
-    setName("")
-    setMemo("")
-    setQuantity(1)
-    setSelectedTagIds([])
+    fields.reset()
     return item
   }
 
@@ -282,8 +197,7 @@ export function ItemSelector({
     setNewItems((prev) => prev.filter((item) => item.key !== key))
   }
 
-  const hasPendingNewItem = name.trim() !== ""
-  const totalCount = selectedIds.length + newItems.length + (hasPendingNewItem ? 1 : 0)
+  const totalCount = selectedIds.length + newItems.length + (fields.hasName ? 1 : 0)
   const canSubmitEmpty = emptySubmitLabel !== undefined
 
   const handleSubmit = async () => {
@@ -300,6 +214,16 @@ export function ItemSelector({
         selectedItemIds: selectedIds,
         newItems: sentNewItems.map(toNewItemInput),
       })
+      // シートを閉じる途中 (300ms) に開き直されても次を選べるよう、空に戻しておく。
+      // 0 件では押せないので、閉じる途中の二重の送信にもならない。
+      // 0 件でも送れる画面 (リストの作成) では、画面を移るまで押せないままにする (#388)
+      if (!canSubmitEmpty) {
+        setSelectedIds([])
+        setNewItems([])
+        fields.reset()
+        fields.tagInput.close()
+        setIsSubmitting(false)
+      }
     } catch (error) {
       console.error("Submit failed:", error)
       // 途中まで済んだ分は選択から外す。押し直しで二重に送らないため
@@ -473,227 +397,10 @@ export function ItemSelector({
         </>
       ) : (
         <div className="space-y-4">
-          {/* 商品名 */}
-          <div>
-            <label
-              htmlFor={nameInputId}
-              className="mb-2 block text-sm font-semibold text-gray-900"
-            >
-              商品名
-            </label>
-            <input
-              id={nameInputId}
-              type="text"
-              maxLength={TEXT_LIMITS.itemName}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value)
-                nameRule.clear()
-              }}
-              placeholder="例: 牛乳"
-              autoFocus
-              autoComplete="off"
-              {...nameRule.inputProps}
-              className={cn(
-                "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
-                "text-lg font-semibold text-gray-900",
-                "placeholder:font-normal placeholder:text-gray-400",
-                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
-                "aria-invalid:border-red-500"
-              )}
-            />
-            <FieldError id={nameRule.errorId} message={nameRule.error} />
-          </div>
-
-          {/* メモ */}
-          <div>
-            <label
-              htmlFor={memoInputId}
-              className="mb-2 block text-sm font-semibold text-gray-900"
-            >
-              メモ（任意）
-            </label>
-            <textarea
-              id={memoInputId}
-              maxLength={TEXT_LIMITS.memo}
-              value={memo}
-              onChange={(e) => {
-                setMemo(e.target.value)
-                memoRule.clear()
-              }}
-              placeholder="例: 低脂肪タイプ"
-              rows={2}
-              {...memoRule.inputProps}
-              className={cn(
-                "w-full rounded-lg border-2 border-gray-300 px-4 py-3",
-                "text-base font-medium text-gray-900",
-                "placeholder:font-normal placeholder:text-gray-400",
-                "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
-                "aria-invalid:border-red-500",
-                "resize-none"
-              )}
-            />
-            <FieldError id={memoRule.errorId} message={memoRule.error} />
-          </div>
-
-          {/* 数量 */}
-          <div>
-            <span id={quantityLabelId} className="mb-2 block text-sm font-semibold text-gray-900">
-              数量
-            </span>
-            <div
-              role="group"
-              aria-labelledby={quantityLabelId}
-              className="flex items-center gap-4"
-            >
-              <button
-                type="button"
-                onClick={() => handleQuantityChange(-1)}
-                disabled={quantity <= 1}
-                className={cn(
-                  "flex h-11 w-11 items-center justify-center rounded-full",
-                  "border-2 border-gray-300 text-gray-700",
-                  "transition-colors hover:bg-gray-100",
-                  "disabled:border-gray-200 disabled:text-gray-300"
-                )}
-                aria-label="数量を減らす"
-              >
-                <Minus className="h-4 w-4" strokeWidth={2.5} />
-              </button>
-              <span className="min-w-[48px] text-center text-2xl font-bold text-gray-900" aria-live="polite">
-                {quantity}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleQuantityChange(1)}
-                className={cn(
-                  "flex h-11 w-11 items-center justify-center rounded-full",
-                  "border-2 border-gray-300 text-gray-700",
-                  "transition-colors hover:bg-gray-100"
-                )}
-                aria-label="数量を増やす"
-              >
-                <Plus className="h-4 w-4" strokeWidth={2.5} />
-              </button>
-            </div>
-          </div>
-
-          {/* タグ選択 */}
-          <div>
-            <span id={tagsLabelId} className="mb-2 block text-sm font-semibold text-gray-900">
-              タグ
-            </span>
-            <div
-              role="group"
-              aria-labelledby={tagsLabelId}
-              className="flex flex-wrap gap-2"
-            >
-              {tags.map((tag) => {
-                const isSelected = selectedTagIds.includes(tag.id)
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    onClick={() => handleTagToggle(tag.id)}
-                    aria-pressed={isSelected}
-                    className={cn(
-                      "inline-flex items-center gap-1 min-h-11 min-w-11 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-                      "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2",
-                      isSelected
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                    )}
-                  >
-                    {/* 色だけに頼らず、選んでいる印を出す（#284） */}
-                    {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
-                    {tag.name}
-                  </button>
-                )
-              })}
-              {!isAddingTag && (
-                <button
-                  type="button"
-                  onClick={() => setIsAddingTag(true)}
-                  className={cn(
-                    "flex min-h-11 min-w-11 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium",
-                    "border-2 border-dashed border-gray-300 text-gray-500",
-                    "transition-colors hover:border-gray-400 hover:text-gray-700",
-                    "focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-                  )}
-                >
-                  <Plus className="h-3 w-3" strokeWidth={2.5} />
-                  追加
-                </button>
-              )}
-            </div>
-
-            {isAddingTag && (
-              <div className="mt-2 flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newTagName}
-                  maxLength={TEXT_LIMITS.tagName}
-                  onChange={(e) => {
-                    setNewTagName(e.target.value)
-                    tagRule.clear()
-                  }}
-                  placeholder="新しいタグ名"
-                  autoFocus
-                  {...tagRule.inputProps}
-                  className={cn(
-                    "flex-1 rounded-lg border-2 border-gray-300 px-3 py-2 text-sm",
-                    "font-medium text-gray-900",
-                    "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
-                    "aria-invalid:border-red-500"
-                  )}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault()
-                      handleAddTag()
-                    }
-                    if (e.key === "Escape") closeTagInput()
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={handleAddTag}
-                  disabled={!newTagName.trim()}
-                  className={cn(
-                    "rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white",
-                    "transition-colors hover:bg-blue-700",
-                    "disabled:bg-gray-300 disabled:text-gray-500"
-                  )}
-                >
-                  追加
-                </button>
-                <button
-                  type="button"
-                  onClick={closeTagInput}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
-                  aria-label="キャンセル"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-            <FieldError id={tagRule.errorId} message={tagRule.error} />
-
-            {selectedTagIds.length > 0 && (
-              <div className="mt-2 flex items-center gap-2">
-                <span className="text-xs text-gray-600">選択中:</span>
-                <div className="flex flex-wrap gap-1">
-                  {selectedTagIds.map((tagId) => {
-                    const tag = tags.find((t) => t.id === tagId)
-                    return tag ? (
-                      <Badge key={tagId} variant="primary">
-                        {tag.name}
-                      </Badge>
-                    ) : null
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          <ItemNameField fields={fields} size="md" />
+          <ItemMemoField fields={fields} size="md" />
+          <ItemQuantityField fields={fields} size="md" />
+          <ItemTagField fields={fields} size="md" tags={tags} />
 
           {/* 新規アイテム追加ボタン */}
           <Button
@@ -701,7 +408,7 @@ export function ItemSelector({
             variant="secondary"
             className="w-full"
             onClick={handleAddNewItem}
-            disabled={!name.trim()}
+            disabled={!fields.hasName}
           >
             <Plus className="mr-2 h-4 w-4" />
             リストに追加

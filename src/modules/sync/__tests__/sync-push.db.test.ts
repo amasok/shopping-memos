@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import postgres from "postgres"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -385,9 +386,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       await locked
 
       const creating = push1(owner, op({ entity: "listItem", type: "create", patch: { listId, name: "パン" } }))
-      // ロックがなければ、この間に作成がコミットされてしまう
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      release()
+      // ロックがなければ、待たずに作成がコミットされてしまう
+      await waitUntilBlocked(creating).finally(release)
       await deleting
       await holder.end()
 
@@ -419,8 +419,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
 
       const checking = push1(owner, op({ entity: "listItem", type: "update", entityId: li.entityId, patch: { checked: true } }))
       // push がリストのロックを待っている間に、リストのアイテムの更新に進む（push がアイテムを先にロックしていればデッドロック）
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      release()
+      await waitUntilBlocked(checking).finally(release)
       await deleting
       await holder.end()
 

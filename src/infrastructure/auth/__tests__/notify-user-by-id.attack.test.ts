@@ -44,7 +44,8 @@ describe("利用者の ID での通知の失敗", () => {
   async function notify() {
     const { notifyUserById } = await import("../notifyUserById")
     await expect(notifyUserById("u1", "通知", { kind: "e2ee-recovery-replaced" })).resolves.toBeUndefined()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // 裏で送る処理（after に渡したもの）が終わるまで待つ
+    await Promise.all(m.after.mock.calls.map(([task]) => task))
   }
 
   it.each([
