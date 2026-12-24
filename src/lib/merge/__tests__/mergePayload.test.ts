@@ -33,13 +33,33 @@ describe("splitMergeInput: 1 回に送る件数 (#404)", () => {
     for (const key of KEYS) expect(MERGE_SEND_LIMITS[key], key).toBeLessThan(MERGE_LIMITS[key])
   })
 
-  it("1 時間に送れる回数に収まる間は小さく分け、超える量のときだけ、サーバーの上限まで詰めて回数に収める", () => {
+  it("1 時間に送れる回数に収まる間は小さく分け、超える量のときだけ、回数に収まるまで少しずつ増やす", () => {
     const most = MERGE_SEND_LIMITS.items * REQUEST_LIMITS.mergeCallsPerHour
-    const fits = splitMergeInput(payload({ items: range(most, item) }))
-    expect(fits).toHaveLength(REQUEST_LIMITS.mergeCallsPerHour)
+    const largest = (count: number) => {
+      const chunks = splitMergeInput(payload({ items: range(count, item) }))
+      expect(chunks.length).toBeLessThanOrEqual(REQUEST_LIMITS.mergeCallsPerHour)
+      expect(chunks.reduce((sum, chunk) => sum + chunk.items.length, 0)).toBe(count)
+      return Math.max(...chunks.map((chunk) => chunk.items.length))
+    }
+    expect(largest(most)).toBe(200)
+    expect(largest(most + 1)).toBe(250)
+    expect(largest(5001)).toBe(300)
+    expect(largest(16_001)).toBe(MERGE_LIMITS.items)
+  })
 
-    const over = splitMergeInput(payload({ items: range(most + 1, item) }))
-    expect(over.map((chunk) => chunk.items.length)).toEqual([1000, 1000, 1000, 1000, 1])
+  it("サーバーの上限いっぱいの 1 回分を分けても、1 回にまとめず、回数に収める", () => {
+    const chunks = splitMergeInput(
+      payload({
+        tags: range(500, tag), items: range(1000, item), lists: range(500, list), listItems: range(1000, listItem), history: range(500, history),
+      })
+    )
+    expect(chunks.length).toBeLessThanOrEqual(REQUEST_LIMITS.mergeCallsPerHour)
+    for (const key of KEYS) expect(Math.max(...chunks.map((chunk) => chunk[key].length)), key).toBeLessThanOrEqual(MERGE_SEND_LIMITS[key] * 1.25)
+  })
+
+  it("回数に収まらない量でも、サーバーが受け取る件数を超えない", () => {
+    const chunks = splitMergeInput(payload({ items: range(20_001, item) }))
+    expect(Math.max(...chunks.map((chunk) => chunk.items.length))).toBe(MERGE_LIMITS.items)
   })
 
   it("送るものがなければ、1 回も送らない", () => {

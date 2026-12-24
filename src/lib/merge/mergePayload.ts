@@ -3,7 +3,7 @@ import { planGuestTagMerge, type NamedTag } from "@/modules/sync/domain/services
 import { MERGE_SEND_LIMITS, REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/schemas/limits"
 import { MERGE_LIMITS, type CompleteMergeInput } from "@/shared/schemas/sync"
 import { applyTagIdMappings } from "./applyTagIdMappings"
-import { hasMergeData, splitMergeData } from "./splitMergeData"
+import { hasMergeData, splitMergeData, type MergeEntityKey } from "./splitMergeData"
 
 /**
  * 端末の行から sync.merge の入力を作る（ゲストのデータの取り込みと、作り直しの写しの書き戻しで共用する）
@@ -103,12 +103,20 @@ export function buildMergePayload(
 
 /**
  * 件数とボディの上限に収まるように分け、参照される側（タグ → … → 履歴）から順に並べる（#116）。
- * 小さく分けると 1 時間の回数を超える量なら、やり直しも最初から送るので何度やっても終わらない。そのときだけ、
- * サーバーが受け取る上限まで詰める（#404）
+ * 1 時間の回数を超える量は、やり直しも最初から送るので何度やっても終わらない。そのときだけ、回数に収まるまで
+ * 1 回の件数を少しずつ増やす（サーバーが受け取る上限まで。#404）
  */
 export function splitMergeInput(payload: MergeInput): MergeInput[] {
   if (!hasMergeData(payload)) return []
-  const small = splitMergeData(payload, { limits: MERGE_SEND_LIMITS, maxBytes: MERGE_CHUNK_MAX_BYTES })
-  if (small.length <= REQUEST_LIMITS.mergeCallsPerHour) return small
+  for (const scale of [1, 1.25, 1.5, 2, 3, 4]) {
+    const chunks = splitMergeData(payload, { limits: sendLimits(scale), maxBytes: MERGE_CHUNK_MAX_BYTES })
+    if (chunks.length <= REQUEST_LIMITS.mergeCallsPerHour) return chunks
+  }
   return splitMergeData(payload, { limits: MERGE_LIMITS, maxBytes: MERGE_CHUNK_MAX_BYTES })
+}
+
+/** 1 回に送る件数を scale 倍にしたもの（サーバーが受け取る上限まで） */
+function sendLimits(scale: number): Record<MergeEntityKey, number> {
+  const of = (key: MergeEntityKey) => Math.min(MERGE_LIMITS[key], Math.floor(MERGE_SEND_LIMITS[key] * scale))
+  return { tags: of("tags"), items: of("items"), lists: of("lists"), listItems: of("listItems"), history: of("history") }
 }
