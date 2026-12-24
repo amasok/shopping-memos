@@ -205,6 +205,35 @@ describe("設定画面", () => {
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
   })
 
+  it.each([
+    ["写しが残っているとき（もう一度申し込む）", true],
+    ["写しがないとき", false],
+  ])("期限切れの後の申し込みが断られたら、画面を閉じずに理由と再ログインの案内を出す: %s", async (_label, hasCopy) => {
+    await openDevice()
+    server.patch(requested(Date.now() - 8 * DAY))
+    if (hasCopy) {
+      await saveResetCopy(getUserDb(USER), USER, await newValueKey(1))
+      await settleResetCopy(getUserDb(USER), server.api)
+    }
+    await reopen("settings")
+    await waitFor(() => expect(isOpen()).toBe(true))
+    if (hasCopy) await waitFor(() => expect(screen.getByTestId("reset-open")).toHaveTextContent("もう一度申し込む"))
+
+    // 送っている間は写しが「準備中」になる。画面がそれを映してから断る
+    let refuse!: (error: Error) => void
+    server.api.requestReset.mockImplementation(() => new Promise((_, reject) => (refuse = reject)))
+    await apply()
+    await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
+    expect(await readResetCopyView(USER)).toMatchObject({ phase: "preparing" })
+    await act(async () => refuse(serverError("SESSION_NOT_FRESH", "FORBIDDEN")))
+    expect(await screen.findByTestId("reset-reauth")).toBeInTheDocument()
+
+    server.api.requestReset.mockRejectedValue(serverError("E2EE_RESET_COOLDOWN"))
+    await click("reset-submit")
+    expect(await screen.findByTestId("e2ee-error")).toHaveTextContent("30 日の間は、新しく申し込めません")
+    expect(screen.getByTestId("reset-confirmation")).toHaveValue("削除")
+  })
+
   it("鍵を閉じたままの端末でも、申し込みが取り消されていれば写しを片づける", async () => {
     await openDevice()
     act(() => server.patch(requested(Date.now() + DAY)))
