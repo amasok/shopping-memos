@@ -24,6 +24,13 @@ export type EmailNotice =
   | { kind: "e2ee-reset-requested"; executeAfter: Date }
   | { kind: "e2ee-reset-cancelled" }
   | { kind: "e2ee-reset-executed" }
+  /** 退会（#360）の申し込み・取り消し・延期・完了 */
+  | { kind: "account-deletion-requested"; executeAfter: Date }
+  | { kind: "account-deletion-cancelled" }
+  | { kind: "account-deletion-postponed"; executeAfter: Date }
+  | { kind: "account-deletion-executed" }
+  /** 鍵を持つ最後のメンバーの退会で、グループのデータを読めなくなりうる（#360）。残るメンバーに送るので、だれの・どのグループかは入れない */
+  | { kind: "group-key-loss"; executeAfter: Date }
   /** グループに招待された（#300）。登録していない人にも送る。inviterName は inviterDisplayName を通したもの */
   | { kind: "group-invite"; inviterName: string; appUrl: string }
   /** OTP のログインを一時的に制限した（ロック・チャレンジ必須の段階に入った） */

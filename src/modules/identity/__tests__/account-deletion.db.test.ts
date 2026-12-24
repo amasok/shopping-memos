@@ -210,7 +210,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       const ago = (days: number) => new Date(now.getTime() - days * DAY)
       await rolledBack(db, async (tx) => {
         await tx.insert(schema.loginEvents).values([login(user, ago(91)), login(user, ago(89))])
-        const options = { now: new Date(), environment: "local" }
+        const options = { now: new Date(), environment: deletions.environment }
         expect(await executeAccountDeletion(tx, user, options)).toMatchObject({ status: "executed" })
         await purgeAuthRecords(tx, now)
         const kept = await tx.select().from(schema.loginEvents).where(eq(schema.loginEvents.emailHash, hash))

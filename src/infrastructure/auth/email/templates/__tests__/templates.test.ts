@@ -65,7 +65,41 @@ describe("通知のメール", () => {
     { kind: "e2ee-reset-executed" },
     { kind: "otp-locked" },
     { kind: "otp-alert", sentCount: 71, threshold: 70 },
+    { kind: "account-deletion-requested", executeAfter: new Date("2026-12-28T15:30:00Z") },
+    { kind: "account-deletion-cancelled" },
+    { kind: "account-deletion-postponed", executeAfter: new Date("2026-12-28T15:30:00Z") },
+    { kind: "account-deletion-executed" },
+    { kind: "group-key-loss", executeAfter: new Date("2026-12-28T15:30:00Z") },
   ]
+
+  it.each(["account-deletion-requested", "account-deletion-postponed", "group-key-loss"] as const)(
+    "%s の通知は、消える日時を日本時間で書く（#360）",
+    (kind) => {
+      const { text } = renderNoticeEmail({ kind, executeAfter: new Date("2026-12-28T15:30:00Z") })
+      expect(text).toMatch(/2026年12月29日 0?0:30 以降に/)
+    }
+  )
+
+  it("退会の申し込みと取り消しの通知は、心当たりがないときの止め方を案内する（#360）", () => {
+    const requested = renderNoticeEmail({ kind: "account-deletion-requested", executeAfter: new Date() }).text
+    expect(requested).toContain("アプリにログインして「取り消す」を押すと取り消せます")
+    for (const text of [requested, renderNoticeEmail({ kind: "account-deletion-cancelled" }).text]) {
+      expect(text).toContain("心当たりがなければ")
+      expect(text).toContain("すべての端末からログアウト")
+    }
+  })
+
+  it("退会の完了の通知は、端末に残ったデータとパスキーの消し方を案内する（#360）", () => {
+    const { text } = renderNoticeEmail({ kind: "account-deletion-executed" })
+    expect(text).toContain("「ログインの有効期限が切れました」と出たら、「消す」を押してください")
+    expect(text).toContain("端末に残ったパスキーは使えません")
+  })
+
+  it("グループを読めなくなる通知は、防ぎ方を案内する（#360）", () => {
+    const { text } = renderNoticeEmail({ kind: "group-key-loss", executeAfter: new Date() })
+    expect(text).toContain("アプリでグループの画面を開いてください")
+    expect(text).toContain("「鍵を渡してもらう」を押し、承認してもらってください")
+  })
 
   it.each(notices)("$kind の通知は件名と本文があり、URL を含まない", (notice) => {
     const mail = renderNoticeEmail(notice)
