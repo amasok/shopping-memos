@@ -253,12 +253,17 @@ function TagEditForm({
   const { showError } = useToast()
   const nameRule = useFieldRule("tagName")
 
-  // 前回のtag.idを追跡して変更時のみ更新（レンダリング中に同期）
+  // 前回のtag.idを追跡して変更時のみ更新（レンダリング中に同期）。
+  // 閉じるとタグが外れるので、閉じる途中に同じタグを開き直したときもここで始めの状態に戻る (#388)
   const [prevTagId, setPrevTagId] = useState<string | null>(null)
-  if (tag && tag.id !== prevTagId) {
-    setPrevTagId(tag.id)
-    setName(tag.name)
-    nameRule.clear()
+  const currentTagId = tag?.id ?? null
+  if (currentTagId !== prevTagId) {
+    setPrevTagId(currentTagId)
+    if (tag) {
+      setName(tag.name)
+      nameRule.clear()
+      setIsSubmitting(false)
+    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

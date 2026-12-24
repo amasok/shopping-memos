@@ -214,6 +214,16 @@ export function ItemSelector({
         selectedItemIds: selectedIds,
         newItems: sentNewItems.map(toNewItemInput),
       })
+      // シートを閉じる途中 (300ms) に開き直されても次を選べるよう、空に戻しておく。
+      // 0 件では押せないので、閉じる途中の二重の送信にもならない。
+      // 0 件でも送れる画面 (リストの作成) では、画面を移るまで押せないままにする (#388)
+      if (!canSubmitEmpty) {
+        setSelectedIds([])
+        setNewItems([])
+        fields.reset()
+        fields.tagInput.close()
+        setIsSubmitting(false)
+      }
     } catch (error) {
       console.error("Submit failed:", error)
       // 途中まで済んだ分は選択から外す。押し直しで二重に送らないため

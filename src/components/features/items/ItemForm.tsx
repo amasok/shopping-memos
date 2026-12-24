@@ -47,6 +47,8 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
     fields.tagInput.close()
     setSelectedGroupId(item ? item.groupId : defaultGroupId)
     setShowDeleteConfirm(false)
+    // シートを閉じる途中に開き直されると、前の保存の印が残ったままここに来る (#388)
+    setIsSubmitting(false)
   }
 
   // 共有先のグループを変えたら、前のグループのタグを外す。
@@ -85,6 +87,14 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
         fields.setMemo((cur) => (cur === submitted.memo ? "" : cur))
         setIsSubmitting(false)
       } else {
+        // 閉じる途中 (300ms) に開き直されても次の商品を入れられるよう、空に戻しておく。
+        // 名前が空なら押せないので、閉じる途中の二重の追加にもならない。編集は、商品が外れたときに上で戻す (#388)
+        if (!isEditing) {
+          fields.reset()
+          fields.tagInput.close()
+          setSelectedGroupId(defaultGroupId)
+          setIsSubmitting(false)
+        }
         onClose()
       }
     } catch (error) {
