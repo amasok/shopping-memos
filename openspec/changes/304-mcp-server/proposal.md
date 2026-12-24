@@ -58,6 +58,8 @@ Issue: #304（https://github.com/amasok/shopping-memos/issues/304）
 | 4 | 商品の削除 | トークンごとに許す。最初は許さない | 道具を作らない / いつも許す |
 | 5 | トークンの期限 | 90 日（30・180 日も選べる） | 期限なし |
 
+3 の補足: 今の鍵のままだと、動いているサーバーが乗っ取られたとき、つないだ人のグループのデータも読まれうる。その後始末には、本人の鍵の作り直しに加えて、入っていた全グループの鍵の入れ替えが要り、ほかのメンバーにも影響する（design-keys.md）。
+
 ## Impact
 
 - コード: 新しい `src/modules/mcp/`・`src/app/api/mcp/route.ts`、`src/modules/e2ee/domain/crypto/keys.ts`（鍵の導き方を足す）、`DrizzleKeySetRepository.ts`（作り直しでトークンを消す）、tRPC の `mcpTokens` ルーター、`policies.ts`、`notificationKinds.ts`、通知のメール、設定とプライバシーの画面
