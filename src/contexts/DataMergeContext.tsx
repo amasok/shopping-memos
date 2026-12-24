@@ -31,6 +31,8 @@ import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { retireUserData } from "@/infrastructure/sync/resetCopy"
 import { applyTagIdMappings } from "@/lib/merge/applyTagIdMappings"
+import { isOnline } from "@/lib/failureMessage"
+import { mergeErrorMessage } from "@/lib/merge/mergeErrorMessage"
 import { buildMergeOutcome, collectFailedIds, emptyFailedIds } from "@/lib/merge/mergeOutcome"
 import { buildMergePayload, splitMergeInput } from "@/lib/merge/mergePayload"
 
@@ -263,7 +265,7 @@ export function DataMergeProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error("Data merge failed:", err)
       setIsMerging(false)
-      setError(err instanceof Error ? err.message : "マージに失敗しました")
+      setError(mergeErrorMessage(err, { online: isOnline() }))
     } finally {
       mergeInFlight.current = false
     }

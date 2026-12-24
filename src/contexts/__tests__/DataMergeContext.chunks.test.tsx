@@ -169,7 +169,7 @@ describe("DataMergeContext の分割送信 (#116)", () => {
       .mockRejectedValueOnce(new Error("network error")) // 1 回目: 2 つ目で失敗
 
     renderProvider()
-    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("network error"))
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(/^データを取り込めませんでした。/))
     expect(localStorage.getItem(MERGE_KEY)).toBeNull()
     expect(localStorage.getItem(SKIPPED_KEY)).toBeNull()
     expect(reload).not.toHaveBeenCalled()
