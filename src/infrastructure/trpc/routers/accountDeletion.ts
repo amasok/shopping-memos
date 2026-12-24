@@ -4,10 +4,7 @@ import { notifyUserById } from "@/infrastructure/auth/notifyUserById"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { accountDeletionEnvironment } from "@/modules/identity/domain/services/accountDeletionPolicy"
-import {
-  AccountDeletionRequestError,
-  DrizzleAccountDeletionRepository,
-} from "@/modules/identity/infrastructure/repositories/DrizzleAccountDeletionRepository"
+import { DrizzleAccountDeletionRepository } from "@/modules/identity/infrastructure/repositories/DrizzleAccountDeletionRepository"
 import {
   cancelAccountDeletionInputSchema,
   groupDepartureNoticeInputSchema,
@@ -28,18 +25,6 @@ async function countRequest(userId: string): Promise<void> {
   }
 }
 
-/** 内容の誤りを、符号だけを message に持つ TRPCError にする */
-async function withClientErrors<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work
-  } catch (error) {
-    if (error instanceof AccountDeletionRequestError) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.code })
-    }
-    throw error
-  }
-}
-
 /**
  * 退会のルーター（#360）。どれもログイン中の本人の申し込みだけを扱う（利用者は ctx で決める）。
  * 他人の利用者 ID や、申し込みの有無を入力に取る手続きは作らない
@@ -57,9 +42,10 @@ export const accountDeletionRouter = router({
   /** 申し込む。すでにあれば、期限を変えずにそれを返す。直近のログインが要る */
   request: freshSessionProcedure.input(requestAccountDeletionInputSchema).mutation(async ({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    const { executeAfter, created, keyLossGroups } = await withClientErrors(
-      repository.request(ctx.userId, input, { now: new Date(), beforeSave: () => countRequest(ctx.userId) })
-    )
+    const { executeAfter, created, keyLossGroups } = await repository.request(ctx.userId, input, {
+      now: new Date(),
+      beforeSave: () => countRequest(ctx.userId),
+    })
     if (created) {
       await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "account-deletion-requested", executeAfter })
       await notifyGroupKeyLoss(ctx.userId, keyLossGroups, executeAfter)

@@ -1,5 +1,5 @@
 import { initTRPC, TRPCError } from "@trpc/server"
-import { formatErrorShape, toClientError } from "./error-format"
+import { LOGIN_REQUIRED_MESSAGE, formatErrorShape, toClientError } from "./error-format"
 import superjson from "superjson"
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { getAuth } from "@/infrastructure/auth/server"
@@ -77,7 +77,7 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
   if (!ctx.userId) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
-      message: "ログインが必要です",
+      message: LOGIN_REQUIRED_MESSAGE,
     })
   }
 
@@ -87,7 +87,7 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
       userId: ctx.userId, // 型を確定させる
     },
   })
-  // リポジトリのエラー（対象なし・ID の重複）を NOT_FOUND / CONFLICT にする（#62 O3b）
+  // domain・リポジトリのエラーを、端末が見分けられるエラーにする（対応は error-format.ts の表。#62 O3b・#388）
   if (!result.ok) {
     const clientError = toClientError(result.error)
     if (clientError) throw clientError

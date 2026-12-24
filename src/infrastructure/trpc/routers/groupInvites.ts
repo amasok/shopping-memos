@@ -24,7 +24,6 @@ import {
 import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
 import { protectedProcedure, router } from "../server"
-import { withClientErrors } from "./e2eeErrors"
 
 const repository = new DrizzleGroupInviteRepository(db)
 const inviteService = new GroupInviteService({
@@ -54,18 +53,18 @@ export const groupInvitesRouter = router({
     .input(inviteByEmailInputSchema)
     .mutation(({ input, ctx }) => {
       assertExpectedUser(ctx, input)
-      return withClientErrors(inviteService.invite(ctx.userId, input, toRateLimitKey(ctx.clientIp ?? "unknown")))
+      return inviteService.invite(ctx.userId, input, toRateLimitKey(ctx.clientIp ?? "unknown"))
     }),
 
   /** 有効な招待の一覧（オーナーだけ） */
   list: protectedProcedure.input(groupInvitesOfGroupInputSchema).query(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.list(ctx.userId, input.groupId))
+    return inviteService.list(ctx.userId, input.groupId)
   }),
 
   cancel: changeProcedure.input(cancelInviteInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.cancel(ctx.userId, input))
+    return inviteService.cancel(ctx.userId, input)
   }),
 
   /** 自分のアドレスあての招待 */
@@ -77,19 +76,19 @@ export const groupInvitesRouter = router({
   /** 招待された人の、参加の申し込み。承認されるまでメンバーにはならない */
   requestJoin: changeProcedure.input(requestJoinInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.requestJoin(ctx.userId, input))
+    return inviteService.requestJoin(ctx.userId, input)
   }),
 
   /** 招待された人が断る */
   decline: changeProcedure.input(declineInviteInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.decline(ctx.userId, input.inviteId))
+    return inviteService.decline(ctx.userId, input.inviteId)
   }),
 
   /** 鍵をなくしたメンバーの、渡し直しの申し込み */
   requestRekey: changeProcedure.input(requestRekeyInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.requestRekey(ctx.userId, input))
+    return inviteService.requestRekey(ctx.userId, input)
   }),
 
   /** 自分が承認できる申し込みの一覧 */
@@ -100,34 +99,34 @@ export const groupInvitesRouter = router({
 
   approve: changeProcedure.input(approveRequestInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.approve(ctx.userId, input))
+    return inviteService.approve(ctx.userId, input)
   }),
 
   reject: changeProcedure.input(rejectRequestInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(inviteService.reject(ctx.userId, input))
+    return inviteService.reject(ctx.userId, input)
   }),
 
   /** QR を作る。前の QR は使えなくなる */
   createQr: changeProcedure.input(createQrInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(qrService.create(ctx.userId, input))
+    return qrService.create(ctx.userId, input)
   }),
 
   closeQr: changeProcedure.input(closeQrInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(qrService.close(ctx.userId, input))
+    return qrService.close(ctx.userId, input)
   }),
 
   /** 読んだ QR の、グループの鍵の包みと名前 */
   openQr: qrReaderProcedure.input(openQrInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(qrService.open(ctx.userId, input.lookupValue))
+    return qrService.open(ctx.userId, input.lookupValue)
   }),
 
   /** QR で参加する（すでにメンバーなら、鍵を受け取り直す） */
   joinByQr: qrReaderProcedure.input(joinByQrInputSchema).mutation(({ input, ctx }) => {
     assertExpectedUser(ctx, input)
-    return withClientErrors(qrService.join(ctx.userId, input))
+    return qrService.join(ctx.userId, input)
   }),
 })

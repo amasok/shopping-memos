@@ -4,7 +4,6 @@ import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
-  CLIENT_TOO_OLD,
   SUPPORTED_SYNC_PROTOCOL_VERSIONS,
   syncPushInputSchema,
   syncPullInputSchema,
@@ -13,36 +12,16 @@ import {
   type NotImportedRecordRef,
 } from "@/shared/schemas/sync"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { DepartedUserError } from "@/infrastructure/db/errors"
 import { purgeAuthRecordsInBackground } from "@/modules/identity/infrastructure/authRecordPurge"
 import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
-import { InvalidCursorError, syncPullService } from "@/modules/sync/application/services/SyncPullService"
+import { syncPullService } from "@/modules/sync/application/services/SyncPullService"
 
-function clientTooOld(): TRPCError {
-  return new TRPCError({ code: "PRECONDITION_FAILED", message: CLIENT_TOO_OLD })
-}
-
-/** 対応外の版を断る（利用者によらない） */
+/** 対応外の版を CLIENT_TOO_OLD で断る（利用者によらない） */
 function assertSupportedVersion(protocolVersion: number): void {
-  if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(protocolVersion)) throw clientTooOld()
-}
-
-/**
- * 同期の処理のエラーを、端末が見分けられるエラーにする
- * - 暗号化を始めた利用者・暗号化したグループに入った利用者の古い版（ClientTooOldError。#299・#300）: CLIENT_TOO_OLD
- * - 退会の実行と重なった書き込み（DepartedUserError。#360）: UNAUTHORIZED（セッション切れと同じ扱いになる）
- */
-async function withSyncErrors<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work
-  } catch (error) {
-    if (error instanceof ClientTooOldError) throw clientTooOld()
-    if (error instanceof DepartedUserError) throw new TRPCError({ code: "UNAUTHORIZED", message: "ログインが必要です" })
-    throw error
-  }
+  if (!SUPPORTED_SYNC_PROTOCOL_VERSIONS.includes(protocolVersion)) throw new ClientTooOldError()
 }
 
 /**
@@ -62,7 +41,7 @@ export const syncRouter = router({
     .mutation(async ({ input, ctx }) => {
       assertSupportedVersion(input.protocolVersion)
       assertExpectedUser(ctx, input)
-      return withSyncErrors(syncPushService.push(ctx.userId, input.operations, input.protocolVersion))
+      return syncPushService.push(ctx.userId, input.operations, input.protocolVersion)
     }),
 
   /**
@@ -79,14 +58,7 @@ export const syncRouter = router({
       await recordUserSeen(db, ctx.userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
       // 期限を過ぎた認証の記録の掃除（#306）。応答と切り離し、失敗しても pull は止めない
       purgeAuthRecordsInBackground(db, new Date())
-      try {
-        return await withSyncErrors(syncPullService.pull(ctx.userId, input.cursor, input.protocolVersion))
-      } catch (error) {
-        if (error instanceof InvalidCursorError) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: error.message })
-        }
-        throw error
-      }
+      return syncPullService.pull(ctx.userId, input.cursor, input.protocolVersion)
     }),
 
   /**
@@ -107,7 +79,7 @@ export const syncRouter = router({
       // 入力は Zod で検証・変換する（型キャストや ?? による補完はしない）
       // 形式が不正な要素は 1 件ずつスキップし、ほかのデータは取り込む
       const { data: validData, errors: validationErrors, skipped, requestIndexOf } = parseMergeData(data)
-      const serviceResult = await withSyncErrors(dataMergeService.merge(ctx.userId, validData, undefined, input.protocolVersion))
+      const serviceResult = await dataMergeService.merge(ctx.userId, validData, undefined, input.protocolVersion)
       // トランザクション全体が失敗したときは何も取り込まれていない。
       // 完了扱いにせず、クライアントに再試行させる（#116）
       if (serviceResult.fatal) {

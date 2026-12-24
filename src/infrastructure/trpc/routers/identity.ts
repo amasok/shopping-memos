@@ -2,7 +2,6 @@ import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
 import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
-import { withClientErrors } from "./e2eeErrors"
 import { canStartGroupEncryption } from "@/infrastructure/env/switches"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
@@ -19,7 +18,6 @@ import {
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { userProfileRepository } from "@/modules/identity/infrastructure/repositories/DrizzleUserProfileRepository"
 import { EncryptedGroupService } from "@/modules/identity/application/services/EncryptedGroupService"
-import { GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import {
   INVITE_CODE_ATTEMPT_WINDOW_MS,
   INVITE_CODE_MAX_ATTEMPTS,
@@ -65,7 +63,7 @@ export const identityRouter = router({
     .mutation(async ({ input, ctx }) => {
       if (input.encryption) {
         assertExpectedUser(ctx, input.encryption)
-        return withClientErrors(encryptedGroupService.create(ctx.userId, input.name, input.encryption))
+        return encryptedGroupService.create(ctx.userId, input.name, input.encryption)
       }
       const group = await groupRepository.createWithOwner({
         id: crypto.randomUUID(),
@@ -89,13 +87,7 @@ export const identityRouter = router({
         })
       }
 
-      try {
-        return await groupRepository.update(input)
-      } catch (error) {
-        // 切り替え済みのグループへの平文の名前など（#300）
-        if (error instanceof GroupNameRejectedError) throw new TRPCError({ code: "CONFLICT", message: error.reason })
-        throw error
-      }
+      return groupRepository.update(input)
     }),
 
   /** グループを削除 */
@@ -111,7 +103,7 @@ export const identityRouter = router({
         })
       }
 
-      await withClientErrors(groupRepository.delete(input.id, { confirmDataLoss: input.confirmDataLoss }))
+      await groupRepository.delete(input.id, { confirmDataLoss: input.confirmDataLoss })
       return { success: true }
     }),
 
@@ -251,12 +243,7 @@ export const identityRouter = router({
         })
       }
 
-      try {
-        await withClientErrors(groupRepository.removeMember(input.groupId, input.userId, ctx.userId))
-      } catch (error) {
-        if (error instanceof GroupOwnerRemovalError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message })
-        throw error
-      }
+      await groupRepository.removeMember(input.groupId, input.userId, ctx.userId)
       return { success: true }
     }),
 })
