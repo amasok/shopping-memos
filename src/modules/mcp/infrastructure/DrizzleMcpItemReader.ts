@@ -13,8 +13,10 @@ const MAX_ACTIVE_ENTRIES = 5000
 
 const createdAtMicros = sql<string>`(extract(epoch from ${items.createdAt}) * 1000000)::bigint::text`
 
+/** 日と残りに分けて足す（1 つの数を掛けると、2255 年より後と 1684 年より前で丸まり、続きが重なるか抜ける） */
 function afterPosition({ at, id }: McpItemPosition) {
-  return sql`(${items.createdAt}, ${items.id}) < (timestamp 'epoch' + ${at}::double precision * interval '1 microsecond', ${id})`
+  const createdAt = sql`timestamp 'epoch' + ${at}::bigint / 86400000000 * interval '1 day' + ${at}::bigint % 86400000000 * interval '1 microsecond'`
+  return sql`(${items.createdAt}, ${items.id}) < (${createdAt}, ${id})`
 }
 
 /** 列の暗号化を解く。1 行が読めなくても一覧の全体を落とさず、空文字にする */

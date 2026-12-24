@@ -137,6 +137,20 @@ export async function createKeySet(params: {
   }
 }
 
+/**
+ * アカウントの鍵で、個人のデータの鍵の生の値を得る。別の鍵で包み直すとき（外部のエージェントのトークン。#304）だけに使い、
+ * 受け取った側が使い終わったら fill(0) で消す。鍵が合わなければ E2eeCryptoError
+ */
+export async function unwrapDataKey(userId: string, keySet: KeySetWraps, accountKey: Bytes): Promise<Bytes> {
+  const wrap = findWrap(keySet, ACCOUNT_SLOT)
+  if (!wrap) throw new E2eeCryptoError("version")
+  return unwrapKeyBytes(
+    await deriveWrapKey(accountKey, userId),
+    { ...ACCOUNT_SLOT, userId, version: keySet.generation },
+    wrap.wrapped
+  )
+}
+
 /** 包みを 1 つ解いてアカウントの鍵を得て、それでデータの鍵まで開けることを確かめる。鍵が合わなければ null */
 async function openWith(
   userId: string,
@@ -145,17 +159,12 @@ async function openWith(
   deriveKek: () => Promise<CryptoKey>
 ): Promise<OpenedKeys | null> {
   const wrap = findWrap(keySet, slot)
-  const accountWrap = findWrap(keySet, ACCOUNT_SLOT)
-  if (!wrap || !accountWrap) return null
+  if (!wrap || !findWrap(keySet, ACCOUNT_SLOT)) return null
   const { generation } = keySet
   let accountKey: Bytes | null = null
   try {
     accountKey = await unwrapKeyBytes(await deriveKek(), { ...slot, userId, version: generation }, wrap.wrapped)
-    const rawDataKey = await unwrapKeyBytes(
-      await deriveWrapKey(accountKey, userId),
-      { ...ACCOUNT_SLOT, userId, version: generation },
-      accountWrap.wrapped
-    )
+    const rawDataKey = await unwrapDataKey(userId, keySet, accountKey)
     const dataKey = await importAesKey(rawDataKey)
     rawDataKey.fill(0)
     return { generation, accountKey, dataKey }

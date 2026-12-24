@@ -168,7 +168,8 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
       await expectNothingIssued(userId)
     })
 
-    it("6 つ目のトークンは断る。同時に 2 つ発行しても 5 つを超えない", async () => {
+    // 本当に重なったときのことは、接続が複数の src/modules/mcp/__tests__/token-limit-race.db.test.ts で確かめる
+    it("6 つ目のトークンは断る。続けて 2 つ発行しても 5 つを超えない", async () => {
       const userId = await newUser()
       const issued = [await issue(userId), await issue(userId), await issue(userId), await issue(userId)]
       const inputs = [await inputFor(userId), await inputFor(userId)]

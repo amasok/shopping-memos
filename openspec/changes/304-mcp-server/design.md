@@ -11,7 +11,7 @@
 | infrastructure | `src/modules/mcp/infrastructure/` | `mcp_tokens` のリポジトリ、個人の行の読み取り |
 | 入口 | `src/app/api/mcp/route.ts` | HTTP の確かめと SDK への受け渡しだけ |
 | 発行・一覧・取り消し | `src/infrastructure/trpc/routers/mcpTokens.ts` | `protectedProcedure` |
-| 端末 | `src/modules/e2ee/application/client/mcpTokens.ts`、`src/components/features/settings/` | トークンを作り、鍵を包む。画面 |
+| 端末 | `src/modules/mcp/application/client/issueToken.ts`、`src/components/features/settings/` | トークンを作り、鍵を包む。画面 |
 
 依存の向きは mcp → sync・catalog・shopping・e2ee。逆向きは作らない。例外は、鍵の作り直し（`executeReset`）が `mcp_tokens` の行を消すことだけ（グループの申し込みの行と同じ形）。
 
