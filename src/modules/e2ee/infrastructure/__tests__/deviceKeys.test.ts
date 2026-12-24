@@ -308,8 +308,11 @@ it("起動の読み戻しと同時にユーザーの DB が作られても、そ
   const reading = keys.readKeySet(USER)
   await getUserDb(USER).items.put({ id: "i1", name: "牛乳" } as never)
   await Promise.all([restoring, reading])
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(await getUserDb(USER).items.count()).toBe(1)
+  // 同じ名前の DB の要求は順に処理されるので、開き直せたときには、残っていた削除も済んでいる
+  getUserDb(USER).close()
+  const reopened = await new Dexie(userDbName(USER)).open()
+  expect(await reopened.table("items").count()).toBe(1)
+  reopened.close()
 })
 
 it("版 10 の DB を開くと、データを残したまま keyStore が足される", async () => {

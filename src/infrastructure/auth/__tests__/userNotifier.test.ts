@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { flushPromises } from "@/test/settle"
 import { createUserNotifier } from "../userNotifier"
 
 /** 本人への通知（#61 A5・#299）。認証の hooks を通した確かめは passkey.db.test.ts */
@@ -65,7 +66,8 @@ describe("本人への通知", () => {
     let sending = 0
     sendNotice.mockImplementation(async () => {
       expect(++sending).toBe(1)
-      await new Promise((resolve) => setTimeout(resolve, 1))
+      // 待たずに次を送る実装なら、この間に次が始まる
+      await flushPromises()
       sending--
     })
     const notice = { kind: "e2ee-reset-cancelled" } as const

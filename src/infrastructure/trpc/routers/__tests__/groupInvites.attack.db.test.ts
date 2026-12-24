@@ -12,6 +12,7 @@ import {
   wrapForSelf,
   type GroupKey,
 } from "@/modules/e2ee/domain/crypto"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import { accessOf, applicant, rotation, runReset, startInput, type TestDevice } from "@/test/groupKeyDevice"
@@ -154,9 +155,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
       await released
     })
     await acquired
-    const results = Promise.allSettled(work())
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    release()
+    const works = work()
+    const results = Promise.allSettled(works)
+    await waitUntilBlocked(works).finally(release)
     await holder
     return results
   }

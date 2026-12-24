@@ -42,8 +42,8 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
   return { db: { transaction: async (cb: (t: unknown) => unknown) => cb(tx) } }
 })
 
+import { InvalidCursorError } from "../application/errors"
 import {
-  InvalidCursorError,
   PULL_PAGE_SIZE,
   decodeCursor,
   encodeCursor,

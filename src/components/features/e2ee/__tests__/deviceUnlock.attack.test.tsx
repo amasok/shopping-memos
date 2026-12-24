@@ -36,6 +36,9 @@ vi.mock("../useE2eeApi", async (importOriginal) => {
 import { EncryptionSection } from "@/components/features/settings/EncryptionSection"
 import { EncryptionGate } from "../EncryptionGate"
 
+import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { flushPromises } from "@/test/settle"
+
 const START = new Date("2026-12-22T10:00:00Z")
 
 async function renderApp() {
@@ -110,8 +113,12 @@ describe("閉じられない解除の画面", () => {
     state.evaluatePrf.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await click("unlock-passkey")
     cleanup()
+    const hold = vi.spyOn(deviceKeys, "hold")
     await act(async () => answer({ status: "ok", prf: prfOf(PASSKEY_A, 1) }))
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // 解けた鍵を持とうとする処理が終わるまで待つ
+    await waitFor(() => expect(hold).toHaveBeenCalledTimes(1))
+    await hold.mock.results[0].value
+    hold.mockRestore()
     expect(keyVault.getSnapshot().open).toBeNull()
     expect(await deviceKeyStore.read(USER)).toBeNull()
   })
@@ -121,8 +128,13 @@ describe("閉じられない解除の画面", () => {
     server.patch({ encryptionStartedAt: START })
     state.keySetReadable = false
     state.auth = { user: { id: USER, name: "太郎" }, status: "offline", sessionCreatedAt: null }
+    const readKeySet = vi.spyOn(deviceKeys, "readKeySet")
     await renderApp()
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    // 端末の写しを読み終え、出す画面が決まるまで待つ
+    await waitFor(() => expect(readKeySet).toHaveBeenCalledWith(USER))
+    expect(await readKeySet.mock.results[0].value).toBeNull()
+    await act(flushPromises)
+    readKeySet.mockRestore()
     expect(screen.queryByTestId("key-unlock")).toBeNull()
   })
 })
@@ -133,7 +145,9 @@ describe("「パスキーで守る」の失敗", () => {
     await renderApp()
     await screen.findByTestId("recovery-key-input")
     await openByRecoveryKey(key)
-    await waitFor(async () => expect((await deviceKeyStore.read(USER))?.method).toBe("persistent"))
+    // 鍵の保存が終わって画面が閉じるまで待つ。DB に見えただけで閉じると、ログアウトとみなされて、置いた鍵が消える（#386）
+    await waitFor(() => expect(screen.queryByTestId("key-unlock")).toBeNull())
+    expect((await deviceKeyStore.read(USER))?.method).toBe("persistent")
     cleanup()
     keyVault.clear()
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]

@@ -1,6 +1,6 @@
 "use client"
 
-import { listDetailHref } from "@/lib/routes"
+import { listDetailHref, newListHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { ItemForm } from "@/components/features/items/ItemForm"
 import { MemoText } from "@/components/features/items/MemoText"
@@ -24,9 +24,10 @@ import { formatQuantity } from "@/lib/format"
 import { LoginPromotionBanner } from "@/components/features/auth/LoginPromotionBanner"
 import { useLongPress } from "@/hooks/useLongPress"
 import { useLongPressHint } from "@/hooks/useLongPressHint"
+import { useKeyLayer } from "@/hooks/useOverlay"
 import { Check, ClipboardList, Plus, Search, ShoppingCart, X } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useEffect, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { useItems, useTags, useListsWithItems, useGroups, useBulkItemActions, type BulkItem } from "@/hooks/data"
 
 /** 「買いたいもの」の商品のカード。タップと長押し（#256） */
@@ -169,22 +170,16 @@ export default function HomePage() {
   const { isSelecting, clear: clearSelection } = selection
   // 選んだ商品がなくなったら（ほかの端末で消えたなど）、追加先のシートも閉じる。次に選ぶモードに入ったときに開かないように（#293）
   if (!isSelecting && isAddToListOpen) setIsAddToListOpen(false)
-  const isOverlayOpen = isSheetOpen || isDeleteConfirmOpen || isTagOpen || isAddToListOpen
   const itemById = new Map(filteredItems.map((item) => [item.id, item]))
   const selectedItems: BulkItem[] = selection.selectedIds.flatMap((id) => {
     const item = itemById.get(id)
     return item ? [item] : []
   })
 
-  // Esc で抜ける。シートやダイアログが開いているときは、それを閉じるだけ（それぞれが Esc を聞く）
-  useEffect(() => {
-    if (!isSelecting || isOverlayOpen || isRunning) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") clearSelection()
-    }
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isSelecting, isOverlayOpen, isRunning, clearSelection])
+  // Esc で抜ける。シートやダイアログが上に開いているときは、それを閉じるだけ
+  useKeyLayer(isSelecting, (e) => {
+    if (e.key === "Escape" && !isRunning) clearSelection()
+  })
 
   const handleItemClick = (item: ShoppingItem) => {
     if (isRunning) return
@@ -207,11 +202,9 @@ export default function HomePage() {
   }
 
   const handleCreateList = () => {
-    // カンマはそのまま（itemIds=<A>,<B>）。ID は念のため符号化する
-    let query = `itemIds=${selection.selectedIds.map(encodeURIComponent).join(",")}`
-    if (selectedGroupId) query += `&groupId=${encodeURIComponent(selectedGroupId)}`
+    const href = newListHref({ itemIds: selection.selectedIds, groupId: selectedGroupId })
     clearSelection()
-    router.push(`/lists/new?${query}`)
+    router.push(href)
   }
 
   // 追加先は表示中のスコープの進行中のリスト（画面の下のリストと同じ順。#293）

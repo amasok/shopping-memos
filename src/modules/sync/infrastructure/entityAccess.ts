@@ -1,9 +1,9 @@
 import { and, eq, type SQL } from "drizzle-orm"
 import { notDeleted, type SyncTable } from "@/infrastructure/db/syncColumns"
 import { items, tags, shoppingLists, listItems } from "@/infrastructure/db/drizzle/schema"
-import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbExecutor } from "@/infrastructure/db/ownership"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
-import type { SyncEntity, EntityAccess } from "../domain/entities/SyncOperation"
+import type { SyncPushEntity } from "@/shared/schemas/sync"
 
 // 所有スコープの型と純粋な判定（OwnerScope・isSameScope）は src/shared/domain/ownerScope.ts、
 // DB を使う判定は src/infrastructure/db/ownership.ts に 1 つだけ置く（#101・#179）。ここからは再エクスポートしない（#151）
@@ -27,7 +27,7 @@ function byId(table: SyncTable, idCondition: SQL, options: ScopeLookupOptions): 
  */
 export async function findEntityScope(
   executor: DbExecutor,
-  entity: SyncEntity,
+  entity: SyncPushEntity,
   entityId: string,
   options: ScopeLookupOptions = {}
 ): Promise<OwnerScope | null> {
@@ -47,9 +47,7 @@ export async function findEntityScope(
       return row ?? null
     }
     case "list":
-    case "history": {
       return findListScope(executor, entityId, options)
-    }
     case "listItem": {
       const [row] = await executor
         .select({ userId: shoppingLists.userId, groupId: shoppingLists.groupId })
@@ -62,8 +60,6 @@ export async function findEntityScope(
         )
       return row ?? null
     }
-    default:
-      return null
   }
 }
 
@@ -80,20 +76,4 @@ export async function findListScope(
     .from(shoppingLists)
     .where(byId(shoppingLists, eq(shoppingLists.id, listId), options))
   return row ?? null
-}
-
-/**
- * エンティティへのアクセス可否を判定する
- */
-export async function checkEntityAccess(
-  executor: DbExecutor,
-  entity: SyncEntity,
-  entityId: string,
-  userId: string
-): Promise<EntityAccess> {
-  const scope = await findEntityScope(executor, entity, entityId)
-  if (!scope) {
-    return "not_found"
-  }
-  return (await canAccessScope(executor, scope, userId)) ? "allowed" : "denied"
 }

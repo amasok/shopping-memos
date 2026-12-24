@@ -2,7 +2,7 @@
 
 import { useCallback } from "react"
 import { useLiveQuery } from "dexie-react-hooks"
-import { db } from "@/lib/db"
+import type { GroupMember } from "@/lib/db"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useDataSource } from "./useDataSource"
 import { useCatalogSource } from "./useCatalogSource"
@@ -23,6 +23,8 @@ import { E1_PREFIX } from "@/shared/schemas/e2ee"
  * - ログイン中で merge 済み: ユーザー DB の所属グループのキャッシュ（同期の pull のたびに上書き。#62 O7）。
  *   refetch は同期（作成・参加などの後に呼ぶ）。初回の同期が終わるまでは読み込み中
  * - 未ログイン: グループなし
+ *
+ * isUnknown は、ログイン中なのに一覧を取れていないこと（通信の失敗・オフライン）。groups が空でも、所属していないとは言えない（#388）
  */
 export function useGroups() {
   const { isAuthLoading, user } = useDataSource()
@@ -76,6 +78,7 @@ export function useGroups() {
     return {
       groups: cachedGroups ?? [],
       isLoading: cachedGroups === undefined || awaitingFirstSync || isAuthLoading,
+      isUnknown: false,
       error: null,
       refetch: refetchCache,
     }
@@ -85,6 +88,7 @@ export function useGroups() {
     return {
       groups: serverGroups ?? [],
       isLoading: serverQuery.isLoading || (serverQuery.data !== undefined && serverGroups === undefined) || isAuthLoading,
+      isUnknown: serverQuery.data === undefined,
       error: serverQuery.error,
       refetch: serverQuery.refetch,
     }
@@ -93,6 +97,7 @@ export function useGroups() {
   return {
     groups: localGroups ?? [],
     isLoading: localGroups === undefined || isAuthLoading,
+    isUnknown: false,
     error: null,
     refetch: async () => {},
   }
@@ -109,7 +114,7 @@ interface UseGroupOptions {
 export function useGroup(options: UseGroupOptions) {
   const { groupId } = options
   const { useServer, isAuthLoading } = useDataSource()
-  const { mode, awaitingFirstSync } = useCatalogSource()
+  const { mode, awaitingFirstSync, awaitingMerge } = useCatalogSource()
   const { sync, groupKeys, groupKeyring } = useSync()
   /**
    * グループの変更（tRPC。オンラインだけ）の後に、所属グループのキャッシュを新しくする（merge 済みのときだけ同期する。#62 O7）。
@@ -118,23 +123,6 @@ export function useGroup(options: UseGroupOptions) {
   const syncGroups = useCallback(() => {
     if (mode === "local") void sync()
   }, [mode, sync])
-
-  // ローカル（Dexie）クエリ
-  const localGroup = useLiveQuery(
-    async () => {
-      if (useServer) return undefined
-      return db.groups.get(groupId)
-    },
-    [useServer, groupId]
-  )
-
-  const localMembers = useLiveQuery(
-    async () => {
-      if (useServer) return undefined
-      return db.groupMembers.where("groupId").equals(groupId).toArray()
-    },
-    [useServer, groupId]
-  )
 
   // サーバー（tRPC）クエリ - グループ一覧から該当グループを取得
   const groupsQuery = trpc.identity.getGroups.useQuery(undefined, {
@@ -185,7 +173,9 @@ export function useGroup(options: UseGroupOptions) {
     return {
       group,
       members: membersQuery.data ?? [],
-      isLoading: groupsQuery.isLoading || isOpeningNames || membersQuery.isLoading || isAuthLoading,
+      // 所属していないグループのメンバーの一覧は断られるので、待たない（#388）。
+      // 一覧にないときは、取り直しが終わるまで、ないと決めない（参加した直後の古い一覧かもしれない）
+      isLoading: (group ? membersQuery.isLoading : groupsQuery.isFetching || isOpeningNames) || isAuthLoading,
       error: groupsQuery.error || membersQuery.error,
       refetch: async () => {
         syncGroups()
@@ -202,10 +192,11 @@ export function useGroup(options: UseGroupOptions) {
     }
   }
 
+  // ゲストにグループはない。ログイン中なら、取り込みが終わってからサーバーに聞く
   return {
-    group: localGroup ?? null,
-    members: localMembers ?? [],
-    isLoading: localGroup === undefined || localMembers === undefined || isAuthLoading,
+    group: null as NonNullable<typeof serverGroups>[number] | null,
+    members: [] as GroupMember[],
+    isLoading: awaitingMerge || isAuthLoading,
     error: null,
     refetch: async () => {},
     syncGroups,

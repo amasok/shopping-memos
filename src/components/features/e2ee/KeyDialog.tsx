@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import Link from "next/link"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
+import { useScrollLock } from "@/hooks/useOverlay"
 
 interface KeyDialogProps {
   title: string
@@ -18,16 +19,14 @@ export function KeyDialog({ title, onClose, closeLabel = "閉じる", testId, ch
   const ref = useRef<HTMLDialogElement>(null)
   /** 画面を片づけるために閉じているところか */
   const closing = useRef(false)
+  useScrollLock(true)
 
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
     closing.current = false
     if (!dialog.open) dialog.showModal()
-    const { overflow } = document.body.style
-    document.body.style.overflow = "hidden"
     return () => {
-      document.body.style.overflow = overflow
       closing.current = true
       dialog.close()
     }

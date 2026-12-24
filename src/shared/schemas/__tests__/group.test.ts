@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest"
 import {
   createGroupSchema,
   updateGroupSchema,
-  groupRoleSchema,
   setInviteEnabledSchema,
   joinByInviteCodeSchema,
 } from "../group"
@@ -114,26 +113,6 @@ describe("setInviteEnabledSchema", () => {
     const input = { groupId: "550e8400-e29b-41d4-a716-446655440000" }
 
     const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-})
-
-describe("groupRoleSchema", () => {
-  it("ownerを受け入れる", () => {
-    const result = groupRoleSchema.safeParse("owner")
-
-    expect(result.success).toBe(true)
-  })
-
-  it("memberを受け入れる", () => {
-    const result = groupRoleSchema.safeParse("member")
-
-    expect(result.success).toBe(true)
-  })
-
-  it("無効な役割を拒否する", () => {
-    const result = groupRoleSchema.safeParse("admin")
 
     expect(result.success).toBe(false)
   })

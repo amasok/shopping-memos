@@ -1,6 +1,6 @@
 "use client"
 
-import { listDetailHref } from "@/lib/routes"
+import { listDetailHref, newListHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
@@ -69,7 +69,7 @@ export default function ListsPage() {
             title="進行中のリストがありません"
             description="買い物に行く時はリストを作成しましょう"
             action={
-              <Link href={selectedGroupId ? `/lists/new?groupId=${selectedGroupId}` : "/lists/new"}>
+              <Link href={newListHref({ groupId: selectedGroupId })}>
                 <Button data-testid="lists-create-button">
                   <Plus className="mr-2 h-5 w-5" />
                   リストを作成
@@ -80,7 +80,7 @@ export default function ListsPage() {
         ) : (
           <div className="space-y-4">
             {/* 新規作成ボタン */}
-            <Link href={selectedGroupId ? `/lists/new?groupId=${selectedGroupId}` : "/lists/new"}>
+            <Link href={newListHref({ groupId: selectedGroupId })}>
               <Button className="w-full" data-testid="lists-create-button">
                 <Plus className="mr-2 h-5 w-5" />
                 新しいリストを作成

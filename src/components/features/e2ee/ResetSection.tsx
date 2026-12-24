@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { Input } from "@/components/ui/Input"
 import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
@@ -26,10 +26,9 @@ export function resetState(keySet: KeySet, now: number = Date.now()): "none" | "
 }
 
 /** 暗号化したグループに入っているか（この端末が知っている分。読めなければ、入っていないものとして今までどおりの文を出す） */
-function useHasEncryptedGroup(userId: string, isEnabled = true): boolean {
+function useHasEncryptedGroup(userId: string): boolean {
   const [hasGroup, setHasGroup] = useState(false)
   useEffect(() => {
-    if (!isEnabled) return
     let cancelled = false
     userGroupKeyStore(userId)
       .read()
@@ -42,7 +41,7 @@ function useHasEncryptedGroup(userId: string, isEnabled = true): boolean {
     return () => {
       cancelled = true
     }
-  }, [userId, isEnabled])
+  }, [userId])
   return hasGroup
 }
 
@@ -327,20 +326,61 @@ export function ResetPendingNotice({
   )
 }
 
-/** 作り直しの申し込みの入口。確認の文字を打たせる。again は、写しを残したまま申し込みが期限切れになったとき */
-export function ResetRequest({
-  userId,
-  api,
+/** 作り直しの申し込みの入口。again は、写しを残したまま申し込みが期限切れになったとき */
+export function ResetRequestOpener({
   disabled,
   again = false,
-}: Pick<ResetProps, "userId" | "api" | "disabled"> & { again?: boolean }) {
-  const [open, setOpen] = useState(false)
+  onOpen,
+}: {
+  disabled: boolean
+  again?: boolean
+  onOpen: () => void
+}) {
+  const opener = (
+    <Button
+      variant={again ? "secondary" : "ghost"}
+      className={again ? "mt-3 w-full" : "mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"}
+      disabled={disabled}
+      onClick={onOpen}
+      data-testid="reset-open"
+    >
+      {again ? "もう一度申し込む" : "個人のデータを消して作り直す"}
+    </Button>
+  )
+  if (again) return opener
+  return (
+    <details className="mt-4 border-t border-gray-100 pt-3">
+      <summary
+        className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-gray-700"
+        data-testid="reset-details"
+      >
+        パスキーと復旧キーを両方なくしたとき
+      </summary>
+      <p className="text-sm leading-relaxed text-gray-700">
+        個人のデータを消して、新しい鍵で始め直せます。申し込んでから 7
+        日後に実行できるようになります。鍵が開いている端末があれば、その端末で申し込むと、手元のデータを新しい鍵で書き戻せます。
+      </p>
+      {opener}
+    </details>
+  )
+}
+
+/**
+ * 作り直しの申し込みの画面。確認の文字を打たせる。
+ * 送っている間に写しの状態が変わり、入口の場所も変わるので、入口とは別に置く（断られた理由を出せるように。#381）
+ */
+export function ResetRequestDialog({
+  userId,
+  api,
+  again,
+  onClose,
+}: Pick<ResetProps, "userId" | "api"> & { again: boolean; onClose: () => void }) {
   /** 写しを残せなかったので、残さずに申し込むかを選んでもらう */
   const [copyFailed, setCopyFailed] = useState(false)
   /** 申し込む端末の鍵が開いているか（開いていれば、端末のデータを写せる） */
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
   const isKeyOpen = vault.open?.userId === userId
-  const hasEncryptedGroup = useHasEncryptedGroup(userId, open)
+  const hasEncryptedGroup = useHasEncryptedGroup(userId)
   /** グループの鍵の写しが残らない（鍵が閉じているか、写しを残せなかった） */
   const losesGroupKeys = hasEncryptedGroup && !again && (!isKeyOpen || copyFailed)
   const [value, setValue] = useState("")
@@ -348,13 +388,12 @@ export function ResetRequest({
   const [error, setError] = useState<string | null>(null)
   const [reauth, setReauth] = useState(false)
 
-  function close() {
-    setOpen(false)
-    setValue("")
-    setError(null)
-    setReauth(false)
-    setCopyFailed(false)
-  }
+  // Enter の押し続けも届かないよう、フォーカスは「やめる」に置く。画面からはみ出すときは、ここで一番下まで送られる。
+  // ずれたまま描かないよう、描く前に移す
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (copyFailed) cancelRef.current?.focus()
+  }, [copyFailed])
 
   async function submit(withoutCopy: boolean) {
     if (busy || value.trim() !== E2EE_RESET_CONFIRMATION) return
@@ -373,7 +412,7 @@ export function ResetRequest({
         },
         api
       )
-      close()
+      onClose()
     } catch (cause) {
       if (cause instanceof ResetCopySaveError) setCopyFailed(true)
       if (serverErrorCode(cause) === SESSION_NOT_FRESH) setReauth(true)
@@ -383,110 +422,92 @@ export function ResetRequest({
     }
   }
 
-  const opener = (
-    <Button
-      variant={again ? "secondary" : "ghost"}
-      className={again ? "mt-3 w-full" : "mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"}
-      disabled={disabled}
-      onClick={() => setOpen(true)}
-      data-testid="reset-open"
-    >
-      {again ? "もう一度申し込む" : "個人のデータを消して作り直す"}
-    </Button>
-  )
-
   return (
-    <>
-      {again ? (
-        opener
-      ) : (
-        <details className="mt-4 border-t border-gray-100 pt-3">
-          <summary
-            className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-gray-700"
-            data-testid="reset-details"
-          >
-            パスキーと復旧キーを両方なくしたとき
-          </summary>
-          <p className="text-sm leading-relaxed text-gray-700">
-            個人のデータを消して、新しい鍵で始め直せます。申し込んでから 7
-            日後に実行できるようになります。鍵が開いている端末があれば、その端末で申し込むと、手元のデータを新しい鍵で書き戻せます。
+    <KeyDialog title="作り直しの申し込み" testId="reset-request" onClose={busy ? undefined : onClose} closeLabel="やめる">
+      <form
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault()
+          void submit(false)
+        }}
+        className="flex flex-1 flex-col"
+        noValidate
+      >
+        <StepHeading>個人のデータを消して作り直します</StepHeading>
+        <LossWarning>消したデータは、運営にも戻せません</LossWarning>
+        <h3 className="mt-4 text-sm font-bold text-gray-900">消えるもの</h3>
+        <p className="mt-1 text-sm leading-relaxed text-gray-700">
+          個人の商品・タグ・リスト・購入履歴と、今の暗号化の鍵
+        </p>
+        {losesGroupKeys && (
+          <p className="mt-1 text-sm font-medium leading-relaxed text-red-700" data-testid="reset-group-keys">
+            {E2EE_MESSAGES.groupKeyLost}
           </p>
-          {opener}
-        </details>
-      )}
-      {open && (
-        <KeyDialog title="作り直しの申し込み" testId="reset-request" onClose={busy ? undefined : close} closeLabel="やめる">
-          <form
-            onSubmit={(event: FormEvent) => {
-              event.preventDefault()
-              void submit(false)
-            }}
-            className="flex flex-1 flex-col"
-            noValidate
+        )}
+        <h3 className="mt-3 text-sm font-bold text-gray-900">残るもの</h3>
+        <p className="mt-1 text-sm leading-relaxed text-gray-700">グループのデータとアカウント</p>
+        <h3 className="mt-3 text-sm font-bold text-gray-900">この端末のデータ</h3>
+        <p className="mt-1 text-sm leading-relaxed text-gray-700" data-testid="reset-copy-plan">
+          {again
+            ? "前の申し込みのときに写したデータを、作り直した後に新しい鍵で書き戻します"
+            : isKeyOpen
+              ? "鍵が開いているので、個人のデータをこの端末に写しておき、作り直した後に新しい鍵で書き戻します"
+              : "鍵が閉じているので、個人のデータを書き戻せません。鍵が開いている端末があれば、その端末で申し込んでください"}
+        </p>
+        <p className="mb-4 mt-3 text-sm leading-relaxed text-gray-700">
+          申し込んでも、すぐには消えません。7 日後から 7
+          日の間に、この設定画面で実行します。それまでは、鍵を開けば取り消せます。
+        </p>
+        <Input
+          id="reset-confirmation"
+          label={`「${E2EE_RESET_CONFIRMATION}」と入力してください`}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          autoComplete="off"
+          data-testid="reset-confirmation"
+        />
+        {error && <ErrorText>{error}</ErrorText>}
+        {reauth && <ReauthNotice />}
+        <StepActions>
+          <Button
+            type="submit"
+            variant="danger"
+            size="lg"
+            className="w-full"
+            disabled={busy || value.trim() !== E2EE_RESET_CONFIRMATION}
+            data-testid="reset-submit"
           >
-            <StepHeading>個人のデータを消して作り直します</StepHeading>
-            <LossWarning>消したデータは、運営にも戻せません</LossWarning>
-            <h3 className="mt-4 text-sm font-bold text-gray-900">消えるもの</h3>
-            <p className="mt-1 text-sm leading-relaxed text-gray-700">
-              個人の商品・タグ・リスト・購入履歴と、今の暗号化の鍵
-            </p>
-            {losesGroupKeys && (
-              <p className="mt-1 text-sm font-medium leading-relaxed text-red-700" data-testid="reset-group-keys">
-                {E2EE_MESSAGES.groupKeyLost}
-              </p>
-            )}
-            <h3 className="mt-3 text-sm font-bold text-gray-900">残るもの</h3>
-            <p className="mt-1 text-sm leading-relaxed text-gray-700">グループのデータとアカウント</p>
-            <h3 className="mt-3 text-sm font-bold text-gray-900">この端末のデータ</h3>
-            <p className="mt-1 text-sm leading-relaxed text-gray-700" data-testid="reset-copy-plan">
-              {again
-                ? "前の申し込みのときに写したデータを、作り直した後に新しい鍵で書き戻します"
-                : isKeyOpen
-                  ? "鍵が開いているので、個人のデータをこの端末に写しておき、作り直した後に新しい鍵で書き戻します"
-                  : "鍵が閉じているので、個人のデータを書き戻せません。鍵が開いている端末があれば、その端末で申し込んでください"}
-            </p>
-            <p className="mb-4 mt-3 text-sm leading-relaxed text-gray-700">
-              申し込んでも、すぐには消えません。7 日後から 7
-              日の間に、この設定画面で実行します。それまでは、鍵を開けば取り消せます。
-            </p>
-            <Input
-              id="reset-confirmation"
-              label={`「${E2EE_RESET_CONFIRMATION}」と入力してください`}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              autoComplete="off"
-              data-testid="reset-confirmation"
-            />
-            {error && <ErrorText>{error}</ErrorText>}
-            {reauth && <ReauthNotice />}
-            <StepActions>
-              <Button
-                type="submit"
-                variant="danger"
-                size="lg"
-                className="w-full"
-                disabled={busy || value.trim() !== E2EE_RESET_CONFIRMATION}
-                data-testid="reset-submit"
-              >
-                作り直しを申し込む
-              </Button>
-              {copyFailed && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="lg"
-                  className="w-full text-red-600 hover:bg-red-50 hover:text-red-700"
-                  disabled={busy}
-                  onClick={() => void submit(true)}
-                  data-testid="reset-submit-without-copy"
-                >
-                  写しを残さずに申し込む
-                </Button>
-              )}
-            </StepActions>
-          </form>
-        </KeyDialog>
-      )}
-    </>
+            作り直しを申し込む
+          </Button>
+          {copyFailed && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="lg"
+              className="w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+              disabled={busy}
+              onClick={() => void submit(true)}
+              data-testid="reset-submit-without-copy"
+            >
+              写しを残さずに申し込む
+            </Button>
+          )}
+          {/* 前の「作り直しを申し込む」の場所に置き、連打が「写しを残さずに申し込む」に届かないようにする（#401） */}
+          {copyFailed && (
+            <Button
+              ref={cancelRef}
+              type="button"
+              variant="ghost"
+              size="lg"
+              // KeyDialog の下の余白と同じ分。余白まで送らないと、前のボタンの場所に続きのボタンが重なる
+              className="w-full scroll-mb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+              onClick={onClose}
+              data-testid="reset-submit-cancel"
+            >
+              やめる
+            </Button>
+          )}
+        </StepActions>
+      </form>
+    </KeyDialog>
   )
 }

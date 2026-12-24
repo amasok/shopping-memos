@@ -1,5 +1,7 @@
 # アーキテクチャ学習ガイド
 
+> **当時の資料。** 今の作りとは違う。今の構成・データの流れ・表は [design-doc.md](./design-doc.md) を見る。特に、ログイン中も画面は端末の DB を読み書きし、認証は Better Auth（メールのコードとパスキー）。`db:push` はローカルの DB だけに使う（`AGENTS.md` の「開発コマンド」）。
+
 このプロジェクトの構成を理解するための実践的なガイド。各セクションで「何をしているか」「どのファイルを見るか」「関連するNext.jsの概念」をまとめている。
 
 ---
@@ -178,7 +180,7 @@ Google OAuth によるログイン。
 
 | ファイル | 役割 |
 |---------|------|
-| `src/infrastructure/auth/index.ts` | NextAuth設定（プロバイダー、コールバック） |
+| `src/infrastructure/auth/server.ts` | NextAuth設定（プロバイダー、コールバック） |
 | `src/app/api/auth/[...nextauth]/route.ts` | 認証APIエンドポイント |
 | `src/contexts/AuthContext.tsx` | クライアント側の認証状態管理 |
 | `src/app/login/page.tsx` | ログイン画面 |

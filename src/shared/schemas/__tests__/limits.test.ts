@@ -3,31 +3,30 @@ import {
   MERGE_LIMITS,
   REQUEST_LIMITS,
   TEXT_LIMITS,
-  boundedRecordSchema,
   isWithinRecordBytes,
   jsonByteLength,
 } from "../limits"
-import { createItemSchema, updateItemSchema } from "../item"
-import { addNewItemToListSchema, createListSchema } from "../list"
+import { createPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
 import {
   syncMergeInputSchema,
   syncPullInputSchema,
   syncPushInputSchema,
-  syncQueueItemSchema,
 } from "../sync"
 
 /** n 件の UUID */
 const uuids = (n: number) =>
   Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`)
 
-const operation = (payload: Record<string, unknown> = {}) => ({
-  id: crypto.randomUUID(),
-  entity: "item",
-  entityId: crypto.randomUUID(),
-  operation: "update",
-  payload,
-  createdAt: new Date(),
-})
+/** 商品・リストの商品を書く入力（sync.push のパッチ） */
+const createItem = (patch: Record<string, unknown>) => createPatchSchemas.item.safeParse({ name: "牛乳", ...patch })
+const updateItem = (patch: Record<string, unknown>) => updatePatchSchemas.item.safeParse(patch)
+const createListItem = (patch: Record<string, unknown>) =>
+  createPatchSchemas.listItem.safeParse({ listId: uuids(1)[0], name: "牛乳", ...patch })
+const WRITES = [
+  ["商品の作成", createItem],
+  ["商品の更新", updateItem],
+  ["リストの商品の作成", createListItem],
+] as const
 
 /** sync.push（#62 O4）の操作 */
 const pushOperation = (patch: Record<string, unknown> = {}) => ({
@@ -48,69 +47,40 @@ describe("入力の上限（#72）", () => {
     })
 
     it("上限ちょうどの件数は受け付ける", () => {
-      expect(createItemSchema.safeParse({ name: "牛乳", tagIds: uuids(REQUEST_LIMITS.tagIds) }).success).toBe(true)
+      expect(createItem({ tagIds: uuids(REQUEST_LIMITS.tagIds) }).success).toBe(true)
     })
 
-    it.each([
-      ["createItem", (tagIds: string[]) => createItemSchema.safeParse({ name: "牛乳", tagIds })],
-      ["updateItem", (tagIds: string[]) => updateItemSchema.safeParse({ id: uuids(1)[0], tagIds })],
-      ["createList", (tagIds: string[]) => createListSchema.safeParse({ name: "L", tagIds })],
-      ["addNewItemToList", (tagIds: string[]) =>
-        addNewItemToListSchema.safeParse({ listId: uuids(1)[0], name: "牛乳", tagIds })],
-    ])("%s は上限を超えるタグを拒否する", (_, parse) => {
-      expect(parse(uuids(REQUEST_LIMITS.tagIds + 1)).success).toBe(false)
+    it.each(WRITES)("%s は上限を超えるタグを拒否する", (_, parse) => {
+      expect(parse({ tagIds: uuids(REQUEST_LIMITS.tagIds + 1) }).success).toBe(false)
     })
   })
 
   describe("tagIds の重なり（#285）", () => {
     const [t, u] = uuids(2)
 
-    it.each([
-      ["createItem", (tagIds: string[]) => createItemSchema.parse({ name: "牛乳", tagIds }).tagIds],
-      ["updateItem", (tagIds: string[]) => updateItemSchema.parse({ id: uuids(1)[0], tagIds }).tagIds],
-      ["createList", (tagIds: string[]) => createListSchema.parse({ name: "L", tagIds }).tagIds],
-      ["addNewItemToList", (tagIds: string[]) =>
-        addNewItemToListSchema.parse({ listId: uuids(1)[0], name: "牛乳", tagIds }).tagIds],
-    ])("%s は重なった ID を 1 つにし、最初に出た順を保つ", (_, parse) => {
-      expect(parse([u, t, u, t, t])).toEqual([u, t])
+    it.each(WRITES)("%s は重なった ID を 1 つにし、最初に出た順を保つ", (_, parse) => {
+      expect(parse({ tagIds: [u, t, u, t, t] }).data?.tagIds).toEqual([u, t])
     })
 
     it("重なりを除く前の件数で上限を確かめる（送られた配列の大きさを制限する）", () => {
       const tagIds = [...uuids(REQUEST_LIMITS.tagIds), uuids(1)[0]]
-      expect(createItemSchema.safeParse({ name: "牛乳", tagIds }).success).toBe(false)
+      expect(createItem({ tagIds }).success).toBe(false)
     })
 
     it("省略したときの既定値は変わらない", () => {
-      expect(createItemSchema.parse({ name: "牛乳" }).tagIds).toEqual([])
-      expect(updateItemSchema.parse({ id: uuids(1)[0] }).tagIds).toBeUndefined()
-    })
-  })
-
-  describe("itemIds", () => {
-    it("createList は上限までのアイテムを受け付け、超えたら拒否する", () => {
-      expect(createListSchema.safeParse({ name: "L", itemIds: uuids(REQUEST_LIMITS.itemIds) }).success).toBe(true)
-      expect(createListSchema.safeParse({ name: "L", itemIds: uuids(REQUEST_LIMITS.itemIds + 1) }).success).toBe(false)
+      expect(createItem({}).data?.tagIds).toEqual([])
+      expect(updateItem({})).toEqual({ success: true, data: {} })
     })
   })
 
   describe("quantity", () => {
     it("上限（9999）までは受け付ける", () => {
       expect(TEXT_LIMITS.quantityMax).toBe(9999)
-      expect(createItemSchema.safeParse({ name: "牛乳", quantity: 9999 }).success).toBe(true)
+      expect(createItem({ quantity: 9999 }).success).toBe(true)
     })
 
-    it.each([
-      ["createItem", (q: number) => createItemSchema.safeParse({ name: "牛乳", quantity: q })],
-      ["updateItem", (q: number) => updateItemSchema.safeParse({ id: uuids(1)[0], quantity: q })],
-      ["addNewItemToList", (q: number) =>
-        addNewItemToListSchema.safeParse({ listId: uuids(1)[0], name: "牛乳", quantity: q })],
-    ])("%s は 9999 を超える数量・DB の integer を超える数量を拒否する", (_, parse) => {
-      expect(parse(10000).success).toBe(false)
-      expect(parse(2 ** 31).success).toBe(false)
-    })
-
-    it("0 以下は従来どおり拒否する", () => {
-      expect(createItemSchema.safeParse({ name: "牛乳", quantity: 0 }).success).toBe(false)
+    it.each(WRITES)("%s は 9999 を超える数量・DB の integer を超える数量・0 以下・小数を拒否する", (_, parse) => {
+      for (const quantity of [10000, 2 ** 31, 0, -1, 1.5]) expect(parse({ quantity }).success).toBe(false)
     })
   })
 
@@ -130,16 +100,15 @@ describe("入力の上限（#72）", () => {
         createdAt: new Date().toISOString(),
       }
       expect(isWithinRecordBytes(record)).toBe(true)
-      expect(boundedRecordSchema.safeParse(record).success).toBe(true)
     })
 
     it("JSON で 16KB を超えるレコードを拒否する", () => {
-      expect(boundedRecordSchema.safeParse({ memo: "a".repeat(REQUEST_LIMITS.recordBytes) }).success).toBe(false)
+      expect(isWithinRecordBytes({ memo: "a".repeat(REQUEST_LIMITS.recordBytes) })).toBe(false)
     })
 
     it("マルチバイト文字は UTF-8 のバイト数で数える", () => {
       // 3 バイト × 6000 文字 = 18000 バイト
-      expect(boundedRecordSchema.safeParse({ memo: "あ".repeat(6000) }).success).toBe(false)
+      expect(isWithinRecordBytes({ memo: "あ".repeat(6000) })).toBe(false)
       expect(jsonByteLength({ memo: "あ" })).toBe('{"memo":""}'.length + 3)
     })
 
@@ -188,11 +157,6 @@ describe("入力の上限（#72）", () => {
     it("複合操作でない操作は、今までどおり 16KB を超えると拒否する", () => {
       const operations = [pushOperation({ memo: "a".repeat(REQUEST_LIMITS.recordBytes + 100) })]
       expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations }).success).toBe(false)
-    })
-
-    it("同期キューのパッチも 8KB までに制限する", () => {
-      const item = { ...operation({ memo: "a".repeat(REQUEST_LIMITS.recordBytes) }), retryCount: 0 }
-      expect(syncQueueItemSchema.safeParse(item).success).toBe(false)
     })
   })
 

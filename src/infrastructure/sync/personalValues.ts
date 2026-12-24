@@ -4,23 +4,15 @@ import { getMeta } from "@/lib/db/meta"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { GroupValueKey, ValueKey } from "@/modules/e2ee/domain/crypto"
-import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_COLUMNS, E2EE_TABLE_OF, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
-import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
+import type { SyncPullEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
 /**
  * 同期での、個人の行の値の扱い（#299。design-migration.md「移行の進め方」と design-local.md「段階 4」）。
  * 個人の行はグループに属さない行。リストの商品だけは、自分の groupId ではなく親のリストで決める（サーバーと同じ）
  */
-
-/** キューの entity の、暗号化した値の置き場所のテーブル（SQL の名前） */
-export const E2EE_TABLE_OF: Record<SyncPushEntity, E2eeTable> = {
-  item: "items",
-  tag: "tags",
-  list: "shopping_lists",
-  listItem: "list_items",
-}
 
 export const ROW_TABLES = ["tags", "items", "lists", "listItems"] as const
 

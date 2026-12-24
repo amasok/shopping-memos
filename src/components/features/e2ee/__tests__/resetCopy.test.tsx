@@ -50,7 +50,9 @@ async function openDevice(): Promise<string> {
   await show("gate")
   await screen.findByTestId("recovery-key-input")
   await openByRecoveryKey(key)
-  await waitFor(async () => expect((await deviceKeyStore.read(USER))?.generation).toBe(1))
+  // 鍵の保存が終わって画面が閉じるまで待つ。DB に見えただけで閉じると、ログアウトとみなされて、置いた鍵が消える（#386）
+  await waitFor(() => expect(screen.queryByTestId("key-unlock")).toBeNull())
+  expect((await deviceKeyStore.read(USER))?.generation).toBe(1)
   const at = new Date()
   await getUserDb(USER).tags.add({ id: "t1", name: "食品", createdAt: at, updatedAt: at } as never)
   return key
@@ -175,6 +177,53 @@ describe("設定画面", () => {
     await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 }))
   })
 
+  /** 申し込みのボタンの並びの一番下。初めは「作り直しを申し込む」がある */
+  const bottomButton = () => screen.getByTestId("reset-submit").parentElement!.lastElementChild as HTMLButtonElement
+  /** 端末に写しを残せないまま申し込む */
+  const applyWithoutRoom = async () => {
+    await openDevice()
+    await reopen("settings")
+    await waitFor(() => expect(isOpen()).toBe(true))
+    vi.spyOn(getUserDb(USER).keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
+    await apply()
+    return screen.findByTestId("reset-submit-without-copy")
+  }
+
+  it("写しを残せないときに続けて押しても、同じ場所は「やめる」になり、写しを残さずには申し込まれない（#401）", async () => {
+    const withoutCopy = await applyWithoutRoom()
+    const cancel = bottomButton()
+    expect(cancel).not.toBe(withoutCopy)
+    expect(cancel).toHaveTextContent("やめる")
+    // Enter の押し続けも「やめる」に届く
+    expect(cancel).toHaveFocus()
+    // はみ出す画面でも一番下まで送るよう、画面の枠の下の余白と同じ分を空ける（片方だけ変えると、場所がずれる）
+    const bottomSpace = "[calc(1.5rem+env(safe-area-inset-bottom))]"
+    expect(cancel).toHaveClass(`scroll-mb-${bottomSpace}`)
+    expect(screen.getByTestId("reset-request").firstElementChild).toHaveClass(`pb-${bottomSpace}`)
+
+    await act(async () => cancel.click())
+    expect(screen.queryByTestId("reset-request")).toBeNull()
+    expect(server.api.requestReset).not.toHaveBeenCalled()
+  })
+
+  it("写しを残せないまま申し込み直しても、また「やめる」にフォーカスを置く（#401）", async () => {
+    await applyWithoutRoom()
+    screen.getByTestId("reset-submit").focus()
+    await click("reset-submit")
+    await screen.findByTestId("reset-submit-without-copy")
+    expect(bottomButton()).toHaveTextContent("やめる")
+    expect(bottomButton()).toHaveFocus()
+    expect(server.api.requestReset).not.toHaveBeenCalled()
+  })
+
+  it("写しを残せないときに「写しを残さずに申し込む」を選ぶと、写しなしで申し込む", async () => {
+    await applyWithoutRoom()
+    await click("reset-submit-without-copy")
+    await waitFor(() => expect(screen.queryByTestId("reset-request")).toBeNull())
+    expect(server.api.requestReset).toHaveBeenCalledTimes(1)
+    expect(await readResetCopyView(USER)).toBeNull()
+  })
+
   it("申し込みが断られたら、写しを残さない", async () => {
     await openDevice()
     await reopen("settings")
@@ -203,6 +252,35 @@ describe("設定画面", () => {
     await waitFor(() => expect(server.api.requestReset).toHaveBeenCalledTimes(1))
     await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting" }))
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
+  })
+
+  it.each([
+    ["写しが残っているとき（もう一度申し込む）", true],
+    ["写しがないとき", false],
+  ])("期限切れの後の申し込みが断られたら、画面を閉じずに理由と再ログインの案内を出す: %s", async (_label, hasCopy) => {
+    await openDevice()
+    server.patch(requested(Date.now() - 8 * DAY))
+    if (hasCopy) {
+      await saveResetCopy(getUserDb(USER), USER, await newValueKey(1))
+      await settleResetCopy(getUserDb(USER), server.api)
+    }
+    await reopen("settings")
+    await waitFor(() => expect(isOpen()).toBe(true))
+    if (hasCopy) await waitFor(() => expect(screen.getByTestId("reset-open")).toHaveTextContent("もう一度申し込む"))
+
+    // 送っている間は写しが「準備中」になる。画面がそれを映してから断る
+    let refuse!: (error: Error) => void
+    server.api.requestReset.mockImplementation(() => new Promise((_, reject) => (refuse = reject)))
+    await apply()
+    await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
+    expect(await readResetCopyView(USER)).toMatchObject({ phase: "preparing" })
+    await act(async () => refuse(serverError("SESSION_NOT_FRESH", "FORBIDDEN")))
+    expect(await screen.findByTestId("reset-reauth")).toBeInTheDocument()
+
+    server.api.requestReset.mockRejectedValue(serverError("E2EE_RESET_COOLDOWN"))
+    await click("reset-submit")
+    expect(await screen.findByTestId("e2ee-error")).toHaveTextContent("30 日の間は、新しく申し込めません")
+    expect(screen.getByTestId("reset-confirmation")).toHaveValue("削除")
   })
 
   it("鍵を閉じたままの端末でも、申し込みが取り消されていれば写しを片づける", async () => {

@@ -115,9 +115,12 @@ describe("取り込みのタグのまとめ（#298 の D5）", () => {
     state.getTags.mockRejectedValue(new Error("Failed to fetch"))
     state.tags = [tag(T1, "食品")]
     state.items = [item(I1, "牛乳", [T1])]
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
     renderProvider()
-    await waitFor(() => expect(state.getTags).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 0))
+    // 取り込みが失敗で終わるまで待つ
+    await waitFor(() => expect(log).toHaveBeenCalledWith("Data merge failed:", expect.any(Error)))
+    log.mockRestore()
+    expect(state.getTags).toHaveBeenCalledTimes(1)
     expect(state.mutateAsync).not.toHaveBeenCalled()
     expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
     expect(localStorage.getItem("data-merge-completed-user-1")).toBeNull()

@@ -1,7 +1,7 @@
 import type { ListItem, ShoppingItem, ShoppingList, Tag } from "@/lib/db"
 import { planGuestTagMerge, type NamedTag } from "@/modules/sync/domain/services/planGuestTagMerge"
 import { REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/schemas/limits"
-import { MERGE_LIMITS } from "@/shared/schemas/sync"
+import { MERGE_LIMITS, type CompleteMergeInput } from "@/shared/schemas/sync"
 import { applyTagIdMappings } from "./applyTagIdMappings"
 import { hasMergeData, splitMergeData } from "./splitMergeData"
 
@@ -83,7 +83,7 @@ function toPayload({ tags, items, lists, listItems }: MergeSourceRows) {
         location: clipNullable(list.location, TEXT_LIMITS.location),
         purchasedAt: toIso(list.purchasedAt),
       })),
-  }
+  } satisfies CompleteMergeInput
 }
 
 export type MergeInput = ReturnType<typeof toPayload>

@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest"
-import { createItemSchema, updateItemSchema } from "../item"
-import { createListSchema, addNewItemToListSchema } from "../list"
 import { tagIdsSchema } from "../limits"
 import { createPatchSchemas, updatePatchSchemas } from "@/modules/sync/application/pushPatches"
 
@@ -22,23 +20,11 @@ describe("tagIdsSchema を使う全スキーマで、重なった tagIds を 1 �
     expect(tagIdsSchema.safeParse([t, "x", t]).success).toBe(false)
   })
 
-  it("createItemSchema / updateItemSchema", () => {
-    expect(createItemSchema.parse({ id, name: "a", tagIds: [t, t] }).tagIds).toEqual([t])
-    expect(createItemSchema.parse({ id, name: "a" }).tagIds).toEqual([])
-    expect(updateItemSchema.parse({ id, tagIds: [t, t, u] }).tagIds).toEqual([t, u])
-    expect(updateItemSchema.parse({ id }).tagIds).toBeUndefined()
-  })
-
-  it("createListSchema / addNewItemToListSchema", () => {
-    expect(createListSchema.parse({ name: "a", tagIds: [t, t] }).tagIds).toEqual([t])
-    expect(addNewItemToListSchema.parse({ listId: id, name: "a", tagIds: [u, u] }).tagIds).toEqual([u])
-    expect(addNewItemToListSchema.parse({ listId: id, name: "a" }).tagIds).toBeUndefined()
-  })
-
   it("sync.push のパッチ: item の作成・更新、listItem の作成", () => {
     expect(createPatchSchemas.item.parse({ name: "a", tagIds: [t, t] }).tagIds).toEqual([t])
     expect(createPatchSchemas.item.parse({ name: "a" }).tagIds).toEqual([])
     expect(updatePatchSchemas.item.parse({ tagIds: [t, t, u] }).tagIds).toEqual([t, u])
+    expect(updatePatchSchemas.item.parse({}).tagIds).toBeUndefined()
     expect(createPatchSchemas.listItem.parse({ listId: id, name: "a", tagIds: [t, t] }).tagIds).toEqual([t])
   })
 })

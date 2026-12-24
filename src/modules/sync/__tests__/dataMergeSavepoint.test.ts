@@ -30,7 +30,8 @@ vi.mock("@/modules/sync/infrastructure/entityAccess", async (importOriginal) => 
 const tagsByName = vi.hoisted(() => new Map<string, string>())
 
 import { PgDialect } from "drizzle-orm/pg-core"
-import { DataMergeService, type MergeData } from "../application/services/DataMergeService"
+import { DataMergeService } from "../application/services/DataMergeService"
+import type { MergeData } from "@/shared/schemas/sync"
 
 const dialect = new PgDialect()
 

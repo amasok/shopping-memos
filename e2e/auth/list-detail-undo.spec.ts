@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import { test, expect } from "./fixtures/test"
-import { seedItems, getUser, skipDataMerge, testUUID } from "./fixtures/db-helpers"
+import { countUserDbRows, seedItems, getUser, skipDataMerge, testUUID } from "./fixtures/db-helpers"
 import { USER_A_EMAIL } from "./fixtures/auth-helpers"
 
 /**
@@ -46,20 +46,28 @@ test.describe("リストの詳細の元に戻す（ログイン中）", () => {
     await seedItems({ userId: userA.id, items: [keep, drop].map((n) => ({ id: testUUID(), name: n })) })
     await openPersonal(page, userA.id)
     await expect(page.getByTestId("item-list")).toContainText(drop)
-    await createListFrom(page, [keep, drop])
+    const listId = await createListFrom(page, [keep, drop])
+    const savedItems = () => countUserDbRows(page, userA.id, "listItems", { listId })
+    // 知らせの時間（5 秒）を待たずに進める。開く前に入れると、Dexie が偽の Date を日時と見分けられず、
+    // 同期で届いた商品が一覧に出ないので、開いた後に入れる（#386）
+    await page.clock.install()
 
-    // 元に戻すと、読み込み直してもリストに残っている
+    // 元に戻すと、知らせの時間を過ぎてもリストに残っている
     await page.getByRole("button", { name: `「${keep}」をリストから外す` }).click()
     await expect(page.getByTestId("unchecked-list")).not.toContainText(keep)
     await page.getByTestId("toast-action").click()
     await expect(page.getByTestId("unchecked-list")).toContainText(keep)
-    await page.waitForTimeout(6000)
-    await page.reload()
-    await expect(page.getByTestId("unchecked-list")).toContainText(keep, { timeout: 15000 })
+    await page.clock.fastForward(6000)
+    await expect(page.getByTestId("unchecked-list")).toContainText(keep)
+    expect(await savedItems()).toBe(2)
 
-    // 外して待つと、読み込み直してもリストに無く、「買いたいもの」に戻る
+    // 外して待つと、読み込み直してもリストに無く、「買いたいもの」に戻る。
+    // 端末の DB への書き込みを待ってから読み込み直す。元に戻したほうの書き込みが残っていれば、それより先に終わっている
     await page.getByRole("button", { name: `「${drop}」をリストから外す` }).click()
-    await expect(page.getByTestId("toast")).toBeHidden({ timeout: 10000 })
+    await expect(page.getByTestId("toast")).toContainText(drop)
+    await page.clock.fastForward(6000)
+    await expect(page.getByTestId("toast")).toBeHidden()
+    await expect.poll(savedItems).toBe(1)
     await page.reload()
     await expect(page.getByTestId("unchecked-list")).toContainText(keep, { timeout: 15000 })
     await expect(page.getByTestId("unchecked-list")).not.toContainText(drop)

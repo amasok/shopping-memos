@@ -1,5 +1,6 @@
 import { E2EE_SYNC_PROTOCOL_VERSION, GROUP_E2EE_SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope, type E2eeWriteRejection } from "@/shared/schemas/e2ee"
+import { E2EE_COLUMNS, type E2eeColumnValues, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 
@@ -9,7 +10,7 @@ import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository
  * グループの行をロックして読んだものを渡す
  */
 
-/** 端末の版が古い（ルーターで CLIENT_TOO_OLD にする） */
+/** 端末の版が古い（tRPC のミドルウェアで CLIENT_TOO_OLD にする） */
 export class ClientTooOldError extends Error {
   constructor() {
     super("同期のプロトコルの版が古いです")
@@ -57,13 +58,17 @@ function rejectGroupColumns(group: GroupEncryption, values: readonly unknown[]):
 /**
  * 暗号化する列の値を書いてよいか。断るなら理由を返す。値の形と大きさは、先に zod で確かめてある
  * @param group 行のグループの状態（リストの商品は、親のリストのグループ）。NULL なら個人の行
- * @param values 書こうとしている、暗号化する列の値（ない列は undefined か null）
+ * @param table 書き込む表。見る列は E2EE_COLUMNS で決まる（呼ぶ側で列を並べると、足したときに漏れるため）
+ * @param row 書こうとしている行かパッチ（ない列は undefined か null）
  */
-export function rejectEncryptedColumns(
+export function rejectEncryptedColumns<T extends E2eeTable>(
   keySet: Pick<KeySet, "generation" | "authKeyHash" | "migratedAt"> | null,
   group: GroupEncryption | null,
-  values: readonly unknown[]
+  table: T,
+  row: E2eeColumnValues<T>
 ): E2eeWriteRejection | null {
+  const columns: readonly (typeof E2EE_COLUMNS)[T][number][] = E2EE_COLUMNS[table]
+  const values: unknown[] = columns.map((column) => row[column])
   if (group) return rejectGroupColumns(group, values)
   for (const value of values) {
     if (typeof value !== "string") continue

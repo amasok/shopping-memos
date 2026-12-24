@@ -15,7 +15,8 @@ vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: new Proxy({}, { get: (_t, prop) => (state.fake.db as never)[prop] }),
 }))
 
-import { DataMergeService, type MergeData } from "@/modules/sync/application/services/DataMergeService"
+import { DataMergeService } from "@/modules/sync/application/services/DataMergeService"
+import type { MergeData } from "@/shared/schemas/sync"
 
 const ME = "user-me"
 const NOW = new Date("2026-01-01T00:00:00Z")

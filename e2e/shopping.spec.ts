@@ -129,8 +129,8 @@ test.describe("買い物中", () => {
     const count = await labels.count()
     for (let i = 0; i < count; i++) {
       await labels.first().click()
-      // チェック後にDOMが更新されるので少し待つ
-      await page.waitForTimeout(300)
+      // チェックした商品が一覧から抜けてから、次の先頭を押す
+      await expect(labels).toHaveCount(count - i - 1)
     }
 
     // 「すべてカゴに入れました！」メッセージ
@@ -328,6 +328,8 @@ test.describe("買い物中", () => {
 
     test("E-15: 外すと一覧から消えて知らせが出て、元に戻すと何も書かずに戻る", async ({ page }) => {
       await createListWithItems(page, ["牛乳", "パン"])
+      // 知らせの時間（5 秒）を待たずに進める。開く前に入れると Dexie が日時を見分けられないので、開いた後に入れる（#386）
+      await page.clock.install()
 
       await page.getByRole("button", { name: "「牛乳」をリストから外す" }).click()
 
@@ -338,8 +340,14 @@ test.describe("買い物中", () => {
       await page.locator("[data-testid='toast-action']").click()
       await expect(page.locator("[data-testid='unchecked-list']")).toContainText("牛乳")
       // 知らせの時間を過ぎても、リストの商品は消えない
-      await page.waitForTimeout(6000)
+      await page.clock.fastForward(6000)
       expect(await listItemNames(page)).toEqual(["パン", "牛乳"])
+
+      // 後から外したパンが書き込まれるまで待つ。牛乳の書き込みが残っていれば、それより先に終わっている
+      await page.getByRole("button", { name: "「パン」をリストから外す" }).click()
+      await expect(page.getByRole("status")).toContainText("「パン」をリストから外しました")
+      await page.clock.fastForward(6000)
+      await expect.poll(() => listItemNames(page)).toEqual(["牛乳"])
     })
 
     test("E-16: 外して知らせが消えるとリストから外し、買いたいものに戻る", async ({ page }) => {

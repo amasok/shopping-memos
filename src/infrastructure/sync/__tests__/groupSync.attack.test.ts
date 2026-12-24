@@ -102,6 +102,34 @@ describe("偽の鍵と偽の状態", () => {
   })
 })
 
+describe("pull の途中で抜けたグループ", () => {
+  it("行と鍵を残さず、未送信の変更は送らずに送信できなかった変更として残す。ほかのグループの行・鍵・変更はそのまま", async () => {
+    await encrypted()
+    const other = generateGroupKey(OTHER_GROUP, 1)
+    await device.server.putKey(other, "self")
+    await device.receive()
+    const pullPage = device.pull.getMockImplementation()!
+    // 1 ページ目を取っている間に両方のグループへ書き、2 ページ目の前に片方を抜ける
+    device.pull.mockImplementationOnce(async (input) => {
+      const page = await pullPage(input)
+      await add("卵", GROUP)
+      await add("塩", OTHER_GROUP)
+      device.server.groups.delete(GROUP)
+      return { ...page, hasMore: true }
+    })
+    device.push.mockClear()
+
+    await device.engine.sync()
+    expect((await db.items.toArray()).map(({ groupId }) => groupId)).toEqual([OTHER_GROUP])
+    await device.engine.sync()
+    expect(sent().map(keyIdOf)).toEqual([other.keyId])
+    expect(await db.syncQueue.toArray()).toMatchObject([{ status: "failed", lastError: "forbidden", groupId: GROUP }])
+    expect(device.keyring.getView().isMember(GROUP)).toBe(false)
+    expect(device.keyring.getView().currentKey(GROUP)).toBeNull()
+    expect(device.keyring.getView().currentKey(OTHER_GROUP)).toMatchObject({ keyId: other.keyId })
+  })
+})
+
 describe("鍵の期限切れと入れ替えの重なり", () => {
   it("push の途中で鍵が閉じ、断られても、変更は残り、開くと送る", async () => {
     const { key } = await encrypted()

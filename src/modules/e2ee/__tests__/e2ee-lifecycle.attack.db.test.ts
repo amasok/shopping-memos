@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
 import { E2eeError } from "../application/services/keySetGuards"
 import { hashAuthKey, toBase64Url } from "../domain/crypto"
@@ -147,7 +148,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       await db.transaction(async (tx) => {
         expect(await infra.lockKeySetForWrite(tx, member)).toBeNull()
         deleting = groups.delete(group).then(() => void (deleted = true))
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        await waitUntilBlocked(deleting)
         expect(deleted).toBe(false)
         await tx.insert(schema.listItems).values({ id: listItem, listId: list, groupId: group, userId: member, name: PLAIN })
       })
@@ -200,7 +201,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       await locked
       let settled = false
       const deleting = groups.delete(group).finally(() => (settled = true))
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await waitUntilBlocked(deleting)
       expect(settled).toBe(false)
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId: group, userId: late, role: "member" })
       const lateRows = await fixture.rows(late, group, PLAIN)
@@ -242,11 +243,12 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       )
       let settled = false
       const deleting = groups.delete(group).finally(() => (settled = true))
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await waitUntilBlocked(deleting)
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId: group, userId: late, role: "member" })
       if (withRows) await fixture.rows(late, group, PLAIN)
       await releaseOwner()
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      // 持ち主のロックは放したので、待つ相手は後から加わった人のロックだけ
+      await waitUntilBlocked(deleting)
       expect(settled).toBe(false)
       await releaseLate()
       await deleting

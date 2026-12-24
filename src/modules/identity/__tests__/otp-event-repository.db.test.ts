@@ -316,8 +316,9 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
 
   it("同時に送信数を判定しても、管理者への知らせは 1 回だけ（#61 A3b）", async () => {
     const { repo } = setup()
-    // 並列のほかのテストの送信を数えないよう、3 日先の時計で判定する（30 日の掃除にも当たらない）
-    const now = new Date(Date.now() + 3 * DAY)
+    // 並列のほかのテストの送信を数えず、2 日先の時計で流す abuse-escalation.db.test.ts の判定にも入らないよう、
+    // 離れた時計で判定する（前後 24 時間の記録を数える。30 日の掃除にも当たらない）
+    const now = new Date(Date.now() + 50 * DAY)
     const filler = Array.from({ length: 71 }, (_, i) => {
       const email = `${crypto.randomUUID()}@example.com`
       hashes.push(repo.hashEmail(email))
@@ -327,6 +328,46 @@ describe.skipIf(!TEST_DB_URL)("OtpEventRepository（実 DB）", () => {
     const results = await Promise.all(Array.from({ length: 5 }, () => repo.checkAlert(now)))
     expect(results.filter((r) => r.alert)).toHaveLength(1)
     expect(results[0].sentLast24h).toBe(71)
+  })
+
+  describe("後からロックを取る要求の時刻のほうが早いとき（#340）", () => {
+    it("パスキーの登録は、先の記録を数えて IP の上限も利用者の上限も超えない", async () => {
+      const now = Date.now()
+      const register = async (count: number, input: () => { email: string; ip: string }) => {
+        const results: string[] = []
+        for (let i = 0; i < count; i++) {
+          const { email, ip } = input()
+          const decision = await setup().repo.guardPasskeyRegistration(email, ip, new Date(now - i))
+          results.push(decision.kind === "allow" ? "allow" : decision.reason)
+        }
+        return results
+      }
+      const ip = crypto.randomUUID()
+      expect(await register(12, () => ({ email: setup().email, ip }))).toEqual([
+        ...Array.from({ length: 10 }, () => "allow"),
+        "ip-limit",
+        "ip-limit",
+      ])
+      const { email } = setup()
+      expect(await register(6, () => ({ email, ip: crypto.randomUUID() }))).toEqual([
+        ...Array.from({ length: 5 }, () => "allow"),
+        "user-limit",
+      ])
+    })
+
+    it("送信数の監視は、先の送信を数え、知らせは 1 回だけ", async () => {
+      const { repo } = setup()
+      // ほかのテストの記録と混ざらないよう、離れた時計で確かめる
+      const now = new Date(Date.now() + 60 * DAY)
+      const filler = Array.from({ length: 71 }, () => {
+        const emailHash = repo.hashEmail(setup().email)
+        return { id: crypto.randomUUID(), emailHash, ip: IP, ipHash: "x", kind: "sent", createdAt: now }
+      })
+      await ctx.db.insert(ctx.schema.otpEvents).values(filler)
+      const earlier = (ms: number) => new Date(now.getTime() - ms)
+      expect(await repo.checkAlert(earlier(1))).toEqual({ alert: true, sentLast24h: 71 })
+      expect(await repo.checkAlert(earlier(2))).toEqual({ alert: false, sentLast24h: 71 })
+    })
   })
 
   describe("グループの招待のメールの上限（#300）", () => {

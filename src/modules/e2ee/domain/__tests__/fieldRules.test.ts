@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { assertField, fieldError, FieldRuleError, type FieldKind } from "../fieldRules"
 
-const NAMES: FieldKind[] = ["itemName", "listName", "listItemName", "tagName"]
+const NAMES: FieldKind[] = ["itemName", "listName", "listItemName", "tagName", "groupName"]
 const ALL: FieldKind[] = [...NAMES, "memo", "location"]
 const E1 = `e1.p1.${"A".repeat(40)}`
 

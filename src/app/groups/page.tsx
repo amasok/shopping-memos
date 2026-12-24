@@ -8,11 +8,14 @@ import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useCreateGroup, useGroups } from "@/hooks/data"
+import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
 import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-import { ChevronRight, LogIn, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
+import { TEXT_LIMITS } from "@/shared/schemas/limits"
+import { ChevronRight, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useState } from "react"
@@ -27,12 +30,13 @@ const GroupQrScanner = dynamic(
 const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
 
 export default function GroupsPage() {
-  const { user, isLoading: authLoading, login } = useAuth()
+  const { user, isLoading: authLoading } = useAuth()
   const { showError, showToast } = useToast()
   // グループの作成・参加はサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
   const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false)
   const [newGroupName, setNewGroupName] = useState("")
+  const nameRule = useFieldRule("groupName")
   const [isCreating, setIsCreating] = useState(false)
   const [isJoinSheetOpen, setIsJoinSheetOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState("")
@@ -45,15 +49,12 @@ export default function GroupsPage() {
 
   const isLoading = authLoading || isGroupsLoading
 
-  const handleLogin = async () => {
-    await login()
-  }
-
   const createGroup = useCreateGroup()
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user || !newGroupName.trim()) return
+    if (!nameRule.check(newGroupName.trim())) return
 
     setIsCreating(true)
     try {
@@ -118,24 +119,7 @@ export default function GroupsPage() {
       <AppLayout showBottomNav={false}>
         <Header title="グループ管理" showBackButton backHref="/settings" />
         <PageContainer>
-          <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
-            <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-blue-100">
-              <Users className="h-10 w-10 text-blue-600" />
-            </div>
-            <h2 className="mb-2 text-xl font-bold text-gray-900">
-              家族と共有しよう
-            </h2>
-            <p className="mb-6 max-w-xs text-gray-600">
-              グループを作成すると、家族やパートナーと買いたいものを共有できます
-            </p>
-            <Button className="w-full max-w-xs" onClick={handleLogin}>
-              <LogIn className="mr-2 h-5 w-5" />
-              ログイン
-            </Button>
-            <p className="mt-4 text-sm text-gray-500">
-              ログインするとグループ機能が使えます
-            </p>
-          </div>
+          <GroupLoginPrompt />
         </PageContainer>
       </AppLayout>
     )
@@ -219,7 +203,12 @@ export default function GroupsPage() {
             label="グループ名"
             name="groupName"
             value={newGroupName}
-            onChange={(e) => setNewGroupName(e.target.value)}
+            maxLength={TEXT_LIMITS.groupName}
+            onChange={(e) => {
+              setNewGroupName(e.target.value)
+              nameRule.clear()
+            }}
+            error={nameRule.error ?? undefined}
             placeholder="例: 田中家"
             autoFocus
             data-testid="group-create-name-input"

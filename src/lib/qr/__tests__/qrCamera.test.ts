@@ -144,14 +144,20 @@ describe("startQrCamera", () => {
   })
 
   it("調べている間に閉じたら、読めた文字列を渡さない", async () => {
-    let found: (codes: { rawValue: string }[]) => void = () => {}
-    const detect = stubDetector(() => new Promise((resolve) => (found = resolve)))
-    const stop = start()
-    await vi.waitFor(() => expect(detect).toHaveBeenCalled())
-    stop()
-    found([{ rawValue: TEXT }])
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(handlers.onText).not.toHaveBeenCalled()
-    expect(detect).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      let found: (codes: { rawValue: string }[]) => void = () => {}
+      const detect = stubDetector(() => new Promise((resolve) => (found = resolve)))
+      const stop = start()
+      await vi.waitFor(() => expect(detect).toHaveBeenCalled())
+      stop()
+      found([{ rawValue: TEXT }])
+      // 次のコマを調べるはずの時刻も過ぎる
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(handlers.onText).not.toHaveBeenCalled()
+      expect(detect).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

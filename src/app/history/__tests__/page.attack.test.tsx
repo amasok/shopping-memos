@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -99,5 +99,37 @@ describe("購入履歴の書き込みの失敗 (attack)", () => {
     fireEvent.click(await screen.findByTestId("history-delete-confirm"))
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("削除できませんでした"))
     expect(screen.getAllByRole("alert")).toHaveLength(1)
+  })
+})
+
+/** 1 回目は成功し、2 回目からは、もう履歴にないので失敗する（端末の DB のリポジトリと同じ） */
+const succeedOnce = () => vi.fn().mockResolvedValueOnce({ success: true }).mockRejectedValue(new Error("履歴が見つかりません"))
+const press = (testId: string, times: number) =>
+  act(async () => {
+    // 描き直す前に続けて押す
+    for (let i = 0; i < times; i++) screen.getByTestId(testId).click()
+  })
+
+describe("購入履歴の操作の連打（#388）", () => {
+  it("「リストに戻す」を連打しても 1 回だけ戻し、成功したのに失敗の知らせを出さない", async () => {
+    h.revertHistory.mockReset().mockImplementation(succeedOnce())
+    renderPage()
+    await press("history-revert-h1", 3)
+    // 戻し終わったが、画面がまだ移っていない（履歴の一覧にも残っている）
+    await press("history-revert-h1", 1)
+    expect(h.revertHistory).toHaveBeenCalledTimes(1)
+    expect(h.push.mock.calls).toEqual([["/lists"]])
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("削除の確認の「削除する」を連打しても 1 回だけ消し、成功したのに失敗の知らせを出さない", async () => {
+    h.deleteHistory.mockReset().mockImplementation(succeedOnce())
+    renderPage()
+    fireEvent.click(screen.getByTestId("history-delete-h1"))
+    await press("history-delete-confirm", 3)
+    // 確認が閉じる動きの間
+    await press("history-delete-confirm", 1)
+    expect(h.deleteHistory.mock.calls).toEqual([["h1"]])
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })

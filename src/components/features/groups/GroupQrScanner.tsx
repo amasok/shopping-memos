@@ -158,8 +158,7 @@ export function GroupQrScanner({
       )
     case "notReady":
       return titled(
-        // 準備の画面を Esc で閉じるときに、後ろのシートまで閉じない
-        <div className="space-y-4" onKeyDown={(event) => event.stopPropagation()} data-testid="qr-scan-not-ready">
+        <div className="space-y-4" data-testid="qr-scan-not-ready">
           <p className="text-sm text-gray-700">先に、グループの暗号化の準備をしてください</p>
           <GroupEncryptionSetup
             userId={userId}

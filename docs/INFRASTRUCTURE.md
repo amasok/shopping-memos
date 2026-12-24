@@ -23,15 +23,16 @@
 │  │             │                                           │
 │  │ - App Code  │         ┌─────────────────────────┐       │
 │  └─────────────┘         │ Production (main)       │       │
-│                          │ Preview (develop/PR)    │       │
+│                          │ Preview (develop)       │       │
 │                          └───────────┬─────────────┘       │
 └──────────────────────────────────────┼─────────────────────┘
                                        │
                           ┌────────────┴────────────┐
                           │                         │
                     ┌─────▼─────┐           ┌──────▼──────┐
-                    │   Neon    │           │ Google OAuth│
-                    │ (Postgres)│           │ (認証)      │
+                    │   Neon    │           │ Resend・    │
+                    │ (Postgres)│           │ Turnstile・ │
+                    │           │           │ Upstash     │
                     └───────────┘           └─────────────┘
 ```
 
@@ -40,7 +41,7 @@
 | 比較項目 | Neon | Supabase |
 |---------|------|----------|
 | PostgreSQL | ✅ | ✅ |
-| 認証機能 | ❌ (不要、NextAuth使用) | ✅ (過剰) |
+| 認証機能 | ❌ (不要、Better Auth を使用) | ✅ (過剰) |
 | リアルタイム | ❌ (不要) | ✅ (過剰) |
 | ストレージ | ❌ (不要) | ✅ (過剰) |
 | ブランチング | ✅ 対応 | ❌ |
@@ -97,14 +98,13 @@ Neon Project (1つ)
 - [Neon Branching](https://neon.com/docs/introduction/branching)
 - [Neon Free Tier](https://neon.com/docs/introduction/plans)
 
-### 2.3 Google Cloud (OAuth認証)
+### 2.3 そのほかのサービス
 
-| 項目 | 値 |
+| サービス | 用途 |
 |------|-----|
-| プラン | **無料** |
-| 用途 | OAuth 2.0 認証のみ |
-
-**管理方法:** Google Cloud Console (https://console.cloud.google.com)
+| Resend | ログインのコード・知らせのメールの送信（6.5） |
+| Cloudflare | Turnstile（コードの送信の bot 対策。6.5）と、独自ドメインの DNS |
+| Upstash Redis | 回数の制限（なければメモリで数える） |
 
 ---
 
@@ -116,23 +116,19 @@ Neon Project (1つ)
 |------|---------|-----|------|
 | Production | main | list.kounoco.net（shopping-memos.vercel.app は 308 でここへ移る） | 本番環境 |
 | Preview | develop | list-dev.kounoco.net（#347。前からの vercel.app の URL も開けるが、ログインはできない） | 開発検証 |
-| PR Preview | feature/* | (自動生成) | PR単位の検証 |
+
+Vercel がデプロイするのは main と develop だけ（`vercel.json`）。
 
 ### 3.2 環境変数
 
 | 変数名 | 説明 | 環境 | 管理方法 |
 |--------|------|------|----------|
-| `POSTGRES_URL` | DB接続文字列 (pooled) | 全環境 | Neon連携で自動設定 |
-| `POSTGRES_URL_NON_POOLING` | 直接接続 (マイグレーション用) | 全環境 | Neon連携で自動設定 |
 | `DATABASE_URL` | アプリ用DB接続文字列 | 全環境 | Vercelダッシュボード |
-| `NEXTAUTH_URL` | 認証コールバックURL | 環境別 | Vercelダッシュボード |
-| `AUTH_SECRET` | セッション暗号化キー（Auth.js v5 の正式な名前。`NEXTAUTH_SECRET` も互換で読まれる） | 全環境 | Vercelダッシュボード |
-| `GOOGLE_CLIENT_ID` | OAuth クライアントID | 全環境 | Vercelダッシュボード |
-| `GOOGLE_CLIENT_SECRET` | OAuth シークレット | 全環境 | Vercelダッシュボード |
+| `UPSTASH_REDIS_REST_URL`・`UPSTASH_REDIS_REST_TOKEN` | 回数の制限の Redis（なければメモリで数える） | 任意 | Vercelダッシュボード |
+
+ログイン・メールの環境変数は 6.5、列の暗号化の鍵は `docs/operations/encryption-keys.md`。ローカルの開発の値は `.env.example` を写して作る。
 
 **設定場所:** Vercel Dashboard > Project > Settings > Environment Variables
-
-**`AUTH_SECRET` の今の設定:** 本番は `AUTH_SECRET`、Preview は今は `NEXTAUTH_SECRET` が入っている。Auth.js v5 は `AUTH_SECRET` を先に、無ければ `NEXTAUTH_SECRET` を読むので、どちらでも動く。新しく入れるときは `AUTH_SECRET` にする。
 
 ---
 
@@ -168,30 +164,11 @@ Neon Project (1つ)
 
 ### Phase 3: 環境変数設定
 
-Vercel Dashboard > Project > Settings > Environment Variables で設定：
+Vercel Dashboard > Project > Settings > Environment Variables で、3.2 の環境変数を設定する。
 
-| 変数名 | 値 | Target |
-|--------|-----|--------|
-| `AUTH_SECRET` | `openssl rand -base64 32` で生成 | Production, Preview |
-| `GOOGLE_CLIENT_ID` | Google Cloud Console から取得 | Production, Preview |
-| `GOOGLE_CLIENT_SECRET` | Google Cloud Console から取得 | Production, Preview |
-| `NEXTAUTH_URL`・`AUTH_URL` | 入れない（Vercel では、アクセスされたホストから決まる） | — |
+### Phase 4: DBマイグレーション
 
-### Phase 4: Google OAuth設定
-
-1. **Google Cloud Console確認**
-   - https://console.cloud.google.com/apis/credentials
-
-2. **リダイレクトURI追加**
-   - 本番: `https://list.kounoco.net/api/auth/callback/google`（JavaScript 生成元は `https://list.kounoco.net`）
-   - 以前の本番 `https://shopping-memos.vercel.app/api/auth/callback/google` は、リダイレクトのあとは使わない
-   - Preview: `https://*-shopping-memos.vercel.app/api/auth/callback/google`
-
-### Phase 5: DBマイグレーション
-
-```bash
-npx drizzle-kit push
-```
+develop・本番の DB の migration は CI が当てる（`AGENTS.md` の「CI が使う DB の接続先」）。`drizzle-kit push`（`npm run db:push`）はローカルの DB 専用で、develop・本番には使わない（記録が残らず、次の migrate が失敗する）。
 
 ---
 
@@ -201,11 +178,10 @@ npx drizzle-kit push
 
 | 情報 | 保管場所 |
 |------|---------|
-| Google OAuth認証情報 | Vercelダッシュボード |
-| AUTH_SECRET | Vercelダッシュボード |
-| DATABASE_URL | Vercelダッシュボード（Neon連携で自動） |
+| アプリの環境変数（6.5、暗号化の鍵、DATABASE_URL） | Vercelダッシュボード |
+| CI が使う DB の接続先 | GitHub Actions の secret（`AGENTS.md`） |
 
-**原則:** シークレットはGitにコミットしない。すべてVercelダッシュボードで管理。
+**原則:** シークレットはGitにコミットしない。
 
 ---
 
@@ -215,7 +191,6 @@ npx drizzle-kit push
 |---------|--------|-----------|
 | Vercel | Hobby | **$0** |
 | Neon | Free | **$0** |
-| Google Cloud | OAuth only | **$0** |
 | GitHub | Free | **$0** |
 | **合計** | | **$0** |
 
@@ -232,7 +207,7 @@ npx drizzle-kit push
 
 ## 6.5 メールのコードでのログイン（Better Auth・Resend・Turnstile。#61 A3a）
 
-AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google OAuth の値（`AUTH_SECRET`（Preview は `NEXTAUTH_SECRET`）・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`）は、Auth.js のデプロイに Promote で戻せるよう、A6（contract）まで消さない。
+Auth.js と Google ログインの環境変数（`AUTH_SECRET`・`NEXTAUTH_SECRET`・`NEXTAUTH_URL`・`AUTH_URL`・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`）は、どのコードも読まない。新しく入れない。
 
 ### Vercel の環境変数
 
@@ -251,40 +226,23 @@ AR1b（A3a・A3b・A4）のリリースの前に、次をそろえる。Google O
 | `EMAIL_FROM` | `買い物メモ <noreply@mail.kounoco.net>` | ○ | ○ |
 | `EMAIL_RECIPIENT_ALLOWLIST` | 家族と開発者のアドレス（カンマ区切り） | 設定しない | ○（必須） |
 | `OTP_ALERT_EMAIL` | 送信数のアラートの宛先（A3b） | ○（必須。起動時に確かめる） | 任意 |
-| `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | A5b が main に出るリリースから `true`（それまでは入れない） | `true`（#347。`BETTER_AUTH_URL` が `vercel.app` の URL のままなら起動時に止まる） |
+| `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | `true` | `true`（#347。`BETTER_AUTH_URL` が `vercel.app` の URL のままなら起動時に止まる） |
 | `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可）。Preview は `list-dev.kounoco.net` | パスキーを有効にするとき必須 | パスキーを有効にするとき必須 |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
-- `NEXTAUTH_URL`・`AUTH_URL` は今までどおり入れない（Better Auth は `BETTER_AUTH_URL` だけを読む）
 - パスキー（#61 A5・#347）: Preview では、固定のドメイン `list-dev.kounoco.net` でだけ有効にできる（`vercel.app` の URL はデプロイごとに変わり、登録したパスキーが使えなくなるため、起動時に止める）。Preview の 3 つ（`BETTER_AUTH_URL`・`PASSKEY_RP_ID`・`NEXT_PUBLIC_PASSKEY_ENABLED`）は一緒に入れ、一緒に戻す。本番のドメインの下の名前（`*.list.kounoco.net`）は使わない（本番のパスキーを Preview の画面から求められるため）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
 - Preview の確認（#347）: ドメインを割り当てたら、環境変数を替える前に、`https://list-dev.kounoco.net` をログインしていないブラウザで開くと Vercel のログイン画面が出ることを確かめる（出なければ環境変数を替えない）。替えて再デプロイした後に、パスキーの登録とログインができること
 
-### ユーザーの作業
+### 外のサービスの設定
 
-- [ ] Cloudflare で Turnstile のウィジェットを 2 つ作り、ホストに `list.kounoco.net` を入れる。Preview はテスト用のキーを使う
+- Cloudflare で Turnstile のウィジェットを 2 つ作り、ホストに `list.kounoco.net` を入れる。Preview はテスト用のキーを使う
   - 1 つ目: 非表示（Invisible）。`TURNSTILE_SECRET_KEY`・`NEXT_PUBLIC_TURNSTILE_SITE_KEY`
   - 2 つ目: 狙われたアドレス用の対話型（A3b）。**1 つ目とは別のウィジェットとして作り、モードは Managed（必要なときに操作を求める）にする。Invisible にしない**（モードは Cloudflare の管理画面でしか決まらず、コードからは確かめられない）。`TURNSTILE_CHALLENGE_SECRET_KEY`・`NEXT_PUBLIC_TURNSTILE_CHALLENGE_SITE_KEY`。本番で 1 つ目と同じ値を入れると、起動時に止まる
-- [ ] Resend に `mail.kounoco.net` を追加し、表示される SPF・DKIM と DMARC（`p=none` から）を Cloudflare の DNS に登録して、検証を通す
-- [ ] Preview に Deployment Protection（Vercel Authentication）をかける（Preview は Turnstile がテスト用のキーで常に通るため）
-- [ ] `list.kounoco.net` の CNAME は DNS only（プロキシ OFF）のままにする。プロキシを ON にすると、IP がすべて Cloudflare のものになり、IP ごとの上限が全員で 1 つになる
-
-### AR1b の Preview の確認項目（PR の本文に写す）
-
-```markdown
-- [ ] ログイン画面に Google のボタンがなく、移行の案内が出る
-- [ ] 既存ユーザーの Gmail アドレス（許可リストに入れたもの）にコードが届き、ログインできる
-- [ ] ログイン後、既存のグループ・アイテム・リスト・履歴がそのまま見える（同じユーザーとして紐付いている）
-- [ ] 誤ったコードを 3 回入れると無効になり、再送できる。再送ボタンは 60 秒間押せない
-- [ ] ログアウトするとゲストモードに戻る
-- [ ] iPhone のホーム画面に追加した状態でも、コード入力でログインが完結する
-- [ ] 許可リスト外のアドレスでは、メールが届かない（画面の表示は同じ）
-- [ ] 偽の `x-real-ip`・`x-forwarded-for` を付けたコードの送信で、記録される IP（`otp_events.ip`・`rate_limits.key`）がクライアントの値にならない（例: `curl -X POST <Preview>/api/auth/email-otp/send-verification-otp -H 'origin: <Preview>' -H 'x-real-ip: 192.0.2.123' -H 'x-forwarded-for: 192.0.2.124' -H 'x-turnstile-token: x' -H 'content-type: application/json' -d '{"email":"<許可リストのアドレス>","type":"sign-in"}'` の後、Preview の DB で `select ip from otp_events order by created_at desc limit 1` と `select key from rate_limits order by last_request desc limit 1` が 192.0.2.123・192.0.2.124 でないこと。#306 からは `ip` は暗号文、`key` はハッシュで読めないので、代わりに、偽の値を変えて、60 秒以上あけて 2 回送り、行が 2 つ増えて、`select ip_hash, created_at from otp_events order by created_at desc limit 2` の 2 行が同じ値になること。IP が取れず `unknown` になっても同じ値になるので、同じ端末の回線を変えてもう 1 回送り、違う値になることも見る）
-- [ ] ブラウザの開発者ツールで、ログイン画面と Turnstile の CSP（Report-Only）の違反が出ない
-```
-
-（表示名の設定・すべての端末からログアウトは A4 の項目で足す）
+- Resend に `mail.kounoco.net` を追加し、表示される SPF・DKIM と DMARC（`p=none` から）を Cloudflare の DNS に登録して、検証を通す
+- Preview に Deployment Protection（Vercel Authentication）をかける（Preview は Turnstile がテスト用のキーで常に通るため）
+- `list.kounoco.net` の CNAME は DNS only（プロキシ OFF）のままにする。プロキシを ON にすると、IP がすべて Cloudflare のものになり、IP ごとの上限が全員で 1 つになる
 
 ---
 

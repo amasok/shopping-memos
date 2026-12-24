@@ -34,13 +34,15 @@ describe.skipIf(!TEST_DB_URL)("item_tags の索引（実 DB）", () => {
   })
   afterAll(() => sql?.end())
 
-  it("タグの ID だけで、索引を使って行を探せる", async () => {
-    const plan = await sql.begin(async (tx) => {
-      await tx`SET LOCAL enable_seqscan = off`
-      // 主キー (item_id, tag_id) を端から読む形も選ばせない
-      await tx`SET LOCAL enable_indexonlyscan = off`
-      return tx`EXPLAIN SELECT 1 FROM item_tags WHERE tag_id = 'x'`
+  // EXPLAIN は表の統計しだいで主キー (item_id, tag_id) と同点になり、選ばれる索引が変わる。索引の定義を見る
+  it("タグの ID だけで行を探せる索引が、使える状態である", async () => {
+    const [index] = await sql`
+      SELECT pg_get_indexdef(indexrelid) AS definition, indisvalid AS valid, indisready AS ready
+      FROM pg_index WHERE indexrelid = to_regclass('public.item_tags_tag_id_idx')`
+    expect(index).toEqual({
+      definition: "CREATE INDEX item_tags_tag_id_idx ON public.item_tags USING btree (tag_id)",
+      valid: true,
+      ready: true,
     })
-    expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toContain("item_tags_tag_id_idx")
   })
 })

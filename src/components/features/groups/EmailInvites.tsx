@@ -159,22 +159,19 @@ export function EmailInvites({
           </ul>
         </section>
       )}
-      {/* 確認を Esc で閉じるときに、後ろのシートまで閉じない */}
-      <div onKeyDown={(event) => event.stopPropagation()}>
-        <ConfirmDialog
-          isOpen={cancelling !== null}
-          onClose={() => setCancelling(null)}
-          onConfirm={() => {
-            const inviteId = cancelling?.id
-            if (inviteId) void run(setListError, async () => void (await api.groupInvites.cancel({ groupId, inviteId })))
-          }}
-          title="招待を取り消す"
-          message={`${cancelling?.email ?? ""} への招待を取り消しますか？届いている参加の申し込みもなくなります。`}
-          confirmLabel="取り消す"
-          cancelLabel="閉じる"
-          confirmVariant="danger"
-        />
-      </div>
+      <ConfirmDialog
+        isOpen={cancelling !== null}
+        onClose={() => setCancelling(null)}
+        onConfirm={() => {
+          const inviteId = cancelling?.id
+          if (inviteId) void run(setListError, async () => void (await api.groupInvites.cancel({ groupId, inviteId })))
+        }}
+        title="招待を取り消す"
+        message={`${cancelling?.email ?? ""} への招待を取り消しますか？届いている参加の申し込みもなくなります。`}
+        confirmLabel="取り消す"
+        cancelLabel="閉じる"
+        confirmVariant="danger"
+      />
     </div>
   )
 }

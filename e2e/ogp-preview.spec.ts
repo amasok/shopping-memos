@@ -150,9 +150,10 @@ test.describe("OGPプレビュー", () => {
     // OGPカードは1件のみ表示される
     await expect(page.locator("[data-testid='ogp-preview']")).toHaveCount(1)
 
-    // 最初のURLに対してのみAPIが呼ばれる
-    await page.waitForTimeout(500)
-    expect([...requestedUrls]).toEqual(["https://first.com"])
+    // 最初のURLに対してのみAPIが呼ばれる。
+    // 目印のリクエストを最後に送る。ほかの URL のリクエストが出ていれば、目印より先に届いている
+    await page.evaluate(() => fetch("/api/ogp?url=https://last.example").then((res) => res.text()))
+    expect([...requestedUrls]).toEqual(["https://first.com", "https://last.example"])
   })
 
   test("L-8: ItemFormでOGP取得に失敗したときはドメインとURLだけのカードが表示される（#140）", async ({ page }) => {

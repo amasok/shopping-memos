@@ -1,3 +1,4 @@
+import { hasDummyMarker, isDeployed, isVercelDeployment, type Env } from "@/infrastructure/env/deployment"
 import { z } from "@/shared/schemas/z"
 
 /**
@@ -8,7 +9,7 @@ import { z } from "@/shared/schemas/z"
  * - ローカルの開発では、欠けた値を開発用の値と Cloudflare の Turnstile のテスト用のキー（常に成功）で埋める
  * - 本番（VERCEL_ENV=production）では Turnstile のテスト用のキーを拒否する（Preview と E2E では使う）
  * - Vercel（production・preview）では、URL は https だけ（Cookie の Secure は baseURL の https で決まる）。
- *   CI・開発用の既知のダミー（not-for-production・dev-only を含む値）の secret・鍵も拒否する
+ *   テスト・CI・開発用の既知のダミー（hasDummyMarker の印を含む値）の secret・鍵も拒否する
  *
  * - パスキー（#61 A5 の D3）: NEXT_PUBLIC_PASSKEY_ENABLED が "true" のときだけ有効。RP ID は PASSKEY_RP_ID で固定し、
  *   BETTER_AUTH_URL のホスト名と完全に一致させる（親のドメインも認めない）。Preview では、固定のドメイン（vercel.app 以外）のときだけ
@@ -16,8 +17,6 @@ import { z } from "@/shared/schemas/z"
  *
  * エラーのメッセージには環境変数の名前だけを書き、値は書かない
  */
-
-type Env = Record<string, string | undefined>
 
 export interface AuthEnv {
   secret: string
@@ -50,8 +49,6 @@ const DEV_SECRET = "dev-only-better-auth-secret-do-not-use-in-production"
 const DEV_OTP_EVENT_HMAC_KEY = "dev-only-otp-event-hmac-key-do-not-use-in-production"
 
 const KEY_MIN_LENGTH = 32
-/** CI・E2E・開発用のダミーの値に付けている印。Vercel で使われたら貼り間違い */
-const DUMMY_MARKERS = /not-for-production|dev-only|e2e-ci-only|e2e-local/i
 
 const blankToUndefined = z
   .string()
@@ -131,10 +128,6 @@ function baseURLIsHttps(url: string | undefined): boolean {
   return url?.startsWith("https://") ?? false
 }
 
-function isDeployed(env: Env): boolean {
-  return Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== "development") || env.NODE_ENV === "production"
-}
-
 export function resolveAuthEnv(env: Env): AuthEnv {
   const parsed = envSchema.safeParse(env)
   if (!parsed.success) {
@@ -198,14 +191,14 @@ export function resolveAuthEnv(env: Env): AuthEnv {
     }
   }
 
-  if (env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview") {
+  if (isVercelDeployment(env)) {
     const bad: string[] = []
     if (!baseURLIsHttps(v.BETTER_AUTH_URL)) bad.push("BETTER_AUTH_URL")
     if ((v.BETTER_AUTH_TRUSTED_ORIGINS ?? []).some((o) => !o.startsWith("https://"))) {
       bad.push("BETTER_AUTH_TRUSTED_ORIGINS")
     }
-    if (DUMMY_MARKERS.test(secret)) bad.push("BETTER_AUTH_SECRET")
-    if (DUMMY_MARKERS.test(otpEventHmacKey)) bad.push("OTP_EVENT_HMAC_KEY")
+    if (hasDummyMarker(secret)) bad.push("BETTER_AUTH_SECRET")
+    if (hasDummyMarker(otpEventHmacKey)) bad.push("OTP_EVENT_HMAC_KEY")
     if (bad.length > 0) {
       throw new AuthConfigError(`Vercel では https の URL と本番用の鍵が必要です: ${bad.join(", ")}`)
     }

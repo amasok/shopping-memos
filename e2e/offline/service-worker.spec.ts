@@ -120,6 +120,15 @@ test.describe("Service Worker (O1)", () => {
     await expect(page.locator("body")).not.toBeEmpty()
   })
 
+  test("未訪問のリストの作成画面（/lists/new?itemIds=…）もオフラインで開ける（/~offline にならない。#388）", async ({ page, context }) => {
+    await waitForControl(page)
+    await context.setOffline(true)
+    await page.goto("/lists/new?itemIds=never-visited-a,never-visited-b")
+    await expect(page.getByTestId("item-selector-submit")).toBeVisible()
+    await expect(page.getByText("オフラインです")).toHaveCount(0)
+    await expect(page).toHaveURL(/\/lists\/new\?itemIds=never-visited-a,never-visited-b$/)
+  })
+
   test("O2: ゲストが作ったリストの詳細を、オフラインでも開いて、チェックでき、リロード後も残る", async ({ page, context }) => {
     await waitForControl(page)
     const list = createList({ name: "オフライン確認リスト" })
