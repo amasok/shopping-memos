@@ -22,6 +22,7 @@ import { emptyResponse, hasValidToken, jsonResponse, readJsonBody } from "../mai
  * - AUTH_INVESTIGATION_TOKEN が未設定・32 文字未満・MAINTENANCE_TOKEN と同じ値か、要求のトークンが違えば 404。
  *   書き戻しのトークン（件数だけを見られる）で、中身を見られないようにする
  * - 見たことを auth_record_views に記録してから返す。記録できなければ中身のない 500
+ * - 退会した人の残っているログイン履歴も返し、その行に departed: true を付ける（#360 の D7）
  * - ログには、エラーの種類と、見つからない問い合わせがあったことだけを出す（メールアドレス・理由・IP は出さない）
  *
  * 流し方は scripts/auth-investigation.sh と docs/operations/auth-investigation.md

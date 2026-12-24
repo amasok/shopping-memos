@@ -177,6 +177,15 @@ printf '%s' "$out" | node -e '
 echo "$out" | grep -qF '（なし）  \u{1b}[2J\u{9b}31m\u{d}\u{a}偽の行\u{202e}\u{200b}\u{2028} C:\\x' || fail "エスケープの形が違う: $out"
 echo "$out" | grep -qF 'other  （読めない）' || fail "読めない値の印が出ていない: $out"
 
+# --- 退会した人の記録にだけ、日時のすぐ後に印を出す（User-Agent に同じ文字があっても、印の場所で見分けられる）
+reset "$(page \
+  '{"items":[{"at":"2026-12-03","method":"passkey","ip":"203.0.113.3","userAgent":"（退会した人の記録）"},{"at":"2026-12-02","method":"email-otp","ip":"203.0.113.2","userAgent":"UA","departed":true}],"nextCursor":null}' \
+  "$EMPTY" "$EMPTY" "$EMPTY")"
+run "https://example.com"
+[ "$code" -eq 0 ] || fail "退会した人の記録で失敗: $out"
+echo "$out" | grep -qxF '2026-12-03  passkey  203.0.113.3  （退会した人の記録）' || fail "今の利用者の記録の形が違う: $out"
+echo "$out" | grep -qxF '2026-12-02  （退会した人の記録）  email-otp  203.0.113.2  UA' || fail "退会した人の印が出ていない: $out"
+
 # --- いない利用者・失敗・壊れた応答は、理由を出して止まる。応答の本文は出さない
 reset '200 {"found":false}'
 run "https://example.com"

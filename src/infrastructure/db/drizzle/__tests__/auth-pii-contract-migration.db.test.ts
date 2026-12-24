@@ -167,7 +167,8 @@ describe.skipIf(!TEST_DB_URL)("平文の残った DB に migration 0013 を当�
         VALUES (${id}, ${repo.hashEmail(old.email)}, ${IP}, ${kind}, ${new Date(Date.now() - ago).toISOString().replace("Z", "")})`
     }
     freshBefore = (await sql`SELECT * FROM auth_sessions WHERE user_id = ${fresh.userId}`)[0]
-    await applyMigration(sql, TARGET_TAG)
+    // 今のコードを動かすので、0013 の後の migration も続けて当てる
+    for (const entry of journal.entries.filter((e) => e.idx >= target!.idx)) await applyMigration(sql, entry.tag)
   })
 
   afterAll(async () => {
@@ -243,9 +244,7 @@ describe.skipIf(!TEST_DB_URL)("平文の残った DB に migration 0013 を当�
       await purgeAuthRecords(db, new Date(Date.now() + 2 * DAY))
       expect(await sql`SELECT id FROM otp_events WHERE id = 'old'`).toHaveLength(0)
       expect(await sql`SELECT id FROM otp_events WHERE id = 'locked'`).toHaveLength(1)
-      // この DB には、あとの migration で足すグループの招待の表（#300）がまだない。ほかの掃除は止まらない
-      const failures = log.mock.calls.map(([message]) => String(message)).filter((message) => !message.includes("グループの"))
-      expect(failures).toEqual([])
+      expect(log).not.toHaveBeenCalled()
     } finally {
       log.mockRestore()
     }

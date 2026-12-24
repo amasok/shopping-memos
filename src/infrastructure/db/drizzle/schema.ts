@@ -212,15 +212,16 @@ export const otpEvents = pgTable(
 /**
  * ログイン履歴（#306 の D5）。ログインに成功してセッションを作るたびに 1 件。不正ログインの調査で見るためだけに持つ
  * - ip・user_agent: 暗号文。IP が取れなければ 'unknown'、User-Agent がなければ空文字を暗号化する
+ * - user_id か email_hash のどちらか 1 つだけを持つ。退会した人の行は、user_id を外して
+ *   email_hash（users.email_hash の値）に替えて残す（#360 の D7）。user_id が残っている行は、利用者と一緒に消える
  * 保持は 90 日（loginHistoryPolicy.ts）
  */
 export const loginEvents = pgTable(
   "login_events",
   {
     id: text("id").primaryKey(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    emailHash: text("email_hash"),
     method: text("method").notNull(),
     ip: encryptedText("login_events", "ip").notNull(),
     userAgent: encryptedText("login_events", "user_agent").notNull(),
@@ -231,21 +232,22 @@ export const loginEvents = pgTable(
     // 期限の掃除に使う
     index("login_events_created_idx").on(table.createdAt),
     check("login_events_method_check", sql`${table.method} in ('email-otp', 'passkey', 'other')`),
+    check("login_events_subject_check", sql`(${table.userId} is null) <> (${table.emailHash} is null)`),
   ]
 )
 
 /**
  * 運営者が認証の記録を復号して見た記録（#306 の D7）
  * - reason: 見た理由。ip: 要求元。どちらも暗号文
+ * - user_id か email_hash のどちらか 1 つだけを持つ。退会した人の記録を見たときは email_hash（users.email_hash と同じ計算。#360 の D7）
  * 保持は 365 日（loginHistoryPolicy.ts）
  */
 export const authRecordViews = pgTable(
   "auth_record_views",
   {
     id: text("id").primaryKey(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    emailHash: text("email_hash"),
     reason: encryptedText("auth_record_views", "reason").notNull(),
     ip: encryptedText("auth_record_views", "ip").notNull(),
     createdAt: timestamp("created_at").notNull(),
@@ -254,7 +256,30 @@ export const authRecordViews = pgTable(
     index("auth_record_views_user_created_idx").on(table.userId, table.createdAt),
     // 全利用者の直近の閲覧の件数と、期限の掃除に使う
     index("auth_record_views_created_idx").on(table.createdAt),
+    check("auth_record_views_subject_check", sql`(${table.userId} is null) <> (${table.emailHash} is null)`),
   ]
+)
+
+/**
+ * 退会の申し込み（#360 の D2）。1 人に 1 つ。取り消すと行を消し、実行すると利用者と一緒に消える
+ * - executeAfter: 実行してよい時刻（申し込みの 7 日後。延びることがある）
+ * - groupChoices: オーナーのグループの行き先。読み書きのときに zod で確かめる（中の ID に外部キーはない）
+ * - warnedGroupIds: 鍵を持つ最後の人が抜けることを、残る人に知らせたグループ
+ * - environment: 申し込みを受けた環境（VERCEL_ENV。なければ local）。本番の写しの DB を使う Preview が、本番の申し込みを実行しないため
+ */
+export const accountDeletions = pgTable(
+  "account_deletions",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestedAt: timestamp("requested_at").notNull(),
+    executeAfter: timestamp("execute_after").notNull(),
+    groupChoices: jsonb("group_choices").notNull(),
+    warnedGroupIds: text("warned_group_ids").array().notNull(),
+    environment: text("environment").notNull(),
+  },
+  (table) => [index("account_deletions_execute_after_idx").on(table.executeAfter)]
 )
 
 /**

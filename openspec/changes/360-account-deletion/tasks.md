@@ -6,9 +6,9 @@
 
 触るファイル: `src/infrastructure/db/drizzle/schema.ts`・`migrations/`、`src/modules/identity/infrastructure/authRecordReader.ts`（`viewAuthRecords`・`readLogins`・`readViews`・`recordView`）、`src/app/api/maintenance/auth-records/route.ts`、`scripts/auth-investigation.sh`
 
-- [ ] 1.1 `account_deletions` を足し、`login_events`・`auth_record_views` に `email_hash`・`user_id` の NULL・CHECK を足す migration を 1 つ作る。`migrate-production.yml` の `Check migrations are expand-only` と同じ確認を手元で通す。前の形の INSERT（`user_id` だけ）が migration の後も通ることを DB のテストで確かめる
-- [ ] 1.2 調査の読み取りで、退会した人の履歴を HMAC で引き、印を付け、閲覧を記録する（「退会した人のログイン履歴も見られる」「登録し直した人は前の履歴と今の履歴が分かる」「いない利用者なら見つからないと返す」「見たことが記録に残る」「500 件を超える記録も最初の 1 件まで見られる」）
-- [ ] 1.3 `scripts/auth-investigation.sh` と `_test.sh` で、印を「（退会した人の記録）」と出す。`docs/operations/auth-investigation.md` と、`encryption-keys.md` の `EMAIL_LOOKUP_KEY` の注意を直す
+- [x] 1.1 `account_deletions` を足し、`login_events`・`auth_record_views` に `email_hash`・`user_id` の NULL・CHECK を足す migration を 1 つ作る。`migrate-production.yml` の `Check migrations are expand-only` と同じ確認を手元で通す。前の形の INSERT（`user_id` だけ）が migration の後も通ることを DB のテストで確かめる
+- [x] 1.2 調査の読み取りで、退会した人の履歴を HMAC で引き、印を付け、閲覧を記録する（「退会した人のログイン履歴も見られる」「登録し直した人は前の履歴と今の履歴が分かる」「いない利用者なら見つからないと返す」「見たことが記録に残る」「500 件を超える記録も最初の 1 件まで見られる」）
+- [x] 1.3 `scripts/auth-investigation.sh` と `_test.sh` で、印を「（退会した人の記録）」と出す。`docs/operations/auth-investigation.md` と、`encryption-keys.md` の `EMAIL_LOOKUP_KEY` の注意を直す
 
 ## 段階 2: 退会の規則と実行
 
