@@ -40,6 +40,7 @@ vi.mock("@/components/features/settings/AccountActions", () => ({
 }))
 vi.mock("@/components/features/settings/PasskeySection", () => ({ PasskeySection: () => null }))
 vi.mock("@/components/features/settings/EncryptionSection", () => ({ EncryptionSection: () => null }))
+vi.mock("@/components/features/settings/McpTokenSection", () => ({ McpTokenSection: () => null }))
 vi.mock("@/components/pwa/InstallPrompt", () => ({ InstallPrompt: () => null }))
 const push = vi.hoisted(() => vi.fn())
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
