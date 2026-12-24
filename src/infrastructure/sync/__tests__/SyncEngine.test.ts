@@ -626,6 +626,39 @@ describe("SyncEngine.pull", () => {
     expect(await getMeta(database, "cursor")).toBe("new")
   })
 
+  it("リストの商品は、groupId がリストとずれていても、抜けたグループのリストのものだけを消し、未送信の変更は残す", async () => {
+    const at = new Date(0)
+    const list = (n: number, groupId?: string) => ({ id: uuid(n), name: "l", status: "in_progress" as const, groupId, createdAt: at, updatedAt: at })
+    const entry = (n: number, listId: string, groupId?: string) => ({
+      id: uuid(n), listId, name: "e", quantity: 1, tagIds: [], groupId, checked: false, createdAt: at, updatedAt: at,
+    })
+    await setMeta(database, "cursor", "old")
+    await setMeta(database, "groupIds", ["g1", "g2"])
+    await database.lists.bulkAdd([list(1, "g1"), list(2, "g2"), list(3)])
+    await database.listItems.bulkAdd([
+      entry(11, uuid(1), "g1"),
+      entry(12, uuid(1)), // 抜けたグループのリストにある、ずれた行
+      entry(13, uuid(1), "g2"),
+      entry(14, uuid(9), "g1"), // リストのない行
+      entry(21, uuid(2), "g2"),
+      entry(22, uuid(2), "g1"), // 残るリストにある、ずれた行（まだ読める）
+      entry(31, uuid(3), "g1"),
+      entry(32, uuid(3)),
+    ])
+    // サーバーに届かず、未送信のまま残る変更
+    const unsent = op(1, { entity: "listItem", entityId: uuid(12), patch: { checked: true } })
+    await database.syncQueue.add(unsent)
+    const push = vi.fn(async (input: SyncPushInput): Promise<SyncPushOutput> => ({
+      serverTime: SERVER_TIME,
+      results: input.operations.map((o) => ({ opId: o.opId, status: "rejected" as const, reason: "forbidden" })),
+    }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage({ memberships: { groupIds: ["g2"] } })) } })
+    await instance.sync()
+    expect((await database.listItems.toArray()).map((e) => e.id).sort()).toEqual([21, 22, 31, 32].map(uuid))
+    expect((await database.lists.toArray()).map((l) => l.id).sort()).toEqual([2, 3].map(uuid))
+    expect(await queue()).toEqual([expect.objectContaining({ id: unsent.id, entityId: unsent.entityId, patch: unsent.patch })])
+  })
+
   it("壊れたカーソル（BAD_REQUEST）は捨て、次の同期で最初から取る", async () => {
     await setMeta(database, "cursor", "broken")
     vi.spyOn(console, "error").mockImplementation(() => {})
