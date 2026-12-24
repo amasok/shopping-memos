@@ -1,6 +1,7 @@
 /// <reference lib="esnext" />
 /// <reference lib="webworker" />
 import { Serwist, type PrecacheEntry, type SerwistGlobalConfig } from "serwist"
+import { CLIENT_ONLY_QUERY_NAMES } from "@/lib/routes"
 import { isStaleAppCache } from "@/lib/sw/config"
 import { handlePush, openNotices, PUSH_SUPPORT_MESSAGE, type PushScope } from "@/lib/sw/pushMessages"
 import { SKIP_WAITING_MESSAGE, USER_DB_VERSION, USER_DB_VERSION_MESSAGE } from "@/lib/sw/version"
@@ -22,10 +23,10 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching,
-  // プリキャッシュの HTML にユーザー固有のデータは入らない。クエリ（/lists/detail?id=…、/lists/new?groupId=…）が違っても
+  // プリキャッシュの HTML にユーザー固有のデータは入らない。画面のクエリ（/lists/detail?id=… など。@/lib/routes）が違っても
   // 同じシェルを返す。既定の utm_ / fbclid も維持する
   precacheOptions: {
-    ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^id$/, /^groupId$/],
+    ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, ...CLIENT_ONLY_QUERY_NAMES.map((name) => new RegExp(`^${name}$`))],
   },
   fallbacks: {
     entries: [

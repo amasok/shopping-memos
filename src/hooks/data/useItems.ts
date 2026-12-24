@@ -1,7 +1,7 @@
 "use client"
 
 import { useCatalogSource } from "./useCatalogSource"
-import { useStoreQuery } from "./useStoreQuery"
+import { isStoreLoading, useStoreQuery } from "./useStoreQuery"
 import { queryItems } from "./catalogQueries"
 
 interface UseItemsOptions {
@@ -20,7 +20,7 @@ interface UseItemsOptions {
 export function useItems(options: UseItemsOptions = {}) {
   const { groupId, tagIds, includePurchased = false, purchasedOnly = false, includeInActiveLists = false } = options
   const source = useCatalogSource()
-  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = source
+  const { store, selectedGroupId } = source
 
   // 実際に使用するgroupId
   // 明示的にgroupIdが渡された場合（undefinedでも）はそれを使用
@@ -45,8 +45,6 @@ export function useItems(options: UseItemsOptions = {}) {
 
   return {
     items: localItems ?? [],
-    isLoading: localItems === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {}, // Dexieはリアクティブなのでrefetch不要
+    isLoading: isStoreLoading(source, localItems),
   }
 }

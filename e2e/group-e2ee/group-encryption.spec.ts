@@ -105,11 +105,10 @@ test.describe("グループのデータの暗号化", () => {
     await prepareIfAsked(member.page)
     await expect(async () => {
       await member.page.goto(`/groups/${groupId}`)
-      await member.page.waitForLoadState("networkidle")
-      const names = await storedNames(member, groupId)
-      expect(names).toHaveLength(2)
-      // サーバーに平文が残らない
-      for (const name of names) expect(name).toMatch(/^e1\.g/)
+      // 切り替えは開いた画面の同期が進める。途中で開き直して止めないよう、サーバーに平文が残らなくなるまで待つ
+      await expect
+        .poll(() => storedNames(member, groupId), { timeout: 10_000 })
+        .toEqual([expect.stringMatching(/^e1\.g/), expect.stringMatching(/^e1\.g/)])
     }).toPass({ timeout: 90_000 })
 
     for (const person of [owner, member]) {

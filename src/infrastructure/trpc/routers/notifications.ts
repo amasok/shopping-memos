@@ -21,7 +21,7 @@ import {
   registerPushInputSchema,
   releasePushInputSchema,
 } from "@/shared/schemas/notifications"
-import { assertExpectedUser } from "../middleware/expectedUser"
+import { LOGIN_REQUIRED_MESSAGE } from "../error-format"
 import { rateLimit } from "../middleware/rateLimit"
 import { protectedProcedure, router } from "../server"
 
@@ -50,15 +50,12 @@ function hashEndpoint(endpoint: URL): string {
 /** お知らせのルーター（#376）。お知らせは、ログイン中の本人の行だけを扱う（利用者は ctx で決める） */
 export const notificationsRouter = router({
   /** 新しい順に 50 件と、まだ見ていない件数（対応が済んだものは数えない） */
-  list: protectedProcedure.input(listNoticesInputSchema).query(({ input, ctx }) => {
-    // 別のタブで利用者が替わったときに、今の利用者のお知らせを、前の利用者の画面に出さない
-    assertExpectedUser(ctx, input)
-    return listService.list(ctx.userId, MAX_LISTED_NOTICES, new Date())
-  }),
+  list: protectedProcedure
+    .input(listNoticesInputSchema)
+    .query(({ ctx }) => listService.list(ctx.userId, MAX_LISTED_NOTICES, new Date())),
 
   /** 一覧で見たものを、見たことにする。ほかの人の行や、ない行は、何もせず成功する（有無を分からせない） */
   markRead: protectedProcedure.input(markNoticesReadInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     return { updated: await repository.markRead(ctx.userId, input.notices, new Date()) }
   }),
 
@@ -70,7 +67,6 @@ export const notificationsRouter = router({
     .use(rateLimit(policies.pushRegister, "user"))
     .input(registerPushInputSchema)
     .mutation(async ({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
       const { p256dh, auth } = input
       const endpoint = parsePushEndpoint(input.endpoint)
       if (!endpoint || !isValidPushKeys({ p256dh, auth })) {
@@ -86,7 +82,7 @@ export const notificationsRouter = router({
           { endpoint: endpoint.href, p256dh, auth },
           { endpointHash: hashEndpoint(endpoint), environment: currentPushEnvironment(), now: new Date() }
         ))
-      if (!isRegistered) throw new TRPCError({ code: "UNAUTHORIZED", message: "ログインが必要です" })
+      if (!isRegistered) throw new TRPCError({ code: "UNAUTHORIZED", message: LOGIN_REQUIRED_MESSAGE })
       return { success: true }
     }),
 

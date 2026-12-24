@@ -1,5 +1,7 @@
 # バックエンドアーキテクチャ設計書
 
+> **当時の資料。** 今の作りとは違う。今の構成・データの流れ・表は [design-doc.md](./design-doc.md) を見る。認証は NextAuth ではなく Better Auth、`shopping` ルーターと `ShoppingService` はない。3.2 の「退会（#360）」だけは、後から書き足した今の内容。
+
 ## 1. 概要
 
 買い物メモアプリのバックエンドアーキテクチャを定義する。オフラインファーストPWAとしてのローカルDB（Dexie/IndexedDB）と、ログイン後のサーバー同期（PostgreSQL）を両立させる設計。

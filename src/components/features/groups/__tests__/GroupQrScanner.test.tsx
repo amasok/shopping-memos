@@ -36,10 +36,15 @@ vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ sync: state.sync, g
 vi.mock("../GroupEncryptionSetup", () => ({
   GroupEncryptionSetup: ({ onPrepared }: { onPrepared: () => void }) => {
     state.prepare = onPrepared
-    return <p>準備の部品</p>
+    return (
+      <dialog open>
+        <p>準備の部品</p>
+      </dialog>
+    )
   },
 }))
 
+import { BottomSheet } from "@/components/ui"
 import { GroupQrScanner } from "../GroupQrScanner"
 
 const { openQr, joinByQr } = server.api.groupInvites
@@ -214,13 +219,16 @@ describe("GroupQrScanner", () => {
 
   it("開くと見出しにフォーカスを移し、準備の画面の Esc は後ろのシートに届かない", async () => {
     identity = null
-    show()
+    const closeSheet = vi.fn()
+    renderWithQuery(
+      <BottomSheet isOpen onClose={closeSheet}>
+        <GroupQrScanner userId={USER} onJoined={onJoined} onClose={onClose} />
+      </BottomSheet>
+    )
     expect(screen.getByRole("heading", { name: "QR コードを読み取る" })).toHaveFocus()
-    const onWindowKey = vi.fn()
-    window.addEventListener("keydown", onWindowKey)
+    // 準備の画面（KeyDialog）は、開いている <dialog>
     fireEvent.keyDown(await screen.findByText("準備の部品"), { key: "Escape" })
-    window.removeEventListener("keydown", onWindowKey)
-    expect(onWindowKey).not.toHaveBeenCalled()
+    expect(closeSheet).not.toHaveBeenCalled()
   })
 
   it("閉じるとカメラを止める", async () => {

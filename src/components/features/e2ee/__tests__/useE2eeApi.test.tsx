@@ -11,6 +11,11 @@ const e2ee = vi.hoisted(() => ({
   getKeySet: { query: vi.fn(async () => null) },
   requestReset: { mutate: vi.fn(async () => ({})) },
   executeReset: { mutate: vi.fn(async () => ({ generation: 2 })) },
+  setup: { mutate: vi.fn(async () => ({ generation: 1 })) },
+  addWrap: { mutate: vi.fn(async () => {}) },
+  deleteWrap: { mutate: vi.fn(async () => {}) },
+  replaceRecovery: { mutate: vi.fn(async () => {}) },
+  cancelReset: { mutate: vi.fn(async () => {}) },
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
   const utils = { client: { e2ee } }
@@ -48,5 +53,26 @@ describe("useE2eeApi", () => {
     expect(e2ee.getKeySet.query).toHaveBeenCalledWith({ expectedUserId: "user-1" })
     expect(e2ee.requestReset.mutate).toHaveBeenCalledWith({ confirmation: "削除", expectedUserId: "user-1" })
     expect(e2ee.executeReset.mutate).toHaveBeenCalledWith({ expectedUserId: "user-1" })
+  })
+
+  it("鍵の準備・包みの変更・申し込みの取り消しにも、この画面の利用者の ID を付ける", async () => {
+    const client = new QueryClient()
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(() => useE2eeApi("user-1"), { wrapper })
+    const api = result.current
+    const expectedUserId = "user-1"
+    const setup = { generation: 1, authKeyHash: "h", recoveryWrap: "r", accountWrap: "a", passkeyWraps: [] }
+    await api.setup(setup)
+    await api.addWrap({ authKey: "k", credentialId: "c", wrapped: "w" })
+    await api.deleteWrap({ authKey: "k", wrapId: "id" })
+    await api.replaceRecovery({ authKey: "k", wrapped: "w" })
+    await api.cancelReset({ authKey: "k" })
+    expect(e2ee.setup.mutate).toHaveBeenCalledWith({ ...setup, expectedUserId })
+    expect(e2ee.addWrap.mutate).toHaveBeenCalledWith({ authKey: "k", credentialId: "c", wrapped: "w", expectedUserId })
+    expect(e2ee.deleteWrap.mutate).toHaveBeenCalledWith({ authKey: "k", wrapId: "id", expectedUserId })
+    expect(e2ee.replaceRecovery.mutate).toHaveBeenCalledWith({ authKey: "k", wrapped: "w", expectedUserId })
+    expect(e2ee.cancelReset.mutate).toHaveBeenCalledWith({ authKey: "k", expectedUserId })
   })
 })

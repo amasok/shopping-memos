@@ -2,7 +2,7 @@
 
 import { useCatalogSource } from "./useCatalogSource"
 import { queryList, queryListItems, queryLists } from "./shoppingQueries"
-import { useStoreQuery } from "./useStoreQuery"
+import { isStoreLoading, useStoreQuery } from "./useStoreQuery"
 
 interface UseListsOptions {
   groupId?: string
@@ -17,7 +17,8 @@ interface UseListsOptions {
  */
 export function useLists(options: UseListsOptions = {}) {
   const { groupId, status, includeCompleted = false, includeAllGroups = false } = options
-  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
+  const source = useCatalogSource()
+  const { store, selectedGroupId } = source
 
   // 実際に使用するgroupId
   // 明示的にgroupIdが渡された場合（undefinedでも）はそれを使用
@@ -33,9 +34,7 @@ export function useLists(options: UseListsOptions = {}) {
 
   return {
     lists: localLists ?? [],
-    isLoading: localLists === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {},
+    isLoading: isStoreLoading(source, localLists),
   }
 }
 
@@ -51,7 +50,8 @@ interface UseListsWithItemsOptions {
  */
 export function useListsWithItems(options: UseListsWithItemsOptions = {}) {
   const { status, includeCompleted = false } = options
-  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
+  const source = useCatalogSource()
+  const { store, selectedGroupId } = source
 
   // 実際に使用するgroupId
   const effectiveGroupId = "groupId" in options ? options.groupId : selectedGroupId
@@ -63,19 +63,17 @@ export function useListsWithItems(options: UseListsWithItemsOptions = {}) {
     [effectiveGroupId, status, includeCompleted]
   )
 
-  // ローカル（Dexie）クエリ - リストアイテム（該当グループのリストに紐づくもの）
+  // ローカル（Dexie）クエリ - リストアイテム（該当グループのリストに紐づくもの。リストを読み終えるまでは読まない）
   const localListItems = useStoreQuery(
-    store,
-    async (reader) => (localLists ? queryListItems(reader, localLists.map((list) => list.id)) : undefined),
+    localLists ? store : null,
+    (reader) => queryListItems(reader, (localLists ?? []).map((list) => list.id)),
     [localLists]
   )
 
   return {
     lists: localLists ?? [],
     listItems: localListItems ?? [],
-    isLoading: localLists === undefined || localListItems === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {},
+    isLoading: isStoreLoading(source, localLists, localListItems),
   }
 }
 
@@ -85,20 +83,31 @@ interface UseListOptions {
 
 /**
  * 買い物リスト詳細を取得するフック
+ *
+ * list が null で isLoading が false なら、リストは端末にない（「見つかりません」を出してよい。#388）。
+ * ないと言い切れない間（取り込みの前・最初の同期の前・鍵が閉じている間）は、読み込み中にする
  */
 export function useList(options: UseListOptions) {
   const { listId } = options
-  const { store, awaitingFirstSync, isAuthLoading } = useCatalogSource()
+  const source = useCatalogSource()
+  const { store, awaitingMerge } = source
 
   // ローカル（Dexie）クエリ
-  const localList = useStoreQuery(store, (reader) => queryList(reader, listId), [listId])
+  const localList = useStoreQuery(
+    store,
+    async (reader) => {
+      const list = await queryList(reader, listId)
+      // 鍵が閉じていれば KeyClosedError になり、読み込み中のまま（解除の画面が出る）
+      if (!list) reader.sealingKey?.()
+      return list
+    },
+    [listId]
+  )
   const localListItems = useStoreQuery(store, (reader) => queryListItems(reader, [listId]), [listId])
 
   return {
     list: localList ?? null,
     items: localListItems ?? [],
-    isLoading: localList === undefined || localListItems === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {},
+    isLoading: isStoreLoading(source, localList, localListItems) || (localList === null && awaitingMerge),
   }
 }

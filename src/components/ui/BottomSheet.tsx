@@ -1,11 +1,13 @@
 "use client"
 
 import { useKeyboardInsets } from "@/hooks/useKeyboardInsets"
+import { keepTabInside, useKeyLayer, useScrollLock } from "@/hooks/useOverlay"
 import { cn } from "@/lib/utils"
 import { X } from "lucide-react"
 import {
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -33,6 +35,9 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const [isVisible, setIsVisible] = useState(false)
   const [isAnimating, setIsAnimating] = useState(false)
+  const [opener, setOpener] = useState<Element | null>(null)
+  const titleId = useId()
+  const panelRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   // キーボードが出ている間は、見えている範囲の中にシートを置く（#368）
   const keyboard = useKeyboardInsets()
@@ -58,6 +63,8 @@ export function BottomSheet({
     setPrevIsOpen(isOpen)
     if (isOpen) {
       setIsVisible(true)
+      // 中身の autoFocus が移す前に覚える
+      setOpener(typeof document === "undefined" ? null : document.activeElement)
     } else {
       setIsAnimating(false)
     }
@@ -86,28 +93,25 @@ export function BottomSheet({
     }
   }, [isOpen, isVisible])
 
-  // ESCキーで閉じる
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        onClose()
-      }
-    }
-    window.addEventListener("keydown", handleEsc)
-    return () => window.removeEventListener("keydown", handleEsc)
-  }, [isOpen, onClose])
+  // 重なっているときは一番上のシートだけが受ける（#388）
+  useKeyLayer(isOpen, (e) => {
+    if (e.key === "Escape") onClose()
+    if (e.key === "Tab" && panelRef.current) keepTabInside(panelRef.current, e)
+  })
+  useScrollLock(isOpen)
 
-  // スクロール防止
+  // 開いたらフォーカスをシートに移し、閉じたら開いた所に戻す（#388）。
+  // 中身が自分でフォーカスを取ったとき（入力欄の autoFocus など）と、閉じるときに別の所へ移したときは、そのままにする
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden"
-    } else {
-      document.body.style.overflow = ""
-    }
+    const panel = panelRef.current
+    if (!isOpen || !panel) return
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
     return () => {
-      document.body.style.overflow = ""
+      const active = document.activeElement
+      const isLost = !active || active === document.body || panel.contains(active)
+      if (isLost && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
     }
-  }, [isOpen])
+  }, [isOpen, opener])
 
   const handleBackdropClick = (e: MouseEvent) => {
     if (e.target === e.currentTarget) {
@@ -129,8 +133,12 @@ export function BottomSheet({
       data-testid="bottom-sheet"
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        // 閉じる動きの間は、もうダイアログとして扱わない
+        {...(isOpen && { role: "dialog", "aria-modal": true, "aria-labelledby": title ? titleId : undefined })}
         className={cn(
-          "w-full max-w-lg rounded-t-2xl bg-white shadow-xl",
+          "w-full max-w-lg rounded-t-2xl bg-white shadow-xl focus:outline-none",
           "transform transition-transform duration-300 ease-out",
           "max-h-[85vh] overflow-hidden flex flex-col",
           isAnimating ? "translate-y-0" : "translate-y-full"
@@ -141,7 +149,7 @@ export function BottomSheet({
       >
         {/* ヘッダー */}
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-          <h2 className="text-lg font-semibold text-gray-900" data-testid="bottom-sheet-title">
+          <h2 id={titleId} className="text-lg font-semibold text-gray-900" data-testid="bottom-sheet-title">
             {title || ""}
           </h2>
           <button

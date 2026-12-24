@@ -37,6 +37,8 @@ export interface CatalogSource {
   store: LocalStore | null
   /** local で、ユーザー DB の初回の同期が一度も終わっていない（一覧は読み込み中にする） */
   awaitingFirstSync: boolean
+  /** ログイン中で、取り込み（merge）が終わっていない。ゲストの DB を読むので、行がなくても、ないとは言えない */
+  awaitingMerge: boolean
   /** 選んでいるグループ */
   selectedGroupId: string | undefined
   isAuthLoading: boolean
@@ -81,6 +83,7 @@ export function useCatalogSource(): CatalogSource {
     mode,
     store,
     awaitingFirstSync: mode === "local" && lastSyncAt === null,
+    awaitingMerge: !!user && !isMergeCompleted,
     selectedGroupId,
     isAuthLoading,
     afterWrite,

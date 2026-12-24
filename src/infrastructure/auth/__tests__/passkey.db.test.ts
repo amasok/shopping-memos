@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createSoftAuthenticator, type SoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
@@ -539,7 +540,6 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
 
   describe("暗号化の鍵の包みの競合と失敗（攻撃。#299）", () => {
     const WRAP = `w1.${Buffer.alloc(60, 7).toString("base64url")}`
-    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
     async function prepare() {
       const t = setup()
@@ -582,11 +582,9 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       await db.transaction(async (tx) => {
         await tx.execute(lock)
         const a = first()
-        a.catch(() => {})
-        await sleep(200)
+        await waitUntilBlocked(a)
         const b = second()
-        b.catch(() => {})
-        await sleep(200)
+        await waitUntilBlocked([a, b])
         results = Promise.allSettled([a, b])
       })
       return results
@@ -625,19 +623,26 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
 
     it("準備がパスキーを確かめた後に削除が来ても、削除は準備の終わりを待ち、包みは残らない", async () => {
       const c = await prepare()
-      // この利用者のパスキーの包みを入れる直前で待たせて、その間に削除を送る
+      // この利用者のパスキーの包みを入れる直前で、gate のロックを待たせて、その間に削除を送る
       const name = `attack_slow_${c.user.userId.replace(/[^A-Za-z0-9]/g, "")}`
+      const gate = `pg_advisory_xact_lock(hashtextextended('${name}', 0))`
       await client.unsafe(
-        `create function ${name}() returns trigger language plpgsql as $$ begin perform pg_sleep(0.4); return new; end $$`
+        `create function ${name}() returns trigger language plpgsql as $$ begin perform ${gate}; return new; end $$`
       )
       await client.unsafe(
         `create trigger ${name} before insert on e2ee_key_wraps for each row when (new.user_id = '${c.user.userId}' and new.kind = 'passkey') execute function ${name}()`
       )
       try {
-        const prepared = c.service.setup(c.user.userId, c.input)
-        await sleep(200)
-        const [, removed] = await Promise.all([prepared, c.remove()])
-        expect(removed.status).toBe(200)
+        let both!: Promise<[unknown, Response]>
+        await db.transaction(async (tx) => {
+          await tx.execute(drizzle.sql.raw(`select ${gate}`))
+          const prepared = c.service.setup(c.user.userId, c.input)
+          await waitUntilBlocked(prepared)
+          const removing = c.remove()
+          await waitUntilBlocked([prepared, removing])
+          both = Promise.all([prepared, removing])
+        })
+        expect((await both)[1].status).toBe(200)
       } finally {
         await client.unsafe(`drop function ${name}() cascade`)
       }

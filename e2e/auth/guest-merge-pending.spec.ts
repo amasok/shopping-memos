@@ -57,8 +57,8 @@ async function waitForGuestDb(page: Page) {
 }
 
 async function loginAndMerge(page: Page, email: string, options: { reloads: boolean }) {
-  await loginWithOtp(page, email)
-  await openHomeAndWaitForMerge(page, options)
+  const userId = await loginWithOtp(page, email)
+  await openHomeAndWaitForMerge(page, userId, options)
 }
 
 async function serverItemNames(page: Page): Promise<string[]> {
@@ -72,7 +72,8 @@ async function logout(page: Page) {
   // 確認のダイアログは送っていない変更を数えてから開く（#62 O9 の D4）。ダイアログの中のボタンを押す
   await page.getByRole("dialog").getByRole("button", { name: "ログアウト", exact: true }).click()
   await page.waitForURL("/")
-  await page.waitForLoadState("networkidle")
+  // ゲストの DB を読み終えて、空の一覧が出るまで待つ（読み込み中に見えないだけ、を通さない）
+  await expect(page.getByTestId("home-empty-state")).toBeVisible()
 }
 
 test("取り込めなかったものだけがアカウントごとに残り、ゲストの画面には出ず、別のアカウントでは送られず、破棄で消える", async ({ page }) => {

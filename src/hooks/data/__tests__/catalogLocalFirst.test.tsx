@@ -53,7 +53,9 @@ vi.mock("@/infrastructure/trpc/client", () => {
 })
 
 import { resolveCatalogMode, useCatalogSource } from "../useCatalogSource"
+import { queryItems } from "../catalogQueries"
 import { useItems } from "../useItems"
+import { useStoreQuery } from "../useStoreQuery"
 import { useTags } from "../useTags"
 import { useItemMutations } from "../useItemMutations"
 import { useGroups } from "../useGroups"
@@ -166,7 +168,11 @@ describe("ゲストの DB の準備（#183）", () => {
     const { result, rerender } = renderHook(() => ({ source: useCatalogSource(), items: useItems() }))
 
     expect(result.current.source.store).toBeNull()
-    await new Promise((r) => setTimeout(r, 50))
+    // 後から始めた、同じ DB の同じ読み込みが画面に届くまで待つ（一覧が読んでいれば、先に届いている）
+    const ready = { db: guestDb, clock: createClock(0), queue: false }
+    const other = renderHook(() => useStoreQuery(ready, (store) => queryItems(store, { groupId: undefined }), []))
+    await waitFor(() => expect(other.result.current?.map((i) => i.name)).toEqual(["以前のアイテム"]))
+    other.unmount()
     expect(result.current.items.isLoading).toBe(true)
     expect(result.current.items.items).toEqual([])
 

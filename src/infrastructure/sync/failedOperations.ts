@@ -2,10 +2,11 @@ import { openText, type OpeningGroupKeys, type RowKeys } from "@/infrastructure/
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, setMeta } from "@/lib/db/meta"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
+import { E2EE_TABLE_OF } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import type { SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
-import { E2EE_TABLE_OF, scopeOfOperation } from "./personalValues"
+import { scopeOfOperation } from "./personalValues"
 
 /**
  * 送信できなかった変更（キューの failed）の一覧・説明・破棄（#62 O9 の D8。sync「送信できなかった変更」）

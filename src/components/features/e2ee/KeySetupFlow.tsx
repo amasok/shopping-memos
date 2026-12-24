@@ -3,6 +3,7 @@
 import { useRef, useState } from "react"
 import { KeyRound } from "lucide-react"
 import { Button } from "@/components/ui/Button"
+import { useAuth } from "@/contexts/AuthContext"
 import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
@@ -12,7 +13,7 @@ import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { generateRecoveryKey, type Bytes } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { evaluatePrf } from "@/modules/e2ee/infrastructure/webauthnPrf"
-import { E2EE_ERRORS, type E2eeSetupInput } from "@/shared/schemas/e2ee"
+import { E2EE_ERRORS, SESSION_USER_CHANGED, type E2eeSetupInput } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, SettingsLink, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "./messages"
 import { RecoveryKeyConfirm, RecoveryKeyDisplay } from "./RecoveryKeySteps"
@@ -43,6 +44,7 @@ export interface KeySetupFlowProps {
  * 鍵は端末で作り、サーバーには包みとハッシュだけを送る。鍵が開くと、同期がデータの暗号化を始める
  */
 export function KeySetupFlow({ userId, api, onClose, onExisting, required = false }: KeySetupFlowProps) {
+  const { refresh } = useAuth()
   const { data: passkeyList } = authClient.useListPasskeys()
   const [step, setStep] = useState<Step>("intro")
   const [recoveryKey, setRecoveryKey] = useState("")
@@ -77,6 +79,14 @@ export function KeySetupFlow({ userId, api, onClose, onExisting, required = fals
     } else onClose(completed)
   }
 
+  /** 別のタブで利用者が替わっていた。準備を止めて、画面のほうを今の利用者に合わせる */
+  function stopForChangedUser(message: string) {
+    discardSecrets()
+    setError(message)
+    setStep("intro")
+    void refresh()
+  }
+
   /** 残っている鍵の組を読んで解除へ進む */
   async function openExisting() {
     setBusy(true)
@@ -85,8 +95,9 @@ export function KeySetupFlow({ userId, api, onClose, onExisting, required = fals
       const keySet = await api.getKeySet()
       if (keySet?.ready) onExisting(keySet)
       else setStep("intro")
-    } catch {
-      setError(E2EE_MESSAGES.network)
+    } catch (cause) {
+      if (serverErrorCode(cause) === SESSION_USER_CHANGED) stopForChangedUser(E2EE_MESSAGES.userChanged)
+      else setError(E2EE_MESSAGES.network)
     } finally {
       setBusy(false)
     }
@@ -109,8 +120,9 @@ export function KeySetupFlow({ userId, api, onClose, onExisting, required = fals
       recoverySecret.current = secret
       setRecoveryKey(text)
       setStep("recovery")
-    } catch {
-      setError(E2EE_MESSAGES.network)
+    } catch (cause) {
+      if (serverErrorCode(cause) === SESSION_USER_CHANGED) stopForChangedUser(E2EE_MESSAGES.userChanged)
+      else setError(E2EE_MESSAGES.network)
     } finally {
       setBusy(false)
     }
@@ -170,6 +182,10 @@ export function KeySetupFlow({ userId, api, onClose, onExisting, required = fals
       await api.setup(current.input)
     } catch (cause) {
       const code = serverErrorCode(cause)
+      if (code === SESSION_USER_CHANGED) {
+        stopForChangedUser(E2EE_MESSAGES.userChangedAfterRecovery)
+        return
+      }
       if (code === E2EE_ERRORS.keysExist || code === E2EE_ERRORS.keyOutdated) {
         discardSecrets()
         setStep("lost")

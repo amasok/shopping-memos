@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import type { SQL } from "drizzle-orm"
 import { PgDialect } from "drizzle-orm/pg-core"
-import { checkEntityAccess, findEntityScope } from "../infrastructure/entityAccess"
+import { findEntityScope } from "../infrastructure/entityAccess"
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 
 /**
@@ -45,30 +45,11 @@ describe("canAccessScope", () => {
   })
 })
 
-describe("checkEntityAccess", () => {
-  it("存在しないエンティティは not_found", async () => {
-    const executor = createExecutor([[]])
-    expect(await checkEntityAccess(executor, "item", "x", "u1")).toBe("not_found")
-  })
-
-  it("自分の個人アイテムは allowed", async () => {
-    const executor = createExecutor([[{ userId: "u1", groupId: null }]])
-    expect(await checkEntityAccess(executor, "item", "i1", "u1")).toBe("allowed")
-  })
-
-  it("他人の個人アイテムは denied", async () => {
-    const executor = createExecutor([[{ userId: "u2", groupId: null }]])
-    expect(await checkEntityAccess(executor, "tag", "t1", "u1")).toBe("denied")
-  })
-
-  it("非メンバーのグループのリストアイテムは denied", async () => {
-    const executor = createExecutor([[{ userId: "u2", groupId: "g1" }], []])
-    expect(await checkEntityAccess(executor, "listItem", "li1", "u1")).toBe("denied")
-  })
-
-  it("所属グループの履歴は allowed", async () => {
-    const executor = createExecutor([[{ userId: "u2", groupId: "g1" }], [{ id: "m1" }]])
-    expect(await checkEntityAccess(executor, "history", "l1", "u1")).toBe("allowed")
+describe("findEntityScope", () => {
+  it.each(["item", "tag", "list", "listItem"] as const)("%s は、行のスコープを返し、行がなければ null を返す", async (entity) => {
+    const scope = { userId: "u2", groupId: "g1" }
+    expect(await findEntityScope(createExecutor([[scope]]), entity, "x")).toEqual(scope)
+    expect(await findEntityScope(createExecutor([[]]), entity, "x")).toBeNull()
   })
 })
 

@@ -1,4 +1,5 @@
 import type { PushCategory } from "@/modules/notifications/domain/notificationKinds"
+import { NOTICES_PATH } from "@/lib/routes"
 import { ask, type MessageTarget } from "./ask"
 
 /**
@@ -13,7 +14,6 @@ export const NOTICES_CHANGED_MESSAGE = "NOTICES_CHANGED"
 /** SW が開いている画面に、お知らせの画面へ移るよう頼む。画面は、受けたらすぐ答えを返す */
 export const OPEN_NOTICES_MESSAGE = "OPEN_NOTICES"
 
-export const NOTICES_PATH = "/notifications"
 const OPEN_ANSWER_TIMEOUT_MS = 1_000
 
 /** ロック画面でほかの人が見ることもあるので、安全のお知らせと立場の変化は、中身を書かない */

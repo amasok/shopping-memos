@@ -85,8 +85,8 @@
 
 | 手続き | 認可 | 振る舞い |
 |---|---|---|
-| `notifications.list` | protected + `assertExpectedUser` | 自分の行を新しい順に 50 件、まだ見ていない件数を返す |
-| `notifications.markRead` | protected + `assertExpectedUser` | 一覧で受け取った `{ id, createdAt }` を 50 件まで。自分の行で、`created_at` が同じものだけに `read_at` を入れる。見た後に新しくなった行を、見たことにしない（時刻の前後で比べると、遅れてコミットされた行を見落とす）。`created_at` はミリ秒までにして、行き来で値を変えない |
+| `notifications.list` | protected（利用者を照合する） | 自分の行を新しい順に 50 件、まだ見ていない件数を返す |
+| `notifications.markRead` | protected（利用者を照合する） | 一覧で受け取った `{ id, createdAt }` を 50 件まで。自分の行で、`created_at` が同じものだけに `read_at` を入れる。見た後に新しくなった行を、見たことにしない（時刻の前後で比べると、遅れてコミットされた行を見落とす）。`created_at` はミリ秒までにして、行き来で値を変えない |
 
 - 認可は `ctx` の利用者で行い、`expectedUserId` は食い違いを断るだけに使う（別のタブで利用者が替わったとき、今の人のお知らせを前の人の画面に出さない）。`list` は、前の版の画面のために省略できる。ほかの人の行の ID を渡しても 0 件で、有無も分からない
 - **対応が済んだかは、行に書かず、読むときに調べる**。承認・断り・取り消し・期限切れ・脱退と道が多く、書き忘れが出るため。対応が要る 4 種類は、次があるときだけ「まだ」で、なければ `isDone: true` にし、件数にもホームにも入れない
@@ -125,7 +125,7 @@ VAPID の `sub`（連絡先）は、公開リポジトリの URL を定数で持
 | 手続き | 認可 | 振る舞い |
 |---|---|---|
 | `pushConfig` | protected | VAPID の公開鍵。使えなければ null |
-| `registerPush` | protected + `assertExpectedUser` + 1 時間に 60 回 | 送り先を確かめて入れる。同じ `endpoint_hash` があれば、今のセッション・鍵・環境に付け替える。同じ環境の中で 1 人 10 台を超えたら `registered_at` の古いものから消す |
+| `registerPush` | protected（利用者を照合する） + 1 時間に 60 回 | 送り先を確かめて入れる。同じ `endpoint_hash` があれば、今のセッション・鍵・環境に付け替える。同じ環境の中で 1 人 10 台を超えたら `registered_at` の古いものから消す |
 | `releasePush` | protected | `endpoint` の行を、だれの登録でも消す。送り先は推測できない長さの値で、知っているのはその端末だけ。前の人の登録を、今の人の端末から消せるようにするため |
 
 tRPC の `Context` に `sessionId` を足す。登録の途中でセッションが消えたら、外部キーで失敗し `UNAUTHORIZED` にする。

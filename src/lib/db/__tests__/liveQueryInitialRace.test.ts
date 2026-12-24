@@ -37,6 +37,7 @@ afterEach(async () => {
 function waitForResult<T>(querier: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 1000): Promise<T[]> {
   const seen: T[] = []
   return new Promise((resolve, reject) => {
+    // eslint-disable-next-line no-restricted-syntax -- 結果が届かなかったときの期限（届けばすぐ進む）
     const timer = setTimeout(() => {
       subscription.unsubscribe()
       reject(new Error(`期待した結果が届かなかった。届いた結果: ${JSON.stringify(seen)}`))
@@ -64,6 +65,7 @@ function waitForResult<T>(querier: () => Promise<T>, done: (value: T) => boolean
  */
 /** liveQuery の文脈（Dexie の PSD）の外で書き込む（readDone の続きは querier の文脈を引き継ぐため、タイマーで抜ける） */
 function outside<T>(write: () => Promise<T>): Promise<T> {
+  // eslint-disable-next-line no-restricted-syntax -- 待つためではなく、Dexie の文脈から抜けるため
   return new Promise((resolve, reject) => setTimeout(() => write().then(resolve, reject), 0))
 }
 

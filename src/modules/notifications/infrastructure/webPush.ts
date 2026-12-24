@@ -1,4 +1,5 @@
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, sign, type KeyObject } from "node:crypto"
+import type { Env } from "@/infrastructure/env/deployment"
 import type { PushCategory } from "../domain/notificationKinds"
 
 /**
@@ -130,8 +131,6 @@ function parseVapidKeys(publicKey: string, privateKey: string): VapidKeys | null
     return null
   }
 }
-
-type Env = Record<string, string | undefined>
 
 let cache: { signature: string; keys: VapidKeys | null } | null = null
 

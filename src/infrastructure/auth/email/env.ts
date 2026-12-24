@@ -1,3 +1,4 @@
+import { isDeployed, type Env } from "@/infrastructure/env/deployment"
 import { isE2ERuntimeEnabled } from "@/lib/e2e/guard"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { z } from "@/shared/schemas/z"
@@ -14,8 +15,6 @@ import { z } from "@/shared/schemas/z"
  *
  * エラーのメッセージには環境変数の名前だけを書き、値は書かない
  */
-
-type Env = Record<string, string | undefined>
 
 export type EmailConfig = (
   | { mode: "test" }
@@ -84,10 +83,6 @@ function isE2EBuild(): boolean {
 export interface ResolveEmailConfigOptions {
   /** E2E_BUILD=true のビルドか（テストで差し替える） */
   e2eBuild?: boolean
-}
-
-function isDeployed(env: Env): boolean {
-  return Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== "development") || env.NODE_ENV === "production"
 }
 
 export function resolveEmailConfig(

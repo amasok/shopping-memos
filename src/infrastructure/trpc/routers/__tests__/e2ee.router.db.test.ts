@@ -230,6 +230,37 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
     })
   })
 
+  describe("画面の利用者とログイン中の利用者", () => {
+    const refused = { code: "UNAUTHORIZED", message: "SESSION_USER_CHANGED" }
+
+    it("違えば、鍵の準備を断り、行も通知も残さない。同じなら準備できる", async () => {
+      const { userId, caller } = await newUser()
+      const { input } = await prepareKeys(userId)
+      await expect(caller.setup({ ...input, expectedUserId: crypto.randomUUID() })).rejects.toMatchObject(refused)
+      expect(await setsOf(userId)).toHaveLength(0)
+      expect(await wrapsOf(userId)).toHaveLength(0)
+      expect(notify).not.toHaveBeenCalled()
+      expect(await caller.setup({ ...input, expectedUserId: userId })).toEqual({ generation: 1 })
+    })
+
+    it("違えば、authKey が正しくても、包みの変更と申し込みの取り消しを断る", async () => {
+      const { userId, caller, keys } = await newUserWithKeys()
+      const credentialId = await addPasskey(userId)
+      await caller.addWrap({ authKey: keys.authKey, credentialId, wrapped: WRAP, expectedUserId: userId })
+      notify.mockClear()
+      const before = await wrapsOf(userId)
+      const wrapId = before.find((w) => w.kind === "passkey")!.id
+      const other = { authKey: keys.authKey, expectedUserId: crypto.randomUUID() }
+      const otherPasskey = await addPasskey(userId)
+      await expect(caller.addWrap({ ...other, credentialId: otherPasskey, wrapped: WRAP })).rejects.toMatchObject(refused)
+      await expect(caller.replaceRecovery({ ...other, wrapped: WRAP })).rejects.toMatchObject(refused)
+      await expect(caller.deleteWrap({ ...other, wrapId })).rejects.toMatchObject(refused)
+      await expect(caller.cancelReset(other)).rejects.toMatchObject(refused)
+      expect(await wrapsOf(userId)).toEqual(before)
+      expect(notify).not.toHaveBeenCalled()
+    })
+  })
+
   describe("読める範囲", () => {
     it("鍵の包みは本人の分だけ読める", async () => {
       const a = await newUserWithKeys()
@@ -442,11 +473,14 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
         .set({ migratedAt: new Date() })
         .where(drizzle.eq(schema.e2eeKeySets.userId, migrated.userId))
 
-      vi.stubEnv("E2EE_START_ENCRYPTION", "off")
-      await expect(fresh.caller.startEncryption()).rejects.toMatchObject({
-        code: "PRECONDITION_FAILED",
-        message: "E2EE_START_ENCRYPTION_OFF",
-      })
+      // 書き間違いでも止まる（#388）
+      for (const value of ["off", "OFF ", "false"]) {
+        vi.stubEnv("E2EE_START_ENCRYPTION", value)
+        await expect(fresh.caller.startEncryption()).rejects.toMatchObject({
+          code: "PRECONDITION_FAILED",
+          message: "E2EE_START_ENCRYPTION_OFF",
+        })
+      }
       expect((await setsOf(fresh.userId))[0].encryptionStartedAt).toBeNull()
       expect(await migrated.caller.startEncryption()).toEqual({ encryptionStartedAt })
     })

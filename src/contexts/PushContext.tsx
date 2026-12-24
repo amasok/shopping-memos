@@ -11,7 +11,8 @@ import {
   type DevicePush,
   type PushStatus,
 } from "@/lib/push/pushSubscription"
-import { NOTICES_CHANGED_MESSAGE, NOTICES_PATH, OPEN_NOTICES_MESSAGE } from "@/lib/sw/pushMessages"
+import { NOTICES_PATH } from "@/lib/routes"
+import { NOTICES_CHANGED_MESSAGE, OPEN_NOTICES_MESSAGE } from "@/lib/sw/pushMessages"
 
 interface PushValue {
   status: PushStatus

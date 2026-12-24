@@ -3,16 +3,18 @@
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
-import { Badge, BottomSheet, Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
+import { Badge, Button, ConfirmSheet, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { useToast } from "@/contexts/ToastContext"
+import { listDetailHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { formatQuantity } from "@/lib/format"
 import { ChevronDown, ChevronUp, History, RotateCcw, ShoppingBag, Trash2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useRef, useState } from "react"
 import { useGroups, useHistory, useTags, useHistoryMutations } from "@/hooks/data"
+import { useExclusive } from "@/hooks/useExclusive"
 
 function formatDate(date: Date): string {
   const month = date.getMonth() + 1
@@ -35,7 +37,7 @@ function HistoryContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   // リストの詳細で購入完了した直後なら、そのリストの ID（#262）
-  const completedId = searchParams.get("completed")
+  const completedId = searchParams.get(PAGE_QUERY.history.completed)
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -53,27 +55,29 @@ function HistoryContent() {
   // タグIDからタグ名を引くマップ
   const tagMap = new Map(tags?.map((tag) => [tag.id, tag]) ?? [])
 
-  const handleRevertToList = async (historyId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    try {
-      await revertHistory(historyId)
-      router.push("/lists")
-    } catch (error) {
-      console.error("Failed to revert history:", error)
-      showError("リストに戻せませんでした")
-    }
-  }
+  // 履歴の取り消し。連打しても 1 回だけにする（2 回目は「もう履歴にない」と失敗し、成功したのに失敗の知らせが出るため。#388）
+  const { run: runRevert, isRunning: isReverting } = useExclusive()
+  // 取り消し終えたが、まだ一覧に残っているもの
+  const revertedId = useRef<string | null>(null)
+  useEffect(() => {
+    if (!history?.some((h) => h.id === revertedId.current)) revertedId.current = null
+  }, [history])
+
+  const revert = (historyId: string, href: string, failure: string) =>
+    runRevert(async () => {
+      if (revertedId.current === historyId) return
+      try {
+        await revertHistory(historyId)
+        revertedId.current = historyId
+        router.push(href)
+      } catch (error) {
+        console.error("Failed to revert history:", error)
+        showError(failure)
+      }
+    })
 
   // 購入完了を元に戻す（#262）: 履歴の「リストに戻す」と同じ取り消しをして、リストの詳細を開く
-  const undoComplete = async (listId: string) => {
-    try {
-      await revertHistory(listId)
-      router.push(`/lists/detail?id=${encodeURIComponent(listId)}`)
-    } catch (error) {
-      console.error("Failed to undo completion:", error)
-      showError("元に戻せませんでした")
-    }
-  }
+  const undoComplete = (listId: string) => revert(listId, listDetailHref(listId), "元に戻せませんでした")
   const undoCompleteRef = useRef(undoComplete)
   useEffect(() => {
     undoCompleteRef.current = undoComplete
@@ -107,13 +111,15 @@ function HistoryContent() {
   }, [completedId, hasCompletedInHistory, router, showToast])
 
   const handleDeleteHistory = async () => {
-    if (!deleteTargetId) return
+    if (!deleteTargetId) return false
     try {
       await deleteHistory(deleteTargetId)
       setDeleteTargetId(null)
+      return true
     } catch (error) {
       console.error("Failed to delete history:", error)
       showError("削除できませんでした")
+      return false
     }
   }
 
@@ -214,8 +220,8 @@ function HistoryContent() {
                             size="sm"
                             className="flex-1"
                             data-testid={`history-revert-${record.id}`}
-                            onClick={(e) => handleRevertToList(record.id, e)}
-                            disabled={items.length === 0}
+                            onClick={() => void revert(record.id, "/lists", "リストに戻せませんでした")}
+                            disabled={items.length === 0 || isReverting}
                           >
                             <RotateCcw className="mr-1 h-4 w-4" />
                             リストに戻す
@@ -224,10 +230,7 @@ function HistoryContent() {
                             variant="danger"
                             size="sm"
                             data-testid={`history-delete-${record.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setDeleteTargetId(record.id)
-                            }}
+                            onClick={() => setDeleteTargetId(record.id)}
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -277,37 +280,19 @@ function HistoryContent() {
       </PageContainer>
 
       {/* 削除確認ダイアログ */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={deleteTargetId !== null}
         onClose={() => setDeleteTargetId(null)}
         title="履歴を削除"
+        actions={[{ label: "削除する", onConfirm: handleDeleteHistory, testId: "history-delete-confirm" }]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            この購入履歴を削除しますか？
-          </p>
-          <p className="text-sm text-red-600">
-            履歴に含まれる商品もすべて削除されます。
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setDeleteTargetId(null)}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              data-testid="history-delete-confirm"
-              onClick={handleDeleteHistory}
-            >
-              削除する
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          この購入履歴を削除しますか？
+        </p>
+        <p className="text-sm text-red-600">
+          履歴に含まれる商品もすべて削除されます。
+        </p>
+      </ConfirmSheet>
     </AppLayout>
   )
 }

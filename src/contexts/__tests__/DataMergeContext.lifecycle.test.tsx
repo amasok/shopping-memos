@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { act, render, screen, waitFor } from "@testing-library/react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * ゲストのデータとログイン・ログアウト（offline-support.md「ゲストのデータとログイン・ログアウト」）
@@ -229,7 +230,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     localStorage.setItem(MERGE_KEY, "true")
     localStorage.setItem("selectedGroupId", "group-1")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
     expect(localStorage.getItem("selectedGroupId")).toBe("group-1")
   })
@@ -273,7 +274,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     state.isLoading = true
     state.sessionKnown = false
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(guestData.watchGuestWrites).not.toHaveBeenCalled()
   })
 
@@ -282,7 +283,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     state.isLoading = true
     localStorage.setItem(MERGE_KEY, "true")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
   })
 })
@@ -303,7 +304,7 @@ describe("以前の仕組みからの移行に失敗した読み込み", () => {
     state.user = null
     localStorage.setItem(MERGE_KEY, "true")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
   })
 })

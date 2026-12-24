@@ -4,6 +4,7 @@
 #   npm run test:db
 #
 # docker compose の postgres（shopping-memos-db）に一時 DB を作り、db:migrate して、テストを流し、終わったら消す。
+# 一時 DB は写す元で、テストは 1 ファイルごとに、それを写した専用の DB を使う（#386）。
 # .env は読まない。DATABASE_URL などはこのスクリプトの環境変数で渡す
 set -euo pipefail
 
@@ -16,8 +17,13 @@ docker exec "${PG_CONTAINER}" pg_isready -U postgres >/dev/null 2>&1 || {
   exit 1
 }
 
+# テストのファイルごとの DB（src/test/dbFiles.ts。名前は "${DB_NAME}_f…"）は vitest が消す。vitest が途中で止まった分もここで消す
 cleanup() {
-  docker exec "${PG_CONTAINER}" psql -U postgres -q -c "DROP DATABASE IF EXISTS \"${DB_NAME}\" WITH (FORCE)" >/dev/null 2>&1 || true
+  docker exec -i "${PG_CONTAINER}" psql -U postgres -q >/dev/null 2>&1 <<SQL || true
+SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', datname) FROM pg_database
+WHERE starts_with(datname, '${DB_NAME}_f') \gexec
+DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE);
+SQL
 }
 trap cleanup EXIT
 

@@ -4,21 +4,14 @@ import { accountDeletions, groupMembers, groups, users } from "@/infrastructure/
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
-import { groupChoicesSchema, type AccountDeletionErrorCode, type GroupChoice } from "@/shared/schemas/accountDeletion"
+import { groupChoicesSchema, type GroupChoice } from "@/shared/schemas/accountDeletion"
+import { AccountDeletionRequestError } from "../../domain/errors"
 import {
   executeAfterFrom,
   findKeyLossGroups,
   findRequestProblem,
   type DepartingGroup,
 } from "../../domain/services/accountDeletionPolicy"
-
-/** 申し込みの内容の誤り。code だけを画面に返す */
-export class AccountDeletionRequestError extends Error {
-  constructor(readonly code: AccountDeletionErrorCode) {
-    super(code)
-    this.name = "AccountDeletionRequestError"
-  }
-}
 
 /** 退会の画面に出す、本人のグループ。グループの名前は端末で解くので入れない */
 export interface DeletionPreviewGroup {

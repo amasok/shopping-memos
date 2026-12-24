@@ -226,7 +226,7 @@ export class DrizzleGroupRepository implements GroupRepository {
     return db.transaction(async (tx) => {
       // 切り替えの完了・鍵の入れ替えと並ばせて、グループの行の受け付けの規則を当てる（#300）
       const state = (await lockGroupForUpdate(tx, input.id)) ?? null
-      const reason = state && input.name !== undefined ? rejectEncryptedColumns(null, state, [input.name]) : null
+      const reason = state && input.name !== undefined ? rejectEncryptedColumns(null, state, "groups", input) : null
       if (reason) throw new GroupNameRejectedError(reason)
       const [updated] = await tx
         .update(groups)

@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { authSessions, pushSubscriptions } from "@/infrastructure/db/drizzle/schema"
 import { rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
+import type { Env } from "@/infrastructure/env/deployment"
 import type { PushKeys } from "./webPush"
 
 type Db = Pick<PostgresJsDatabase<typeof schema>, "select" | "delete" | "transaction">
@@ -11,8 +12,8 @@ type Db = Pick<PostgresJsDatabase<typeof schema>, "select" | "delete" | "transac
 export const MAX_PUSH_DEVICES = 10
 
 /** 登録と送信で同じ値を使う（VERCEL_ENV。なければ local） */
-export function currentPushEnvironment(): string {
-  return process.env.VERCEL_ENV || "local"
+export function currentPushEnvironment(env: Env = process.env): string {
+  return env.VERCEL_ENV || "local"
 }
 
 export interface PushRegistration extends PushKeys {

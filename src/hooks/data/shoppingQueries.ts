@@ -45,9 +45,10 @@ export async function queryLists(reader: LocalReader, options: ListQueryOptions)
   return openRows(reader, "lists", lists.sort(byCreatedAt))
 }
 
-export async function queryList(reader: LocalReader, listId: string): Promise<ShoppingList | undefined> {
+/** リスト 1 件。なければ null */
+export async function queryList(reader: LocalReader, listId: string): Promise<ShoppingList | null> {
   const list = await reader.db.lists.get(listId)
-  return list && (await openRows(reader, "lists", [list]))[0]
+  return list ? (await openRows(reader, "lists", [list]))[0] : null
 }
 
 export async function queryListItems(reader: LocalReader, listIds: string[]): Promise<ListItem[]> {

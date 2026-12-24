@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * 購入履歴の書き込みの失敗（#259。openspec の ui-feedback）。
@@ -99,7 +100,7 @@ describe("完了の取り消しの不正な ID（攻撃）", () => {
     const button = await screen.findByTestId("toast-action")
     fireEvent.click(button)
     fireEvent.click(button)
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(h.revertHistory).toHaveBeenCalledTimes(1)
   })
 

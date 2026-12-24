@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
-import { syncMerge, trpcQuery } from "./fixtures/trpc-helpers"
+import { syncMerge } from "./fixtures/trpc-helpers"
 
 /**
  * #90: sync.merge で 1 件が失敗（ID 重複）しても、PostgreSQL のトランザクションが
- * aborted にならず、ほかのデータはマージされる（実 DB）
+ * aborted にならず、ほかのデータはマージされる（実 DB）。
+ * 同期の記録（sync_operations）の件数は、実 DB のテスト（merge-log.db.test.ts）で確かめる
  */
 test.describe("sync.merge の一部失敗 (#90)", () => {
   type MergeResult = {
@@ -25,10 +26,6 @@ test.describe("sync.merge の一部失敗 (#90)", () => {
     })
     expect(first.mergeResult.mergedCounts.tags).toBe(1)
 
-    const pendingCount = async () =>
-      (await trpcQuery<{ pendingCount: number }>(request, "sync.getStatus", undefined)).pendingCount
-    const pendingBefore = await pendingCount()
-
     const newTagId = testUUID()
     const itemId = testUUID()
     const second = await syncMerge<MergeResult>(request, {
@@ -46,8 +43,6 @@ test.describe("sync.merge の一部失敗 (#90)", () => {
     expect(second.mergeResult.alreadyMergedCount).toBe(1)
     expect(second.mergeResult.notImportedCount).toBe(0)
     expect(second.mergeResult.errors).toEqual([])
-    // 同期ログは成功した分（新規タグ 1 件 + アイテム 1 件）だけ増え、失敗した重複タグの分は残らない
-    expect((await pendingCount()) - pendingBefore).toBe(2)
     expect(second.mergeResult.errors.join()).not.toContain("マージ処理に失敗しました")
   })
 })

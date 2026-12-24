@@ -20,10 +20,11 @@ async function createItem(request: Parameters<typeof syncPush>[0], name: string,
 
 const cardButton = (page: Page, id: string) => page.getByTestId(`item-card-${id}`).getByRole("button")
 
+/** 長押しする。時間を決めて待たず、選ばれたのを見てから指を離す（#386） */
 async function longPress(page: Page, id: string) {
   await cardButton(page, id).hover()
   await page.mouse.down()
-  await page.waitForTimeout(700)
+  await expect(cardButton(page, id)).toHaveAttribute("aria-pressed", "true")
   await page.mouse.up()
 }
 

@@ -1,6 +1,6 @@
 # オフライン対応（ログイン中の編集と復帰時の同期、Service Worker キャッシュ）
 
-> ステータス: **方針承認済み（2026-11-16）・実装中**（O1〜O2 は実装済み〈R1〉。O3〜O5 のサーバー側を実装中。決定事項 6 の補足を参照）
+> ステータス: **実装済み**（O1〜O11）。設計したときの記録で、「現状」の節は 2026-11-16 のもの。今の構成は `docs/design-doc.md`、振る舞いは `openspec/specs/`（まだ書き起こしていない `sync.push`・`sync.pull` の細部は、この文書とコード）
 > 関連 Issue: #62（本機能）、#44（PWA 対応）、#61（認証方式の変更。オフライン時のセッション扱いで連携）
 > 関連 ADR: [ADR-004 オフライン同期戦略](../adr/004-offline-sync-strategy.md)（承認済み）、[ADR-005 PWA アーキテクチャ](../adr/005-pwa-architecture.md)（提案中）
 > 関連セキュリティ Issue: #69（sync.push / merge の認可不備）、#64（同名アイテムの全ユーザー更新）、#68（itemId / tagId の所有権を検証していない）、#72（入力の上限・ページングがない）、#73-1（WHERE にスコープがない）、#71（セキュリティヘッダ）、#65（Next.js の脆弱性）。「## セキュリティ」節で対応関係を示す
@@ -330,7 +330,7 @@ output: {
   - リポジトリの「対象なし」（`RowNotFoundError`）は、その操作だけ `rejected`（`not_found`）にする（決まって失敗する操作で、キュー全体を止めない）
   - `purchasedAt` の値も、未来なら `serverTime` に丸める。返す `serverTime` は処理の後の時刻（丸めにはリクエストの開始時刻を使う）。`fieldTimes` のキーは 20 個まで
   - 予期しないエラー（DB の障害など）は、リクエスト全体を 500 にする（クライアントがまとめて再送する。適用済みの操作は `duplicate` になる）。1 操作 1 トランザクションで、`statement_timeout` は 30 秒
-  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付けるのは版 2 だけ（版 1 は #298 の段階 3 で断るようにした）
+  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付ける版は `src/shared/schemas/sync.ts` の `SUPPORTED_SYNC_PROTOCOL_VERSIONS`（今は 2〜4）
   - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで。リストに対する複合操作の patch は 96KB まで、ほかの操作は 16KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。`itemIds` か `checkedEntryIds` がなければ `rejected`（`invalid_patch`）。詳しくは `openspec/specs/shopping/spec.md`・`openspec/specs/sync/spec.md`
   - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは上の版 2 の形。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
     - `finishShopping`: `itemIds` のうち、リストと同じスコープの未購入のカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）

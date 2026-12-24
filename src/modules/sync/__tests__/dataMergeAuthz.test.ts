@@ -12,7 +12,8 @@ vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: { transaction: (cb: never) => state.fake.db.transaction(cb) },
 }))
 
-import { DataMergeService, type MergeData } from "../application/services/DataMergeService"
+import { DataMergeService } from "../application/services/DataMergeService"
+import type { MergeData } from "@/shared/schemas/sync"
 
 const ME = "user-me"
 const OTHER_LIST = "list-other"
