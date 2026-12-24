@@ -438,6 +438,21 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
     return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
   }
 
+  /** groupIds のうち、自分が承認できる申し込みのあるグループと、その種類（#376） */
+  async findApprovableKinds(
+    userId: string,
+    groupIds: readonly string[],
+    now: Date
+  ): Promise<{ groupId: string; kind: JoinRequestKind }[]> {
+    if (groupIds.length === 0) return []
+    const rows = await this.db
+      .selectDistinct({ groupId: groups.id, kind: groupJoinRequests.kind })
+      .from(groupJoinRequests)
+      .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
+      .where(and(inArray(groups.id, [...groupIds]), approvableRequestCondition(this.db, userId, now)))
+    return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
+  }
+
   withInviteLock<T>(
     groupId: string,
     { member, keySets: targets = [], group: strength }: InviteLockOptions,

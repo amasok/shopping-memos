@@ -6,6 +6,7 @@ import { e2eeRouter } from "./e2ee"
 import { groupKeysRouter } from "./groupKeys"
 import { groupInvitesRouter } from "./groupInvites"
 import { accountDeletionRouter } from "./accountDeletion"
+import { notificationsRouter } from "./notifications"
 
 /**
  * アプリケーションルーター
@@ -19,6 +20,7 @@ export const appRouter = router({
   groupKeys: groupKeysRouter,
   groupInvites: groupInvitesRouter,
   accountDeletion: accountDeletionRouter,
+  notifications: notificationsRouter,
 })
 
 /**

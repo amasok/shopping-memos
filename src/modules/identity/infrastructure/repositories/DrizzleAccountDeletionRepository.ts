@@ -196,12 +196,56 @@ export class DrizzleAccountDeletionRepository {
 
     const warned = requests.filter(({ warnedGroupIds }) => warnedGroupIds.includes(groupId))
     if (warned.length === 0) return null
-    const holders = await this.snapshot(async (tx) => {
-      const [state] = await tx.select(groupEncryptionColumns).from(groups).where(eq(groups.id, groupId))
-      return state?.encryptionStartedAt ? findKeyHolders(tx, state) : new Set<string>()
-    })
-    const last = holders.size === 1 ? warned.find(({ userId }) => holders.has(userId)) : undefined
+    const lastHolder = (await this.findLastKeyHolders([groupId])).get(groupId)
+    const last = warned.find(({ userId }) => userId === lastHolder)
     return last ? { kind: "key-loss", executeAfter: last.executeAfter } : null
+  }
+
+  /**
+   * groupIds のうち、viewerId が今もメンバーで、ほかの人の退会で今も読めなくなりうるグループ（#376）。
+   * 判断は findGroupNotice の key-loss と同じ。グループが消える知らせのほうが出るときも、入れる
+   */
+  async findKeyLossGroupIds(viewerId: string, groupIds: readonly string[]): Promise<Set<string>> {
+    if (groupIds.length === 0) return new Set()
+    const viewed = this.db
+      .select({ groupId: groupMembers.groupId })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.userId, viewerId), inArray(groupMembers.groupId, [...groupIds])))
+    const requests = await this.db
+      .select({
+        groupId: groupMembers.groupId,
+        userId: accountDeletions.userId,
+        warnedGroupIds: accountDeletions.warnedGroupIds,
+      })
+      .from(accountDeletions)
+      .innerJoin(groupMembers, eq(groupMembers.userId, accountDeletions.userId))
+      .where(
+        and(
+          eq(accountDeletions.environment, this.environment()),
+          ne(accountDeletions.userId, viewerId),
+          inArray(groupMembers.groupId, viewed)
+        )
+      )
+    const warned = requests.filter(({ groupId, warnedGroupIds }) => warnedGroupIds.includes(groupId))
+    const lastHolders = await this.findLastKeyHolders([...new Set(warned.map(({ groupId }) => groupId))])
+    return new Set(
+      warned.filter(({ groupId, userId }) => lastHolders.get(groupId) === userId).map(({ groupId }) => groupId)
+    )
+  }
+
+  /** 暗号化したグループのうち、鍵を持つ人が 1 人だけのものと、その人 */
+  private async findLastKeyHolders(groupIds: readonly string[]): Promise<Map<string, string>> {
+    if (groupIds.length === 0) return new Map()
+    return this.snapshot(async (tx) => {
+      const states = await tx.select(groupEncryptionColumns).from(groups).where(inArray(groups.id, [...groupIds]))
+      const lastHolders = new Map<string, string>()
+      for (const state of states) {
+        if (!state.encryptionStartedAt) continue
+        const [holder, ...rest] = await findKeyHolders(tx, state)
+        if (holder !== undefined && rest.length === 0) lastHolders.set(state.id, holder)
+      }
+      return lastHolders
+    })
   }
 
   /** 本人がメンバーであるグループ（ID の順）。申し込みの判定は、サーバーが読んだこの内容だけで行う */
