@@ -582,6 +582,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
         "list_items.user_id",
         // 消す前に利用者から切り離す
         "login_events.user_id",
+        "notifications.user_id",
         "passkeys.user_id",
         "shopping_lists.user_id",
         "tags.user_id",

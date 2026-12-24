@@ -6,7 +6,7 @@
 
 触るファイル: `schema.ts`・`migrations/`、新しい `src/modules/notifications/`（`notificationKinds.ts`・`runWithNotices.ts`・`DrizzleNotificationRepository.ts`）、`GroupInviteService.ts`（`invite`・`cancel`・`requestJoin`・`requestRekey`・`approve`・`reject`）、`GroupInviteRepository.ts`・`DrizzleGroupInviteRepository.ts`（`withInviteLock`・`LockedDrizzleInviteGroup`。`addNotice` と `findJoinRequesterByInvite` を足す）、`KeySetService.ts`・`KeyResetService.ts`・`KeySetRepository.ts`・`DrizzleKeySetRepository.ts`（`withLock`・`addNotice`）、`GroupRepository.ts`・`DrizzleGroupRepository.ts`（`deleteInTransaction`・`removeMember`）、`routers/identity.ts`（`removeMember` で、だれが外したかを渡す）、`accountDeletionExecution.ts`（`leaveGroup`・`postpone`・消すグループ）、`DrizzleAccountDeletionRepository.ts`（`request`・`cancel`）、`passkeyHooks.ts`（`after`）・`auth/server.ts`（`deleteOwnPasskey`）、新しい `routers/notifications.ts`、`authRecordPurge.ts`、`src/app/privacy/page.tsx`
 
-- [ ] 1.1 表 `notifications` と索引の migration を 1 つ作る。`account-deletion.db.test.ts` の外部キーの一覧に `notifications.user_id` を足す（「退会した人のお知らせが消える」）
+- [x] 1.1 表 `notifications` と索引の migration を 1 つ作る。`account-deletion.db.test.ts` の外部キーの一覧に `notifications.user_id` を足す（「退会した人のお知らせが消える」）
 - [ ] 1.2 種類の一覧と `runWithNotices` を作る（「申し込みをくり返しても 1 件のまま」「見た後の新しい出来事は別の 1 件になる」「失敗した出来事のお知らせは残らない」）。入れる文は、先に `users` を押さえる形にする（design の D3）
 - [ ] 1.3 招待・申し込み・承認・断りで記録する（「参加の申し込みが鍵を持つオーナーに届く」「鍵の渡し直しの申し込みが渡せる人に届く」「招待が登録済みの宛先に届く」「登録していない人への招待でも応答は変わらない」「承認と断りが申し込んだ人に届く」「多くのグループから招待されても 1 件」「招待された人の退会と重なっても招待は失敗しない」）。もう申し込んでいる人への招待で増えないことも見る
 - [ ] 1.4 外す・消す・引き継ぎで記録する（「外された人にだけ届く」「メンバーでない人を外してもお知らせはできない」「消されたグループのメンバーに届く」「退会でオーナーを引き継いだ人に届く」「平文のグループでも名前が行に入らない」「鍵を持つ最後の人の退会が残る人に届く」）。断り・取り消し・パスキーの削除と、退会の実行が重なる場合も流す
