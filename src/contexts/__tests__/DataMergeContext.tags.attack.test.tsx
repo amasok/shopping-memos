@@ -42,8 +42,8 @@ vi.mock("@/lib/db/guestData", async (importOriginal) => ({
 }))
 
 import { DataMergeProvider, useDataMerge } from "../DataMergeContext"
-import { MERGE_LIMITS, syncMergeStrictInputSchema } from "@/shared/schemas/sync"
-import { TEXT_LIMITS } from "@/shared/schemas/limits"
+import { syncMergeStrictInputSchema } from "@/shared/schemas/sync"
+import { MERGE_SEND_LIMITS, TEXT_LIMITS } from "@/shared/schemas/limits"
 import type { MergeOutcome } from "@/lib/db/guestData"
 
 const NOW = new Date("2026-03-01T09:00:00Z")
@@ -164,7 +164,7 @@ describe("付け替えで ID が重なる", () => {
 describe("分割送信のやり直し", () => {
   it("2 つ目のリクエストが失敗した後の再試行は、自分のタグを読み直し、1 つ目で作ったタグを送り直さずに最後まで送る", async () => {
     state.tags = [tag(T1, "食品"), tag(T2, "食品")]
-    state.items = Array.from({ length: MERGE_LIMITS.items + 1 }, (_, i) => item(uuidN(100 + i), `品${i}`, [T2]))
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items + 1 }, (_, i) => item(uuidN(100 + i), `品${i}`, [T2]))
     state.mutateAsync.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("network error"))
     renderProvider()
     await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(/^データを取り込めませんでした。/))
@@ -185,7 +185,7 @@ describe("分割送信のやり直し", () => {
       expect(syncMergeStrictInputSchema.safeParse({ data }).success).toBe(true)
     }
     const allItems = sent().flatMap((d) => d.items)
-    expect(allItems).toHaveLength(MERGE_LIMITS.items + 1)
+    expect(allItems).toHaveLength(MERGE_SEND_LIMITS.items + 1)
     expect(allItems.every((i) => (i.tagIds as string[]).join() === T1)).toBe(true)
     const outcome = guestData.applyMergeOutcome.mock.calls[0][1] as MergeOutcome
     expect([...outcome.sent.tags].sort()).toEqual([T1, T2])

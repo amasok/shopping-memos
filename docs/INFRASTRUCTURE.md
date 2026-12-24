@@ -228,6 +228,7 @@ Auth.js と Google ログインの環境変数（`AUTH_SECRET`・`NEXTAUTH_SECRE
 | `OTP_ALERT_EMAIL` | 送信数のアラートの宛先（A3b） | ○（必須。起動時に確かめる） | 任意 |
 | `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | `true` | `true`（#347。`BETTER_AUTH_URL` が `vercel.app` の URL のままなら起動時に止まる） |
 | `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可）。Preview は `list-dev.kounoco.net` | パスキーを有効にするとき必須 | パスキーを有効にするとき必須 |
+| `VAPID_PUBLIC_KEY`・`VAPID_PRIVATE_KEY` | プッシュ通知の送り主の鍵の組（#376）。秘密鍵は Sensitive。なくてもサイトは動き、プッシュ通知だけが使えない。作り方は `docs/operations/encryption-keys.md` の 10 | 任意 | 任意（**本番と必ず別の組**） |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない

@@ -11,8 +11,8 @@ describe("createKeyedHasher", () => {
     const value = "203.0.113.5"
     const hashes = PURPOSES.map((p) => createKeyedHasher(SECRET, p)(value))
     const direct = createHmac("sha256", SECRET).update(value).digest("base64url")
-    expect(PURPOSES).toHaveLength(3)
-    expect(new Set([...hashes, direct]).size).toBe(4)
+    expect(PURPOSES).toHaveLength(4)
+    expect(new Set([...hashes, direct]).size).toBe(5)
   })
 
   it("同じ鍵・用途・値なら、作り直しても同じ値になる", () => {
@@ -38,12 +38,14 @@ describe("createKeyedHasher", () => {
       otpEventsIp: "shopping-memos:otp-events-ip",
       authVerificationIdentifier: "shopping-memos:auth-verification-identifier",
       rateLimitKey: "shopping-memos:rate-limit-key",
+      pushEndpoint: "shopping-memos:push-endpoint",
     })
     // HKDF（SHA-256・salt なし・32 バイト）と HMAC-SHA256 を別に計算した値
     expect(Object.fromEntries(PURPOSES.map((p) => [p, createKeyedHasher(SECRET, p)("203.0.113.5")]))).toEqual({
       otpEventsIp: "KkQyowCuCAIHvC4Mlbh_veXv4xY7iC8NJAnQh2RykUs",
       authVerificationIdentifier: "RDhRtz5vwWwM_pVU5uvK2eQ-TxdKHZiWSazr55BUIns",
       rateLimitKey: "KaiQT2oArswyauEdnsrlL-yCmGZk1oWGu6gYMgH65w8",
+      pushEndpoint: "X_r2KX4-XmfgA75BNLyMukSFMIyWOdbiH2ZxqtBj8FU",
     })
   })
 

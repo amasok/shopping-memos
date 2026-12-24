@@ -27,6 +27,9 @@ describe("mergeErrorMessage（取り込みの失敗の文言）", () => {
     expect(mergeErrorMessage(trpcError("PRECONDITION_FAILED", "CLIENT_TOO_OLD"), online)).toBe(
       "アプリが古いため取り込めませんでした。アプリを更新してからもう一度お試しください"
     )
+    expect(mergeErrorMessage(trpcError("SERVICE_UNAVAILABLE", "MERGE_TIMED_OUT"), online)).toBe(
+      "時間がかかりすぎたため、データの取り込みを途中で止めました。データはこの端末に残っています。もう一度お試しください"
+    )
     expect(mergeErrorMessage(trpcError("TOO_MANY_REQUESTS", "x"), online)).toBe("リクエストが多すぎます。しばらくしてからお試しください")
     expect(mergeErrorMessage(trpcError("UNAUTHORIZED", "x"), online)).toBe(
       "ログインの状態が変わったため取り込めませんでした。アプリを開き直してください"

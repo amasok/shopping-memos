@@ -5,6 +5,7 @@ import { AuthProvider } from "@/contexts/AuthContext"
 import { GroupProvider } from "@/contexts/GroupContext"
 import { DataMergeProvider } from "@/contexts/DataMergeContext"
 import { NotificationsProvider } from "@/contexts/NotificationsContext"
+import { PushProvider } from "@/contexts/PushContext"
 import { SyncProvider } from "@/contexts/SyncContext"
 import { ThemeProvider } from "@/contexts/ThemeContext"
 import { ToastProvider } from "@/contexts/ToastContext"
@@ -30,10 +31,12 @@ export function Providers({ children }: { children: ReactNode }) {
                   <DBProvider>
                     <AccountDeletionProvider>
                       <NotificationsProvider>
-                        {children}
-                        <DataMergeStatus />
-                        <OnboardingGate />
-                        <PostLoginPrompts />
+                        <PushProvider>
+                          {children}
+                          <DataMergeStatus />
+                          <OnboardingGate />
+                          <PostLoginPrompts />
+                        </PushProvider>
                       </NotificationsProvider>
                     </AccountDeletionProvider>
                   </DBProvider>

@@ -48,6 +48,9 @@ export default function PrivacyPolicyPage() {
                 <li>
                   <strong>お知らせの記録</strong>：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時
                 </li>
+                <li>
+                  <strong>プッシュ通知の宛先</strong>：通知をオンにした端末の、ブラウザが発行する宛先と鍵
+                </li>
               </ul>
             </section>
 
@@ -74,6 +77,9 @@ export default function PrivacyPolicyPage() {
                 <li>ユーザーが参加するグループのメンバーへの共有データ</li>
                 <li>法令に基づく開示要請があった場合</li>
               </ul>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                プッシュ通知をオンにすると、通知は、お使いのブラウザの会社（Google・Apple・Mozilla・Microsoft など）の配信のサービスを通ります。中身は暗号化していて、配信の会社には読めません。グループ・人・商品の名前は、通知に入れません。
+              </p>
             </section>
 
             <section className="mb-8">
@@ -90,6 +96,9 @@ export default function PrivacyPolicyPage() {
               </p>
               <p className="text-gray-700 leading-relaxed mt-3">
                 お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します。グループや人の名前は入れません。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                通知の宛先は、暗号化して保存し、通知をオフにするか、ログアウトするか、ログインの期限が切れたときに使うのをやめ、削除します。
               </p>
             </section>
 

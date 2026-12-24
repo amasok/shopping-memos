@@ -188,7 +188,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const abortIf = () =>
         loggingOut.current || sessionIdRef.current === prevId || isVerifiedAfter(prevId, known.verifiedAt)
       if (abortIf()) return
-      await cleanupUserDevice(prevId, { abortIf })
+      await cleanupUserDevice(prevId, { abortIf, isSignedIn: true })
       if (abortIf()) return
       // 後始末のあいだに別のユーザーに替わっていたら、そのユーザーの effect に任せる
       // （オフラインでセッションがわからなくなっただけなら、新しいユーザーを保存する）

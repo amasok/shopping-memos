@@ -4,7 +4,7 @@
  * - 参照される側を先に送る（タグ → アイテム → リスト → リストアイテム → 履歴）。
  *   サーバーは 1 回のリクエストの中でもこの順に処理するので、前から詰めていけば、
  *   どのレコードも、参照先と同じか、それより後のリクエストで送られる
- * - 1 回のリクエストは、エンティティごとの件数（MERGE_LIMITS）と、JSON の大きさ（maxBytes）の両方に収める
+ * - 1 回のリクエストは、エンティティごとの件数（limits）と、JSON の大きさ（maxBytes）の両方に収める
  */
 
 export const MERGE_ENTITY_ORDER = ["tags", "items", "lists", "listItems", "history"] as const
