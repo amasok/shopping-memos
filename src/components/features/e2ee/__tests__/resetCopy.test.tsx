@@ -171,7 +171,8 @@ describe("設定画面", () => {
     })
     await apply()
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
-    expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 })
+    // 文は写しの準備の間（preparing）から出るので、申し込みの後の保存まで待つ
+    await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 }))
   })
 
   it("申し込みが断られたら、写しを残さない", async () => {
@@ -198,8 +199,10 @@ describe("設定画面", () => {
       return undefined as never
     })
     await apply()
+    // 文は申し込みを送る前（preparing）から出るので、先に送信を待つ
+    await waitFor(() => expect(server.api.requestReset).toHaveBeenCalledTimes(1))
+    await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting" }))
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
-    expect(server.api.requestReset).toHaveBeenCalledTimes(1)
   })
 
   it("鍵を閉じたままの端末でも、申し込みが取り消されていれば写しを片づける", async () => {
