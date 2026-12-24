@@ -46,11 +46,11 @@ it('url パラメータがない場合は 400 を返す', async () => {
 ```
 
 ```typescript
-// src/shared/schemas/__tests__/item.test.ts
-import { createItemSchema } from '../item'
+// src/shared/schemas/__tests__/tag.test.ts
+import { getTagsQuerySchema } from '../tag'
 
-it('空の名前を拒否する', () => {
-  expect(createItemSchema.safeParse({ name: '', quantity: 1 }).success).toBe(false)
+it('UUID でないグループの ID を拒否する', () => {
+  expect(getTagsQuerySchema.safeParse({ groupId: 'abc' }).success).toBe(false)
 })
 ```
 

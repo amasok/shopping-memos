@@ -138,7 +138,7 @@ src/
 │   ├── features/{account,auth,e2ee,groups,items,notifications,settings,sync,tags}/
 │   └── pwa/                # InstallPrompt、SW の登録と更新
 ├── shared/
-│   ├── schemas/            # Zod スキーマ（item, tag, list, group, sync, common など）。tRPC 入力と共有
+│   ├── schemas/            # Zod スキーマ（sync, tag, group, e2ee, common など）。tRPC 入力と共有
 │   └── types/
 └── test/                   # Vitest のセットアップ（setup.ts）と、テスト用の部品
 
