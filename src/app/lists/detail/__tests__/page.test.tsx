@@ -13,7 +13,6 @@ const state = vi.hoisted(() => ({
   items: [] as Array<{ id: string; name: string; checked: boolean; quantity: number; memo?: string }>,
   push: vi.fn(),
   replace: vi.fn(),
-  refetch: vi.fn(),
   updateList: vi.fn(),
   deleteList: vi.fn(),
   finishShopping: vi.fn(),
@@ -51,7 +50,6 @@ vi.mock("@/hooks/data", () => ({
     list: { id: "list-1", name: "買い物", status: "in_progress", groupId: null },
     items: state.items,
     isLoading: false,
-    refetch: state.refetch,
   }),
   useItems: () => ({ items: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
@@ -81,7 +79,6 @@ async function openNoCheckedDialog() {
 beforeEach(() => {
   state.items = [entry("li-milk", "牛乳", false), entry("li-egg", "卵", false)]
   state.push.mockReset()
-  state.refetch.mockReset()
   state.deleteList.mockReset().mockResolvedValue({ success: true })
   state.finishShopping.mockReset().mockResolvedValue({ historyId: "list-1" })
   state.checkItem.mockReset().mockResolvedValue(undefined)
@@ -226,8 +223,7 @@ describe("チェック済みの商品がある完了", () => {
     expect(alert).toHaveAttribute("role", "alert")
     expect(alert).toHaveTextContent("購入完了にできませんでした")
     expect(alert).toHaveTextContent("カゴに入れた商品がありません")
-    // リストを読み直し、リストの画面のまま操作を続けられる
-    expect(state.refetch).toHaveBeenCalled()
+    // リストの画面のまま操作を続けられる
     expect(state.push).not.toHaveBeenCalled()
     expect(screen.getByTestId("complete-button")).not.toBeDisabled()
   })
@@ -362,25 +358,25 @@ describe("チェックの切り替えの失敗（#259）", () => {
     )
     expect(state.checkItem).toHaveBeenCalledWith("li-milk", true)
     expect(screen.getByLabelText("牛乳")).not.toBeChecked()
-    expect(state.refetch).not.toHaveBeenCalled()
   })
 
-  it("チェックの切り替えに成功したら知らせは出さずにリストを読み直す", async () => {
+  it("チェックの切り替えに成功したら知らせは出さない", async () => {
     render(
       <ToastProvider>
         <ShoppingListPage />
       </ToastProvider>
     )
 
-    fireEvent.click(await screen.findByLabelText("牛乳"))
+    const checkbox = await screen.findByLabelText("牛乳")
+    await act(async () => void fireEvent.click(checkbox))
 
-    await waitFor(() => expect(state.refetch).toHaveBeenCalled())
+    expect(state.checkItem).toHaveBeenCalledWith("li-milk", true)
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 
 describe("リストへの追加の途中の失敗（#259）", () => {
-  it("途中で失敗すると、済んだ分を持たせた失敗を返し、リストを読み直す", async () => {
+  it("途中で失敗すると、済んだ分を持たせた失敗を返す", async () => {
     state.addItemToList.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("internal detail"))
     render(<ShoppingListPage />)
     fireEvent.click(await screen.findByTestId("fab-add-item"))
@@ -396,7 +392,6 @@ describe("リストへの追加の途中の失敗（#259）", () => {
     expect((error as PartialSubmitError).doneNewItemCount).toBe(0)
     expect(state.addItemToList).toHaveBeenCalledTimes(2)
     expect(state.addNewItemToList).not.toHaveBeenCalled()
-    expect(state.refetch).toHaveBeenCalled()
   })
 
   it("新しい商品の途中で失敗すると、済んだ新しい商品の数を返す", async () => {

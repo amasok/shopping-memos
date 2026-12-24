@@ -6,7 +6,6 @@ import type { ReactNode } from "react"
  * #260 壊しにいく側: リストの詳細の「アイテムを追加」のシート（本物の ItemSelector を使う）
  */
 const state = vi.hoisted(() => ({
-  refetch: vi.fn(),
   addItemToList: vi.fn(),
   addNewItemToList: vi.fn(),
 }))
@@ -24,7 +23,6 @@ vi.mock("@/hooks/data", () => ({
     list: { id: "list-1", name: "買い物", status: "in_progress", groupId: null },
     items: [],
     isLoading: false,
-    refetch: state.refetch,
   }),
   useItems: () => ({ items: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
@@ -57,7 +55,6 @@ async function openSheet() {
 }
 
 beforeEach(() => {
-  state.refetch.mockReset()
   state.addItemToList.mockReset().mockResolvedValue(undefined)
   state.addNewItemToList.mockReset().mockResolvedValue(undefined)
   vi.spyOn(console, "error").mockImplementation(() => {})
@@ -89,7 +86,8 @@ describe("リストへの追加のシート", () => {
     fireEvent.change(nameInput(), { target: { value: "パン" } })
     fireEvent.click(submit())
     fireEvent.click(submit())
-    await waitFor(() => expect(state.refetch).toHaveBeenCalled())
+    // 追加が終わって、シートが閉じるまで待つ
+    await waitFor(() => expect(screen.queryByTestId("item-selector-submit")).toBeNull())
     expect(state.addNewItemToList).toHaveBeenCalledTimes(1)
   })
 

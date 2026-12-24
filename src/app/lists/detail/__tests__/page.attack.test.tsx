@@ -13,7 +13,6 @@ const state = vi.hoisted(() => ({
   items: [] as Array<{ id: string; name: string; checked: boolean; quantity: number }>,
   push: vi.fn(),
   replace: vi.fn(),
-  refetch: vi.fn(),
   deleteList: vi.fn(),
   finishShopping: vi.fn(),
   checkItem: vi.fn(),
@@ -48,7 +47,6 @@ vi.mock("@/hooks/data", () => ({
     list: { id: "list-1", name: "買い物", status: "in_progress", groupId: null },
     items: state.items,
     isLoading: false,
-    refetch: state.refetch,
   }),
   useItems: () => ({ items: [], isLoading: false }),
   useTags: () => ({ tags: [], isLoading: false }),
@@ -71,7 +69,6 @@ const entry = (id: string, name: string, checked: boolean) => ({ id, name, check
 beforeEach(() => {
   state.items = [entry("li-milk", "牛乳", false), entry("li-egg", "卵", false)]
   state.push.mockReset()
-  state.refetch.mockReset()
   state.deleteList.mockReset().mockResolvedValue({ success: true })
   state.finishShopping.mockReset().mockResolvedValue({ historyId: "list-1" })
   state.checkItem.mockReset().mockResolvedValue(undefined)

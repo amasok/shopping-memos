@@ -1,7 +1,7 @@
 "use client"
 
 import { useCatalogSource } from "./useCatalogSource"
-import { useStoreQuery } from "./useStoreQuery"
+import { isStoreLoading, useStoreQuery } from "./useStoreQuery"
 import { queryHistory } from "./shoppingQueries"
 
 export type { PurchaseHistoryWithItems } from "./shoppingQueries"
@@ -20,7 +20,8 @@ interface UseHistoryOptions {
  */
 export function useHistory(options: UseHistoryOptions = {}) {
   const { groupId, limit, offset } = options
-  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
+  const source = useCatalogSource()
+  const { store, selectedGroupId } = source
 
   // 実際に使用するgroupId
   const effectiveGroupId = "groupId" in options ? groupId : selectedGroupId
@@ -34,9 +35,7 @@ export function useHistory(options: UseHistoryOptions = {}) {
 
   return {
     history: localHistory ?? [],
-    isLoading: localHistory === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {},
+    isLoading: isStoreLoading(source, localHistory),
   }
 }
 
