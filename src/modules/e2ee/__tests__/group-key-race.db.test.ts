@@ -259,7 +259,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
       const input = await startInput(generateGroupKey(groupId, 1), a, [b])
       const [started, left] = await Promise.allSettled([
         keys.start(a.userId, input),
-        groupRepository.removeMember(groupId, b.userId),
+        groupRepository.removeMember(groupId, b.userId, b.userId),
       ])
       expect(left.status).toBe("fulfilled")
       // 切り替えの後に抜けたなら、鍵の入れ替えを待つ

@@ -3,6 +3,7 @@ import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { accountDeletions, groupMembers, groups, users } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
 import { groupChoicesSchema, type AccountDeletionErrorCode, type GroupChoice } from "@/shared/schemas/accountDeletion"
 import {
   executeAfterFrom,
@@ -126,16 +127,24 @@ export class DrizzleAccountDeletionRepository {
       environment: this.environment(),
     }
     for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
-      const saved = await this.db
-        .insert(accountDeletions)
-        .values({ userId, ...values })
-        .onConflictDoUpdate({
-          target: accountDeletions.userId,
-          set: values,
-          setWhere: ne(accountDeletions.environment, values.environment),
-        })
-        .returning({ userId: accountDeletions.userId })
-      if (saved.length > 0) return { executeAfter: values.executeAfter, created: true, keyLossGroups }
+      const created = await runWithNotices(this.db, async (tx, notices) => {
+        const saved = await tx
+          .insert(accountDeletions)
+          .values({ userId, ...values })
+          .onConflictDoUpdate({
+            target: accountDeletions.userId,
+            set: values,
+            setWhere: ne(accountDeletions.environment, values.environment),
+          })
+          .returning({ userId: accountDeletions.userId })
+        if (saved.length === 0) return false
+        await notices.add([userId], { kind: "deletion_requested" }, now)
+        for (const { groupId, memberIds } of keyLossGroups) {
+          await notices.add(memberIds, { kind: "group_key_loss", groupId }, now)
+        }
+        return true
+      })
+      if (created) return { executeAfter: values.executeAfter, created, keyLossGroups }
       // 同時の申し込みが先に入った。その直後に取り消されていたら、入れ直す
       const current = await this.findExecuteAfter(userId)
       if (current) return { executeAfter: current, created: false, keyLossGroups: [] }
@@ -143,13 +152,20 @@ export class DrizzleAccountDeletionRepository {
     throw new Error("退会の申し込みと取り消しが重なったため、申し込めませんでした")
   }
 
-  /** 取り消す。消した申し込みがあれば true。実行と同じ行を取り合うので、ほかのロックを待つ文と一緒に流さない */
-  async cancel(userId: string): Promise<boolean> {
-    const deleted = await this.db
-      .delete(accountDeletions)
-      .where(and(eq(accountDeletions.userId, userId), eq(accountDeletions.environment, this.environment())))
-      .returning({ userId: accountDeletions.userId })
-    return deleted.length > 0
+  /**
+   * 取り消す。消した申し込みがあれば true。実行と同じ行を取り合うので、一緒に流すのは本人の users の行を使う文だけにする
+   * （本人の実行は、先にこの行を取る。取られていれば待たずにやめるので、向き合って待たない）
+   */
+  cancel(userId: string, now = new Date()): Promise<boolean> {
+    return runWithNotices(this.db, async (tx, notices) => {
+      const deleted = await tx
+        .delete(accountDeletions)
+        .where(and(eq(accountDeletions.userId, userId), eq(accountDeletions.environment, this.environment())))
+        .returning({ userId: accountDeletions.userId })
+      if (deleted.length === 0) return false
+      await notices.add([userId], { kind: "deletion_cancelled" }, now)
+      return true
+    })
   }
 
   /**
