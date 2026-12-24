@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useSyncExternalStore, type FormEvent } from "react"
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { Input } from "@/components/ui/Input"
 import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
@@ -9,6 +9,7 @@ import { resetUserDbAfter } from "@/lib/auth/deviceCleanup"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deriveAuthKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { userGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import { E2EE_ERRORS, E2EE_RESET_CONFIRMATION } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES, formatDateTime } from "./messages"
@@ -22,6 +23,27 @@ export function resetState(keySet: KeySet, now: number = Date.now()): "none" | "
   const { resetExecuteAfter, resetExpiresAt } = keySet
   if (!resetExecuteAfter || !resetExpiresAt || now >= new Date(resetExpiresAt).getTime()) return "none"
   return now >= new Date(resetExecuteAfter).getTime() ? "executable" : "waiting"
+}
+
+/** 暗号化したグループに入っているか（この端末が知っている分。読めなければ、入っていないものとして今までどおりの文を出す） */
+function useHasEncryptedGroup(userId: string, isEnabled = true): boolean {
+  const [hasGroup, setHasGroup] = useState(false)
+  useEffect(() => {
+    if (!isEnabled) return
+    let cancelled = false
+    userGroupKeyStore(userId)
+      .read()
+      .then(
+        ({ groups }) => {
+          if (!cancelled) setHasGroup(groups.some(({ isMember, state }) => isMember && state !== "plain"))
+        },
+        () => {}
+      )
+    return () => {
+      cancelled = true
+    }
+  }, [userId, isEnabled])
+  return hasGroup
 }
 
 function resetErrorMessage(error: unknown): string {
@@ -174,6 +196,7 @@ export function ResetPendingNotice({
   /** 写しを残せなかったので、残さずに実行するかを選んでもらう */
   const [copyFailed, setCopyFailed] = useState(false)
   const [confirmingWithoutCopy, setConfirmingWithoutCopy] = useState(false)
+  const hasEncryptedGroup = useHasEncryptedGroup(userId)
   const state = resetState(keySet)
   if (state === "none" || !keySet.resetExecuteAfter || !keySet.resetExpiresAt) return null
 
@@ -272,7 +295,9 @@ export function ResetPendingNotice({
         onClose={() => setConfirmingWithoutCopy(false)}
         onConfirm={() => void execute(true)}
         title="写しを残さずに作り直す"
-        message="この端末の個人のデータのうち、まだ写していないものは消え、運営にも戻せません。前に写したデータがあれば、それだけを書き戻します"
+        message={`この端末の個人のデータのうち、まだ写していないものは消え、運営にも戻せません。前に写したデータがあれば、それだけを書き戻します${
+          hasEncryptedGroup ? `。グループの鍵の写しも残らなければ、${E2EE_MESSAGES.groupKeyLost}` : ""
+        }`}
         confirmLabel="写さずに消す"
         confirmVariant="danger"
       />
@@ -281,7 +306,11 @@ export function ResetPendingNotice({
         onClose={() => setConfirming(false)}
         onConfirm={() => void execute(false)}
         title="個人のデータを消して作り直す"
-        message="個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。この端末に写したデータがあれば、新しい鍵を準備した後に書き戻します。グループのデータは残ります"
+        message={`個人の商品・タグ・リスト・購入履歴をすべて消します。消したデータは、運営にも戻せません。この端末に写したデータがあれば、新しい鍵を準備した後に書き戻します。${
+          hasEncryptedGroup
+            ? `グループのデータは消えませんが、この端末にグループの鍵の写しがなければ、${E2EE_MESSAGES.groupKeyLost}`
+            : "グループのデータは残ります"
+        }`}
         confirmLabel="消して作り直す"
         confirmVariant="danger"
       />
@@ -311,6 +340,9 @@ export function ResetRequest({
   /** 申し込む端末の鍵が開いているか（開いていれば、端末のデータを写せる） */
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
   const isKeyOpen = vault.open?.userId === userId
+  const hasEncryptedGroup = useHasEncryptedGroup(userId, open)
+  /** グループの鍵の写しが残らない（鍵が閉じているか、写しを残せなかった） */
+  const losesGroupKeys = hasEncryptedGroup && !again && (!isKeyOpen || copyFailed)
   const [value, setValue] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -398,6 +430,11 @@ export function ResetRequest({
             <p className="mt-1 text-sm leading-relaxed text-gray-700">
               個人の商品・タグ・リスト・購入履歴と、今の暗号化の鍵
             </p>
+            {losesGroupKeys && (
+              <p className="mt-1 text-sm font-medium leading-relaxed text-red-700" data-testid="reset-group-keys">
+                {E2EE_MESSAGES.groupKeyLost}
+              </p>
+            )}
             <h3 className="mt-3 text-sm font-bold text-gray-900">残るもの</h3>
             <p className="mt-1 text-sm leading-relaxed text-gray-700">グループのデータとアカウント</p>
             <h3 className="mt-3 text-sm font-bold text-gray-900">この端末のデータ</h3>

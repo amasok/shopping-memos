@@ -32,6 +32,8 @@ const onlineOnly = vi.hoisted(() => ({ disabled: false }))
 vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
+vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
+vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),
@@ -50,6 +52,7 @@ vi.mock("@/hooks/data", () => ({
     isLoading: false,
     refetch: h.refetch,
     syncGroups: h.syncGroups,
+    sealName: async (name: string) => name,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {

@@ -16,6 +16,8 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
 vi.mock("next/link", () => ({
   default: ({ children, ...props }: { children: React.ReactNode; href: string }) => <a {...props}>{children}</a>,
 }))
+const requests = vi.hoisted(() => ({ counts: new Map<string, number>() }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ requestCounts: requests.counts }) }))
 vi.mock("@/hooks/data", () => ({
   useLists: (options: { status?: string; includeAllGroups?: boolean; groupId?: string }) => {
     const groupId = "groupId" in options ? options.groupId : state.selectedGroupId
@@ -63,6 +65,22 @@ describe("BottomNav のリストのバッジ", () => {
     ]
     render(<BottomNav />)
     expect(screen.getByTestId("nav-lists-badge")).toHaveTextContent("1")
+  })
+})
+
+describe("グループへの申し込みの印（#300）", () => {
+  afterEach(() => void (requests.counts = new Map()))
+
+  it("承認待ちがあれば、設定のタブに全部のグループの合計を出す", () => {
+    requests.counts = new Map([["group-a", 1], ["group-b", 2]])
+    render(<BottomNav />)
+    expect(screen.getByTestId("request-badge")).toHaveTextContent("承認待ち 3 件")
+    expect(screen.getByTestId("nav-settings")).toContainElement(screen.getByTestId("request-badge"))
+  })
+
+  it("承認待ちがなければ出さない", () => {
+    render(<BottomNav />)
+    expect(screen.queryByTestId("request-badge")).toBeNull()
   })
 })
 

@@ -16,19 +16,23 @@ import {
 import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructure/local/clock"
 import { WritePlan } from "@/infrastructure/local/rowCipher"
 import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
-import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
-import { TABLE_OF, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
+import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
+import { E1_PREFIX, E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
+import { TABLE_OF, UNSENT_STATUSES, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
 import {
-  hasOutdatedValues,
-  hasPersonalPlaintext,
-  hasPlainValues,
-  needsSealing,
-  sealLocalRows,
-  sealQueue,
-  toStoredChanges,
-} from "./personalValues"
+  createRefusalSorter,
+  groupsToConfirm,
+  holdOperationsOf,
+  isGoneGroupRefusal,
+  pickOperations,
+  resealQueue,
+  sealGroupQueue,
+  type QueueKeys,
+} from "./groupQueue"
+import type { GroupMigration } from "./groupMigration"
+import { hasPersonalPlaintext, sealGroupRows, sealLocalRows, sealQueue, toStoredChanges } from "./personalValues"
 
 /**
  * クライアントの同期エンジン（offline-support.md「SyncEngine」。#62 O6）
@@ -42,6 +46,8 @@ import {
  *   平文を書き換え、push と pull の後に、サーバーに残った平文を暗号化し直す
  * - 鍵が閉じている間も push と pull を続ける。暗号の処理が要る操作は、鍵が開くまで送らずに待つ。受けた個人の行の平文は
  *   入れずに飛ばし、カーソルと同じトランザクションで印（heldPlaintext）を付け、鍵が開いた最初の同期で取り直す
+ * - グループの鍵が合わない操作は、そのグループの分だけを待たせ、鍵がそろったら包み直して送る（#300。groupQueue.ts）
+ * - メンバーが抜けたグループの鍵は push の前に入れ替え、平文のグループの切り替えは最後に進める（#300）
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -77,6 +83,14 @@ export interface SyncEngineState {
 /** 個人のデータの暗号化（#299） */
 export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "migrate" | "closedGeneration">
 
+/** グループのデータの鍵束（#300） */
+export type SyncGroupKeys = Pick<GroupKeyring, "load" | "getView" | "memberGroups" | "observe" | "noteKeys" | "refresh">
+
+/** 退出の後の鍵の入れ替え（groupRotation.ts）と、平文のグループの切り替え（groupMigration.ts）。#300 */
+export interface SyncGroupWork extends GroupMigration {
+  rotate(shouldStop: () => boolean): Promise<void>
+}
+
 /**
  * 1 回の同期で使う鍵。鍵が閉じていれば key は null。
  * sealing が false なら、まだ暗号化を始められないので平文で送る（鍵が閉じているときは、いつも true）
@@ -88,8 +102,19 @@ export interface SyncEngineOptions {
   transport: SyncTransport
   /** 暗号化しないのは、テストで null を渡したときだけ（渡し忘れて平文を送らないよう、省略できない） */
   e2ee: SyncE2ee | null
-  /** 作り直しの写しの書き戻しと更新（resetCopy.ts。#299 の 3.7）。同期のロックの中で呼ぶ */
-  resetCopy?: { restore(key: ValueKey): Promise<void>; refresh(key: ValueKey): Promise<void> }
+  /**
+   * 作り直しの写しの書き戻しと更新（resetCopy.ts。#299 の 3.7）と、グループの鍵の包み直し（groupKeyResetCopy.ts。#300）。
+   * 同期のロックの中で呼ぶ
+   */
+  resetCopy?: {
+    restore(key: ValueKey): Promise<void>
+    refresh(key: ValueKey): Promise<void>
+    rewrapGroupKeys?(key: ValueKey): Promise<void>
+  }
+  /** グループの鍵束（#300）。なければ、暗号化したグループの値は「（読めない値）」のまま */
+  groupKeys?: SyncGroupKeys
+  /** なければ、鍵の入れ替えと切り替えはしない（ほかの端末がしたものは受け取る） */
+  groupWork?: SyncGroupWork
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
   clock?: Clock
@@ -144,6 +169,9 @@ class SyncStop extends Error {
 /** 鍵が使えなくなったので、同期をここでやめる（失敗ではない。鍵を開き直すと、また始まる） */
 class KeyUnusable extends Error {}
 
+/** 1 回送るまでに、キューを書き換え直す回数の上限（ほかのタブが積むたびに 1 回ふえる） */
+const MAX_REWRITES = 50
+
 export class SyncEngine {
   private state: SyncEngineState = {
     isOnline: typeof navigator === "undefined" ? true : (navigator.onLine ?? true),
@@ -165,6 +193,12 @@ export class SyncEngine {
   private debounceTimer: unknown = null
   /** 今の sync() の間に置き換えた conflict の件数 */
   private replacedConflicts = 0
+  /** 断られてから、状態と鍵をまだ取り直せていないグループ */
+  private unconfirmedGroups = new Set<string>()
+  /** 今の push で、グループの鍵が合わずに断られた操作があったか */
+  private hasGroupRefusals = false
+  /** 今の sync() の間に、待たせていた操作を送るためにやり直したか（1 回だけ） */
+  private hasRerunForGroups = false
 
   constructor(private readonly options: SyncEngineOptions) {
     this.clock = options.clock ?? createClock()
@@ -237,6 +271,7 @@ export class SyncEngine {
   private async loop(): Promise<void> {
     this.setState({ isSyncing: true })
     this.replacedConflicts = 0
+    this.hasRerunForGroups = false
     try {
       do {
         this.rerun = false
@@ -310,11 +345,13 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     if (this.stopped || this.state.sessionExpired || this.state.clientTooOld) return
     this.clearTimer("retryTimer")
-    const { db, e2ee, resetCopy } = this.options
+    const { db, e2ee, resetCopy, groupKeys } = this.options
     try {
       const cipher = e2ee ? await this.beginCipher(e2ee) : null
       if (e2ee && !cipher) return
       const key = cipher?.key ?? null
+      // ほかのタブが受け取ったグループの鍵も使えるように、端末の写しから読み直す
+      await groupKeys?.load()
       // 端末の行の書き換えや、写しの書き戻し・更新ができなくても（回数の上限・容量など）、ほかの同期は止めない。
       // 端末の行も前の写しも残っているので、最後に再試行を予約する
       let localError: unknown = null
@@ -323,10 +360,36 @@ export class SyncEngine {
       }
       if (key && cipher?.sealing) await sealLocalRows(db, key, () => this.stopped).catch(keepLocalError)
       if (key && cipher?.sealing && !this.stopped) await resetCopy?.restore(key).catch(keepLocalError)
+      if (key && !this.stopped) await resetCopy?.rewrapGroupKeys?.(key).catch(keepLocalError)
+      // グループの鍵を取れなくても、個人とほかのグループの同期は止めない。最後に再試行を予約する
+      await this.confirmGroups(cipher).catch(keepLocalError)
+      await this.rotateGroups(cipher).catch(keepLocalError)
+      this.hasGroupRefusals = false
       await this.push(cipher)
+      if (this.hasGroupRefusals && !this.stopped) {
+        // 送ってみて、鍵が入れ替わった・メンバーが抜けたと分かった。鍵を取り直して、もう一度だけ送る
+        await this.confirmGroups(cipher).catch(keepLocalError)
+        await this.rotateGroups(cipher).catch(keepLocalError)
+        await this.push(cipher)
+      }
       await this.pull(cipher)
+      if (!this.stopped) await this.refreshGroupKeys([...this.unconfirmedGroups]).catch(keepLocalError)
+      // 送るものがなく、pull で初めてメンバーが抜けたと分かった（外した直後の同期など）
+      await this.rotateGroups(cipher).catch(keepLocalError)
+      if (groupKeys && !this.hasRerunForGroups && !this.stopped && (await this.hasSendable(cipher))) {
+        // pull の後に届いた鍵や状態で、待たせていた操作を送れるようになった
+        this.hasRerunForGroups = true
+        this.rerun = true
+      }
       if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
-      if (e2ee && key && cipher?.sealing && !this.stopped) await e2ee.migrate(() => this.stopped)
+      let migration: { error: unknown } | null = null
+      if (e2ee && key && cipher?.sealing && !this.stopped) {
+        // 個人のデータの移行が進まなくても、始まっているグループの切り替えは続ける
+        migration = await e2ee.migrate(() => this.stopped).then(() => null, (error: unknown) => ({ error }))
+        await this.switchGroups(e2ee, cipher, keepLocalError)
+      }
+      await this.refreshPlainGroupNames().catch(keepLocalError)
+      if (migration) throw migration.error
       // push と pull はできたので、端末の中の失敗（容量など）をオフラインとは数えない
       this.setState({ isOnline: true })
       if (localError !== null) return this.handleError(classifySyncError(localError), localError, true)
@@ -382,13 +445,74 @@ export class SyncEngine {
     cipher: SyncCipher | null,
     changes: T
   ): Promise<{ changes: T; held: boolean }> {
-    const { db, e2ee } = this.options
+    const { db, e2ee, groupKeys } = this.options
     if (!cipher || !e2ee) return { changes, held: false }
     // 移行済みのはずなのに平文が来た。グループが消えて、移行済みでなくなったのかもしれない
     if (cipher.key && e2ee.isMigrated() && (await hasPersonalPlaintext(db, changes)) && !(await e2ee.recheck())) {
       throw new KeyUnusable()
     }
-    return toStoredChanges(db, changes, { ...cipher, migrated: e2ee.isMigrated() })
+    const groups = groupKeys?.getView() ?? null
+    const stored = await toStoredChanges(db, changes, { ...cipher, migrated: e2ee.isMigrated(), groups })
+    // 行を入れる前に伝える（入れた後に止まると、カーソルが進んで、知らない鍵に気づけないため）
+    if (stored.goneKeyIds.length > 0) await groupKeys?.noteKeys(stored.goneKeyIds)
+    return stored
+  }
+
+  // ---- グループの鍵が合わない操作（#300。groupQueue.ts） ----
+
+  private queueKeys(cipher: SyncCipher | null): QueueKeys {
+    return {
+      groups: this.options.groupKeys?.getView() ?? null,
+      personal: cipher?.sealing ? cipher.key : null,
+      unconfirmed: this.unconfirmedGroups,
+    }
+  }
+
+  /** 送れない操作のあるグループの、状態と鍵を取り直す */
+  private async confirmGroups(cipher: SyncCipher | null): Promise<void> {
+    const groupIds = await groupsToConfirm(this.options.db, this.queueKeys(cipher))
+    if (groupIds.length === 0) this.unconfirmedGroups = new Set()
+    else await this.refreshGroupKeys(groupIds)
+  }
+
+  /** 取り直せなかったグループは覚えて、その操作を待たせたままにする */
+  private async refreshGroupKeys(groupIds: readonly string[]): Promise<void> {
+    const unconfirmed = new Set(groupIds)
+    this.unconfirmedGroups = unconfirmed
+    await this.options.groupKeys?.refresh(groupIds, (groupId) => unconfirmed.delete(groupId))
+  }
+
+  /** メンバーが抜けたグループの鍵を入れ替える（待っているグループがなければ通信しない） */
+  private async rotateGroups(cipher: SyncCipher | null): Promise<void> {
+    if (cipher?.key && !this.stopped) await this.options.groupWork?.rotate(() => this.stopped)
+  }
+
+  /** 平文のグループを、暗号化したグループに切り替える（groupMigration.ts）。どの段も、失敗してもほかを止めない */
+  private async switchGroups(
+    e2ee: SyncE2ee,
+    cipher: SyncCipher,
+    keepError: (error: unknown) => void
+  ): Promise<void> {
+    const { db, groupKeys, groupWork } = this.options
+    if (!groupKeys || !groupWork) return
+    const shouldStop = () => this.stopped
+    if (e2ee.isMigrated() && !this.stopped) await groupWork.startGroups(shouldStop).catch(keepError)
+    // ほかのタブやほかの端末が始めた後に積まれた平文もあるので、始まっているグループは毎回見る
+    const isStarted = groupKeys.memberGroups().some(({ state }) => state !== "plain")
+    if (!isStarted || this.stopped) return
+    await sealGroupRows(db, groupKeys.getView(), shouldStop).catch(keepError)
+    if (!this.stopped) await sealGroupQueue(db, this.queueKeys(cipher)).catch(keepError)
+    if (!this.stopped) await groupWork.finishGroups(shouldStop, () => this.refreshGroupCache()).catch(keepError)
+  }
+
+  /** 送れる操作が残っているか */
+  private async hasSendable(cipher: SyncCipher | null): Promise<boolean> {
+    const { db } = this.options
+    const keys = this.queueKeys(cipher)
+    const picked = await db.transaction("r", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], () =>
+      pickOperations(db, 1, cipher, keys)
+    )
+    return picked === null || picked.length > 0
   }
 
   // ---- push ----
@@ -400,44 +524,26 @@ export class SyncEngine {
     await db.syncQueue.where("status").equals("inflight").modify({ status: "pending" })
     // 入力ごと拒否されたら、半分ずつに分けて送り直し、1 件で拒否されたものだけを failed にする
     let limit: number = REQUEST_LIMITS.pushOperations
+    let rewrites = 0
     for (;;) {
       if (this.stopped) return
       if (cipher?.key && sealing) await sealQueue(db, cipher.key)
+      const keys = this.queueKeys(cipher)
+      await resealQueue(db, keys)
       // 取り出しと inflight への変更は 1 つのトランザクションにする（間に積まれた操作が、送る前の pending の操作に
       // まとめられて、送らずに消えるのを防ぐ。inflight の操作は圧縮の対象から外れる）
       const plan = new WritePlan()
+      const { groups } = keys
       const takeBatch = async (): Promise<SyncQueueItem[] | null> => {
-        let pending = await db.syncQueue
-          .orderBy("seq")
-          .filter((op) => op.status === "pending")
-          .limit(limit)
-          .toArray()
-        // 書き換えた後に、ほかのタブが平文を積んだ。送らずに、書き換えからやり直す
-        // （平文のない操作では待たない。Dexie の要求を挟まない await が続くとトランザクションが閉じる）
-        if (cipher?.key && sealing) {
-          if (pending.some((op) => hasOutdatedValues(op, cipher.generation))) return null
-          for (const op of pending) if (hasPlainValues(op) && (await needsSealing(db, op))) return null
-        }
-        // 鍵が閉じていれば、暗号の処理が要る操作（平文・前の世代の値・名前の照合で補うもの）の手前までを送る
-        // （後の操作だけを先に送ると、順が入れ替わる）
-        if (cipher && !cipher.key) {
-          for (const [index, op] of pending.entries()) {
-            const needsKey =
-              hasOutdatedValues(op, cipher.generation) ||
-              needsCompoundBackfill(op) ||
-              (hasPlainValues(op) && (await needsSealing(db, op)))
-            if (!needsKey) continue
-            pending = pending.slice(0, index)
-            break
-          }
-        }
+        const pending = await pickOperations(db, limit, cipher, keys)
+        if (pending === null) return null
         // 版 2 の前のアプリが積んだ完了・取り消しに itemIds を補い、キューにも書き戻す（#298 の D4）
         // （Dexie の要求を挟まない await はトランザクションを閉じうるので、補う操作だけを待つ）
         const prepared: SyncQueueItem[] = []
         for (const op of pending) {
           const patch = needsCompoundBackfill(op)
-            ? await backfillCompoundPatch(db, op, (name, rows, isPersonal) =>
-                cipher ? plan.open(cipher.key, name, rows, isPersonal) : [...rows]
+            ? await backfillCompoundPatch(db, op, (name, rows, groupOf) =>
+                cipher ? plan.open({ personal: cipher.key, groups }, name, rows, groupOf) : [...rows]
               )
             : op.patch
           prepared.push(patch === op.patch ? op : { ...op, patch })
@@ -449,7 +555,14 @@ export class SyncEngine {
       const batch = await plan.run(() =>
         db.transaction("rw", [db.syncQueue, db.lists, db.listItems, db.items, db.tags], takeBatch)
       )
-      if (batch === null) continue
+      if (batch === null) {
+        // 書き換えても送れる形にならない操作があっても、ロックを持ったまま回り続けない。残りは次の同期で送る
+        rewrites += 1
+        if (rewrites <= MAX_REWRITES) continue
+        console.error("Sync push stopped: queued operations kept changing before they could be sent")
+        return
+      }
+      rewrites = 0
       if (batch.length === 0) return
       const ids = batch.map((op) => op.id)
 
@@ -483,7 +596,13 @@ export class SyncEngine {
         throw new SyncStop(kind, error)
       }
       this.updateOffset(output.serverTime, sentAt)
-      const outdated = output.results.some((r) => r.reason?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated))
+      // 消えたグループの鍵の値への断りは、個人の鍵とは関係がない（#300）
+      const goneRefusals = new Set(
+        batch.filter((op) => isGoneGroupRefusal(op, output.results.find((r) => r.opId === op.id)?.reason)).map(({ id }) => id)
+      )
+      const outdated = output.results.some(
+        (r) => r.reason?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated) && !goneRefusals.has(r.opId)
+      )
       if (!(await this.isKeyUsable(cipher, output.e2eeGeneration, outdated))) {
         // 結果は残すが、解けない行で端末の値を上書きしない。鍵を開き直した後に、最初から取り直す
         await this.applyPushResults(null, batch, output.results.map((r) => ({ ...r, serverRow: undefined })))
@@ -526,6 +645,7 @@ export class SyncEngine {
     const rows: SyncPushResult[] = []
     let retried = 0
     let refetch = false
+    const scopeOfRefusal = createRefusalSorter(db)
     await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems, db.meta], async () => {
       if (held) await setMeta(db, "heldPlaintext", true)
       for (const op of batch) {
@@ -535,6 +655,15 @@ export class SyncEngine {
           retried += 1
           await db.syncQueue.update(op.id, { status: "pending" })
         } else if (outcome === "failed") {
+          const refused = this.options.groupKeys ? await scopeOfRefusal(op, result?.reason) : null
+          if (refused) {
+            this.hasGroupRefusals = true
+            if (refused.groupId) this.unconfirmedGroups.add(refused.groupId)
+            // 前の版のアプリが積んだ操作にはグループの ID がない。行が消えた後でも見分けられるよう、ここで付ける
+            const { groupId } = refused
+            await db.syncQueue.update(op.id, { status: "waitingForKey", ...(groupId ? { groupId, groupScoped: true } : {}) })
+            continue
+          }
           refetch = true
           await db.syncQueue.update(op.id, { status: "failed", lastError: result?.reason ?? result?.status })
         } else {
@@ -596,6 +725,8 @@ export class SyncEngine {
         const current = new Set(page.memberships.groupIds)
         const removed = previousGroups.filter((id) => !current.has(id))
         const changed = removed.length > 0 || current.size !== previousGroups.length
+        const groups = this.options.groupKeys?.getView()
+        if (groups) await holdOperationsOf(db, groups, removed)
         await removeGroupData(db, removed)
         if (changed && cursor !== undefined) {
           // グループの削除で FK が SET NULL になった行は updated_at が変わらないので、カーソルなしで取り直す（O5）。
@@ -608,6 +739,8 @@ export class SyncEngine {
       }
       firstPage = false
 
+      // 行を入れる前に覚える（切り替え済みと知ったグループの平文を、読める値として入れないため）
+      await this.options.groupKeys?.observe(page.memberships.groupIds, page.groupStates)
       const { changes, held } = await this.storedChanges(cipher, page.changes)
       await applyServerChanges(db, changes)
       // 取っている間にカーソルが外から捨てられていたら（破棄。D8）、書かずに最初から取り直す
@@ -637,7 +770,7 @@ export class SyncEngine {
    * 取得に失敗しても同期は失敗にせず、前のキャッシュを残す。getGroups は ownerId を返さないので空にする（表示だけに使う）
    */
   private async refreshGroupCache(): Promise<void> {
-    const { db, transport } = this.options
+    const { transport } = this.options
     if (!transport.getGroups) return
     let rows: GroupCacheRow[]
     try {
@@ -646,6 +779,23 @@ export class SyncEngine {
       console.warn("Group cache refresh failed:", error)
       return
     }
+    await this.saveGroupCache(rows)
+  }
+
+  /**
+   * 切り替え済みと知ったグループの名前が、写しでは平文のままなら取り直す（そのままだと「読めない値」と出る。#300）。
+   * 自分で切り替えたときも、pull の後にほかの端末が切り替えたと知ったときも、ここで直る。取れなければ失敗にして再試行させる
+   */
+  private async refreshPlainGroupNames(): Promise<void> {
+    const { db, transport, groupKeys } = this.options
+    if (!groupKeys || !transport.getGroups || this.stopped) return
+    const view = groupKeys.getView()
+    const isOutdated = (await db.groups.toArray()).some(({ id, name }) => view.isEncrypted(id) && !name.startsWith(E1_PREFIX))
+    if (isOutdated) await this.saveGroupCache(await transport.getGroups())
+  }
+
+  private async saveGroupCache(rows: readonly GroupCacheRow[]): Promise<void> {
+    const { db } = this.options
     const ids = new Set(rows.map((r) => r.id))
     await db.transaction("rw", db.groups, async () => {
       const stale = (await db.groups.toCollection().primaryKeys()).filter((id) => !ids.has(id))
@@ -669,7 +819,7 @@ export class SyncEngine {
 
   /** 送信できなかった変更の一覧（積んだ順）。key は開いている個人の鍵（閉じていれば null。暗号化した名前を解いて出す。#299） */
   listFailed(key: ValueKey | null = null): Promise<FailedOperationView[]> {
-    return listFailedOperations(this.options.db, key)
+    return listFailedOperations(this.options.db, key, this.options.groupKeys?.getView() ?? null)
   }
 
   /**
@@ -693,7 +843,7 @@ export class SyncEngine {
   private async refreshCounts(): Promise<void> {
     const { db } = this.options
     const [pendingCount, failedCount] = await Promise.all([
-      db.syncQueue.where("status").anyOf("pending", "inflight").count(),
+      db.syncQueue.where("status").anyOf(UNSENT_STATUSES).count(),
       db.syncQueue.where("status").equals("failed").count(),
     ])
     if (pendingCount !== this.state.pendingCount || failedCount !== this.state.failedCount) {

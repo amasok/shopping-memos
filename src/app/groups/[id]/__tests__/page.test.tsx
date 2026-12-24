@@ -11,7 +11,9 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   refetch: vi.fn(),
   syncGroups: vi.fn(),
+  syncNow: vi.fn(async () => {}),
   updateGroup: vi.fn(),
+  sealName: vi.fn(async (name: string) => name),
   regenerateInviteCode: vi.fn(),
   setInviteEnabled: vi.fn(),
   deleteGroup: vi.fn(),
@@ -32,6 +34,8 @@ const onlineOnly = vi.hoisted(() => ({ disabled: false }))
 vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
+vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
+vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),
@@ -50,6 +54,8 @@ vi.mock("@/hooks/data", () => ({
     isLoading: false,
     refetch: h.refetch,
     syncGroups: h.syncGroups,
+    sealName: h.sealName,
+    syncNow: h.syncNow,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
@@ -69,6 +75,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
 
 import GroupDetailPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 
 function renderPage() {
   return render(
@@ -103,6 +110,19 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("保存できませんでした。もう一度お試しください")
     expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
+    expect(h.updateGroup).toHaveBeenCalledWith({ id: "g1", name: "実家" })
+  })
+
+  it("鍵待ちのグループの名前は、平文を送らずに編集のまま知らせる（#300）", async () => {
+    h.sealName.mockRejectedValueOnce(new GroupKeyWaitingError())
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-name"))
+    fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
+    fireEvent.click(screen.getByTestId("group-name-save"))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(new GroupKeyWaitingError().message)
+    expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
+    expect(h.updateGroup).not.toHaveBeenCalled()
   })
 
   it("招待コードの再発行に失敗すると知らせが出る", async () => {
@@ -155,6 +175,82 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
     expect(h.push).not.toHaveBeenCalled()
     expect(screen.getByTestId("group-delete-confirm")).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
+  })
+})
+
+describe("暗号化したグループの操作（#300 の 2.5）", () => {
+  const refusal = (code: string, message: string) => Object.assign(new Error(message), { data: { code } })
+  const saveName = () => {
+    fireEvent.click(screen.getByTestId("group-name"))
+    fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
+    fireEvent.click(screen.getByTestId("group-name-save"))
+  }
+
+  it("名前が古い鍵や平文だと断られたら、同期してから 1 回だけ包み直して送る", async () => {
+    h.syncNow.mockClear()
+    h.sealName.mockResolvedValueOnce("old").mockResolvedValueOnce("new")
+    h.updateGroup.mockRejectedValueOnce(refusal("CONFLICT", "KEY_OUTDATED")).mockResolvedValueOnce({})
+    renderPage()
+    saveName()
+    await waitFor(() => expect(screen.queryByTestId("group-name-input")).toBeNull())
+    expect(h.updateGroup.mock.calls.map(([input]) => input.name)).toEqual(["old", "new"])
+    expect(h.syncNow).toHaveBeenCalledTimes(1)
+  })
+
+  it("包み直しても断られたら、繰り返さずに知らせる", async () => {
+    h.updateGroup.mockImplementation(() => Promise.reject(refusal("CONFLICT", "KEY_OUTDATED")))
+    renderPage()
+    saveName()
+    expect(await screen.findByRole("alert")).toHaveTextContent("保存できませんでした")
+    expect(h.updateGroup).toHaveBeenCalledTimes(2)
+  })
+
+  // Scenario: 鍵待ちのオーナーがグループを消すときは、失うものを確かめる
+  it("鍵待ちのオーナーが消すときは、失うものを示し、もう一度確かめてから消す", async () => {
+    h.deleteGroup.mockRejectedValueOnce(refusal("PRECONDITION_FAILED", "E2EE_GROUP_DELETE_LOSES_DATA")).mockResolvedValueOnce({})
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-delete"))
+    fireEvent.click(await screen.findByTestId("group-delete-confirm"))
+
+    expect(await screen.findByTestId("group-delete-loses-data")).toHaveTextContent("先に鍵を渡し直してもらってください")
+    expect(h.push).not.toHaveBeenCalled()
+    expect(h.deleteGroup.mock.calls).toEqual([[{ id: "g1" }]])
+    await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId("group-delete-confirm"))
+    await waitFor(() => expect(h.push).toHaveBeenCalledWith("/groups"))
+    expect(h.deleteGroup).toHaveBeenLastCalledWith({ id: "g1", confirmDataLoss: true })
+  })
+
+  it("失うものの確認を閉じたら、次に開いたときは確かめ直す", async () => {
+    h.deleteGroup.mockImplementation(() => Promise.reject(refusal("PRECONDITION_FAILED", "E2EE_GROUP_DELETE_LOSES_DATA")))
+    renderPage()
+    const open = () => {
+      fireEvent.click(screen.getByTestId("group-menu-button"))
+      fireEvent.click(screen.getByTestId("group-menu-delete"))
+    }
+    open()
+    fireEvent.click(await screen.findByTestId("group-delete-confirm"))
+    await screen.findByTestId("group-delete-loses-data")
+    await waitFor(() => expect(screen.getByText("キャンセル")).not.toBeDisabled())
+    fireEvent.click(screen.getByText("キャンセル"))
+    open()
+    fireEvent.click(await screen.findByTestId("group-delete-confirm"))
+    await waitFor(() => expect(h.deleteGroup).toHaveBeenCalledTimes(2))
+    expect(h.deleteGroup).toHaveBeenLastCalledWith({ id: "g1" })
+  })
+
+  it("鍵を持つ最後の人は抜けられず、先に鍵を渡すよう案内する", async () => {
+    h.removeMember.mockImplementation(() => Promise.reject(refusal("PRECONDITION_FAILED", "E2EE_GROUP_LAST_KEY_HOLDER")))
+    h.userId = "member-1"
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-leave"))
+    fireEvent.click(await screen.findByTestId("group-leave-confirm"))
+    expect(await screen.findByRole("alert")).toHaveTextContent("先に、ほかのメンバーに鍵を渡してください")
+    // 知らせだけで終わらず、渡し方の案内を開く
+    expect(await screen.findByTestId("group-key-handover")).toHaveTextContent("「鍵を渡してもらう」を押してもらう")
+    expect(h.push).not.toHaveBeenCalled()
   })
 })
 

@@ -7,6 +7,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
 vi.mock("next/link", () => ({
   default: ({ children, ...props }: { children: React.ReactNode; href: string }) => <a {...props}>{children}</a>,
 }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ requestCounts: new Map() }) }))
 vi.mock("@/hooks/data", () => ({ useLists: (o: unknown) => h.useLists(o) }))
 
 import { BottomNav } from "../BottomNav"

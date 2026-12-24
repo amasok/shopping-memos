@@ -219,8 +219,14 @@ describe("CI ワークフローの E2E ジョブ", () => {
       expect(step.if).toBeUndefined()
     })
 
-    it("offline は、matrix にある組のちょうど 1 つで流す", () => {
-      const condition = e2e.steps[stepIndex("--project=offline")].if ?? ""
+    it("グループの暗号化（#300）は、E2E_GROUP_E2EE=true で、通常の E2E の後に流す", () => {
+      const index = stepIndex("--project=group-e2ee")
+      expect(index).toBeGreaterThan(stepIndex("test:e2e"))
+      expect(e2e.steps[index].run).toContain("E2E_GROUP_E2EE=true")
+    })
+
+    it.each(["offline", "group-e2ee"])("%s は、matrix にある組のちょうど 1 つで流す", (project) => {
+      const condition = e2e.steps[stepIndex(`--project=${project}`)].if ?? ""
       const [, suite, shard] = /^matrix\.suite == '(\w+)' && matrix\.shard == (\d+)$/.exec(condition) ?? []
       expect(shards.filter((s) => s.suite === suite && s.shard === Number(shard))).toHaveLength(1)
     })
@@ -302,6 +308,8 @@ describe("CI ワークフローの E2E ジョブ", () => {
       for (const name of ["chromium", "chromium-auth", "Mobile Chrome"]) {
         expect(script).toContain(`--project=${name.includes(" ") ? `"${name}"` : name}`)
       }
+      expect(script).toContain("E2E_OFFLINE=true npx playwright test --project=offline")
+      expect(script).toContain("E2E_GROUP_E2EE=true npx playwright test --project=group-e2ee")
       // ログイン済みのテストは同じユーザーを共有するので、並列だと干渉する（CI は workers: 1）
       expect(script).toContain("--project=chromium-auth --workers=1")
     })

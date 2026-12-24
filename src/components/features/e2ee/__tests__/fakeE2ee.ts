@@ -25,6 +25,9 @@ export function serverError(message: string, code = "CONFLICT") {
 
 let current: KeySet | null = null
 let authKeyHash = ""
+type GroupKeysApi = E2eeApi["groupKeys"]
+type GroupInvitesApi = E2eeApi["groupInvites"]
+let identity: Awaited<ReturnType<GroupKeysApi["listMyWraps"]>>["identity"] = null
 let seq = 0
 const listeners = new Set<() => void>()
 
@@ -80,6 +83,38 @@ export const server = {
     pendingRows: vi.fn<E2eeApi["pendingRows"]>(),
     reencrypt: vi.fn<E2eeApi["reencrypt"]>(),
     completeMigration: vi.fn<E2eeApi["completeMigration"]>(),
+    groupKeys: {
+      getState: vi.fn<GroupKeysApi["getState"]>(),
+      listMyWraps: vi.fn<GroupKeysApi["listMyWraps"]>(),
+      registerIdentity: vi.fn<GroupKeysApi["registerIdentity"]>(),
+      saveSelfWrap: vi.fn<GroupKeysApi["saveSelfWrap"]>(),
+      rewrapAfterReset: vi.fn<GroupKeysApi["rewrapAfterReset"]>(),
+      start: vi.fn<GroupKeysApi["start"]>(),
+      rotate: vi.fn<GroupKeysApi["rotate"]>(),
+      pendingRows: vi.fn<GroupKeysApi["pendingRows"]>(),
+      reencrypt: vi.fn<GroupKeysApi["reencrypt"]>(),
+      complete: vi.fn<GroupKeysApi["complete"]>(),
+      listReceivedInvites: vi.fn<GroupKeysApi["listReceivedInvites"]>(),
+    },
+    groupInvites: {
+      invite: vi.fn<GroupInvitesApi["invite"]>(),
+      list: vi.fn<GroupInvitesApi["list"]>(),
+      cancel: vi.fn<GroupInvitesApi["cancel"]>(),
+      requestJoin: vi.fn<GroupInvitesApi["requestJoin"]>(),
+      requestRekey: vi.fn<GroupInvitesApi["requestRekey"]>(),
+      decline: vi.fn<GroupInvitesApi["decline"]>(),
+      listRequests: vi.fn<GroupInvitesApi["listRequests"]>(),
+      approve: vi.fn<GroupInvitesApi["approve"]>(),
+      reject: vi.fn<GroupInvitesApi["reject"]>(),
+      createQr: vi.fn<GroupInvitesApi["createQr"]>(),
+      closeQr: vi.fn<GroupInvitesApi["closeQr"]>(),
+      openQr: vi.fn<GroupInvitesApi["openQr"]>(),
+      joinByQr: vi.fn<GroupInvitesApi["joinByQr"]>(),
+    },
+  },
+  /** 登録してある公開鍵の組 */
+  get identity() {
+    return identity
   },
   get keySet() {
     return current
@@ -89,7 +124,17 @@ export const server = {
   },
   reset() {
     set(null)
+    identity = null
     const { api } = server
+    api.groupKeys.getState.mockReset().mockRejectedValue(serverError("E2EE_GROUP_NOT_MEMBER", "FORBIDDEN"))
+    api.groupKeys.listMyWraps.mockReset().mockImplementation((async () => ({ identity, groups: [] })) as never)
+    const register = async (input: Parameters<GroupKeysApi["registerIdentity"]>[0]) => {
+      await checkAuth(input.authKey)
+      if ((identity?.publicKey ?? null) !== input.previousPublicKey) throw serverError("E2EE_IDENTITY_CHANGED")
+      const { generation, publicKey, wrappedPrivateKey } = input
+      identity = { generation, publicKey, wrappedPrivateKey }
+    }
+    api.groupKeys.registerIdentity.mockReset().mockImplementation(register as never)
     api.getKeySet.mockReset().mockImplementation(async () => current)
     api.setup.mockReset().mockImplementation(async (input) => {
       if (current) throw serverError("E2EE_KEYS_EXIST")

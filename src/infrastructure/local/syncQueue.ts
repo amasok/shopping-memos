@@ -21,6 +21,7 @@ export interface NewOperation {
   fieldTimes?: Record<string, string>
   clientTime: string
   groupScoped?: boolean
+  groupId?: string
 }
 
 export type QueuePlan =

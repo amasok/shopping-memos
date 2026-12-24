@@ -428,6 +428,12 @@ jobs:
         if: matrix.suite == 'guest' && matrix.shard == 1
         run: E2E_OFFLINE=true npx playwright test --project=offline
 
+      # グループの暗号化（#300。e2e/group-e2ee）。スイッチを on にした別のサーバー（port 3200）で流す。
+      # 2 件だけなので分けず、ゲストの 2 つ目の組だけで流す
+      - name: Run group encryption E2E tests
+        if: matrix.suite == 'guest' && matrix.shard == 2
+        run: E2E_GROUP_E2EE=true npx playwright test --project=group-e2ee
+
       - name: Upload E2E report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

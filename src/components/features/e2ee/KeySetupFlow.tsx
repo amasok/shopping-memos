@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button"
 import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { prepareIdentityInBackground } from "@/modules/e2ee/application/client/identityRegistration"
 import { createKeySet, type OpenedKeys, type PasskeyPrf } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { generateRecoveryKey, type Bytes } from "@/modules/e2ee/domain/crypto"
@@ -187,6 +188,7 @@ export function KeySetupFlow({ userId, api, onClose, onExisting, required = fals
     const byPasskey = current.input.passkeyWraps.length > 0
     setPasskeyReady(byPasskey)
     await deviceKeys.hold(userId, current.opened, byPasskey ? "prf" : "persistent", openedAt.current)
+    void prepareIdentityInBackground(api, userId, current.opened)
     discardSecrets()
     setStep("done")
   }

@@ -7,19 +7,28 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
-import { useGroups } from "@/hooks/data"
+import { useCreateGroup, useGroups } from "@/hooks/data"
+import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
+import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-import { ChevronRight, LogIn, Plus, UserPlus, Users } from "lucide-react"
+import { ChevronRight, LogIn, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useState } from "react"
+
+// QR コードの読み取りは、開いたときだけ読み込む（#300）
+const GroupQrScanner = dynamic(
+  () => import("@/components/features/groups/GroupQrScanner").then((module) => module.GroupQrScanner),
+  { ssr: false }
+)
 
 /** オフラインで押せない作成・参加に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
 
 export default function GroupsPage() {
   const { user, isLoading: authLoading, login } = useAuth()
-  const { showError } = useToast()
+  const { showError, showToast } = useToast()
   // グループの作成・参加はサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
   const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false)
@@ -27,6 +36,7 @@ export default function GroupsPage() {
   const [isCreating, setIsCreating] = useState(false)
   const [isJoinSheetOpen, setIsJoinSheetOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState("")
+  const [isScanning, setIsScanning] = useState(false)
   const [isJoining, setIsJoining] = useState(false)
   const [joinError, setJoinError] = useState<string | null>(null)
 
@@ -39,7 +49,7 @@ export default function GroupsPage() {
     await login()
   }
 
-  const createGroupMutation = trpc.identity.createGroup.useMutation()
+  const createGroup = useCreateGroup()
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -48,9 +58,7 @@ export default function GroupsPage() {
     setIsCreating(true)
     try {
       // サーバーでグループを作成
-      await createGroupMutation.mutateAsync({
-        name: newGroupName.trim(),
-      })
+      await createGroup(newGroupName.trim())
 
       // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
       // 以前はゲスト DB にも書いていたが、ログイン中はどこからも読まれないのでやめた
@@ -98,6 +106,12 @@ export default function GroupsPage() {
     }
   }
 
+  const closeJoinSheet = () => {
+    setIsJoinSheetOpen(false)
+    setInviteCode("")
+    setJoinError(null)
+  }
+
   // 未ログイン時はログイン促進画面
   if (!authLoading && !user) {
     return (
@@ -127,7 +141,8 @@ export default function GroupsPage() {
     )
   }
 
-  if (isLoading) {
+  // 参加の途中の同期で読み込み中になっても、開いているシートを作り直さない（カメラをまた開いてしまう。#300）
+  if (isLoading && !isJoinSheetOpen) {
     return (
       <AppLayout showBottomNav={false}>
         <Header title="グループ管理" showBackButton backHref="/settings" />
@@ -160,7 +175,10 @@ export default function GroupsPage() {
             <Button
               variant="secondary"
               className="flex-1"
-              onClick={() => setIsJoinSheetOpen(true)}
+              onClick={() => {
+                setIsScanning(false)
+                setIsJoinSheetOpen(true)
+              }}
               disabled={onlineOnly.disabled}
               aria-describedby={onlineOnly.disabled ? ONLINE_ONLY_HINT_ID : undefined}
               data-testid="group-join-button"
@@ -170,6 +188,7 @@ export default function GroupsPage() {
             </Button>
           </div>
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
+          {user && <ReceivedInvites userId={user.id} disabled={onlineOnly.disabled} onChanged={refetchGroups} />}
 
           {/* グループ一覧 */}
           {!hasGroups ? (
@@ -219,44 +238,69 @@ export default function GroupsPage() {
       {/* グループ参加シート */}
       <BottomSheet
         isOpen={isJoinSheetOpen}
-        onClose={() => {
-          setIsJoinSheetOpen(false)
-          setInviteCode("")
-          setJoinError(null)
-        }}
+        onClose={closeJoinSheet}
         title="グループに参加"
       >
-        <form onSubmit={handleJoinGroup} className="space-y-6">
-          <div>
-            <Input
-              label="招待コード"
-              name="inviteCode"
-              value={inviteCode}
-              onChange={(e) => {
-                setInviteCode(e.target.value.toUpperCase())
-                setJoinError(null)
+        {isScanning && user ? (
+          // 閉じる動きを待たずに外して、カメラを止める
+          isJoinSheetOpen && (
+            <GroupQrScanner
+              userId={user.id}
+              disabled={onlineOnly.disabled}
+              onClose={closeJoinSheet}
+              onJoined={(name, isMember) => {
+                showToast({ message: isMember ? `「${name}」の鍵を受け取りました` : `「${name}」に参加しました` })
+                void refetchGroups()
               }}
-              placeholder="例: ABCD2345"
-              autoFocus
-              maxLength={8}
-              data-testid="group-join-code-input"
             />
-            <p className="mt-2 text-sm text-gray-500">
-              グループの管理者から共有されたコード（8文字）を入力してください
-            </p>
-            {joinError && (
-              <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
-            )}
-          </div>
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
-            data-testid="group-join-submit"
-          >
-            {isJoining ? "参加中..." : "参加"}
-          </Button>
-        </form>
+          )
+        ) : (
+          <>
+            <form onSubmit={handleJoinGroup} className="space-y-6">
+              <div>
+                <Input
+                  label="招待コード"
+                  name="inviteCode"
+                  value={inviteCode}
+                  onChange={(e) => {
+                    setInviteCode(e.target.value.toUpperCase())
+                    setJoinError(null)
+                  }}
+                  placeholder="例: ABCD2345"
+                  autoFocus
+                  maxLength={8}
+                  data-testid="group-join-code-input"
+                />
+                <p className="mt-2 text-sm text-gray-500">
+                  グループの管理者から共有されたコード（8文字）を入力してください
+                </p>
+                {joinError && (
+                  <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
+                )}
+              </div>
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
+                data-testid="group-join-submit"
+              >
+                {isJoining ? "参加中..." : "参加"}
+              </Button>
+            </form>
+            <div className="mt-6 border-t border-gray-200 pt-4">
+              <Button
+                variant="secondary"
+                className="w-full"
+                disabled={isJoining || onlineOnly.disabled}
+                onClick={() => setIsScanning(true)}
+                data-testid="group-qr-scan-button"
+              >
+                <ScanQrCode className="mr-2 h-5 w-5" aria-hidden="true" />
+                QR コードを読み取る
+              </Button>
+            </div>
+          </>
+        )}
       </BottomSheet>
     </AppLayout>
   )
@@ -281,7 +325,10 @@ function GroupListItem({ group }: { group: { id: string; name: string; memberCou
             <p className="text-sm text-gray-500">{group.memberCount}人のメンバー</p>
           </div>
         </div>
-        <ChevronRight className="h-5 w-5 text-gray-400" />
+        <div className="flex items-center gap-2">
+          <RequestBadge groupId={group.id} />
+          <ChevronRight className="h-5 w-5 text-gray-400" />
+        </div>
       </Link>
     </li>
   )

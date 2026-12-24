@@ -72,10 +72,10 @@ async function getOpenList(store: LocalStore, listId: string): Promise<ShoppingL
   return list
 }
 
-/** リストの商品を読める形で読む（個人の行かは、親のリストで決める） */
+/** リストの商品を読める形で読む（どのグループの行かは、親のリストで決める） */
 async function readEntries(store: WritingStore, list: ShoppingList): Promise<ListItem[]> {
   const entries = await store.db.listItems.where("listId").equals(list.id).toArray()
-  return openIn(store, "listItems", entries, () => !list.groupId)
+  return openIn(store, "listItems", entries, () => list.groupId)
 }
 
 /** 名前もメモも読めるか。解けない値（#299）は、ほかの行に写さない */
@@ -167,7 +167,7 @@ export async function deleteList(store: LocalStore, listId: string, options: Del
     if (!list) return
     const entries = await store.db.listItems.where("listId").equals(listId).toArray()
     if (options.deleteCatalogItems) {
-      const names = uniqueNames(openIn(store, "listItems", entries, () => !list.groupId))
+      const names = uniqueNames(openIn(store, "listItems", entries, () => list.groupId))
       const ids = selectItemsToDeleteWithList(names, await candidatesFor(store, list), listScope(list))
       for (const id of ids) await deleteRecord(store, "items", id)
     }

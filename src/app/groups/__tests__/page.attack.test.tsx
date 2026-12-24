@@ -17,6 +17,7 @@ const onlineOnly = vi.hoisted(() => ({ disabled: false }))
 vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
+vi.mock("@/components/features/groups/ReceivedInvites", () => ({ ReceivedInvites: () => null }))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/contexts/AuthContext", () => ({
@@ -24,11 +25,11 @@ vi.mock("@/contexts/AuthContext", () => ({
 }))
 vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: false, refetch: h.refetch }),
+  useCreateGroup: () => h.createGroup,
 }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: {
     identity: {
-      createGroup: { useMutation: () => ({ mutateAsync: h.createGroup }) },
       joinByInviteCode: { useMutation: () => ({ mutateAsync: h.joinByInviteCode }) },
     },
   },

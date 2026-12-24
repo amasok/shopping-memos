@@ -79,7 +79,7 @@ describe("cleanupUserDevice", () => {
     await cleanupUserDevice(A, { locks: null })
 
     expect(await Dexie.exists(userDbName(A))).toBe(false)
-    expect(deletedCaches.sort()).toEqual(["sm-v2-images", "sm-v2-pages", "sm-v2-rsc"])
+    expect(deletedCaches.sort()).toEqual(["sm-v3-images", "sm-v3-pages", "sm-v3-rsc"])
     expect(readLastKnownUser()).toBeNull()
   })
 
@@ -532,9 +532,10 @@ describe("後始末で同期のロックを取れないとき（#354）", () => 
 })
 
 describe("countQueue", () => {
-  it("pending・inflight・failed を全部数える", async () => {
-    await getUserDb(A).syncQueue.bulkAdd([op("q1"), op("q2", "inflight"), op("q3", "failed")])
-    expect(await countQueue(A)).toBe(3)
+  it("pending・inflight・failed と、グループの鍵待ちを全部数える", async () => {
+    const queue = [op("q1"), op("q2", "inflight"), op("q3", "failed"), op("q4", "waitingForKey")]
+    await getUserDb(A).syncQueue.bulkAdd(queue.map((item, seq) => ({ ...item, seq })))
+    expect(await countQueue(A)).toBe(4)
   })
 
   it("DB が無ければ作らずに 0", async () => {

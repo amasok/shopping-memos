@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   disabled: false,
   evaluatePrf: vi.fn(),
   resetUserDbAfter: vi.fn(),
+  groups: [] as { groupId: string; isMember: boolean; state: string }[],
 }))
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "11111111-1111-4111-8111-111111111111", name: "太郎" }, status: "authenticated" }),
@@ -39,6 +40,10 @@ vi.mock("@/lib/auth/webauthnSupport", () => ({ supportsWebAuthn: () => true }))
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()),
   resetUserDbAfter: state.resetUserDbAfter,
+}))
+vi.mock("@/modules/e2ee/infrastructure/groupKeyStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/e2ee/infrastructure/groupKeyStore")>()),
+  userGroupKeyStore: () => ({ read: async () => ({ groups: state.groups }) }),
 }))
 vi.mock("@/modules/e2ee/infrastructure/webauthnPrf", () => ({ evaluatePrf: state.evaluatePrf }))
 vi.mock("@/components/features/e2ee/useE2eeApi", async (importOriginal) => {
@@ -68,6 +73,7 @@ beforeAll(polyfillDialog)
 beforeEach(() => {
   server.reset()
   state.passkeys = []
+  state.groups = []
   state.disabled = false
   state.evaluatePrf.mockReset()
   state.resetUserDbAfter.mockReset().mockImplementation(async (_id: string, work: () => Promise<unknown>) => {
@@ -242,6 +248,62 @@ describe("消して作り直す", () => {
     expect(state.resetUserDbAfter).toHaveBeenCalledWith(USER, expect.any(Function), { withoutCopy: false })
     expect(server.api.executeReset).toHaveBeenCalledTimes(1)
     expect(assign).toHaveBeenCalledWith("/")
+  })
+
+  describe("暗号化したグループに入っているとき（#300）", () => {
+    const LOST = "ほかのメンバーに鍵を渡し直してもらうまで読めません。鍵を持つ人がほかにいないグループのデータは戻せません"
+    beforeEach(() => {
+      state.groups = [{ groupId: "g1", isMember: true, state: "encrypted" }]
+    })
+
+    it("鍵が閉じたまま申し込むと、グループのデータも渡し直しまで読めないと示す", async () => {
+      await server.prepare()
+      await renderSection()
+      await click("reset-open")
+      expect(await screen.findByTestId("reset-group-keys")).toHaveTextContent(LOST)
+    })
+
+    it("鍵が開いていれば写しが残るので示さず、写せなかったときに示す", async () => {
+      const key = await server.prepare()
+      await renderSection()
+      await click("encryption-unlock")
+      await openByRecoveryKey(key)
+      await waitFor(() => expect(screen.getByTestId("encryption-open-state")).toHaveTextContent("開いています"))
+      await click("reset-open")
+      await act(async () => {})
+      expect(screen.queryByTestId("reset-group-keys")).toBeNull()
+      server.api.requestReset.mockRejectedValue(new ResetCopySaveError())
+      type("reset-confirmation", "削除")
+      await click("reset-submit")
+      expect(await screen.findByTestId("reset-group-keys")).toHaveTextContent(LOST)
+    })
+
+    it("実行の確認でも示す", async () => {
+      await server.prepare()
+      requested(Date.now() - DAY)
+      await renderSection()
+      await click("reset-execute")
+      expect(screen.getByText(/この端末にグループの鍵の写しがなければ/)).toHaveTextContent(LOST)
+    })
+
+    it.each([
+      ["平文のグループだけ", [{ groupId: "g1", isMember: true, state: "plain" }]],
+      ["もうメンバーでない", [{ groupId: "g1", isMember: false, state: "encrypted" }]],
+    ])("%s なら、今までどおりの文にする", async (_, groups) => {
+      state.groups = groups
+      await server.prepare()
+      await renderSection()
+      await click("reset-open")
+      await act(async () => {})
+      expect(screen.queryByTestId("reset-group-keys")).toBeNull()
+    })
+  })
+
+  it("暗号化の説明に、グループの分が書いてある（#300）", async () => {
+    await renderSection()
+    expect(screen.getByText(/読めるのは、グループの鍵を持つメンバーだけです/)).toBeInTheDocument()
+    expect(screen.getByText("まだ暗号化していないグループのデータ")).toBeInTheDocument()
+    expect(screen.getByText(/鍵を持つメンバーがだれもいなくなると、運営にも戻せません/)).toBeInTheDocument()
   })
 
   it("端末のデータを写せなければ、サーバーに頼まずに止めて理由を出す", async () => {

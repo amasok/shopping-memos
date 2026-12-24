@@ -4,6 +4,8 @@
 export const EMAIL_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** QR コードの期限 */
 export const QR_INVITE_TTL_MS = 10 * 60 * 1000
+/** 参加と渡し直しの申し込みの期限 */
+export const JOIN_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** グループごとの、有効なメールの招待の上限 */
 export const MAX_ACTIVE_INVITES = 20
 

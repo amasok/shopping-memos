@@ -7,6 +7,8 @@ import { trpc } from "@/infrastructure/trpc/client"
 import type { AppRouter } from "@/infrastructure/trpc/routers"
 
 type Inputs = inferRouterInputs<AppRouter>["e2ee"]
+type GroupInputs = inferRouterInputs<AppRouter>["groupKeys"]
+type InviteInputs = inferRouterInputs<AppRouter>["groupInvites"]
 
 /** サーバーの鍵の組（準備の前は null） */
 export type KeySet = NonNullable<inferRouterOutputs<AppRouter>["e2ee"]["getKeySet"]>
@@ -64,6 +66,44 @@ export function useE2eeApi(userId: string | null) {
       pendingRows: (input: { limit: number }) => e2ee.pendingRows.query({ ...input, expectedUserId }),
       reencrypt: (input: Inputs["reencrypt"]) => e2ee.reencrypt.mutate({ ...input, expectedUserId }),
       completeMigration: () => thenRefresh(e2ee.completeMigration.mutate({ expectedUserId })),
+      /** グループの鍵（#300）。鍵の組は変わらないので、読み直さない */
+      groupKeys: {
+        getState: (input: GroupInputs["getState"]) => client.groupKeys.getState.query({ ...input, expectedUserId }),
+        listMyWraps: () => client.groupKeys.listMyWraps.query({ expectedUserId }),
+        registerIdentity: (input: GroupInputs["registerIdentity"]) =>
+          client.groupKeys.registerIdentity.mutate({ ...input, expectedUserId }),
+        saveSelfWrap: (input: GroupInputs["saveSelfWrap"]) =>
+          client.groupKeys.saveSelfWrap.mutate({ ...input, expectedUserId }),
+        rewrapAfterReset: (input: GroupInputs["rewrapAfterReset"]) =>
+          client.groupKeys.rewrapAfterReset.mutate({ ...input, expectedUserId }),
+        start: (input: GroupInputs["start"]) => client.groupKeys.start.mutate({ ...input, expectedUserId }),
+        rotate: (input: GroupInputs["rotate"]) => client.groupKeys.rotate.mutate({ ...input, expectedUserId }),
+        pendingRows: (input: GroupInputs["pendingRows"]) =>
+          client.groupKeys.pendingRows.mutate({ ...input, expectedUserId }),
+        reencrypt: (input: GroupInputs["reencrypt"]) =>
+          client.groupKeys.reencrypt.mutate({ ...input, expectedUserId }),
+        complete: (input: GroupInputs["complete"]) => client.groupKeys.complete.mutate({ ...input, expectedUserId }),
+        listReceivedInvites: () => client.groupInvites.listReceived.query({ expectedUserId }),
+      },
+      /** グループの招待と参加（#300）。入力に鍵を持つことの証しが入るので、ここも useMutation を使わない */
+      groupInvites: {
+        invite: (input: InviteInputs["invite"]) => client.groupInvites.invite.mutate({ ...input, expectedUserId }),
+        list: (input: InviteInputs["list"]) => client.groupInvites.list.query({ ...input, expectedUserId }),
+        cancel: (input: InviteInputs["cancel"]) => client.groupInvites.cancel.mutate({ ...input, expectedUserId }),
+        requestJoin: (input: InviteInputs["requestJoin"]) =>
+          client.groupInvites.requestJoin.mutate({ ...input, expectedUserId }),
+        requestRekey: (input: InviteInputs["requestRekey"]) =>
+          client.groupInvites.requestRekey.mutate({ ...input, expectedUserId }),
+        decline: (input: InviteInputs["decline"]) => client.groupInvites.decline.mutate({ ...input, expectedUserId }),
+        listRequests: (input: InviteInputs["listRequests"]) =>
+          client.groupInvites.listRequests.query({ ...input, expectedUserId }),
+        approve: (input: InviteInputs["approve"]) => client.groupInvites.approve.mutate({ ...input, expectedUserId }),
+        reject: (input: InviteInputs["reject"]) => client.groupInvites.reject.mutate({ ...input, expectedUserId }),
+        createQr: (input: InviteInputs["createQr"]) => client.groupInvites.createQr.mutate({ ...input, expectedUserId }),
+        closeQr: (input: InviteInputs["closeQr"]) => client.groupInvites.closeQr.mutate({ ...input, expectedUserId }),
+        openQr: (input: InviteInputs["openQr"]) => client.groupInvites.openQr.mutate({ ...input, expectedUserId }),
+        joinByQr: (input: InviteInputs["joinByQr"]) => client.groupInvites.joinByQr.mutate({ ...input, expectedUserId }),
+      },
     }
   }, [client, queryClient, userId])
 }

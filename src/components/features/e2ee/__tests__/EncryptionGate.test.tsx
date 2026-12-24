@@ -87,6 +87,8 @@ describe("鍵のない利用者", () => {
     expect(screen.queryByTestId("key-setup")).toBeNull()
     expect(screen.queryByTestId("key-unlock")).toBeNull()
     expect(isOpen()).toBe(true)
+    // グループの鍵を受け取るための公開鍵も、何も聞かずに登録する（#300）
+    await waitFor(() => expect(server.identity).not.toBeNull())
   })
 
   it("設定画面では出さない（ログアウトできるように）", async () => {

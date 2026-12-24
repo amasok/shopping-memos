@@ -7,6 +7,7 @@ import { Button, PageContainer } from "@/components/ui"
 import { ACCOUNT_ONLINE_ONLY_HINT_ID, AccountActions } from "@/components/features/settings/AccountActions"
 import { EncryptionSection } from "@/components/features/settings/EncryptionSection"
 import { OgpPreviewSetting } from "@/components/features/settings/OgpPreviewSetting"
+import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { PasskeySection } from "@/components/features/settings/PasskeySection"
 import { logoutFailedMessage, useLogoutFlow, type LogoutFailure } from "@/components/features/sync/LogoutConfirmDialog"
 import { useAuth } from "@/contexts/AuthContext"
@@ -245,7 +246,10 @@ export default function SettingsPage() {
                         )}
                       </div>
                     </div>
-                    <ChevronRight className="h-5 w-5 text-gray-400" />
+                    <div className="flex items-center gap-2">
+                      {item.href === "/groups" && <RequestBadge />}
+                      <ChevronRight className="h-5 w-5 text-gray-400" />
+                    </div>
                   </Link>
                 </li>
               ))}

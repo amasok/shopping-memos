@@ -12,6 +12,7 @@ import {
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { SyncGroupState } from "@/shared/schemas/sync"
 import { groupEncryptionState, type GroupEncryption } from "../domain/groupEncryption"
+import { JOIN_REQUEST_TTL_MS } from "../domain/groupInvite"
 import type { Reader } from "./encryptedRows"
 
 /** グループの暗号化の状態の、同期からの読み取り（#300。design-migration.md） */
@@ -23,9 +24,6 @@ export const groupEncryptionColumns = {
   migratedAt: groups.migratedAt,
   rotationNeededAt: groups.rotationNeededAt,
 }
-
-/** 申し込みの期限（design-invite.md） */
-export const JOIN_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /** リストの属するグループの ID（ロックしない。重なりうる。個人のリスト・ないリストは入らない） */
 export async function findListGroupIds(executor: Reader, listIds: readonly string[]): Promise<string[]> {

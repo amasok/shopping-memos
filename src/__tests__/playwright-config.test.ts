@@ -9,11 +9,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 type WebServer = { command: string; url: string; reuseExistingServer: boolean }
 type Config = {
   use: { baseURL: string }
-  projects: { name: string; use?: { baseURL?: string } }[]
+  projects: { name: string; use?: { baseURL?: string }; testIgnore?: RegExp[] }[]
   webServer: WebServer[]
 }
 
-const ENV_KEYS = ["CI", "E2E_PORT", "E2E_OFFLINE_PORT", "E2E_START", "E2E_REUSE_SERVER", "E2E_OFFLINE"] as const
+const ENV_KEYS = [
+  "CI", "E2E_PORT", "E2E_OFFLINE_PORT", "E2E_GROUP_E2EE_PORT", "E2E_START", "E2E_REUSE_SERVER", "E2E_OFFLINE",
+  "E2E_GROUP_E2EE",
+] as const
 
 async function loadConfig(env: Partial<Record<(typeof ENV_KEYS)[number], string>>): Promise<Config> {
   for (const key of ENV_KEYS) vi.stubEnv(key, env[key] ?? "")
@@ -48,6 +51,25 @@ describe("playwright.config.ts のポート (#142)", () => {
     // Better Auth のオリジン（#61 A3a）は、サーバーごとに自分のオリジンにする
     expect(offline.command).toContain("BETTER_AUTH_URL=http://localhost:43124 ")
     expect(main.command).toContain("BETTER_AUTH_URL=http://localhost:43123 ")
+  })
+
+  it("グループの暗号化（#300）は、E2E_GROUP_E2EE のときだけ、スイッチを on にした別のサーバーで流す", async () => {
+    const config = await loadConfig({ E2E_GROUP_E2EE: "true", E2E_GROUP_E2EE_PORT: "43125" })
+    expect(config.projects.find((p) => p.name === "group-e2ee")?.use?.baseURL).toBe("http://localhost:43125")
+    const [group, main] = config.webServer
+    expect(group.url).toBe("http://localhost:43125")
+    expect(group.command).toContain("BETTER_AUTH_URL=http://localhost:43125 E2EE_GROUP_ENCRYPTION=on ")
+    expect(group.command).toContain("-p 43125")
+    expect(main.command).not.toContain("E2EE_GROUP_ENCRYPTION")
+
+    const usual = await loadConfig({})
+    expect(usual.projects.map((p) => p.name)).not.toContain("group-e2ee")
+    expect(usual.webServer).toHaveLength(1)
+    // ゲストのテストに混ざらない
+    for (const name of ["chromium", "Mobile Chrome"]) {
+      const { testIgnore } = usual.projects.find((p) => p.name === name)!
+      expect(testIgnore?.some((pattern) => pattern.test("/x/e2e/group-e2ee/group-encryption.spec.ts"))).toBe(true)
+    }
   })
 
   it.each([["abc"], ["80"], ["70000"], ["3000.5"]])("不正な E2E_PORT（%s）は読み込み時にエラーにする", async (port) => {

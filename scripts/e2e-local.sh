@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# CI と同じ E2E（chromium・chromium-auth・Mobile Chrome・offline）を、ローカルで全部流す（#142）。
+# CI と同じ E2E（chromium・chromium-auth・Mobile Chrome・offline・group-e2ee）を、ローカルで全部流す（#142）。
 #
 #   npm run test:e2e:local
-#   npm run test:e2e:local -- e2e/ogp-preview.spec.ts   # 引数は playwright test にそのまま渡す（offline は流さない）
+#   npm run test:e2e:local -- e2e/ogp-preview.spec.ts   # 引数は playwright test にそのまま渡す（offline・group-e2ee は流さない）
+#   E2E_GROUP_E2EE=true npm run test:e2e:local -- --project=group-e2ee   # グループの暗号化（#300）だけを流す
 #
 # - DB: docker compose の postgres（127.0.0.1:5432）に、worktree（ブランチ）ごとの E2E 用 DB を作り直して db:migrate する。
 #   DATABASE_URL などはこのスクリプトの環境変数で渡し、.env は読まない・書かない
-# - ポート: 空いているポートを選んで E2E_PORT / E2E_OFFLINE_PORT に渡す。既存のサーバーは使い回さない
+# - ポート: 空いているポートを選んで E2E_PORT / E2E_OFFLINE_PORT / E2E_GROUP_E2EE_PORT に渡す。既存のサーバーは使い回さない
 #   （worktree を並行して使っても、ほかの worktree のサーバーに当たらない）
 # - ビルド: CI と同じく E2E_BUILD=true の本番ビルド（.next は worktree ごと）を next start で動かす
 set -euo pipefail
@@ -120,7 +121,7 @@ cleanup() {
 }
 
 # --- ポート -----------------------------------------------------------------
-# 空いているポートを 2 つ選ぶ（OS に 0 番で割り当てさせる）
+# 空いているポートを 3 つ選ぶ（OS に 0 番で割り当てさせる）
 pick_ports() {
   node -e '
     const net = require("net")
@@ -130,7 +131,7 @@ pick_ports() {
       s.on("error", reject)
       s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)) })
     })
-    Promise.all([pick(), pick()]).then(([a, b]) => console.log(a, b))
+    Promise.all([pick(), pick(), pick()]).then((ports) => console.log(...ports))
   '
 }
 
@@ -147,7 +148,7 @@ main() {
   log "DB を作る: ${DB_NAME}（終わったら消す）"
   create_db "${DB_NAME}"
 
-  read -r PORT OFFLINE_PORT <<<"$(pick_ports)"
+  read -r PORT OFFLINE_PORT GROUP_E2EE_PORT <<<"$(pick_ports)"
 
   # .env は読まない（Next.js は .env を読むが、ここで渡す環境変数が優先される）。worktree に .env があれば知らせる
   for f in .env .env.local; do
@@ -173,6 +174,7 @@ main() {
   export E2E_SEED_TOKEN="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
   export E2E_PORT="$PORT"
   export E2E_OFFLINE_PORT="$OFFLINE_PORT"
+  export E2E_GROUP_E2EE_PORT="$GROUP_E2EE_PORT"
   export E2E_START=true
   export E2E_REUSE_SERVER=false
 
@@ -198,7 +200,11 @@ main() {
   log "offline E2E（ポート ${E2E_OFFLINE_PORT}）"
   E2E_OFFLINE=true npx playwright test --project=offline
 
-  log "OK（DB: ${DB_NAME}、ポート: ${E2E_PORT} / ${E2E_OFFLINE_PORT}）"
+  # グループの暗号化（#300）。スイッチを on にした別のサーバーで流す
+  log "グループの暗号化 E2E（ポート ${E2E_GROUP_E2EE_PORT}）"
+  E2E_GROUP_E2EE=true npx playwright test --project=group-e2ee --workers=1
+
+  log "OK（DB: ${DB_NAME}、ポート: ${E2E_PORT} / ${E2E_OFFLINE_PORT} / ${E2E_GROUP_E2EE_PORT}）"
 }
 
 # テストから関数だけを読み込めるよう、直接実行されたときだけ main を動かす

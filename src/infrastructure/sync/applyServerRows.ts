@@ -3,7 +3,7 @@ import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 
 /**
  * サーバーの行（sync.pull の changes・sync.push の serverRow）をユーザー DB に反映する（#62 O6）
- * - 未送信（pending / inflight）の操作があるエンティティは上書きしない（push が先、pull が後）
+ * - 未送信（pending / inflight / waitingForKey）の操作があるエンティティは上書きしない（push が先、pull が後）
  * - tombstone（deletedAt あり）はローカルから消す。削除済みのリストは、その下のリストのアイテムもまとめて消す
  * - 重複して届いた行（60 秒のさかのぼり）は、同じ行を put するだけなので冪等
  */
@@ -49,9 +49,12 @@ export function toLocalRow(table: SyncPullEntity, row: ServerRow): ServerRow {
 
 export const isTombstone = (row: ServerRow): boolean => row.deletedAt !== null && row.deletedAt !== undefined
 
+/** 未送信に数えるキューの状態。鍵を待つ操作（#300）も、端末の行を上書きから守る */
+export const UNSENT_STATUSES = ["pending", "inflight", "waitingForKey"] as const
+
 /** 未送信の操作があるエンティティ（"<entity>:<id>"） */
 async function unsentKeys(database: ShoppingMemosDB): Promise<Set<string>> {
-  const ops = await database.syncQueue.where("status").anyOf("pending", "inflight").toArray()
+  const ops = await database.syncQueue.where("status").anyOf(UNSENT_STATUSES).toArray()
   return new Set(ops.map((op) => `${TABLE_OF[op.entity]}:${op.entityId}`))
 }
 
