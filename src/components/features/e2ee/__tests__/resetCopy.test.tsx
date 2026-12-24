@@ -199,8 +199,10 @@ describe("設定画面", () => {
       return undefined as never
     })
     await apply()
+    // 文は申し込みを送る前（preparing）から出るので、先に送信を待つ
+    await waitFor(() => expect(server.api.requestReset).toHaveBeenCalledTimes(1))
+    await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting" }))
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
-    expect(server.api.requestReset).toHaveBeenCalledTimes(1)
   })
 
   it("鍵を閉じたままの端末でも、申し込みが取り消されていれば写しを片づける", async () => {
