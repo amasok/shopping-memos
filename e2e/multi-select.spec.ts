@@ -6,24 +6,25 @@ import { createItem, createList, createTag, resetIdCounter } from "./fixtures/te
  * 商品の長押しで選ぶモードと一括の操作（#256。ゲスト）
  *
  * Playwright にタッチの長押しの操作は無いので、Mobile Chrome では pointerType: "touch" の
- * pointerdown を送り、待ってから pointerup と click を送る。デスクトップは本物のマウスで押し続ける
+ * pointerdown を送り、選ばれてから pointerup と click を送る。デスクトップは本物のマウスで押し続ける
  */
 const isTouch = (testInfo: TestInfo) => testInfo.project.name === "Mobile Chrome"
 
 const cardButton = (page: Page, id: string) => page.getByTestId(`item-card-${id}`).getByRole("button")
 
+/** 長押しする。時間を決めて待たず、選ばれたのを見てから指を離す（#386） */
 async function longPress(page: Page, id: string, testInfo: TestInfo) {
   const button = cardButton(page, id)
   if (isTouch(testInfo)) {
     const init = { pointerType: "touch", isPrimary: true, button: 0, pointerId: 1, bubbles: true }
     await button.dispatchEvent("pointerdown", init)
-    await page.waitForTimeout(700)
+    await expect(button).toHaveAttribute("aria-pressed", "true")
     await button.dispatchEvent("pointerup", init)
     await button.dispatchEvent("click")
   } else {
     await button.hover()
     await page.mouse.down()
-    await page.waitForTimeout(700)
+    await expect(button).toHaveAttribute("aria-pressed", "true")
     await page.mouse.up()
   }
 }
@@ -51,13 +52,16 @@ test.describe("商品を選ぶモード（ゲスト）", () => {
     await expect(page.getByTestId("selection-count")).toHaveText("1 件を選択中")
     await expect(cardButton(page, milk.id)).toHaveAttribute("aria-pressed", "true")
     await expect(page.getByTestId("fab-add-item")).toBeHidden()
-    // 離したあとの click で編集のシートが開いていない
-    await page.waitForTimeout(400)
-    await expect(page.getByTestId("bottom-sheet")).toBeHidden()
 
-    // タップでほかの商品も選べ、Esc で抜ける
+    // タップでほかの商品も選べる
     await cardButton(page, egg.id).click()
     await expect(page.getByTestId("selection-count")).toHaveText("2 件を選択中")
+    // 後のタップまで反映されたので、離したときの click が届いていれば、もう効いている。
+    // 牛乳の選択は外れず、編集のシートも開いていない
+    await expect(cardButton(page, milk.id)).toHaveAttribute("aria-pressed", "true")
+    await expect(page.getByTestId("bottom-sheet")).toBeHidden()
+
+    // Esc で抜ける
     await page.keyboard.press("Escape")
     await expect(bar(page)).toBeHidden()
     await expect(page.getByTestId("fab-add-item")).toBeVisible()

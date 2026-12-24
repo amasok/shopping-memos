@@ -38,7 +38,8 @@ test.describe("複合シナリオ", () => {
     const count = await labels.count()
     for (let i = 0; i < count; i++) {
       await labels.first().click()
-      await page.waitForTimeout(300)
+      // チェックした商品が一覧から抜けてから、次の先頭を押す
+      await expect(labels).toHaveCount(count - i - 1)
     }
 
     // 4. 購入完了

@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../../ports"
-import { e2eHeaders, getUser } from "./db-helpers"
+import { ageOtpEvents, e2eHeaders, getUser, waitForFirstSync, waitForKeyOpened } from "./db-helpers"
 import { autoUnlock, prepareKeys, waitForEncryption } from "./e2ee-helpers"
 
 /** E2Eテスト用のユーザーメールアドレス */
@@ -44,12 +44,25 @@ async function readOtp(page: Page, email: string, origin: string): Promise<OtpSt
 }
 
 /**
+ * 同じアドレスにもう一度送れるように、再送の間隔を過ぎたことにする。サーバーの送信の記録を古くする（制限は外さない）。
+ * 記録に届かない環境（.env だけで起動したサーバーなど）では、残りの時間を待つ
+ */
+export async function passResendInterval(page: Page, email: string, origin = E2E_ORIGIN): Promise<void> {
+  const { sentAt, now } = await readOtp(page, email, origin)
+  if (!sentAt) return
+  const elapsed = new Date(now).getTime() - new Date(sentAt).getTime()
+  if (elapsed >= RESEND_INTERVAL_MS || (await ageOtpEvents(email, RESEND_INTERVAL_MS))) return
+  // eslint-disable-next-line no-restricted-syntax -- サーバーの時計で数える間隔で、記録を古くできなければ待つしかない（CI と test:e2e:local は通らない）
+  await page.waitForTimeout(RESEND_INTERVAL_MS - elapsed + 1000)
+}
+
+/**
  * メールのコードでログインする（#61 A3a 5.2）。セッションの Cookie がブラウザのコンテキストに入る
  *
  * 1. コードを送る（POST /api/auth/email-otp/send-verification-otp）
  * 2. テスト用のルート（GET /api/test/otp）から、送ったコードを読む（TestMailboxEmailSender が持つ）
  * 3. コードでログインする（POST /api/auth/sign-in/email-otp）
- * 同じアドレスに 60 秒以内に送ると、サーバーは黙って送らない（再送の間隔）。そのときは残りの時間だけ待ってから送る。
+ * 同じアドレスに 60 秒以内に送ると、サーバーは黙って送らない（再送の間隔）。そのときは間隔を過ぎたことにしてから送る（passResendInterval）。
  * merge 済みの印は付けないので、次に画面を開くと DataMergeContext がゲストのデータを merge する。
  * 暗号化の鍵（#299）は準備を済ませ、画面の解除も自動で進める（鍵の画面を確かめるテストは showKeySetup: true）。
  * ログインしたユーザーの ID を返す
@@ -65,10 +78,7 @@ export async function loginWithOtp(
   const headers = { "content-type": "application/json", origin, "x-real-ip": ip }
 
   const before = await readOtp(page, email, origin)
-  if (before.sentAt) {
-    const elapsed = new Date(before.now).getTime() - new Date(before.sentAt).getTime()
-    if (elapsed < RESEND_INTERVAL_MS) await page.waitForTimeout(RESEND_INTERVAL_MS - elapsed + 1000)
-  }
+  await passResendInterval(page, email, origin)
 
   const send = await page.request.post(`${origin}/api/auth/email-otp/send-verification-otp`, {
     headers: { ...headers, "x-turnstile-token": TURNSTILE_DUMMY_TOKEN },
@@ -120,9 +130,8 @@ export async function loginAndSaveState(
 ): Promise<string> {
   await loginWithOtp(page, email)
 
-  // 3. ホームに遷移してセッション確認
+  // 3. ホームに遷移する
   await page.goto("/")
-  await page.waitForLoadState("networkidle")
   // 以前の仕組みからの移行（ゲストのデータの扱いのバージョン）が済むのを待つ。
   // 済む前に印を付けて保存すると、各テストの最初の読み込みで、印が以前の意味の印として扱われる
   await page.waitForFunction(() => localStorage.getItem("guest-data-version") === "2")
@@ -130,10 +139,9 @@ export async function loginAndSaveState(
   // 4. ユーザーIDを取得（seed APIを使用）
   const { id: userId } = await getUser(email)
 
-  // 5. DataMerge をスキップするための localStorage 設定
-  await page.evaluate((uid) => {
-    localStorage.setItem(`data-merge-completed-${uid}`, "true")
-  }, userId)
+  // 5. 画面がセッションを確かめて、merge 済みの印を付けるのを待つ（送るデータがないので、読み込み直しはない）。
+  // この印を保存しておくと、各テストで merge をやり直さない
+  await page.waitForFunction((uid) => localStorage.getItem(`data-merge-completed-${uid}`) === "true", userId)
 
   // 6. 個人のデータの暗号化が済むのを待つ（#299）。途中で保存すると、テストの間に暗号化が始まって結果が揺れる
   await waitForEncryption(page.request)
@@ -151,9 +159,14 @@ export async function loginAndSaveState(
  * 後片付け（ゲストの DB を空にする）をして画面を読み込み直す（DataMergeContext の executeMerge）。
  * 印だけを見て進むと、読み込み直しの途中で page.evaluate が「Execution context was destroyed」で落ちる。
  * そのため、送るデータがあるとき（reloads: true）は、読み込み直した後の画面（navigation の type が reload）で
- * 印が見えるまで待つ。送るデータがないときは読み込み直さないので、印だけを待つ
+ * 印が見えるまで待つ。送るデータがないときは読み込み直さないので、印だけを待つ。
+ * その後、鍵が開き、最初の同期と個人のデータの暗号化が済むのを待つ
  */
-export async function openHomeAndWaitForMerge(page: Page, { reloads }: { reloads: boolean }): Promise<void> {
+export async function openHomeAndWaitForMerge(
+  page: Page,
+  userId: string,
+  { reloads }: { reloads: boolean }
+): Promise<void> {
   await page.goto("/")
   await expect
     .poll(
@@ -169,5 +182,7 @@ export async function openHomeAndWaitForMerge(page: Page, { reloads }: { reloads
       { timeout: 30_000, message: reloads ? "merge の後の読み込み直しが終わらない" : "merge が終わらない" }
     )
     .toBe(true)
-  await page.waitForLoadState("networkidle")
+  await waitForKeyOpened(page, userId)
+  await waitForFirstSync(page, userId)
+  await waitForEncryption(page.request)
 }

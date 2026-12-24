@@ -69,6 +69,14 @@ test('買い物リストにアイテムを追加できる', async ({ page }) => 
 })
 ```
 
+時間ではなく出来事を待つ（#386。`waitForTimeout`・`networkidle`・Promise で包んだ `setTimeout` は ESLint が止める。残すときは理由を書いて行ごとに外す）。
+
+- 長押し: 押したまま、選ばれた（`aria-pressed`）のを見てから離す
+- アプリのタイマー（知らせの 5 秒など）: 画面を開いた後、タイマーが始まる操作の前に `page.clock.install()` を入れ、`page.clock.fastForward(ミリ秒)` で進める。時計は止まらないので、ほかのタイマーは動き続ける。`page.goto` の前に入れると、Dexie が偽の `Date` を日時と見分けられず、後から書いた行が一覧に出ない（入れた後に開き直した画面も同じ）
+- 「起きないこと」: 起きるなら必ず先に終わっている、後の操作の結果を待ってから確かめる
+- ログインの後: `waitForKeyOpened`・`waitForFirstSync`（`e2e/auth/fixtures/db-helpers.ts`）
+- サーバーの時計で数えるもの: `passResendInterval`（コードの再送の間隔）のように、サーバーの記録を古くする
+
 ## テストファイル構成
 
 ```
