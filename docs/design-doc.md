@@ -104,7 +104,7 @@ flowchart TB
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`（サーバーでは `sync.push` から呼ぶ。専用の router はない） |
 | identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
-| e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites}.ts` |
+| e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵を開く。#304） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites}.ts` |
 | notifications | お知らせ（#376）。identity と e2ee の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる | `src/modules/notifications/`、`routers/notifications.ts` |
 
 - 共有カーネル: `src/shared/schemas/`（Zod・`limits.ts` の上限）、`src/infrastructure/db/ownership.ts`（自分のデータか所属グループのデータか）
