@@ -75,7 +75,7 @@ function ShoppingListContent() {
   const [completeError, setCompleteError] = useState<string | null>(null)
 
   // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
-  const { list, items: listItems, isLoading: isListLoading, refetch: refetchList } = useList({ listId })
+  const { list, items: listItems, isLoading: isListLoading } = useList({ listId })
 
   // リストのgroupIdを取得（null → undefined に変換）
   const listGroupId = list?.groupId ?? undefined
@@ -115,9 +115,7 @@ function ShoppingListContent() {
     } catch (error) {
       console.error("Failed to toggle item:", error)
       showError("チェックを変更できませんでした")
-      return
     }
-    refetchList()
   }
 
   // 外す（#257）: すぐ一覧から隠し、知らせが消えるまで（TOAST_DURATION_MS）書き込みを待つ。
@@ -158,10 +156,9 @@ function ShoppingListContent() {
         showError("リストから外せませんでした")
         return false
       }
-      refetchList()
       return true
     },
-    [removeItemFromList, refetchList, showError, unhide]
+    [removeItemFromList, showError, unhide]
   )
 
   /**
@@ -244,7 +241,6 @@ function ShoppingListContent() {
       showError("保存できませんでした")
       return
     }
-    refetchList()
     setIsEditingName(false)
   }
 
@@ -301,7 +297,6 @@ function ShoppingListContent() {
     } catch (error) {
       console.error("Failed to complete shopping:", error)
       setCompleteError(error instanceof Error ? error.message : "")
-      refetchList()
       stop()
     }
   }
@@ -328,10 +323,7 @@ function ShoppingListContent() {
     // 既存アイテムをリストに追加（スナップショットを作成）
     // カタログアイテムは削除しない - リストから外した時に戻れるようにする
     const added = await submitInOrder(data.selectedItemIds, (itemId) => addItemToList({ listId, itemId }))
-    if (added.failed) {
-      refetchList()
-      throw new PartialSubmitError(added.done, 0, added.error)
-    }
+    if (added.failed) throw new PartialSubmitError(added.done, 0, added.error)
     const doneItemIds = added.done
     let doneNewItemCount = 0
     try {
@@ -347,16 +339,16 @@ function ShoppingListContent() {
         doneNewItemCount += 1
       }
     } catch (error) {
-      // 済んだ分を後ろのリストに出す
-      refetchList()
       throw new PartialSubmitError(doneItemIds, doneNewItemCount, error)
     }
 
-    refetchList()
     setIsAddSheetOpen(false)
   }
 
-  if (isLoading) {
+  // 自分で消したときは、一覧に移るまで「見つかりません」を挟まない（#388）
+  const isLeaving = !list && (isDeletingList || isDeletingNoChecked)
+
+  if (isLoading || isLeaving) {
     return (
       <AppLayout showBottomNav={false}>
         <Header title="買い物中" showBackButton backHref="/lists" />

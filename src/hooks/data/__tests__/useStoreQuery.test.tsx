@@ -55,6 +55,27 @@ describe("端末の DB を見張って読む", () => {
     await waitFor(() => expect(result.current).toBeUndefined())
   })
 
+  it("条件を替えると、一覧は読み直すまで前の答えのまま、「行がない」（null）は読み込み中に戻す", async () => {
+    await createItem(store, { name: "みんなの卵", quantity: 1, tagIds: [], groupId: GROUP })
+    const { result, rerender } = renderHook(
+      ({ groupId }) => ({
+        names: useStoreQuery(store, async (s) => (await queryItems(s, { groupId })).map((item) => item.name), [groupId]),
+        first: useStoreQuery(store, async (s) => (await queryItems(s, { groupId })).at(0) ?? null, [groupId]),
+      }),
+      { initialProps: { groupId: "no-items" } }
+    )
+    await waitFor(() => expect(result.current).toEqual({ names: [], first: null }))
+    rerender({ groupId: GROUP })
+    expect(result.current).toEqual({ names: [], first: undefined })
+    await waitFor(() => expect(result.current).toMatchObject({ names: ["みんなの卵"], first: { name: "みんなの卵" } }))
+  })
+
+  it("undefined（読み込み中）を返す読み方は、型で断る", () => {
+    // @ts-expect-error -- ない行は null で返す（undefined だと、ずっと読み込み中になる。#388）
+    const { result } = renderHook(() => useStoreQuery(null, async (s) => s.db.lists.get("gone"), []))
+    expect(result.current).toBeUndefined()
+  })
+
   it("グループの商品は、鍵が閉じていても読める", async () => {
     await createItem(store, { name: "みんなの卵", quantity: 1, tagIds: [], groupId: GROUP })
     const { result } = names(GROUP)
