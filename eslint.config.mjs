@@ -39,9 +39,66 @@ const sharedPatterns = [
   },
 ];
 
+// === 層の向き（#388）。domain ← application ← infrastructure・tRPC、画面 → 端末側のコード ===
+// 上の no-restricted-imports とは別のルール（@typescript-eslint/…）で書く。同じルールを後のブロックで書くと、
+// 前のものを置き換えてしまうため。下の layerRule のブロックも、対象のファイルが重ならないように分ける
+const uiImports = {
+  group: ["@/app/**", "@/components/**", "@/contexts/**", "@/hooks/**"],
+  message: "画面のコード（app・components・contexts・hooks）は、画面の外から import しないでください（#388）",
+};
+const serverImports = {
+  group: [
+    "server-only",
+    "node:*",
+    "drizzle-orm",
+    "drizzle-orm/**",
+    "postgres",
+    "@upstash/**",
+    "@trpc/server",
+    "@trpc/server/**",
+    "@/app/api/**",
+    "@/infrastructure/auth/*",
+    "!@/infrastructure/auth/client",
+    "@/infrastructure/crypto/**",
+    "@/infrastructure/db/**",
+    "@/infrastructure/env/**",
+    "@/infrastructure/logging/**",
+    "@/infrastructure/rate-limit/**",
+    "@/infrastructure/redis/**",
+    "@/infrastructure/trpc/*",
+    "!@/infrastructure/trpc/client",
+    "!@/infrastructure/trpc/provider",
+    "**/application/services/**",
+    "../services/**", // application/client からの相対 import
+    "**/infrastructure/repositories/**",
+    "**/infrastructure/**/Drizzle*",
+  ],
+  // 型だけなら、ビルドで消える（AppRouter など）
+  allowTypeImports: true,
+  message: "端末で動くコードから、サーバーだけのコードを import しないでください。型だけなら import type にします（#388）",
+};
+const domainImports = {
+  group: ["react", "react/**", "react-dom", "react-dom/**", "next", "next/**", "@tanstack/**", "@trpc/**", "@/lib/**", "**/application/**"],
+  message: "domain から、React・Next.js・tRPC・lib・application を import しないでください（#388）",
+};
+const testFiles = ["**/__tests__/**", "**/*.test.{ts,tsx}"];
+const clientSide = ["src/lib/**", "src/infrastructure/{local,sync}/**", "src/modules/*/application/client/**"];
+const layerRule = (files, ignores, patterns) => ({
+  files,
+  ignores: [...testFiles, ...ignores],
+  rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns }] },
+});
+const layerRules = [
+  layerRule(["src/modules/*/domain/**"], [], [uiImports, domainImports]),
+  layerRule(["src/{components,contexts,hooks}/**"], [], [serverImports]),
+  layerRule(clientSide, [], [uiImports, serverImports]),
+  layerRule(["src/{infrastructure,modules,shared}/**"], ["src/modules/*/domain/**", ...clientSide], [uiImports]),
+];
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  ...layerRules,
   {
     rules: {
       "no-restricted-imports": ["error", { paths: zodPaths, patterns: sharedPatterns }],
