@@ -10,7 +10,9 @@ import {
   groupJoinRequests,
   passkeys,
   syncOperations,
+  users,
 } from "@/infrastructure/db/drizzle/schema"
+import { DepartedUserError } from "@/infrastructure/db/errors"
 import type {
   KeySet,
   KeySetRepository,
@@ -63,14 +65,21 @@ function keylessWriteLockKey(userId: string) {
 /**
  * 利用者のデータを書く処理（sync.push・sync.merge）が、最初に呼ぶロック。
  * 鍵の組の行があれば lockKeySet と同じ。行がなければロックするものがないので、advisory lock を共有で取る。
- * これがないと、行がないときに始まった平文の書き込みが終わる前に、鍵の準備から移行済みの判定まで進めてしまう
+ * これがないと、行がないときに始まった平文の書き込みが終わる前に、鍵の準備から移行済みの判定まで進めてしまう。
+ * 利用者がいなければ DepartedUserError。退会の実行（#360）は lockOutWrites で同じロックを取るので、
+ * ここを通った書き込みが終わるまで利用者は消えない。sync_operations には外部キーがなく、確かめないと記録が残る
  */
 export async function lockKeySetForWrite(tx: Tx, userId: string): Promise<KeySet | null> {
+  // 鍵の組の行は利用者と一緒に消えるので、ロックできれば利用者もいる
   const keySet = await lockKeySet(tx, userId)
   if (keySet) return keySet
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${keylessWriteLockKey(userId)})`)
-  // 待っている間に鍵の組ができているかもしれないので、読み直す
-  return lockKeySet(tx, userId)
+  // 待っている間に鍵の組ができているか、利用者が消えているかもしれないので、読み直す
+  const created = await lockKeySet(tx, userId)
+  if (created) return created
+  const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId))
+  if (!user) throw new DepartedUserError()
+  return null
 }
 
 /** 鍵の組の行がないときに始まった書き込みが終わるまで待ち、新しいものも待たせる。advisory lock は、いつも鍵の組の行より先に取る */
@@ -78,7 +87,7 @@ async function waitForKeylessWriters(tx: Tx, userId: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${keylessWriteLockKey(userId)})`)
 }
 
-/** 鍵の組の行があってもなくても、その利用者の書き込みを全部止めるロック（グループの削除） */
+/** 鍵の組の行があってもなくても、その利用者の書き込みを全部止めるロック（グループの削除・退会の実行） */
 export async function lockOutWrites(tx: Tx, userId: string): Promise<void> {
   await waitForKeylessWriters(tx, userId)
   await lockKeySet(tx, userId)

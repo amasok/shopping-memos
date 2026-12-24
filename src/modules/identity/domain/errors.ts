@@ -7,3 +7,11 @@ export class GroupNameRejectedError extends Error {
     this.name = "GroupNameRejectedError"
   }
 }
+
+/** オーナーをグループから外そうとした（確かめた後に、前のオーナーの退会で引き継いだときも。#360） */
+export class GroupOwnerRemovalError extends Error {
+  constructor() {
+    super("オーナーは削除できません。グループを削除してください。")
+    this.name = "GroupOwnerRemovalError"
+  }
+}

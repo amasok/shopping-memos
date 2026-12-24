@@ -27,7 +27,7 @@ import { findPlaintextRows } from "./personalRows"
  */
 
 /** 鍵を持つ人（どれかの版の self と、今の鍵の包みがある、今のメンバー） */
-async function findKeyHolders(tx: DbTransaction, group: GroupEncryption): Promise<Set<string>> {
+export async function findKeyHolders(tx: DbTransaction, group: GroupEncryption): Promise<Set<string>> {
   const rows = await tx
     .selectDistinct({ userId: groupMembers.userId })
     .from(groupMembers)
@@ -52,21 +52,35 @@ async function findKeyHolders(tx: DbTransaction, group: GroupEncryption): Promis
   return new Set(rows.map((row) => row.userId))
 }
 
+/** 今の鍵が届いている人（今の鍵の包みが、self か sealed のどちらかである、今のメンバー） */
+async function findCurrentWrapOwners(tx: DbTransaction, group: GroupEncryption): Promise<Set<string>> {
+  const rows = await tx
+    .select({ userId: groupMembers.userId })
+    .from(groupMembers)
+    .innerJoin(e2eeGroupKeyWraps, eq(e2eeGroupKeyWraps.userId, groupMembers.userId))
+    .where(and(eq(groupMembers.groupId, group.id), eq(e2eeGroupKeyWraps.keyId, group.currentKeyId ?? "")))
+  return new Set(rows.map((row) => row.userId))
+}
+
 /**
  * メンバーを外し、その人の包み・申し込み・招待と、有効な QR を消して、鍵の入れ替えを待つ。
  * ほかにメンバーがいる間、鍵を持つ最後の人は外せない（グループのデータが二度と読めなくなるため）
+ * @param allowLastKeyHolder 最後の人でも外す。残る人に知らせてから実行する退会だけで使う（#360 の design D5）
  */
 export async function expelMember(
   tx: DbTransaction,
   group: GroupEncryption,
   memberIds: readonly string[],
   userId: string,
-  now: Date
+  now: Date,
+  { allowLastKeyHolder = false }: { allowLastKeyHolder?: boolean } = {}
 ): Promise<void> {
   if (!memberIds.includes(userId)) return
-  const holders = await findKeyHolders(tx, group)
-  if (holders.has(userId) && holders.size === 1 && memberIds.length > 1) {
-    throw new E2eeError(E2EE_ERRORS.groupLastKeyHolder)
+  if (!allowLastKeyHolder) {
+    const holders = await findKeyHolders(tx, group)
+    if (holders.has(userId) && holders.size === 1 && memberIds.length > 1) {
+      throw new E2eeError(E2EE_ERRORS.groupLastKeyHolder)
+    }
   }
   await clearInvitesAndRequests(tx, group.id, userId)
   await tx.delete(groupQrInvites).where(eq(groupQrInvites.groupId, group.id))
@@ -94,9 +108,20 @@ async function findEncryptedRowIds(tx: DbTransaction, groupId: string, table: E2
   return rows.map((row) => row.id)
 }
 
+export interface ReleaseOptions {
+  /** オーナーが鍵を持たず、読めなくなる行があっても進める */
+  confirmDataLoss: boolean
+  /**
+   * 自分の作った行を受け取る人。
+   * - key-holders（既定）: 鍵を持つ人だけ。開けるか分からない人の分は、オーナーが預かる
+   * - wrap-owners: 今の鍵が届いている人も。オーナーが続けて消える退会で使う（#360 の design D4）
+   */
+  recipients?: "key-holders" | "wrap-owners"
+}
+
 /**
  * グループの行を、個人の行にする。値は `e1.g` のまま残す（鍵と包みも残すので、受け取った人はそのまま読める）。
- * 受け取るのは、作った人が今もメンバーで鍵を持つならその人、そうでなければオーナー。
+ * 受け取るのは、作った人が今もメンバーで鍵を持つ（recipients）ならその人、そうでなければオーナー。
  * オーナーが鍵を持たないときは confirmDataLoss が要り、オーナーに移す `e1.g` の行は論理削除する。
  * 持ち主・メンバーの鍵の組は、呼ぶ側が全部ロックしておく
  */
@@ -104,7 +129,7 @@ export async function releaseGroupRows(
   tx: DbTransaction,
   group: GroupEncryption,
   ownerId: string,
-  { confirmDataLoss }: { confirmDataLoss: boolean }
+  { confirmDataLoss, recipients: receivers = "key-holders" }: ReleaseOptions
 ): Promise<void> {
   const holders = await findKeyHolders(tx, group)
   const ownerReads = holders.has(ownerId)
@@ -123,7 +148,7 @@ export async function releaseGroupRows(
 
   const personal = { groupId: null, updatedAt: sql`now()` }
   const recipients = new Set<string>()
-  const keepers = [...holders]
+  const keepers = [...(receivers === "wrap-owners" ? await findCurrentWrapOwners(tx, group) : holders)]
   const movesToOwner = (table: typeof items | typeof tags | typeof shoppingLists) =>
     or(isNull(table.userId), notInArray(table.userId, keepers))
   const recipientOf = (table: typeof items | typeof tags | typeof shoppingLists) =>
