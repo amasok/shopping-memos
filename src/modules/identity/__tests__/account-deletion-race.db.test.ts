@@ -255,7 +255,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       await deletions.request(owner, [transfer(group, member)])
       await deletions.execute(owner)
       // 呼ぶ側は、引き継ぐ前の役割（member）を見て呼んでいる
-      await expect(groups.removeMember(group, member)).rejects.toBeInstanceOf(GroupOwnerRemovalError)
+      await expect(groups.removeMember(group, member, owner)).rejects.toBeInstanceOf(GroupOwnerRemovalError)
       expect(await deletions.rolesOf(group)).toEqual({ [member]: "owner", [rest]: "member" })
     })
 
@@ -264,7 +264,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         const [owner, member, rest] = [await fixture.user(), await fixture.user(), await fixture.user()]
         const group = await fixture.group(owner, member, rest)
         await deletions.request(owner, [transfer(group, member)])
-        const [result] = await Promise.allSettled([deletions.execute(owner), groups.removeMember(group, member)])
+        const [result] = await Promise.allSettled([deletions.execute(owner), groups.removeMember(group, member, member)])
         expect(result).toMatchObject({ status: "fulfilled", value: { status: "executed" } })
         const roles = await deletions.rolesOf(group)
         expect(Object.values(roles).filter((role) => role === "owner")).toHaveLength(1)

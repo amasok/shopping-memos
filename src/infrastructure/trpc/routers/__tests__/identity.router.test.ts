@@ -135,14 +135,14 @@ describe("identity: メンバー", () => {
   it("removeMember: オーナーはほかのメンバーを削除できる", async () => {
     repo.isOwner.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     expect(await caller().removeMember({ groupId: G, userId: U })).toEqual({ success: true })
-    expect(repo.removeMember).toHaveBeenCalledWith(G, U)
+    expect(repo.removeMember).toHaveBeenCalledWith(G, U, me)
   })
 
   it("removeMember: メンバー本人は脱退できる", async () => {
     repo.isOwner.mockResolvedValue(false)
     const self = identityRouter.createCaller({ userId: U } as never)
     expect(await self.removeMember({ groupId: G, userId: U })).toEqual({ success: true })
-    expect(repo.removeMember).toHaveBeenCalledWith(G, U)
+    expect(repo.removeMember).toHaveBeenCalledWith(G, U, U)
   })
 })
 

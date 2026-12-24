@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm"
 import {
   e2eeGroupKeys,
   e2eeGroupKeyWraps,
@@ -18,6 +18,7 @@ import type { GroupEncryption } from "../domain/groupEncryption"
 import { clearInvitesAndRequests } from "./DrizzleGroupInviteRepository"
 import { reopenMigration } from "./DrizzleKeySetRepository"
 import { scanPlaintext } from "./encryptedRows"
+import { findKeyHolders } from "./groupEncryptionState"
 import { deleteGroupOperations, groupCondition } from "./groupRows"
 import { findPlaintextRows } from "./personalRows"
 
@@ -25,32 +26,6 @@ import { findPlaintextRows } from "./personalRows"
  * 切り替えの始まったグループの、メンバーが抜けたとき・グループを消したときの DB の処理（#300。design.md の D5・D7）。
  * どれも「鍵の組（ID の順）→ グループの行（FOR UPDATE）」のロックの後に呼ぶ
  */
-
-/** 鍵を持つ人（どれかの版の self と、今の鍵の包みがある、今のメンバー） */
-export async function findKeyHolders(tx: DbTransaction, group: GroupEncryption): Promise<Set<string>> {
-  const rows = await tx
-    .selectDistinct({ userId: groupMembers.userId })
-    .from(groupMembers)
-    .innerJoin(
-      e2eeGroupKeyWraps,
-      and(eq(e2eeGroupKeyWraps.userId, groupMembers.userId), isNotNull(e2eeGroupKeyWraps.selfWrapped))
-    )
-    .innerJoin(e2eeGroupKeys, eq(e2eeGroupKeys.id, e2eeGroupKeyWraps.keyId))
-    .where(
-      and(
-        eq(groupMembers.groupId, group.id),
-        eq(e2eeGroupKeys.groupId, group.id),
-        inArray(
-          groupMembers.userId,
-          tx
-            .select({ userId: e2eeGroupKeyWraps.userId })
-            .from(e2eeGroupKeyWraps)
-            .where(eq(e2eeGroupKeyWraps.keyId, group.currentKeyId ?? ""))
-        )
-      )
-    )
-  return new Set(rows.map((row) => row.userId))
-}
 
 /** 今の鍵が届いている人（今の鍵の包みが、self か sealed のどちらかである、今のメンバー） */
 async function findCurrentWrapOwners(tx: DbTransaction, group: GroupEncryption): Promise<Set<string>> {

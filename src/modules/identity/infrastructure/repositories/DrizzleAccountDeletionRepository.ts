@@ -2,8 +2,8 @@ import { and, asc, eq, inArray, ne } from "drizzle-orm"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { accountDeletions, groupMembers, groups, users } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
-import { findKeyHolders } from "@/modules/e2ee/infrastructure/encryptedGroup"
-import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
 import { groupChoicesSchema, type AccountDeletionErrorCode, type GroupChoice } from "@/shared/schemas/accountDeletion"
 import {
   executeAfterFrom,
@@ -127,16 +127,24 @@ export class DrizzleAccountDeletionRepository {
       environment: this.environment(),
     }
     for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
-      const saved = await this.db
-        .insert(accountDeletions)
-        .values({ userId, ...values })
-        .onConflictDoUpdate({
-          target: accountDeletions.userId,
-          set: values,
-          setWhere: ne(accountDeletions.environment, values.environment),
-        })
-        .returning({ userId: accountDeletions.userId })
-      if (saved.length > 0) return { executeAfter: values.executeAfter, created: true, keyLossGroups }
+      const created = await runWithNotices(this.db, async (tx, notices) => {
+        const saved = await tx
+          .insert(accountDeletions)
+          .values({ userId, ...values })
+          .onConflictDoUpdate({
+            target: accountDeletions.userId,
+            set: values,
+            setWhere: ne(accountDeletions.environment, values.environment),
+          })
+          .returning({ userId: accountDeletions.userId })
+        if (saved.length === 0) return false
+        await notices.add([userId], { kind: "deletion_requested" }, now)
+        for (const { groupId, memberIds } of keyLossGroups) {
+          await notices.add(memberIds, { kind: "group_key_loss", groupId }, now)
+        }
+        return true
+      })
+      if (created) return { executeAfter: values.executeAfter, created, keyLossGroups }
       // 同時の申し込みが先に入った。その直後に取り消されていたら、入れ直す
       const current = await this.findExecuteAfter(userId)
       if (current) return { executeAfter: current, created: false, keyLossGroups: [] }
@@ -144,13 +152,20 @@ export class DrizzleAccountDeletionRepository {
     throw new Error("退会の申し込みと取り消しが重なったため、申し込めませんでした")
   }
 
-  /** 取り消す。消した申し込みがあれば true。実行と同じ行を取り合うので、ほかのロックを待つ文と一緒に流さない */
-  async cancel(userId: string): Promise<boolean> {
-    const deleted = await this.db
-      .delete(accountDeletions)
-      .where(and(eq(accountDeletions.userId, userId), eq(accountDeletions.environment, this.environment())))
-      .returning({ userId: accountDeletions.userId })
-    return deleted.length > 0
+  /**
+   * 取り消す。消した申し込みがあれば true。実行と同じ行を取り合うので、一緒に流すのは本人の users の行を使う文だけにする
+   * （本人の実行は、先にこの行を取る。取られていれば待たずにやめるので、向き合って待たない）
+   */
+  cancel(userId: string, now = new Date()): Promise<boolean> {
+    return runWithNotices(this.db, async (tx, notices) => {
+      const deleted = await tx
+        .delete(accountDeletions)
+        .where(and(eq(accountDeletions.userId, userId), eq(accountDeletions.environment, this.environment())))
+        .returning({ userId: accountDeletions.userId })
+      if (deleted.length === 0) return false
+      await notices.add([userId], { kind: "deletion_cancelled" }, now)
+      return true
+    })
   }
 
   /**
@@ -181,12 +196,56 @@ export class DrizzleAccountDeletionRepository {
 
     const warned = requests.filter(({ warnedGroupIds }) => warnedGroupIds.includes(groupId))
     if (warned.length === 0) return null
-    const holders = await this.snapshot(async (tx) => {
-      const [state] = await tx.select(groupEncryptionColumns).from(groups).where(eq(groups.id, groupId))
-      return state?.encryptionStartedAt ? findKeyHolders(tx, state) : new Set<string>()
-    })
-    const last = holders.size === 1 ? warned.find(({ userId }) => holders.has(userId)) : undefined
+    const lastHolder = (await this.findLastKeyHolders([groupId])).get(groupId)
+    const last = warned.find(({ userId }) => userId === lastHolder)
     return last ? { kind: "key-loss", executeAfter: last.executeAfter } : null
+  }
+
+  /**
+   * groupIds のうち、viewerId が今もメンバーで、ほかの人の退会で今も読めなくなりうるグループ（#376）。
+   * 判断は findGroupNotice の key-loss と同じ。グループが消える知らせのほうが出るときも、入れる
+   */
+  async findKeyLossGroupIds(viewerId: string, groupIds: readonly string[]): Promise<Set<string>> {
+    if (groupIds.length === 0) return new Set()
+    const viewed = this.db
+      .select({ groupId: groupMembers.groupId })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.userId, viewerId), inArray(groupMembers.groupId, [...groupIds])))
+    const requests = await this.db
+      .select({
+        groupId: groupMembers.groupId,
+        userId: accountDeletions.userId,
+        warnedGroupIds: accountDeletions.warnedGroupIds,
+      })
+      .from(accountDeletions)
+      .innerJoin(groupMembers, eq(groupMembers.userId, accountDeletions.userId))
+      .where(
+        and(
+          eq(accountDeletions.environment, this.environment()),
+          ne(accountDeletions.userId, viewerId),
+          inArray(groupMembers.groupId, viewed)
+        )
+      )
+    const warned = requests.filter(({ groupId, warnedGroupIds }) => warnedGroupIds.includes(groupId))
+    const lastHolders = await this.findLastKeyHolders([...new Set(warned.map(({ groupId }) => groupId))])
+    return new Set(
+      warned.filter(({ groupId, userId }) => lastHolders.get(groupId) === userId).map(({ groupId }) => groupId)
+    )
+  }
+
+  /** 暗号化したグループのうち、鍵を持つ人が 1 人だけのものと、その人 */
+  private async findLastKeyHolders(groupIds: readonly string[]): Promise<Map<string, string>> {
+    if (groupIds.length === 0) return new Map()
+    return this.snapshot(async (tx) => {
+      const states = await tx.select(groupEncryptionColumns).from(groups).where(inArray(groups.id, [...groupIds]))
+      const lastHolders = new Map<string, string>()
+      for (const state of states) {
+        if (!state.encryptionStartedAt) continue
+        const [holder, ...rest] = await findKeyHolders(tx, state)
+        if (holder !== undefined && rest.length === 0) lastHolders.set(state.id, holder)
+      }
+      return lastHolders
+    })
   }
 
   /** 本人がメンバーであるグループ（ID の順）。申し込みの判定は、サーバーが読んだこの内容だけで行う */

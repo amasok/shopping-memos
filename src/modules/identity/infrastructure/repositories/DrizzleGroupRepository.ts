@@ -18,6 +18,7 @@ import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure
 import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember, releaseGroupRows, type ReleaseOptions } from "@/modules/e2ee/infrastructure/encryptedGroup"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import { rejectEncryptedColumns } from "@/modules/sync/application/e2eeRules"
 import { GroupNameRejectedError, GroupOwnerRemovalError } from "../../domain/errors"
 import type { GroupRepository } from "../../domain/repositories/GroupRepository"
@@ -243,7 +244,7 @@ export class DrizzleGroupRepository implements GroupRepository {
    */
   async delete(id: string, options: { confirmDataLoss: boolean } = { confirmDataLoss: false }): Promise<void> {
     for (let attempt = 1; attempt <= DELETE_GROUP_MAX_ATTEMPTS; attempt++) {
-      if (await db.transaction((tx) => this.deleteInTransaction(tx, id, options))) return
+      if (await runWithNotices(db, (tx, notices) => this.deleteInTransaction(tx, notices, id, options))) return
     }
     throw new Error("グループの持ち主やメンバーが続けて増えたため、グループを削除できませんでした")
   }
@@ -251,6 +252,7 @@ export class DrizzleGroupRepository implements GroupRepository {
   /** 消せたら true。ロックしていない利用者の行やメンバーが増えていたら、何も変えずに false */
   private async deleteInTransaction(
     tx: DbTransaction,
+    notices: NoticeWriter,
     id: string,
     options: { confirmDataLoss: boolean }
   ): Promise<boolean> {
@@ -270,6 +272,9 @@ export class DrizzleGroupRepository implements GroupRepository {
       .select({ userId: groupMembers.userId })
       .from(groupMembers)
       .where(and(eq(groupMembers.groupId, id), eq(groupMembers.role, "owner")))
+    // 消せるのはオーナーだけなので、オーナーのほかのメンバーに知らせる（#376）
+    const others = members.filter((userId) => userId !== groupOwner?.userId)
+    await notices.add(others, { kind: "group_deleted", groupId: id }, new Date())
     await releaseAndDeleteGroup(tx, state, groupOwner?.userId ?? null, options)
     return true
   }
@@ -354,8 +359,12 @@ export class DrizzleGroupRepository implements GroupRepository {
     })
   }
 
-  async removeMember(groupId: string, userId: string): Promise<void> {
-    await db.transaction(async (tx) => {
+  async removeMember(groupId: string, userId: string, removedBy: string): Promise<void> {
+    await runWithNotices(db, async (tx, notices) => {
+      const now = new Date()
+      const notifyRemoved = async () => {
+        if (userId !== removedBy) await notices.add([userId], { kind: "group_removed", groupId }, now)
+      }
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
       // ほかの処理と同じく「鍵の組 → グループの行」の順にロックする
       await lockKeySet(tx, userId)
@@ -367,11 +376,18 @@ export class DrizzleGroupRepository implements GroupRepository {
         .from(groupMembers)
         .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
       if (member?.role === "owner") throw new GroupOwnerRemovalError()
+      // メンバーでない人の ID も、ここまで来る。知っている ID の他人に、お知らせを送りつけさせない（#376）
       if (state?.encryptionStartedAt) {
-        await expelMember(tx, state, await readMemberIds(tx, groupId), userId, new Date())
+        const memberIds = await readMemberIds(tx, groupId)
+        if (memberIds.includes(userId)) await notifyRemoved()
+        await expelMember(tx, state, memberIds, userId, now)
         return
       }
-      await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+      const removed = await tx
+        .delete(groupMembers)
+        .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+        .returning({ id: groupMembers.id })
+      if (removed.length > 0) await notifyRemoved()
     })
   }
 

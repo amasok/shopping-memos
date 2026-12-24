@@ -23,6 +23,8 @@ const TABLES = [
   // グループの招待と QR（#300）。対の申し込みは、消えた招待があるときだけ消す
   "group_email_invites",
   "group_qr_invites",
+  // お知らせ（#376）
+  "notifications",
 ]
 
 /** delete した表の名前を記録する偽の DB。failing の表では DB のエラーになる。期限を過ぎた退会（#360）は due 人 */
@@ -55,7 +57,7 @@ beforeEach(() => {
 afterEach(() => log.mockRestore())
 
 describe("認証の記録の掃除", () => {
-  it("7 つの表を 1 つずつ消す", async () => {
+  it("8 つの表を 1 つずつ消す", async () => {
     const { db, deleted } = fakeDb()
     await purgeAuthRecords(db, NOW)
     expect(deleted).toEqual(TABLES)

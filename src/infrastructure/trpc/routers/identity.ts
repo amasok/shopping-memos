@@ -251,7 +251,7 @@ export const identityRouter = router({
       }
 
       try {
-        await withClientErrors(groupRepository.removeMember(input.groupId, input.userId))
+        await withClientErrors(groupRepository.removeMember(input.groupId, input.userId, ctx.userId))
       } catch (error) {
         if (error instanceof GroupOwnerRemovalError) throw new TRPCError({ code: "BAD_REQUEST", message: error.message })
         throw error

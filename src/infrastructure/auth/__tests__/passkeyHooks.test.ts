@@ -27,6 +27,7 @@ beforeEach(() => {
     clientIp: vi.fn(() => "10.0.0.1"),
     countPasskeys: vi.fn(async () => 0),
     removeIfOverLimit: vi.fn(async () => false),
+    recordAdded: vi.fn(async () => {}),
     deleteOwnPasskey: vi.fn(async () => ({ name: "iPhone" })),
     passkeyOwner: vi.fn(async () => "u1"),
     userEmail: vi.fn(async () => "taro@example.com"),
@@ -161,6 +162,45 @@ describe("登録の確認", () => {
   ])("%s なら通知しない", async (_label, returned) => {
     await hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned } }))
     expect(deps.notify).not.toHaveBeenCalled()
+  })
+
+  describe("お知らせ（#376）", () => {
+    const register = (returned: unknown = { id: "pk1", userId: "u1" }) =>
+      hooks().after(ctx(PASSKEY_PATHS.verifyRegistration, { context: { returned } }))
+
+    it("成功したら残す。メールアドレスが読めなくても残す", async () => {
+      deps.userEmail.mockRejectedValue(new Error("decrypt failed"))
+      await expect(register()).rejects.toThrow("decrypt failed")
+      expect(deps.recordAdded).toHaveBeenCalledExactlyOnceWith("u1")
+    })
+
+    it("上限を超えて取り消した登録と、失敗した登録では残さない", async () => {
+      await register(new APIError("BAD_REQUEST"))
+      deps.removeIfOverLimit.mockResolvedValue(true)
+      expect(await codeOf(register())).toBe("PASSKEY_LIMIT")
+      expect(deps.recordAdded).not.toHaveBeenCalled()
+    })
+
+    it("件数の数え直しが失敗しても残す", async () => {
+      deps.removeIfOverLimit.mockRejectedValue(new Error("db down"))
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+      await register()
+      errorLog.mockRestore()
+      expect(deps.recordAdded).toHaveBeenCalledExactlyOnceWith("u1")
+    })
+
+    it("残せなくても登録とメールは止めず、ログに DB のエラーの中身を出さない", async () => {
+      deps.recordAdded.mockRejectedValue(new Error("Failed query: insert\nparams: secret-user"))
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        await register()
+        expect(deps.notify).toHaveBeenCalledTimes(1)
+        expect(errorLog).toHaveBeenCalledTimes(1)
+        expect(String(errorLog.mock.calls[0])).not.toContain("secret-user")
+      } finally {
+        errorLog.mockRestore()
+      }
+    })
   })
 
   it("ユーザーのメールアドレスがなければ通知しない", async () => {

@@ -14,6 +14,8 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
+import type { Notice } from "@/modules/notifications/domain/notificationKinds"
+import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import { MAX_ACTIVE_INVITES } from "../domain/groupInvite"
 import type {
   ApprovableRequest,
@@ -32,7 +34,7 @@ import { LockedDrizzleGroup, readMemberIds } from "./DrizzleGroupKeyRepository"
 import { lockKeySet } from "./DrizzleKeySetRepository"
 import type { Reader } from "./encryptedRows"
 import { JOIN_REQUEST_TTL_MS } from "../domain/groupInvite"
-import { approvableRequestCondition, groupEncryptionColumns } from "./groupEncryptionState"
+import { approvableRequestCondition, findKeyHolders, groupEncryptionColumns } from "./groupEncryptionState"
 
 type Db = PostgresJsDatabase<typeof schema>
 
@@ -42,6 +44,14 @@ const LIST_LIMIT = 100
 /** その利用者のアドレスの HMAC（招待の email_hash と比べる） */
 function emailHashOf(executor: Reader, userId: string) {
   return executor.select({ emailHash: users.emailHash }).from(users).where(eq(users.id, userId))
+}
+
+/** 期限の過ぎていない、参加（join）の申し込みか */
+function validJoinRequest(now: Date) {
+  return and(
+    eq(groupJoinRequests.kind, "join"),
+    gt(groupJoinRequests.requestedAt, new Date(now.getTime() - JOIN_REQUEST_TTL_MS))
+  )
 }
 
 /** グループの、ある利用者のアドレスあての招待と、本人の申し込みを消す。消す順は、どこでも「招待 → 申し込み」 */
@@ -99,9 +109,52 @@ class LockedDrizzleInviteGroup extends LockedDrizzleGroup implements LockedInvit
     group: LockedDrizzleGroup["group"],
     memberIds: readonly string[],
     keySets: ReadonlyMap<string, KeySet>,
-    readonly name: string
+    readonly name: string,
+    private readonly notices: NoticeWriter
   ) {
     super(tx, group, memberIds, keySets)
+  }
+
+  addNotice(userIds: readonly string[], notice: Notice, now: Date): Promise<void> {
+    return this.notices.add(userIds, notice, now)
+  }
+
+  addInviteNotice(emailHash: string, now: Date): Promise<void> {
+    const requested = this.tx
+      .select({ one: sql`1` })
+      .from(groupJoinRequests)
+      .where(
+        and(
+          eq(groupJoinRequests.groupId, this.group.id),
+          eq(groupJoinRequests.userId, users.id),
+          validJoinRequest(now)
+        )
+      )
+    return this.notices.addByEmailHash(emailHash, { kind: "invite_received" }, now, notExists(requested))
+  }
+
+  async keyHolderIds(): Promise<string[]> {
+    return [...(await findKeyHolders(this.tx, this.group))]
+  }
+
+  async findJoinRequesterByInvite(inviteId: string, now: Date): Promise<string | null> {
+    const [row] = await this.tx
+      .select({ userId: groupJoinRequests.userId })
+      .from(groupEmailInvites)
+      .innerJoin(users, eq(users.emailHash, groupEmailInvites.emailHash))
+      .innerJoin(
+        groupJoinRequests,
+        and(eq(groupJoinRequests.groupId, groupEmailInvites.groupId), eq(groupJoinRequests.userId, users.id))
+      )
+      .where(
+        and(
+          eq(groupEmailInvites.id, inviteId),
+          eq(groupEmailInvites.groupId, this.group.id),
+          gt(groupEmailInvites.expiresAt, now),
+          validJoinRequest(now)
+        )
+      )
+    return row?.userId ?? null
   }
 
   async isOwner(userId: string): Promise<boolean> {
@@ -342,8 +395,7 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
         and(
           eq(groupJoinRequests.groupId, groupEmailInvites.groupId),
           eq(groupJoinRequests.userId, userId),
-          eq(groupJoinRequests.kind, "join"),
-          gt(groupJoinRequests.requestedAt, new Date(now.getTime() - JOIN_REQUEST_TTL_MS))
+          validJoinRequest(now)
         )
       )
     return this.db
@@ -386,12 +438,27 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
     return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
   }
 
+  /** groupIds のうち、自分が承認できる申し込みのあるグループと、その種類（#376） */
+  async findApprovableKinds(
+    userId: string,
+    groupIds: readonly string[],
+    now: Date
+  ): Promise<{ groupId: string; kind: JoinRequestKind }[]> {
+    if (groupIds.length === 0) return []
+    const rows = await this.db
+      .selectDistinct({ groupId: groups.id, kind: groupJoinRequests.kind })
+      .from(groupJoinRequests)
+      .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
+      .where(and(inArray(groups.id, [...groupIds]), approvableRequestCondition(this.db, userId, now)))
+    return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
+  }
+
   withInviteLock<T>(
     groupId: string,
     { member, keySets: targets = [], group: strength }: InviteLockOptions,
     work: (locked: LockedInviteGroup) => Promise<T>
   ): Promise<{ result: T } | null> {
-    return this.db.transaction(async (tx) => {
+    return runWithNotices(this.db, async (tx, notices) => {
       // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
       // メンバーでない人の要求で、ほかの人の鍵の組をロックしない
@@ -410,7 +477,7 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
       const memberIds = await readMemberIds(tx, groupId)
       if (!row || (member !== undefined && !memberIds.includes(member))) return null
       const { name, ...group } = row
-      return { result: await work(new LockedDrizzleInviteGroup(tx, group, memberIds, keySets, name)) }
+      return { result: await work(new LockedDrizzleInviteGroup(tx, group, memberIds, keySets, name, notices)) }
     })
   }
 }

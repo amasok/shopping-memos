@@ -18,9 +18,10 @@ import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import { clearDepartingUserInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
 import { lockOutWrites, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { expelMember, findKeyHolders } from "@/modules/e2ee/infrastructure/encryptedGroup"
-import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { expelMember } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { deleteOperations } from "@/modules/e2ee/infrastructure/operationLog"
+import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import { groupChoicesSchema, type GroupChoice } from "@/shared/schemas/accountDeletion"
 import {
   chooseSuccessor,
@@ -87,8 +88,8 @@ export async function executeAccountDeletion(
   const clock = options.clock ?? Date.now
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const startedAt = clock()
-    const result = await db.transaction(async (tx) => {
-      const outcome = await executeInTransaction(tx, userId, options)
+    const result = await runWithNotices(db, async (tx, notices) => {
+      const outcome = await executeInTransaction(tx, notices, userId, options)
       if (clock() - startedAt > MAX_DURATION_MS) throw new Error("退会の実行に時間がかかりすぎたため、取りやめました")
       return outcome
     })
@@ -100,6 +101,7 @@ export async function executeAccountDeletion(
 /** ロックを待つ間に、ロックしていない利用者かグループが増えていたら、何も変えずに "changed" */
 async function executeInTransaction(
   tx: DbTransaction,
+  notices: NoticeWriter,
   userId: string,
   { now, environment }: AccountDeletionOptions
 ): Promise<AccountDeletionResult | "changed"> {
@@ -134,15 +136,18 @@ async function executeInTransaction(
     const isLastKeyHolder = holders?.size === 1 && holders.has(userId)
     return shouldPostpone({ groupId, outcome, isLastKeyHolder }, request.warnedGroupIds)
   })
-  if (unwarned.length > 0) return postpone(tx, userId, now, request.warnedGroupIds, unwarned)
+  if (unwarned.length > 0) return postpone(tx, notices, userId, now, request.warnedGroupIds, unwarned)
 
   for (const plan of plans) {
-    const state = stateOf(states, plan.groupId)
-    if (plan.outcome === "delete") {
+    const { groupId, outcome, others } = plan
+    const state = stateOf(states, groupId)
+    if (outcome === "delete") {
+      await notices.add(others.map((member) => member.userId), { kind: "group_deleted", groupId }, now)
       // 本人が受け取った行は、この後の利用者の削除で消える
       await releaseAndDeleteGroup(tx, state, userId, { confirmDataLoss: true, recipients: "wrap-owners" })
     } else {
-      await leaveGroup(tx, userId, plan, state, holdersOf.get(plan.groupId), now)
+      const newOwner = await leaveGroup(tx, userId, plan, state, holdersOf.get(groupId), now)
+      if (outcome === "transfer") await notices.add([newOwner], { kind: "group_ownership_received", groupId }, now)
     }
   }
   await alignListItemOwners(tx, userId)
@@ -252,6 +257,7 @@ function stateOf(states: ReadonlyMap<string, GroupEncryption>, groupId: string):
 
 async function postpone(
   tx: DbTransaction,
+  notices: NoticeWriter,
   userId: string,
   now: Date,
   warnedGroupIds: readonly string[],
@@ -262,16 +268,16 @@ async function postpone(
     .update(accountDeletions)
     .set({ executeAfter, warnedGroupIds: [...warnedGroupIds, ...unwarned.map(({ groupId }) => groupId)] })
     .where(eq(accountDeletions.userId, userId))
-  return {
-    status: "postponed",
-    executeAfter,
-    groups: unwarned.map(({ groupId, others }) => ({ groupId, memberIds: others.map((member) => member.userId) })),
-  }
+  const affected = unwarned.map(({ groupId, others }) => ({ groupId, memberIds: others.map((member) => member.userId) }))
+  await notices.add([userId], { kind: "deletion_postponed" }, now)
+  for (const { groupId, memberIds } of affected) await notices.add(memberIds, { kind: "group_key_loss", groupId }, now)
+  return { status: "postponed", executeAfter, groups: affected }
 }
 
 /**
  * 残るグループで、本人の足した行を（引き継いだ後の）オーナーに付け替え、本人を外す。
  * 行の見え方は変わらないので、updated_at は進めない（全員に取り直させない）
+ * @returns 行を付け替えた相手（引き継ぐグループでは、新しいオーナー）
  */
 async function leaveGroup(
   tx: DbTransaction,
@@ -280,7 +286,7 @@ async function leaveGroup(
   state: GroupEncryption,
   holders: ReadonlySet<string> | undefined,
   now: Date
-): Promise<void> {
+): Promise<string> {
   const candidates = others.map((member) => ({ ...member, holdsKey: holders?.has(member.userId) ?? true }))
   // オーナーのいない壊れたグループでは、参加が一番古い人に付け替える
   const owners = candidates.filter(({ role }) => role === "owner")
@@ -302,7 +308,7 @@ async function leaveGroup(
       .set({ role: "owner" })
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, newOwner)))
   }
-  if (!isMember) return
+  if (!isMember) return newOwner
   if (state.encryptionStartedAt) {
     const memberIds = [userId, ...others.map((member) => member.userId)]
     // 最後の人であることは、知らせて 7 日たっている（shouldPostpone）
@@ -310,6 +316,7 @@ async function leaveGroup(
   } else {
     await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
   }
+  return newOwner
 }
 
 /**

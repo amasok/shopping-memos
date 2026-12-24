@@ -1,3 +1,4 @@
+import type { NotificationKind } from "@/modules/notifications/domain/notificationKinds"
 import type { E2eeRowTable } from "../encryptedColumns"
 
 /** 利用者の個人の鍵の組（#299。design.md の D1）。サーバーは鍵を持たず、包みとハッシュだけを置く */
@@ -61,6 +62,17 @@ export interface ReencryptedRow {
   values: Record<string, string | undefined>
 }
 
+/** 鍵の組の変更で本人に知らせる種類 */
+export type KeyNoticeKind = Extract<
+  NotificationKind,
+  | "key_passkey_added"
+  | "key_passkey_removed"
+  | "recovery_replaced"
+  | "reset_requested"
+  | "reset_cancelled"
+  | "reset_executed"
+>
+
 /**
  * 利用者の鍵の組の行をロックしたトランザクションの中でできること。
  * 同じ利用者の要求はここで順に並ぶ（design.md の D1「サーバーの順番」）
@@ -68,6 +80,8 @@ export interface ReencryptedRow {
 export interface LockedKeySet {
   /** ロックした後の値。行がなければ null */
   readonly keySet: KeySet | null
+  /** 本人のお知らせを、同じトランザクションで入れる（#376）。ほかの行を書く前に呼ぶ */
+  addNotice(kind: KeyNoticeKind, now: Date): Promise<void>
   /** 論理削除されていない包み */
   activeWraps(): Promise<StoredKeyWrap[]>
   /** 鍵の組を使えるようにする（authKeyHash を入れる） */

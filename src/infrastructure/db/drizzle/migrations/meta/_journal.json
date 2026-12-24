@@ -127,6 +127,13 @@
       "when": 1798088984236,
       "tag": "0017_360_item_tags_tag_index",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798106738755,
+      "tag": "0018_376_notifications_expand",
+      "breakpoints": true
     }
   ]
 }

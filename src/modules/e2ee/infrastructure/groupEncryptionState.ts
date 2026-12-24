@@ -53,6 +53,33 @@ export async function lockGroupsForWrite(
   return new Map(rows.map((row) => [row.id, row]))
 }
 
+/** 鍵を持つ人（どれかの版の self と、今の鍵の包みがある、今のメンバー） */
+export async function findKeyHolders(executor: Reader, group: GroupEncryption): Promise<Set<string>> {
+  const rows = await executor
+    .select({ userId: groupMembers.userId })
+    .from(groupMembers)
+    .innerJoin(
+      e2eeGroupKeyWraps,
+      and(eq(e2eeGroupKeyWraps.userId, groupMembers.userId), isNotNull(e2eeGroupKeyWraps.selfWrapped))
+    )
+    .innerJoin(e2eeGroupKeys, eq(e2eeGroupKeys.id, e2eeGroupKeyWraps.keyId))
+    .where(
+      and(
+        eq(groupMembers.groupId, group.id),
+        eq(e2eeGroupKeys.groupId, group.id),
+        inArray(
+          groupMembers.userId,
+          executor
+            .select({ userId: e2eeGroupKeyWraps.userId })
+            .from(e2eeGroupKeyWraps)
+            .where(eq(e2eeGroupKeyWraps.keyId, group.currentKeyId ?? ""))
+        )
+      )
+    )
+    .groupBy(groupMembers.userId)
+  return new Set(rows.map((row) => row.userId))
+}
+
 /** 今も入っているグループの状態と、自分が承認できる申し込みの件数。行を読んだ後に読む */
 export async function readGroupStates(
   executor: Reader,

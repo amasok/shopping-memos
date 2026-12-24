@@ -4,6 +4,7 @@ import { policies, resetRateLimiters } from "@/infrastructure/rate-limit/policie
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
+import { createNotices } from "@/test/noticesDb"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
 /**
@@ -46,6 +47,7 @@ describe.skipIf(!TEST_DB_URL)("accountDeletion ルーター（実 DB）", () => 
   let fixture: ReturnType<typeof createE2eeFixture>
   let encrypted: ReturnType<typeof createEncryptedGroups>
   let deletions: ReturnType<typeof createAccountDeletions>
+  let notices: ReturnType<typeof createNotices>
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
@@ -56,6 +58,7 @@ describe.skipIf(!TEST_DB_URL)("accountDeletion ルーター（実 DB）", () => 
     fixture = createE2eeFixture(db)
     encrypted = createEncryptedGroups(db, fixture)
     deletions = (await import("@/test/accountDeletionDb")).createAccountDeletions(db, ENVIRONMENT)
+    notices = createNotices(db)
   })
   beforeEach(() => {
     vi.stubEnv("VERCEL_ENV", ENVIRONMENT)
@@ -342,6 +345,55 @@ describe.skipIf(!TEST_DB_URL)("accountDeletion ルーター（実 DB）", () => 
         expect(await caller(member).groupNotice({ groupId })).toBeNull()
       }
       expect(kindsTo(member)).toEqual(["group-key-loss"])
+    })
+  })
+
+  describe("お知らせ（#376）", () => {
+    // Scenario: 退会の流れが届く
+    it("申し込みと取り消しが本人に残り、申し込みがない取り消しでは残らない", async () => {
+      const user = await fixture.user()
+      await cancel(user)
+      expect(await notices.of(user)).toEqual([])
+      await request(user)
+      expect(await notices.kindsOf(user)).toEqual(["deletion_requested"])
+      await cancel(user)
+      expect(await notices.kindsOf(user)).toEqual(["deletion_cancelled", "deletion_requested"])
+    })
+
+    // Scenario: 二重の申し込みではお知らせが増えない
+    it("二重の申し込みでは、見た後でも増えず、日時も変わらない", async () => {
+      const user = await fixture.user()
+      await request(user)
+      const before = await notices.of(user)
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY })
+      await request(user)
+      expect(await notices.of(user)).toEqual(before)
+      await notices.markAllRead(user)
+      await Promise.all([request(user), request(user)])
+      expect(await notices.of(user)).toHaveLength(1)
+    })
+
+    // Scenario: 鍵を持つ最後の人の退会が残る人に届く
+    it("鍵を持つ最後の人が申し込むと、残るメンバー全員に届き、メールの上限を超えていても、くり返しても 1 件", async () => {
+      const { devices, groupId } = await encrypted.encrypted(3)
+      const [owner, b, c] = devices.map((device) => device.userId)
+      await policies.groupKeyLossPerGroup.check(groupId)
+      const choices = [transfer(groupId, b)]
+      await expect(request(owner, choices)).rejects.toMatchObject(refused("KEY_LOSS_UNCONFIRMED"))
+      expect(await notices.of(b)).toEqual([])
+      for (let i = 0; i < 2; i++) {
+        await request(owner, choices, [groupId])
+        await cancel(owner)
+      }
+      expect(kindsTo(b)).toEqual([])
+      for (const member of [b, c]) expect(await notices.of(member)).toMatchObject([{ kind: "group_key_loss", groupId }])
+      expect(await notices.kindsOf(owner)).toEqual(["deletion_cancelled", "deletion_requested"])
+    })
+
+    it("消すグループでは、読めなくなるおそれは届かない", async () => {
+      const { devices, groupId } = await encrypted.encrypted(2)
+      await request(devices[0].userId, [remove(groupId)])
+      expect(await notices.of(devices[1].userId)).toEqual([])
     })
   })
 

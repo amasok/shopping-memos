@@ -1,3 +1,4 @@
+import type { Notice } from "@/modules/notifications/domain/notificationKinds"
 import type { GroupKeyWrap, LockedGroup } from "./GroupKeyRepository"
 
 /** オーナーに見せる、有効なメールの招待 */
@@ -45,6 +46,20 @@ export interface ChainKey {
 export interface LockedInviteGroup extends LockedGroup {
   /** グループの名前（`e1.g` の値。切り替え中は平文のこともある） */
   readonly name: string
+  /**
+   * 出来事と同じトランザクションで、お知らせを入れる（#376）。招待・申し込みの行を書く前に呼ぶ
+   * （退会の実行と、同じ順にロックするため）
+   */
+  addNotice(userIds: readonly string[], notice: Notice, now: Date): Promise<void>
+  /**
+   * そのアドレスの利用者に、招待のお知らせを入れる。いなければ何も起きず、それは呼び出し側に分からない。
+   * このグループに、有効な参加の申し込みがもうある人には入れない
+   */
+  addInviteNotice(emailHash: string, now: Date): Promise<void>
+  /** 鍵を持つ今のメンバー */
+  keyHolderIds(): Promise<string[]>
+  /** 有効な招待に、有効な参加の申し込みをしている人。なければ null */
+  findJoinRequesterByInvite(inviteId: string, now: Date): Promise<string | null>
   isOwner(userId: string): Promise<boolean>
   hasMemberWithEmail(emailHash: string): Promise<boolean>
   /** 有効な招待の数（emailHash あてのものを除く） */
