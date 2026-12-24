@@ -20,7 +20,7 @@ import { GroupKeyService } from "@/modules/e2ee/application/services/GroupKeySer
 import { KeySetService } from "@/modules/e2ee/application/services/KeySetService"
 import { AccountDeletionRequestError, GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import { DrizzleAccountDeletionRepository } from "@/modules/identity/infrastructure/repositories/DrizzleAccountDeletionRepository"
-import { InvalidCursorError } from "@/modules/sync/application/errors"
+import { InvalidCursorError, MergeTimedOutError } from "@/modules/sync/application/errors"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
 import { syncPullService } from "@/modules/sync/application/services/SyncPullService"
@@ -154,7 +154,8 @@ describe("domain のエラーと、端末に返る code・message（#388）", ()
     ["利用者がもういない", ["sync.push", "sync.pull", "sync.merge"], () => new DepartedUserError(),
       { code: "UNAUTHORIZED", message: "ログインが必要です" }],
     ["カーソルの不正", ["sync.pull"], () => new InvalidCursorError(), { code: "BAD_REQUEST", message: "カーソルが不正です" }],
-    ["対象の行がない", ["identity.updateGroup", "sync.push"], () => new RowNotFoundError("タグ"),
+    ["取り込みの時間切れ", ["sync.merge"], () => new MergeTimedOutError(), { code: "SERVICE_UNAVAILABLE", message: "MERGE_TIMED_OUT" }],
+    ["対象の行がない",["identity.updateGroup", "sync.push"], () => new RowNotFoundError("タグ"),
       { code: "NOT_FOUND", message: "タグが見つかりません" }],
     ["ID の重複", ["identity.updateGroup", "sync.push"], () => new DuplicateIdError("タグ"),
       { code: "CONFLICT", message: "このタグの ID はすでに使われています" }],

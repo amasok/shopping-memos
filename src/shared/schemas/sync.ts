@@ -34,6 +34,8 @@ export const GROUP_E2EE_SYNC_PROTOCOL_VERSION = 4
 export const OLDEST_SYNC_PROTOCOL_VERSION = 2
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"
+/** sync.merge が時間の上限を超え、何も取り込まずに取り消したときの、エラーのメッセージ（#404） */
+export const MERGE_TIMED_OUT = "MERGE_TIMED_OUT"
 
 /** sync.push で送れるエンティティ（履歴はリストとして送る） */
 export const syncPushEntitySchema = z.enum(["item", "tag", "list", "listItem"])

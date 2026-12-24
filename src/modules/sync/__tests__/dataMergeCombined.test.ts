@@ -28,6 +28,8 @@ function setup(opts: {
 }) {
   state.inserts = []
   const tx = {
+    // 時間の上限の設定と、始まってからの時間（#404）
+    execute: async () => [{ elapsedMs: 0 }],
     select: () => ({
       from: (table: unknown) => ({
         where: (where: SQL) => {

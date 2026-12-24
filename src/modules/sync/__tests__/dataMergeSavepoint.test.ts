@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest"
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import { getTableName } from "drizzle-orm"
 
 /**
@@ -31,15 +31,28 @@ const tagsByName = vi.hoisted(() => new Map<string, string>())
 
 import { PgDialect } from "drizzle-orm/pg-core"
 import { DataMergeService } from "../application/services/DataMergeService"
+import { MergeTimedOutError } from "../application/errors"
+import { findEntityScope } from "../infrastructure/entityAccess"
 import type { MergeData } from "@/shared/schemas/sync"
 
 const dialect = new PgDialect()
 
 type Row = { table: string; id?: string; values: Record<string, unknown> }
 
-/** 重複 ID の INSERT が失敗し、SAVEPOINT で囲まなければ以降の文が全部失敗する疑似 DB */
-function createPgLikeDb(existing: Array<{ table: string; id: string }>) {
+/** statement_timeout で止められた SQL のエラー（drizzle が包んだ形） */
+const statementTimeout = () =>
+  Object.assign(new Error("Failed query"), {
+    cause: Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }),
+  })
+
+/**
+ * 重複 ID の INSERT が失敗し、SAVEPOINT で囲まなければ以降の文が全部失敗する疑似 DB。
+ * clock.elapsedMs は、DB の時計で見た、始まってからの時間。clock.stuckId の行の INSERT は時間切れになる（#404）
+ */
+function createPgLikeDb(existing: Array<{ table: string; id: string }>, clock: { elapsedMs: number; stuckId?: string } = { elapsedMs: 0 }) {
   const committed: Row[] = []
+  /** 流した SQL（INSERT は "insert 表"）の順 */
+  const statements: string[] = []
   const exists = (rows: Array<{ table: string; id?: string }>, table: string, id?: string) =>
     id !== undefined && rows.some((r) => r.table === table && r.id === id)
 
@@ -51,6 +64,12 @@ function createPgLikeDb(existing: Array<{ table: string; id: string }>) {
       }
     }
     const api = {
+      execute: async (query: Parameters<typeof dialect.sqlToQuery>[0]) => {
+        guard()
+        const { sql, params } = dialect.sqlToQuery(query)
+        statements.push([sql, ...params].join(" "))
+        return [{ elapsedMs: clock.elapsedMs }]
+      },
       select: () => ({
         from: (table: unknown) => ({
           where: (where: Parameters<typeof dialect.sqlToQuery>[0]) => {
@@ -74,6 +93,11 @@ function createPgLikeDb(existing: Array<{ table: string; id: string }>) {
           guard()
           const name = getTableName(table as Parameters<typeof getTableName>[0])
           const id = typeof values.id === "string" ? values.id : undefined
+          statements.push(`insert ${name}`)
+          if (id !== undefined && id === clock.stuckId) {
+            scope.aborted = true
+            throw statementTimeout()
+          }
           if (
             name !== "sync_operations" &&
             name !== "item_tags" &&
@@ -127,7 +151,7 @@ function createPgLikeDb(existing: Array<{ table: string; id: string }>) {
       committed.push(...pending)
     },
   }
-  return { db, committed }
+  return { db, committed, statements }
 }
 
 const NOW = new Date("2026-01-01T00:00:00Z")
@@ -140,6 +164,76 @@ const item = (id: string, name: string, tagIds: string[] = []) => ({
   quantity: 1,
   tagIds,
   createdAt: NOW,
+})
+
+describe("DataMergeService.merge: 時間の上限 (#404)", () => {
+  const data: MergeData = { ...emptyData, tags: [tag("t-time", "食品")], items: [item("i-time", "牛乳", ["t-time"]), item("i-next", "パン")] }
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    owners.clear()
+    vi.restoreAllMocks()
+  })
+
+  it("始まってから 45 秒を超えていたら取り消して何も残さず、45 秒ちょうどなら確定する", async () => {
+    const clock = { elapsedMs: 45_001 }
+    const fake = createPgLikeDb([], clock)
+    state.db = fake.db
+    await expect(new DataMergeService().merge("user-me", data)).rejects.toBeInstanceOf(MergeTimedOutError)
+    expect(fake.committed).toEqual([])
+
+    clock.elapsedMs = 45_000
+    expect(await new DataMergeService().merge("user-me", data)).toMatchObject({ success: true, mergedCounts: { tags: 1, items: 2 } })
+    expect(fake.committed.filter((r) => r.table === "items").map((r) => r.id)).toEqual(["i-time", "i-next"])
+  })
+
+  it("時間は DB の時計で、全部を書き終えた最後に確かめる。SQL と待ち時間の上限は最初に付ける", async () => {
+    const fake = createPgLikeDb([])
+    state.db = fake.db
+    await new DataMergeService().merge("user-me", data)
+
+    const first = fake.statements[0]
+    expect(first).toContain("set_config('statement_timeout'")
+    expect(first).toContain("set_config('idle_in_transaction_session_timeout'")
+    expect(first).toMatch(/30000ms 10000ms$/)
+    expect(fake.statements.at(-1)).toContain("clock_timestamp() - now()")
+  })
+
+  it("1 つの SQL が時間切れになったら、その 1 件の失敗にせず、全体を取り消す", async () => {
+    const clock = { elapsedMs: 0, stuckId: "i-time" }
+    const fake = createPgLikeDb([], clock)
+    state.db = fake.db
+    await expect(new DataMergeService().merge("user-me", data)).rejects.toBeInstanceOf(MergeTimedOutError)
+    expect(fake.committed).toEqual([])
+    // 時間切れの後の行は書きにいかない
+    expect(fake.statements.filter((s) => s === "insert items")).toHaveLength(1)
+  })
+
+  it("取り込み済みかを調べる SQL が時間切れになっても、失敗の 1 件にせず、全体を取り消す", async () => {
+    const fake = createPgLikeDb([{ table: "items", id: "i-time" }])
+    state.db = fake.db
+    vi.mocked(findEntityScope).mockRejectedValueOnce(statementTimeout())
+    await expect(new DataMergeService().merge("user-me", data)).rejects.toBeInstanceOf(MergeTimedOutError)
+    expect(fake.committed).toEqual([])
+  })
+
+  it("取り消しの後にやり直しても、前に確定した分と重ならない", async () => {
+    const clock = { elapsedMs: 0 }
+    const fake = createPgLikeDb([], clock)
+    state.db = fake.db
+    const chunks = [{ ...emptyData, items: [item("i-1", "牛乳")] }, { ...emptyData, items: [item("i-2", "パン")] }]
+    await new DataMergeService().merge("user-me", chunks[0])
+    clock.elapsedMs = 60_000
+    await expect(new DataMergeService().merge("user-me", chunks[1])).rejects.toBeInstanceOf(MergeTimedOutError)
+
+    // 端末は最初から送り直す
+    clock.elapsedMs = 0
+    owners.set("i-1", { userId: "user-me", groupId: null })
+    const again = [await new DataMergeService().merge("user-me", chunks[0]), await new DataMergeService().merge("user-me", chunks[1])]
+    expect(again.map((r) => [r.mergedCounts.items, r.alreadyMergedCount, r.failedCount])).toEqual([[0, 1, 0], [1, 0, 0]])
+    expect(fake.committed.filter((r) => r.table === "items").map((r) => r.id)).toEqual(["i-1", "i-2"])
+  })
 })
 
 describe("DataMergeService.merge: 1 件の失敗が全体を壊さない (#90)", () => {

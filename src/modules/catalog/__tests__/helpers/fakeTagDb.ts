@@ -23,6 +23,8 @@ export function createFakeTagDb(tagMap: Record<string, TagRow> = {}) {
   const selects: string[] = []
 
   const db = {
+    // 取り込みの、時間の上限の設定と、始まってからの時間（#404）
+    execute: async () => [{ elapsedMs: 0 }],
     select: () => ({
       from: (table: unknown) => ({
         where: (where: SQL) => {

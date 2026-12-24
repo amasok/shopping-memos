@@ -1,6 +1,6 @@
 import type { ListItem, ShoppingItem, ShoppingList, Tag } from "@/lib/db"
 import { planGuestTagMerge, type NamedTag } from "@/modules/sync/domain/services/planGuestTagMerge"
-import { REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/schemas/limits"
+import { MERGE_SEND_LIMITS, REQUEST_LIMITS, TEXT_LIMITS, clampQuantity, clipText } from "@/shared/schemas/limits"
 import { MERGE_LIMITS, type CompleteMergeInput } from "@/shared/schemas/sync"
 import { applyTagIdMappings } from "./applyTagIdMappings"
 import { hasMergeData, splitMergeData } from "./splitMergeData"
@@ -101,9 +101,14 @@ export function buildMergePayload(
   return { payload: applyTagIdMappings({ ...payload, tags: tagsToSend }, tagIdMap), tagIdMap }
 }
 
-/** 件数とボディの上限に収まるように分け、参照される側（タグ → … → 履歴）から順に並べる（#116） */
+/**
+ * 件数とボディの上限に収まるように分け、参照される側（タグ → … → 履歴）から順に並べる（#116）。
+ * 小さく分けると 1 時間の回数を超える量なら、やり直しも最初から送るので何度やっても終わらない。そのときだけ、
+ * サーバーが受け取る上限まで詰める（#404）
+ */
 export function splitMergeInput(payload: MergeInput): MergeInput[] {
-  return hasMergeData(payload)
-    ? splitMergeData(payload, { limits: MERGE_LIMITS, maxBytes: MERGE_CHUNK_MAX_BYTES })
-    : []
+  if (!hasMergeData(payload)) return []
+  const small = splitMergeData(payload, { limits: MERGE_SEND_LIMITS, maxBytes: MERGE_CHUNK_MAX_BYTES })
+  if (small.length <= REQUEST_LIMITS.mergeCallsPerHour) return small
+  return splitMergeData(payload, { limits: MERGE_LIMITS, maxBytes: MERGE_CHUNK_MAX_BYTES })
 }
