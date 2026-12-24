@@ -442,11 +442,14 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーター（実 DB）", () => {
         .set({ migratedAt: new Date() })
         .where(drizzle.eq(schema.e2eeKeySets.userId, migrated.userId))
 
-      vi.stubEnv("E2EE_START_ENCRYPTION", "off")
-      await expect(fresh.caller.startEncryption()).rejects.toMatchObject({
-        code: "PRECONDITION_FAILED",
-        message: "E2EE_START_ENCRYPTION_OFF",
-      })
+      // 書き間違いでも止まる（#388）
+      for (const value of ["off", "OFF ", "false"]) {
+        vi.stubEnv("E2EE_START_ENCRYPTION", value)
+        await expect(fresh.caller.startEncryption()).rejects.toMatchObject({
+          code: "PRECONDITION_FAILED",
+          message: "E2EE_START_ENCRYPTION_OFF",
+        })
+      }
       expect((await setsOf(fresh.userId))[0].encryptionStartedAt).toBeNull()
       expect(await migrated.caller.startEncryption()).toEqual({ encryptionStartedAt })
     })

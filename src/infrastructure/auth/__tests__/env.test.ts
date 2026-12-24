@@ -119,7 +119,9 @@ describe("認証の環境変数の確認（#61 A3a 0.3）", () => {
   it.each([
     ["BETTER_AUTH_SECRET", "e2e-ci-only-better-auth-secret-not-for-production"],
     ["OTP_EVENT_HMAC_KEY", "dev-only-otp-event-hmac-key-do-not-use-in-production"],
-  ])("Vercel では CI・開発用のダミーの %s を拒否する（貼り間違い）", (name, value) => {
+    ["BETTER_AUTH_SECRET", "test-only-better-auth-secret-0000000"],
+    ["OTP_EVENT_HMAC_KEY", "test-only-otp-event-hmac-key-0000000"],
+  ])("Vercel ではテスト・CI・開発用のダミーの %s を拒否する（貼り間違い）", (name, value) => {
     expect(() => resolveAuthEnv({ ...PROD_ENV, [name]: value })).toThrow(new RegExp(name))
   })
 

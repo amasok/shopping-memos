@@ -1,3 +1,5 @@
+import { decodeBase64Key, hasDummyMarker, isDeployed, isVercelDeployment, type Env } from "@/infrastructure/env/deployment"
+
 /**
  * 列の暗号化の鍵（#297 の design D2）
  *
@@ -11,8 +13,6 @@
  * 書き込みはいつも暗号化する（段階 4。移行の間の切り替え `FIELD_ENCRYPTION_WRITE` は消した。残っていても見ない）。
  * エラーの文言には環境変数の名前だけを書き、値は書かない
  */
-
-type Env = Record<string, string | undefined>
 
 export class FieldEncryptionConfigError extends Error {
   constructor(message: string) {
@@ -28,21 +28,10 @@ export interface FieldKeyring {
   keys: ReadonlyMap<number, Buffer>
 }
 
-const KEY_BYTES = 32
 const VERSION_PATTERN = /^[1-9][0-9]{0,8}$/
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
 /** 開発用の鍵（"dev-only-field-key-v1-0000000000" の base64）。ローカルの開発で鍵が空のときだけ使う */
 export const DEV_FIELD_ENCRYPTION_KEYS = "1:ZGV2LW9ubHktZmllbGQta2V5LXYxLTAwMDAwMDAwMDA="
-
-/**
- * テスト・CI・開発用の鍵の印。鍵のバイト列（ASCII として読む）にこれを含めておき、Vercel で使われたら断る
- */
-const DUMMY_KEY_MARKERS = /not-for-production|dev-only|e2e-ci-only|e2e-local|test-only/i
-
-function isDeployed(env: Env): boolean {
-  return Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== "development") || env.NODE_ENV === "production"
-}
 
 function blank(value: string | undefined): string | undefined {
   const v = value?.trim()
@@ -65,9 +54,8 @@ function parseKeys(raw: string): Map<number, Buffer> {
       throw new FieldEncryptionConfigError("列の暗号化の鍵の形が正しくありません: FIELD_ENCRYPTION_KEYS")
     }
     const version = parseVersion(trimmed.slice(0, sep), "FIELD_ENCRYPTION_KEYS")
-    const encoded = trimmed.slice(sep + 1)
-    const key = BASE64_PATTERN.test(encoded) ? Buffer.from(encoded, "base64") : null
-    if (!key || key.length !== KEY_BYTES || key.toString("base64") !== encoded) {
+    const key = decodeBase64Key(trimmed.slice(sep + 1))
+    if (!key) {
       throw new FieldEncryptionConfigError("列の暗号化の鍵は base64 の 32 バイトにしてください: FIELD_ENCRYPTION_KEYS")
     }
     if (keys.has(version)) {
@@ -103,11 +91,8 @@ export function resolveFieldKeyring(env: Env): FieldKeyring {
     )
   }
 
-  if (env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview") {
-    const dummy = [...keys.values()].some((key) => DUMMY_KEY_MARKERS.test(key.toString("latin1")))
-    if (dummy) {
-      throw new FieldEncryptionConfigError("Vercel ではテスト用・開発用の鍵を使えません: FIELD_ENCRYPTION_KEYS")
-    }
+  if (isVercelDeployment(env) && [...keys.values()].some(hasDummyMarker)) {
+    throw new FieldEncryptionConfigError("Vercel ではテスト用・開発用の鍵を使えません: FIELD_ENCRYPTION_KEYS")
   }
 
   return { activeVersion, keys }

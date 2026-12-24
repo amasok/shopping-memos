@@ -3,6 +3,7 @@ import { router, protectedProcedure } from "../server"
 import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
 import { withClientErrors } from "./e2eeErrors"
+import { canStartGroupEncryption } from "@/infrastructure/env/switches"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   createGroupSchema,
@@ -32,7 +33,7 @@ const INVALID_INVITE_CODE_MESSAGE =
 const encryptedGroupService = new EncryptedGroupService({
   repository: groupRepository,
   // groupKeys.start と同じスイッチ（#300 の design.md の D8）
-  canStart: () => process.env.E2EE_GROUP_ENCRYPTION === "on",
+  canStart: () => canStartGroupEncryption(),
 })
 
 /**
