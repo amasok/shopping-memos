@@ -167,7 +167,7 @@ describe("分割送信のやり直し", () => {
     state.items = Array.from({ length: MERGE_LIMITS.items + 1 }, (_, i) => item(uuidN(100 + i), `品${i}`, [T2]))
     state.mutateAsync.mockResolvedValueOnce(ok).mockRejectedValueOnce(new Error("network error"))
     renderProvider()
-    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("network error"))
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(/^データを取り込めませんでした。/))
     expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
     expect(localStorage.getItem("data-merge-completed-user-1")).toBeNull()
     // 1 回目: 最初の「食品」(T1) だけを送り、T2 は T1 に付け替わっている
@@ -196,7 +196,7 @@ describe("分割送信のやり直し", () => {
     state.items = [item(uuidN(1), "牛乳", [T1])]
     state.mutateAsync.mockRejectedValue(new Error("boom"))
     renderProvider()
-    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent("boom"))
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(/^データを取り込めませんでした。/))
     expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
     expect(localStorage.getItem("data-merge-completed-user-1")).toBeNull()
   })

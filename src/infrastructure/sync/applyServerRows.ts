@@ -117,11 +117,20 @@ export async function applyServerChanges(database: ShoppingMemosDB, changes: Par
   })
 }
 
-/** 抜けたグループのローカルデータを消す */
+/**
+ * 抜けたグループのローカルデータを消す（未送信の操作は syncQueue に残す）。
+ * リストの商品は、読めるかどうかが親のリストで決まる（sync.pull と同じ）。groupId がリストとずれた行（#89）があるので、
+ * 消すリストの商品は groupId によらず消し、残るリストの商品は残す
+ */
 export async function removeGroupData(database: ShoppingMemosDB, groupIds: string[]): Promise<void> {
   if (groupIds.length === 0) return
-  const tables = [database.tags, database.items, database.lists, database.listItems]
-  await database.transaction("rw", tables, async () => {
-    for (const table of tables) await table.where("groupId").anyOf(groupIds).delete()
+  const { tags, items, lists, listItems } = database
+  await database.transaction("rw", [tags, items, lists, listItems], async () => {
+    const listIds = await lists.where("groupId").anyOf(groupIds).primaryKeys()
+    await listItems.where("listId").anyOf(listIds).delete()
+    for (const table of [tags, items, lists]) await table.where("groupId").anyOf(groupIds).delete()
+    // 親のリストが端末にない行は、groupId で判定する
+    const keptListIds = new Set(await lists.toCollection().primaryKeys())
+    await listItems.where("groupId").anyOf(groupIds).filter((entry) => !keptListIds.has(entry.listId)).delete()
   })
 }

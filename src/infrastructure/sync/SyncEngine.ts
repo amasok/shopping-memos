@@ -694,7 +694,7 @@ export class SyncEngine {
 
   private async pull(cipher: SyncCipher | null): Promise<void> {
     const { db } = this.options
-    const previousGroups = await getMeta(db, "groupIds")
+    let previousGroups = await getMeta(db, "groupIds")
     // カーソルと印は同じトランザクションで読む（間に破棄が入ると、古いカーソルと新しい印の組になるため）
     let [cursor, epoch] = await db.transaction("rw", db.meta, async () => {
       // 鍵が閉じている間に飛ばした平文を、最初から取り直す。鍵が開いていれば印は付かないので、取り直すのは
@@ -705,7 +705,6 @@ export class SyncEngine {
       }
       return Promise.all([getMeta(db, "cursor"), getMeta(db, "cursorEpoch")])
     })
-    let firstPage = true
     for (;;) {
       if (this.stopped) return
       const sentAt = Date.now()
@@ -720,8 +719,8 @@ export class SyncEngine {
       this.updateOffset(page.serverTime, sentAt)
       if (!(await this.isKeyUsable(cipher, page.e2eeGeneration))) throw new KeyUnusable()
 
-      if (firstPage && previousGroups) {
-        firstPage = false
+      // 所属はページごとに変わりうるので、毎ページ、直前に保存した一覧と比べる
+      if (previousGroups) {
         const current = new Set(page.memberships.groupIds)
         const removed = previousGroups.filter((id) => !current.has(id))
         const changed = removed.length > 0 || current.size !== previousGroups.length
@@ -733,11 +732,11 @@ export class SyncEngine {
           // 先にカーソルを捨てる（groupIds だけ保存されて止まると、次の pull が古いカーソルの差分だけを取る）
           await deleteMeta(db, "cursor")
           await setMeta(db, "groupIds", page.memberships.groupIds)
+          previousGroups = page.memberships.groupIds
           cursor = undefined
           continue
         }
       }
-      firstPage = false
 
       // 行を入れる前に覚える（切り替え済みと知ったグループの平文を、読める値として入れないため）
       await this.options.groupKeys?.observe(page.memberships.groupIds, page.groupStates)
@@ -756,6 +755,7 @@ export class SyncEngine {
         cursor = undefined
         continue
       }
+      previousGroups = page.memberships.groupIds
       cursor = page.nextCursor
       if (!page.hasMore) break
     }
