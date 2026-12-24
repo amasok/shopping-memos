@@ -425,7 +425,7 @@ User ─┬─< UserGroup >─┬─ Group ─< InviteLink
 | バックエンド | Next.js API Routes (tRPC統合) |
 | サーバーDB | PostgreSQL |
 | ORM | Drizzle ORM |
-| 認証 | NextAuth v5 (Auth.js) + Google Provider + Drizzle Adapter |
+| 認証 | Better Auth（メールのコード + パスキー）+ Drizzle Adapter |
 | 分析 | Google Analytics 4（未実装） |
 | ホスティング | Vercel |
 | データベースホスティング | Neon |

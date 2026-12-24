@@ -1,6 +1,6 @@
 # パスキー + メールアドレス認証
 
-> ステータス: **方針承認済み（2026-11-16）・設計レビュー対応中**（未実装）
+> ステータス: **実装済み**（A1〜A5。残りは「A6 の残り」）。設計したときの記録で、今の振る舞いは `openspec/specs/auth/spec.md`、環境変数は `docs/INFRASTRUCTURE.md` の 6.5 を見る
 > 関連 Issue: #61（本機能。依存: #65, #70, #72）、#49（Vercel/Google OAuth 初期設定 → 内容更新が必要）、#62（オフライン対応。オフライン時のセッション扱いで連携）
 > 関連セキュリティ Issue: #65（Auth.js / Next.js の既知脆弱性）、#67（招待コードの総当たり）、#70（E2E 用ログインのバックドア構造）、#72（レート制限なし）、#73-8（JWT セッションを失効できない）、#71（セキュリティヘッダ・CSRF）。「## セキュリティ」節で対応関係を示す
 
@@ -448,7 +448,7 @@ Preview の URL は、develop ブランチの固定 URL（#347 から `list-dev.
 - Google の環境変数と `AUTH_SECRET`（`.env.example` の記述を含む）、Google Cloud Console の OAuth クライアントの削除
 - 「各リリースの共通手順」で作った Neon のバックアップのブランチが残っていれば消す（中の Auth.js の表は、本番の DROP では消えない）
 - ログイン画面の移行の案内（`src/components/auth/otpMessages.ts`）の削除
-- `AGENTS.md`・`docs/INFRASTRUCTURE.md`・`docs/design-doc.md`（構成の図と認証の行）などに残る Auth.js・Google ログインの記述の更新、#49 の本文の更新
+- #49 の本文の更新
 
 **そのほか**
 

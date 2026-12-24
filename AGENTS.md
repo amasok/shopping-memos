@@ -9,15 +9,16 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 ### 主な機能
 - アイテム（買いたいもの）とタグの管理、タグでの絞り込み
 - 買い物リストの作成・チェック・完了、購入履歴
-- グループ（家族）作成・招待リンクによるメンバー追加・グループ内でのデータ共有
+- グループ（家族）の作成・招待（8 文字のコード。暗号化したグループはメールか QR コード）・グループ内でのデータ共有
+- 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせ（#376）、退会（#360）
 - URL の OGP プレビュー（`/api/ogp`）
-- ゲストモード: ログインなしで全機能を端末内（IndexedDB）だけで利用でき、ログイン時にサーバーへマージ
+- ゲストモード: ログインなしでグループ以外の機能を端末内（IndexedDB）だけで利用でき、ログイン時にサーバーへマージ
 
 ## 技術スタック
 
 - **フレームワーク**: Next.js 16 (App Router) / React 19 / TypeScript
 - **API**: tRPC v11 + TanStack Query v5（superjson）
-- **認証**: NextAuth.js v5 (Auth.js) + `@auth/drizzle-adapter`（Google プロバイダ。E2E 時のみ Credentials）
+- **認証**: Better Auth（メールのコード + パスキー。セッションは DB）。Google ログイン・Auth.js は使っていない
 - **サーバー DB**: Drizzle ORM + drizzle-kit / PostgreSQL 16（ローカルは Docker、本番は Neon）
 - **ローカル DB**: Dexie (IndexedDB) + dexie-react-hooks
 - **バリデーション**: Zod v4
@@ -91,29 +92,37 @@ CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typec
 src/
 ├── app/                    # Next.js App Router（ページはクライアントコンポーネント中心）
 │   ├── page.tsx            # ホーム（アイテム一覧）
-│   ├── lists/, lists/new, lists/[id], history/, tags/,
-│   │   groups/, groups/[id], settings/, login/, privacy/, terms/
+│   ├── lists/, lists/new, lists/detail（lists/[id] は前の URL の転送だけ）, history/, tags/, groups/, groups/[id],
+│   │   notifications/, settings/, settings/delete-account, login/, onboarding/, privacy/, terms/
 │   ├── manifest.ts         # Web App Manifest
-│   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Group → DB の Provider 構成
+│   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Toast → Sync → Group → DB → AccountDeletion → Notifications の Provider 構成
 │   └── api/
-│       ├── auth/[...nextauth]/  # NextAuth
+│       ├── auth/[...all]/       # Better Auth
 │       ├── trpc/[trpc]/         # tRPC エンドポイント
 │       ├── ogp/                 # OGP 取得
+│       ├── maintenance/         # 運営者用（暗号化の保守・認証の記録の調査。docs/operations/）
+│       ├── version/             # アプリの版
+│       ├── test/otp/            # E2E 用（route.e2e.ts）
 │       └── e2e/seed/            # E2E 用シード（route.e2e.ts。E2E_BUILD のビルドだけに含まれ、E2E_TEST・VERCEL_ENV・x-e2e-token で守る）
 ├── modules/                # 境界づけられたコンテキスト（ADR 002）。DDD の層構成
 │   ├── catalog/            # アイテム・タグ
-│   ├── identity/           # グループ・メンバー・招待リンク
+│   ├── identity/           # グループ・メンバー・招待コード・退会・認証の記録
 │   ├── shopping/           # 買い物リスト・リストアイテム
-│   └── sync/               # 同期操作
+│   ├── sync/               # 同期操作
+│   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・暗号化したグループの招待
+│   └── notifications/      # お知らせ
 │       # 主な層（モジュールによって一部ない）: domain/{entities,value-objects,repositories,services} /
-│       #   application/{commands,queries,services} / infrastructure/repositories（Drizzle 実装）
-│       # commands/ queries/ は現在空（.gitkeep のみ）。tRPC routers が Drizzle・repositories・services を直接使う
+│       #   application/services（e2ee は application/client も） / infrastructure（Drizzle 実装）
+│       # commands/ queries/ は空（.gitkeep のみ）。tRPC routers が repositories・services を直接使う
 ├── infrastructure/
-│   ├── auth/               # NextAuth 設定（auth, signIn, signOut, handlers）
+│   ├── auth/               # Better Auth の設定（server.ts）・環境変数の確認（env.ts）・メール送信（email/）・client.ts
+│   ├── crypto/             # サーバーの列の暗号化（#297）
 │   ├── db/drizzle/         # client.ts, schema.ts, migrations/
-│   ├── trpc/               # server.ts（publicProcedure / protectedProcedure）, client.ts, provider.tsx,
-│   │                       # routers/{identity,catalog,sync,...}.ts, middleware/groupAuth.ts
-│   └── sync/SyncEngine.ts  # クライアント側同期エンジン（syncQueue を処理）
+│   ├── trpc/               # server.ts（protectedProcedure / freshSessionProcedure など）, client.ts, provider.tsx,
+│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,accountDeletion,notifications}.ts, middleware/
+│   ├── local/              # 端末の DB のリポジトリ（書き込みと syncQueue への記録）
+│   ├── rate-limit/, redis/ # 回数の制限（Upstash。なければメモリ）
+│   └── sync/               # クライアント側同期エンジン（SyncEngine.ts）
 ├── lib/
 │   ├── db/                 # Dexie（ShoppingMemosDB）定義・CRUD・DBProvider（初期タグ投入）
 │   ├── url.ts, utils.ts
@@ -121,23 +130,23 @@ src/
 │   ├── data/               # useItems, useLists, useTags, useGroups, useHistory と各 Mutation フック
 │   │                       # useCatalogSource でゲスト DB / ユーザー DB を切り替える
 │   └── useInstallPrompt.ts
-├── contexts/               # AuthContext, GroupContext, DataMergeContext, SyncContext, ThemeContext
+├── contexts/               # AuthContext, GroupContext, DataMergeContext, SyncContext, NotificationsContext など
 ├── components/
 │   ├── ui/                 # 汎用 UI（Button, Input, BottomSheet など）
 │   ├── layouts/
-│   ├── features/{auth,groups,items,sync,tags}/
-│   └── pwa/                # InstallPrompt, RegisterSW
+│   ├── auth/               # ログイン・初回の設定の画面
+│   ├── features/{account,auth,e2ee,groups,items,notifications,settings,sync,tags}/
+│   └── pwa/                # InstallPrompt、SW の登録と更新
 ├── shared/
 │   ├── schemas/            # Zod スキーマ（item, tag, list, group, sync, common など）。tRPC 入力と共有
 │   └── types/
-├── test/setup.ts           # Vitest セットアップ
-└── types/next-auth.d.ts
+└── test/                   # Vitest のセットアップ（setup.ts）と、テスト用の部品
 
 e2e/                        # Playwright（fixtures/, auth/ はログイン必須のグループ系テスト）
 docs/design-doc.md          # 全体の設計書（構成・コンテキスト・同期・現状の課題と目指す構造）
 docs/adr/                   # ADR 001〜005（実装とのずれは design-doc.md に記載）
-docs/operations/rollback.md # 本番で問題が起きたときの戻し方（Vercel の Instant Rollback・Neon の復元・Upstash を切る）
-docs/features/              # 以前の機能設計書（新しくは作らない。offline-support.md は #62 が終わるまで #62 の設計の正として更新、ほかは参照用）
+docs/operations/            # 運用の手順: rollback.md（本番の戻し方）・encryption-keys.md（暗号化の鍵）・auth-investigation.md（不正ログインの調査）
+docs/features/              # 以前の機能設計書（新しくは作らない。参照用。sync.push / pull の細部は offline-support.md）
 openspec/                   # OpenSpec。specs/ は今の振る舞いの正、changes/ は進行中の変更（feature-design.md）
 .agents/skills/openspec-*   # OpenSpec のスキル（.claude/skills/openspec-* はそこへのリンク）
 ```
@@ -158,23 +167,26 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 
 サーバー（`src/infrastructure/db/drizzle/schema.ts`）:
 
-- **users / accounts / sessions / verificationTokens**: Auth.js 用
-- **groups / groupMembers / inviteLinks**: グループ、メンバー、招待リンク
+- **users / authSessions / authAccounts / authVerifications / passkeys / rateLimits**: 利用者と Better Auth 用（DB の表の名前は `auth_sessions` など）
+- **otpEvents / loginEvents / authRecordViews / accountDeletions**: 認証の記録・その閲覧の記録・退会の申し込み
+- **groups / groupMembers / inviteLinks / inviteCodeAttempts**: グループ、メンバー、招待コード
+- **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
+- **groupQrInvites / groupEmailInvites / groupJoinRequests**: 暗号化したグループの招待と申し込み
+- **notifications**: お知らせ
 - **items / tags / itemTags**: アイテム、タグ、その多対多
 - **shoppingLists / listItems**: 買い物リストとリスト内アイテム
 - **syncOperations**: 同期操作の記録
 
 ローカル（`src/lib/db/index.ts`、Dexie `ShoppingMemosDB`）:
 
-- `tags`, `items`, `lists`, `listItems`, `groups`, `groupMembers`, `syncQueue`
+- `tags`, `items`, `lists`, `listItems`, `groups`, `groupMembers`, `syncQueue`, `pendingMerge`, `meta`, `keyStore`
 - スキーマ変更時は `this.version(n).stores(...)` を追加する（既存バージョンは書き換えない）。購入履歴は `lists.purchasedAt` が入ったリストとして扱う（旧 `history` テーブルは廃止）。
 
 ## 進行中の変更
 
 未実装の内容を現状として扱わないこと。
 
-- 認証: Google OAuth からパスキー＋メールアドレス認証へ変更予定（#61）
-- オフライン対応: ログイン中のオフライン編集と復帰時同期、Service Worker キャッシュ（#62、ADR 004 / 005）
+進行中の change は `openspec/changes/`（`archive/` 以外）の tasks.md で確かめる。
 
 ## 開発ルール
 
