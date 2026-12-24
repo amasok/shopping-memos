@@ -86,7 +86,8 @@ describe("プライバシーの説明", () => {
   it("外部のエージェントをつないだときに、だれが何を読めるかと、止め方が書いてある", () => {
     const { container } = render(<PrivacyPolicyPage />)
     const section = screen.getByTestId("privacy-agents")
-    expect(section).toHaveTextContent("トークンを発行した人だけに当てはまります")
+    expect(section).toHaveTextContent("トークンを発行した人だけの機能です。発行しなければ、個人のデータの扱いは変わりません")
+    expect(section).toHaveTextContent("同じグループのほかのメンバーが発行したときも同じで、あなたがグループに書いたものも含みます")
     expect(section).toHaveTextContent("呼び出すたびに、その間だけ、届いたトークンで暗号化の鍵を開き、個人のデータを読める状態になります")
     expect(section).toHaveTextContent("エージェントの会社：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります")
     expect(section).toHaveTextContent("預ける鍵の仕組みではグループのデータも開けるため")

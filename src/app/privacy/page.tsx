@@ -167,7 +167,7 @@ export default function PrivacyPolicyPage() {
               <h2 className="text-lg font-bold text-gray-900 mb-3">9. 外部のエージェント</h2>
               <p className="text-gray-700 leading-relaxed mb-3">
                 設定画面でトークンを発行すると、AI などの外部のエージェントから、個人の商品を見られるようになります。
-                この節の内容は、トークンを発行した人だけに当てはまります。発行しなければ、何も変わりません。
+                トークンを発行した人だけの機能です。発行しなければ、個人のデータの扱いは変わりません。
               </p>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
                 <li>
@@ -177,7 +177,7 @@ export default function PrivacyPolicyPage() {
                   <strong>エージェントの会社</strong>：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります。渡った後の扱いは、その会社の決まりによります
                 </li>
                 <li>
-                  <strong>グループのデータ</strong>：エージェントには渡しません。ただし、預ける鍵の仕組みではグループのデータも開けるため、止めているのは暗号ではなく、本アプリの決まりです
+                  <strong>グループのデータ</strong>：エージェントには渡しません。ただし、預ける鍵の仕組みではグループのデータも開けるため、止めているのは暗号ではなく、本アプリの決まりです。同じグループのほかのメンバーが発行したときも同じで、あなたがグループに書いたものも含みます
                 </li>
               </ul>
               <p className="text-gray-700 leading-relaxed mb-3">

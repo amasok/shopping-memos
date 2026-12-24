@@ -406,7 +406,9 @@ SQL は Neon の SQL Editor で、本番のブランチを選んで流す。時�
 ```sql
 SELECT k.user_id, k.generation,
        (SELECT max(t.last_used_at) FROM mcp_tokens t
-        WHERE t.user_id = k.user_id AND t.environment = 'production') AS last_used_at
+        WHERE t.user_id = k.user_id AND t.environment = 'production') AS last_used_at,
+       (SELECT max(n.created_at) FROM notifications n
+        WHERE n.user_id = k.user_id AND n.kind = 'reset_executed') AS last_reset_at
 FROM e2ee_key_sets k
 WHERE EXISTS (
         SELECT 1 FROM mcp_tokens t
@@ -421,13 +423,16 @@ ORDER BY k.user_id;
 ```
 
 - 2 つ目の条件は広めに拾う。`last_used_at` が空の人は、使ったか分からない。使っていないと言い切れなければ、対象に入れる
+- `last_reset_at` が、入られた道をふさいだ後（1 が済んだ後）の人は、もう作り直しが済んでいる。4 の `VALUES` には、1 つ小さい `generation` を書く
+- お知らせは 90 日で消える。90 日より前に発行し、これを流す前に自分で作り直した人は出てこないので、乗っ取りに気づくまでが長かったときは、`e2ee_key_sets.generation` が 2 以上の人にも確かめる
 - 出た `user_id` と `generation`（今の鍵の世代）を控える。個人の情報なので、Issue やリポジトリに書かない
 
 **3. 対象の人に、鍵の作り直しを頼む**
 
 設定の「暗号化」の「個人のデータを消して作り直す」を頼む。個人のデータの鍵を替える道は、今はこれしかない。公開鍵の組もここで替わり、残っているトークンも全部消える。
 
-- 実行されるのは申し込みの 7 日後。その間も盗まれた鍵は使えるので、対象の人とそのグループのメンバーに、大事なことを新しく書かないよう伝える
+- **申し込んだだけでは作り直されない。** 申し込みの 7 日後から 14 日後までの間に、本人が設定をもう一度開いて実行する。過ぎると申し込みは無効になり、申し込み直しになる。頼むときにそう伝え、**7 日後にもう一度知らせる**
+- 作り直すまでは盗まれた鍵が使えるので、対象の人とそのグループのメンバーに、大事なことを新しく書かないよう伝える
 - 急ぐときと、作り直さない人がいるときは、その人をグループから外してもらう。外すと、残りのメンバーで鍵の入れ替えが始まる（外した人は、作り直した後に招待し直す）。ただし、残りのメンバーにほかの対象の人がいれば、その人の作り直しの後に 4 も要る
 
 **4. グループの鍵の入れ替えの印を付ける**
@@ -458,7 +463,7 @@ GROUP BY g.id
 ORDER BY g.id;
 ```
 
-`not_reset_yet` が 0 で、`key_holders` が 1 以上のグループが、付けてよいグループ。`rotation_needed_at` が入っているグループは、もう入れ替えを待っている。`VALUES` を同じにして流す。
+`not_reset_yet` が 0 で、`key_holders` が 1 以上のグループが、付けてよいグループ。`rotation_needed_at` が入っているグループは、もう入れ替えを待っている。`not_reset_yet` が 0 にならないときは、3 の実行を忘れているか、申し込みが期限切れになっていないかを本人に確かめる。`VALUES` を同じにして流す。
 
 ```sql
 WITH affected(user_id, generation) AS (
