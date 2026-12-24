@@ -11,12 +11,14 @@ interface Row {
 const h = vi.hoisted(() => ({
   list: null as Row | null,
   items: [] as Array<{ id: string; name: string; checked: boolean; quantity: number }>,
+  query: "id=list-1",
   push: vi.fn(),
+  replace: vi.fn(),
   deleteList: vi.fn(async () => {}),
 }))
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: h.push, replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams("id=list-1"),
+  useRouter: () => ({ push: h.push, replace: h.replace }),
+  useSearchParams: () => new URLSearchParams(h.query),
 }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
@@ -37,7 +39,9 @@ const skeleton = () => screen.getByRole("status", { name: "読み込み中" })
 beforeEach(() => {
   h.list = { id: "list-1", name: "買い物", status: "in_progress" }
   h.items = [{ id: "e1", name: "牛乳", checked: false, quantity: 1 }]
+  h.query = "id=list-1"
   h.push.mockReset()
+  h.replace.mockReset()
   h.deleteList.mockReset().mockResolvedValue(undefined)
 })
 afterEach(cleanup)
@@ -52,7 +56,16 @@ describe("端末にないリストの画面", () => {
     expect(h.push).not.toHaveBeenCalled()
   })
 
-  const removals: Array<[string, () => Promise<void>]> = [
+  it("id のない URL では、一覧に移るまで読み込み中にする", () => {
+    h.query = ""
+    h.list = null
+    render(<ShoppingListPage />)
+    expect(h.replace).toHaveBeenCalledWith("/lists")
+    expect(skeleton()).toBeInTheDocument()
+    expect(screen.queryByText(NOT_FOUND)).toBeNull()
+  })
+
+  const removals:Array<[string, () => Promise<void>]> = [
     [
       "メニューからの削除",
       async () => {

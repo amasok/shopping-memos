@@ -345,8 +345,8 @@ function ShoppingListContent() {
     setIsAddSheetOpen(false)
   }
 
-  // 自分で消したときは、一覧に移るまで「見つかりません」を挟まない（#388）
-  const isLeaving = !list && (isDeletingList || isDeletingNoChecked)
+  // 自分で消したときと、id のない URL では、一覧に移るまで「見つかりません」を挟まない（#388）
+  const isLeaving = !list && (!listId || isDeletingList || isDeletingNoChecked)
 
   if (isLoading || isLeaving) {
     return (
