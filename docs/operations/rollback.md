@@ -183,6 +183,7 @@ Neon の history window (この範囲の任意の時刻に戻せる):
    - 接続は一時的に切れる
    - 戻す前の状態は `production_old_<時刻>` のようなバックアップのブランチとして残る。そこから必要なデータを拾える
 6. 戻した時刻より後の migration は DB から消えている。main のコードがその migration を前提にしているなら、手動の `gh workflow run migrate-production.yml --ref main -f confirm="migrate production"` で流し直す (承認が要る。手順は team-operation.md)。CI の `migrate` は、前に CI が成功した main の commit からマイグレーションの変更があるときだけ動き、DB が戻ったことは知らないので、当て直しには使えない (main の CI の run を再実行しても skipped のまま)
+7. 必要なデータを拾い終え、動きを確かめたら、4 で作ったブランチと 5 の `production_old_<時刻>` を Neon Console で消す。残すと、退会した人のデータも残り続ける。消すと戻せないので、名前と中身を見てから消す
 
 ### 2.3 Preview の DB に残る、退会した人のデータ (#360)
 
