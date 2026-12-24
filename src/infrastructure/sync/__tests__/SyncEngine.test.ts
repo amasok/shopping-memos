@@ -659,6 +659,93 @@ describe("SyncEngine.pull", () => {
     expect(await queue()).toEqual([expect.objectContaining({ id: unsent.id, entityId: unsent.entityId, patch: unsent.patch })])
   })
 
+  describe("2 ページ目から後で所属グループが変わったとき", () => {
+    const item = (n: number, groupId?: string) => ({
+      id: uuid(n), name: "i", quantity: 1, tagIds: [], groupId, createdAt: new Date(0), updatedAt: new Date(0),
+    })
+    /** ページごとの所属グループと行。最後のページだけ hasMore が false */
+    function pages(...all: Array<{ groupIds: string[]; items?: unknown[] }>) {
+      let sentPages = 0
+      return vi.fn<(input: SyncPullInput) => Promise<SyncPullOutput>>(async () => {
+        const { groupIds, items = [] } = all[Math.min(sentPages, all.length - 1)]
+        sentPages += 1
+        return pullPage({
+          memberships: { groupIds },
+          changes: { tags: [], items: items as SyncPullOutput["changes"]["items"], lists: [], listItems: [] },
+          nextCursor: `c${sentPages}`,
+          hasMore: sentPages < all.length,
+        })
+      })
+    }
+    const cursorsOf = (pull: ReturnType<typeof pages>) => pull.mock.calls.map(([input]) => input.cursor)
+    const itemIds = async () => (await database.items.toArray()).map(({ id }) => id).sort()
+
+    it("抜けたグループの行だけを消し、カーソルなしで取り直す。未送信の変更は残す", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1", "g2"])
+      await database.items.bulkAdd([item(1, "g1"), item(2, "g2"), item(3)])
+      const pull = pages({ groupIds: ["g1", "g2"], items: [item(4, "g1")] }, { groupIds: ["g2"] }, { groupIds: ["g2"] })
+      const unsent = op(1, { entity: "item", entityId: uuid(1), patch: { name: "x" } })
+      // push の後、pull の間に積まれた変更
+      pull.mockImplementationOnce(async () => {
+        await database.syncQueue.add(unsent)
+        return pullPage({ memberships: { groupIds: ["g1", "g2"] }, nextCursor: "p1", hasMore: true })
+      })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "p1", "c1", undefined])
+      expect(await itemIds()).toEqual([2, 3].map(uuid))
+      expect(await getMeta(database, "groupIds")).toEqual(["g2"])
+      expect(await queue()).toEqual([expect.objectContaining({ id: unsent.id, status: "pending", patch: unsent.patch })])
+    })
+
+    it("加わったグループの前の行を、カーソルなしで取り直す", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1"])
+      await database.items.add(item(1, "g1"))
+      const pull = pages({ groupIds: ["g1"] }, { groupIds: ["g1", "g2"] }, { groupIds: ["g1", "g2"], items: [item(1, "g1"), item(2, "g2")] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "c1", undefined])
+      expect(await itemIds()).toEqual([1, 2].map(uuid))
+      expect(await getMeta(database, "groupIds")).toEqual(["g1", "g2"])
+    })
+
+    it("前回の一覧がない最初の pull でも、途中で抜けたグループの行を消す", async () => {
+      const pull = pages({ groupIds: ["g1"], items: [item(1, "g1")] }, { groupIds: [] }, { groupIds: [], items: [item(2)] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual([undefined, "c1", undefined])
+      expect(await itemIds()).toEqual([uuid(2)])
+    })
+
+    it("取り直しの前に止まっても、次の同期はカーソルなしで取る", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1"])
+      await database.items.add(item(1, "g1"))
+      const pull = pages({ groupIds: [] })
+        .mockResolvedValueOnce(pullPage({ memberships: { groupIds: ["g1"] }, nextCursor: "p1", hasMore: true }))
+        .mockResolvedValueOnce(pullPage({ memberships: { groupIds: [] }, nextCursor: "p2", hasMore: true }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(await itemIds()).toEqual([])
+      expect(await getMeta(database, "cursor")).toBeUndefined()
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "p1", undefined, undefined])
+    })
+
+    it("所属グループが変わらなければ、続きのカーソルのまま最後まで取る", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1", "g2"])
+      const pull = pages({ groupIds: ["g1", "g2"] }, { groupIds: ["g2", "g1"] }, { groupIds: ["g1", "g2"] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "c1", "c2"])
+    })
+  })
+
   it("壊れたカーソル（BAD_REQUEST）は捨て、次の同期で最初から取る", async () => {
     await setMeta(database, "cursor", "broken")
     vi.spyOn(console, "error").mockImplementation(() => {})
