@@ -109,7 +109,8 @@ export interface LockedKeySet {
   cancelReset(now: Date): Promise<void>
   /**
    * 本人の個人の行と操作の記録を消し、包みを論理削除して、鍵のない generation の組にする。グループの行は残す。
-   * 公開鍵の組・グループの鍵の本人の包み・本人の申し込みも消す（グループには「鍵待ち」で残る。#300）
+   * 公開鍵の組・グループの鍵の本人の包み・本人の申し込みも消す（グループには「鍵待ち」で残る。#300）。
+   * 外部のエージェントのトークンも全部消す（#304）
    */
   executeReset(generation: number, now: Date): Promise<void>
 }

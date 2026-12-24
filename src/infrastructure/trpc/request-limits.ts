@@ -39,8 +39,8 @@ export function countBatchCalls(url: URL, endpoint: string): number {
   return getCalledPaths(url, endpoint).length
 }
 
-/** 上限まで読み、超えたら null を返す */
-async function readBodyWithLimit(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+/** 上限まで読み、超えたら null を返す（/api/mcp でも使う） */
+export async function readBodyWithLimit(req: Request, maxBytes: number): Promise<Uint8Array | null> {
   if (!req.body) return new Uint8Array()
   const reader = req.body.getReader()
   const chunks: Uint8Array[] = []

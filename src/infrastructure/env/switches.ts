@@ -27,6 +27,14 @@ export function canStartGroupEncryption(env: Env = process.env): boolean {
   return env.E2EE_GROUP_ENCRYPTION === "on"
 }
 
+/**
+ * 外部のエージェントの入口（/api/mcp）を開き、トークンを発行してよいか（#304）。on と完全に一致するときだけ開く
+ * （グループの暗号化と同じく、書き間違いでは開けない）
+ */
+export function isMcpServerOn(env: Env = process.env): boolean {
+  return env.MCP_SERVER === "on"
+}
+
 /** 強制更新の最低リリース番号（ビルド時刻のミリ秒）。未設定や数でない値は 0（強制しない） */
 export function minClientRelease(env: Env = process.env): number {
   return Number(env.MIN_CLIENT_RELEASE ?? 0) || 0
@@ -39,6 +47,7 @@ export function findUnknownSwitches(env: Env = process.env): string[] {
   if (!canStartGroupEncryption(env) && !["", "off"].includes(normalize(env.E2EE_GROUP_ENCRYPTION))) {
     names.push("E2EE_GROUP_ENCRYPTION")
   }
+  if (!isMcpServerOn(env) && !["", "off"].includes(normalize(env.MCP_SERVER))) names.push("MCP_SERVER")
   const release = Number(env.MIN_CLIENT_RELEASE ?? 0)
   if (!Number.isSafeInteger(release) || release < 0) names.push("MIN_CLIENT_RELEASE")
   return names

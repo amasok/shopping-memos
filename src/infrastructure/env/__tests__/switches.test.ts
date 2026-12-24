@@ -5,6 +5,7 @@ import {
   canStartGroupEncryption,
   canStartPersonalEncryption,
   findUnknownSwitches,
+  isMcpServerOn,
   minClientRelease,
   warnUnknownSwitchesAtStartup,
 } from "../switches"
@@ -34,23 +35,26 @@ describe("E2EE_START_ENCRYPTION（#388）", () => {
   })
 })
 
-describe("E2EE_GROUP_ENCRYPTION（#388）", () => {
+describe.each([
+  ["E2EE_GROUP_ENCRYPTION", canStartGroupEncryption],
+  ["MCP_SERVER", isMcpServerOn],
+])("%s（#388・#304）", (name, isOn) => {
   it("on と完全に一致するときだけ始める", () => {
-    const env = { E2EE_GROUP_ENCRYPTION: "on" }
-    expect(canStartGroupEncryption(env)).toBe(true)
+    const env = { [name]: "on" }
+    expect(isOn(env)).toBe(true)
     expect(findUnknownSwitches(env)).toEqual([])
   })
 
   it.each([undefined, "", " ", "off", "OFF", "off "])("%j なら始めず、知らせない", (value) => {
-    const env = { E2EE_GROUP_ENCRYPTION: value }
-    expect(canStartGroupEncryption(env)).toBe(false)
+    const env = { [name]: value }
+    expect(isOn(env)).toBe(false)
     expect(findUnknownSwitches(env)).toEqual([])
   })
 
   it.each(["ON", " on ", "on\n", "true", "1", "false"])("%j でも始めず、名前を知らせる", (value) => {
-    const env = { E2EE_GROUP_ENCRYPTION: value }
-    expect(canStartGroupEncryption(env)).toBe(false)
-    expect(findUnknownSwitches(env)).toEqual(["E2EE_GROUP_ENCRYPTION"])
+    const env = { [name]: value }
+    expect(isOn(env)).toBe(false)
+    expect(findUnknownSwitches(env)).toEqual([name])
   })
 })
 

@@ -138,7 +138,7 @@ function refPattern(ref: string): RegExp {
 describe("暗号化する列", () => {
   const encrypted = collectEncryptedColumns()
 
-  it("schema から暗号化する列を集められる（#297 の 12 列と、#306 の認証の記録の 8 列、#300 の招待のアドレス、#376 のプッシュの 3 列）", () => {
+  it("schema から暗号化する列を集められる（#297 の 12 列と、#306 の認証の記録の 8 列、#300 の招待のアドレス、#376 のプッシュの 3 列、#304 のトークンの 2 列）", () => {
     expect(encrypted.map((e) => e.ref).sort()).toEqual(
       [
         "authRecordViews.ip",
@@ -154,6 +154,8 @@ describe("暗号化する列", () => {
         "items.name",
         "listItems.memo",
         "listItems.name",
+        "mcpTokens.name",
+        "mcpTokens.wrappedDataKey",
         "otpEvents.ip",
         "passkeys.name",
         "pushSubscriptions.auth",

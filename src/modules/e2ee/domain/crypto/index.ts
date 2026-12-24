@@ -5,6 +5,8 @@ export { confirmationNumber } from "./confirmationNumber"
 export { generateDeviceCopyKey, openDeviceCopy, sealDeviceCopy } from "./deviceCopy"
 export {
   deriveAuthKey,
+  deriveMcpKek,
+  deriveMcpProof,
   derivePasskeyKek,
   deriveRecoveryKek,
   deriveWrapKey,

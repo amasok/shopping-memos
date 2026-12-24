@@ -25,26 +25,28 @@ const TABLES = [
   "group_qr_invites",
   // お知らせ（#376）
   "notifications",
+  // 外部のエージェントのトークン（#304）。包みを NULL にする更新の後に、古い行を消す
+  "mcp_tokens (update)",
+  "mcp_tokens",
 ]
 
-/** delete した表の名前を記録する偽の DB。failing の表では DB のエラーになる。期限を過ぎた退会（#360）は due 人 */
+/** delete・update した表の名前を記録する偽の DB。failing の表では DB のエラーになる。期限を過ぎた退会（#360）は due 人 */
 function fakeDb(failing: string[] = [], due = 0) {
   const deleted: string[] = []
   const users = Array.from({ length: due }, (_, i) => ({ userId: `departing-${i}` }))
+  const statement = (name: string) => ({
+    where() {
+      deleted.push(name)
+      const error = Object.assign(new Error("Failed query: params: 203.0.113.5"), { params: ["203.0.113.5"] })
+      const result = failing.includes(name) ? Promise.reject(error) : Promise.resolve([])
+      return Object.assign(result, { returning: () => result })
+    },
+  })
   const db = {
     select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => users }) }) }) }),
     transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
-    delete(table: Table) {
-      const name = getTableName(table)
-      return {
-        where() {
-          deleted.push(name)
-          const error = Object.assign(new Error("Failed query: params: 203.0.113.5"), { params: ["203.0.113.5"] })
-          const result = failing.includes(name) ? Promise.reject(error) : Promise.resolve([])
-          return Object.assign(result, { returning: () => result })
-        },
-      }
-    },
+    delete: (table: Table) => statement(getTableName(table)),
+    update: (table: Table) => ({ set: () => statement(`${getTableName(table)} (update)`) }),
   }
   return { db: db as never, deleted }
 }
@@ -57,7 +59,7 @@ beforeEach(() => {
 afterEach(() => log.mockRestore())
 
 describe("認証の記録の掃除", () => {
-  it("8 つの表を 1 つずつ消す", async () => {
+  it("9 つの表を 1 つずつ掃除する", async () => {
     const { db, deleted } = fakeDb()
     await purgeAuthRecords(db, NOW)
     expect(deleted).toEqual(TABLES)

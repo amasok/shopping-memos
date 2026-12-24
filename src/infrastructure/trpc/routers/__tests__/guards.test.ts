@@ -23,6 +23,7 @@ import { z } from "@/shared/schemas/z"
  * 処理の中で数えるものは、この表には出ない。確かめているテスト:
  * - e2ee.addWrap・replaceRecovery（authKey を確かめた後）: e2ee.router.db.test.ts
  * - accountDeletion.request（内容を確かめた後）: accountDeletion.router.db.test.ts
+ * - mcpTokens.issue（authKey を確かめた後）: mcpTokens.router.db.test.ts
  * - identity.joinByInviteCode の利用者ごとの試行: identity.router.test.ts
  */
 type Guards = [access: "public" | "login" | "fresh", expectedUser: string | null, limit: string | null]
@@ -97,6 +98,12 @@ const GUARDS: Record<string, Guards> = {
   "notifications.registerPush": ["login", "required", "pushRegister/user"],
   // 前の利用者の登録を今の利用者が消すので、利用者を照合しない
   "notifications.releasePush": ["login", null, null],
+
+  "mcpTokens.issue": ["login", "optional", null],
+  "mcpTokens.list": ["login", "optional", null],
+  // 取り消しは、止める側を止めないように、回数で止めない
+  "mcpTokens.revoke": ["login", "optional", null],
+  "mcpTokens.revokeAll": ["login", "optional", null],
 }
 
 const ME = "user-1"

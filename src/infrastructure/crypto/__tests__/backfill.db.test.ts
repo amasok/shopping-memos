@@ -416,6 +416,8 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       "list_items.name",
       "login_events.ip",
       "login_events.user_agent",
+      "mcp_tokens.name",
+      "mcp_tokens.wrapped_data_key",
       "otp_events.ip",
       "passkeys.name",
       "push_subscriptions.auth",

@@ -104,8 +104,8 @@ describe("列の取り違え", () => {
       }
     }
     // #297 の 12 列と、#306 の認証の記録の 8 列（data-protection の Requirement の一覧）、#300 の招待のアドレス、
-    // #376 のプッシュの送り先と鍵の 3 列
-    expect(aads.length).toBe(24)
+    // #376 のプッシュの送り先と鍵の 3 列、#304 のトークンの名前と包み
+    expect(aads.length).toBe(26)
     expect(new Set(aads).size).toBe(aads.length)
   })
 })
