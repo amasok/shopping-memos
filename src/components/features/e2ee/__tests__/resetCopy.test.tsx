@@ -177,6 +177,53 @@ describe("設定画面", () => {
     await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 }))
   })
 
+  /** 申し込みのボタンの並びの一番下。初めは「作り直しを申し込む」がある */
+  const bottomButton = () => screen.getByTestId("reset-submit").parentElement!.lastElementChild as HTMLButtonElement
+  /** 端末に写しを残せないまま申し込む */
+  const applyWithoutRoom = async () => {
+    await openDevice()
+    await reopen("settings")
+    await waitFor(() => expect(isOpen()).toBe(true))
+    vi.spyOn(getUserDb(USER).keyStore, "put").mockRejectedValue(new DOMException("full", "QuotaExceededError"))
+    await apply()
+    return screen.findByTestId("reset-submit-without-copy")
+  }
+
+  it("写しを残せないときに続けて押しても、同じ場所は「やめる」になり、写しを残さずには申し込まれない（#401）", async () => {
+    const withoutCopy = await applyWithoutRoom()
+    const cancel = bottomButton()
+    expect(cancel).not.toBe(withoutCopy)
+    expect(cancel).toHaveTextContent("やめる")
+    // Enter の押し続けも「やめる」に届く
+    expect(cancel).toHaveFocus()
+    // はみ出す画面でも一番下まで送るよう、画面の枠の下の余白と同じ分を空ける（片方だけ変えると、場所がずれる）
+    const bottomSpace = "[calc(1.5rem+env(safe-area-inset-bottom))]"
+    expect(cancel).toHaveClass(`scroll-mb-${bottomSpace}`)
+    expect(screen.getByTestId("reset-request").firstElementChild).toHaveClass(`pb-${bottomSpace}`)
+
+    await act(async () => cancel.click())
+    expect(screen.queryByTestId("reset-request")).toBeNull()
+    expect(server.api.requestReset).not.toHaveBeenCalled()
+  })
+
+  it("写しを残せないまま申し込み直しても、また「やめる」にフォーカスを置く（#401）", async () => {
+    await applyWithoutRoom()
+    screen.getByTestId("reset-submit").focus()
+    await click("reset-submit")
+    await screen.findByTestId("reset-submit-without-copy")
+    expect(bottomButton()).toHaveTextContent("やめる")
+    expect(bottomButton()).toHaveFocus()
+    expect(server.api.requestReset).not.toHaveBeenCalled()
+  })
+
+  it("写しを残せないときに「写しを残さずに申し込む」を選ぶと、写しなしで申し込む", async () => {
+    await applyWithoutRoom()
+    await click("reset-submit-without-copy")
+    await waitFor(() => expect(screen.queryByTestId("reset-request")).toBeNull())
+    expect(server.api.requestReset).toHaveBeenCalledTimes(1)
+    expect(await readResetCopyView(USER)).toBeNull()
+  })
+
   it("申し込みが断られたら、写しを残さない", async () => {
     await openDevice()
     await reopen("settings")

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { Input } from "@/components/ui/Input"
 import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
@@ -388,6 +388,13 @@ export function ResetRequestDialog({
   const [error, setError] = useState<string | null>(null)
   const [reauth, setReauth] = useState(false)
 
+  // Enter の押し続けも届かないよう、フォーカスは「やめる」に置く。画面からはみ出すときは、ここで一番下まで送られる。
+  // ずれたまま描かないよう、描く前に移す
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (copyFailed) cancelRef.current?.focus()
+  }, [copyFailed])
+
   async function submit(withoutCopy: boolean) {
     if (busy || value.trim() !== E2EE_RESET_CONFIRMATION) return
     setBusy(true)
@@ -482,6 +489,21 @@ export function ResetRequestDialog({
               data-testid="reset-submit-without-copy"
             >
               写しを残さずに申し込む
+            </Button>
+          )}
+          {/* 前の「作り直しを申し込む」の場所に置き、連打が「写しを残さずに申し込む」に届かないようにする（#401） */}
+          {copyFailed && (
+            <Button
+              ref={cancelRef}
+              type="button"
+              variant="ghost"
+              size="lg"
+              // KeyDialog の下の余白と同じ分。余白まで送らないと、前のボタンの場所に続きのボタンが重なる
+              className="w-full scroll-mb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+              onClick={onClose}
+              data-testid="reset-submit-cancel"
+            >
+              やめる
             </Button>
           )}
         </StepActions>
