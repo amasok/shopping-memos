@@ -9,6 +9,7 @@ on:
     paths:
       - "src/app/sw*.ts"
       - "src/lib/sw/**"
+      - "src/lib/routes.ts"
       - "src/components/pwa/**"
       - "src/app/serwist/**"
       - "next.config.ts"

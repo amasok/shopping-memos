@@ -227,6 +227,26 @@ describe("暗号化したグループの操作（#300 の 2.5）", () => {
     expect(h.deleteGroup).toHaveBeenLastCalledWith({ id: "g1", confirmDataLoss: true })
   })
 
+  it("鍵待ちのオーナーが削除を連打しても、同じ場所はキャンセルになり、失うことの承知までは進まない（#388）", async () => {
+    h.deleteGroup.mockImplementation(() => Promise.reject(refusal("PRECONDITION_FAILED", "E2EE_GROUP_DELETE_LOSES_DATA")))
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    fireEvent.click(screen.getByTestId("group-menu-delete"))
+    const confirm = await screen.findByTestId("group-delete-confirm")
+    // 確定のボタンは、いつもシートの一番下の右端にある
+    const samePlace = () => screen.getByText("キャンセル").parentElement!.lastElementChild as HTMLButtonElement
+    expect(samePlace()).toBe(confirm)
+    fireEvent.click(samePlace())
+    await screen.findByTestId("group-delete-loses-data")
+    await waitFor(() => expect(samePlace()).not.toBeDisabled())
+    fireEvent.click(samePlace())
+    fireEvent.click(samePlace())
+    // 押したまま、または Enter の押し続けで、前のボタンに届いても走らない
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.queryByTestId("group-delete-loses-data")).toBeNull())
+    expect(h.deleteGroup.mock.calls).toEqual([[{ id: "g1" }]])
+  })
+
   it("失うものの確認を閉じたら、次に開いたときは確かめ直す", async () => {
     h.deleteGroup.mockImplementation(() => Promise.reject(refusal("PRECONDITION_FAILED", "E2EE_GROUP_DELETE_LOSES_DATA")))
     renderPage()

@@ -1,7 +1,7 @@
 "use client"
 
-import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { AppLayout } from "@/components/layouts/AppLayout"
+import { EditableTitle, EditableTitleError, useEditableTitle } from "@/components/layouts/EditableTitle"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
@@ -9,19 +9,17 @@ import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
-import { BottomSheet, Button, Checkbox, FieldError, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
+import { BottomSheet, Button, Checkbox, ConfirmSheet, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { completedHistoryHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
-import { useFieldRule } from "@/hooks/useFieldRule"
 import { submitInOrder } from "@/lib/submitInOrder"
 import {
   ArrowLeft,
   CheckCircle,
   MoreVertical,
-  Pencil,
   Plus,
   ShoppingCart,
   Trash2,
@@ -51,16 +49,13 @@ function ShoppingListContent() {
   }, [listId, router])
   const [isCompleting, setIsCompleting] = useState(false)
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false)
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editName, setEditName] = useState("")
-  // 書けないリスト名の理由（#299）
-  const nameRule = useFieldRule("listName")
   const [showMenu, setShowMenu] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
-  // リストの削除の途中と失敗。上のダイアログと、下のチェック 0 件のダイアログで共通（同時には開かない）
+  // 自分で消している途中か、消し終えたか（一覧に移るまで「見つかりません」を挟まない）
   const [isDeletingList, setIsDeletingList] = useState(false)
+  // 削除の失敗。上のダイアログと、下のチェック 0 件のダイアログで共通（同時には開かない）
   const [deleteError, setDeleteError] = useState<string | null>(null)
   // チェック 0 件で完了を押したときの確認ダイアログ（179b）
   const [showNoCheckedConfirm, setShowNoCheckedConfirm] = useState(false)
@@ -94,13 +89,6 @@ function ShoppingListContent() {
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
-  // リスト名編集の初期化（listが変わった時のみ同期）
-  const [prevListName, setPrevListName] = useState<string | undefined>(undefined)
-  if (list && !isEditingName && list.name !== prevListName) {
-    setPrevListName(list.name)
-    setEditName(list.name)
-  }
-
   // 外した商品は、書き込みを待っている間も一覧と件数から除く
   const visibleItems = (listItems ?? []).filter((item) => !hiddenIds.has(item.id))
   const uncheckedItems = visibleItems.filter((item) => !item.checked)
@@ -123,19 +111,21 @@ function ShoppingListContent() {
 
   const handleBack = () => runAfterRemovals(({ goTo }) => goTo("/lists"))
 
-  const handleSaveName = async () => {
-    if (!editName.trim()) return
-    if (!nameRule.check(editName.trim())) return
-    try {
-      await updateList({ id: listId, name: editName.trim() })
-    } catch (error) {
-      // 入力欄は残し、押し直せるようにする
-      console.error("Failed to update list name:", error)
-      showError("保存できませんでした")
-      return
-    }
-    setIsEditingName(false)
-  }
+  const title = useEditableTitle({
+    kind: "listName",
+    value: list?.name ?? "",
+    onSave: async (name) => {
+      try {
+        await updateList({ id: listId, name })
+        return true
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする
+        console.error("Failed to update list name:", error)
+        showError("保存できませんでした")
+        return false
+      }
+    },
+  })
 
   // 商品の件数を正しく出すため、待っている「外す」を先に書く
   const openDeleteConfirm = () =>
@@ -155,10 +145,12 @@ function ShoppingListContent() {
         await deleteList(listId, { deleteCatalogItems })
         goTo("/lists")
       })
+      return true
     } catch (error) {
       console.error("Failed to delete list:", error)
       setDeleteError("リストを削除できませんでした。もう一度お試しください")
       setIsDeletingList(false)
+      return false
     }
   }
 
@@ -271,51 +263,7 @@ function ShoppingListContent() {
             <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
           </button>
 
-          {isEditingName ? (
-            <div className="flex flex-1 items-center gap-2 px-2">
-              <input
-                type="text"
-                value={editName}
-                maxLength={TEXT_LIMITS.listName}
-                onChange={(e) => {
-                  setEditName(e.target.value)
-                  nameRule.clear()
-                }}
-                autoFocus
-                data-testid="list-name-input"
-                {...nameRule.inputProps}
-                className={cn(
-                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
-                  "text-base font-semibold text-gray-900",
-                  "focus:outline-none aria-invalid:border-red-500"
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleSaveName()
-                  }
-                  if (e.key === "Escape") {
-                    setIsEditingName(false)
-                    setEditName(list.name)
-                    nameRule.clear()
-                  }
-                }}
-              />
-              <Button size="sm" onClick={handleSaveName} data-testid="list-name-save">
-                保存
-              </Button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsEditingName(true)}
-              className="flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white active:bg-white/20"
-              data-testid="list-name"
-            >
-              <span className="truncate">{list.name || "買い物中"}</span>
-              <Pencil className="h-4 w-4 shrink-0 text-white/80" />
-            </button>
-          )}
+          <EditableTitle title={title} fallback="買い物中" testId="list-name" />
 
           <div className="relative">
             <button
@@ -351,7 +299,7 @@ function ShoppingListContent() {
             )}
           </div>
         </div>
-        <FieldError id={nameRule.errorId} message={nameRule.error} className="mt-0 bg-red-50 px-4 py-2 text-center text-red-700" />
+        <EditableTitleError title={title} />
         {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
         <AccountDeletionBanner />
@@ -583,135 +531,99 @@ function ShoppingListContent() {
       </BottomSheet>
 
       {/* リスト削除確認ダイアログ（#191。言葉は 179b のチェック 0 件のダイアログにそろえる） */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showDeleteConfirm}
-        onClose={() => {
-          if (!isDeletingList) setShowDeleteConfirm(false)
-        }}
+        onClose={() => setShowDeleteConfirm(false)}
         title="リストを削除"
+        error={{ message: deleteError, testId: "list-delete-error" }}
+        actions={[
+          {
+            label: "削除する",
+            onConfirm: () => handleDeleteList(deleteItemHandling === "delete"),
+            testId: "list-delete-confirm",
+          },
+        ]}
+        testId="list-delete-dialog"
+        cancelTestId="list-delete-cancel"
       >
-        <div className="space-y-4" data-testid="list-delete-dialog">
-          <p className="text-gray-600">
-            このリストを削除しますか？
-          </p>
-
-          {visibleItems.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-gray-900">
-                リストの商品（{visibleItems.length}件）はどうしますか？
-              </p>
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 rounded-lg border-2 p-3 cursor-pointer hover:bg-gray-50">
-                  <input
-                    type="radio"
-                    name="itemHandling"
-                    value="return"
-                    checked={deleteItemHandling === "return"}
-                    onChange={() => setDeleteItemHandling("return")}
-                    disabled={isDeletingList}
-                    className="h-4 w-4 text-blue-600"
-                    data-testid="list-delete-option-list-only"
-                  />
-                  <div>
-                    <span className="font-medium text-gray-900">リストだけ削除して商品は元に戻す</span>
-                    <p className="text-xs text-gray-500">買いたいものの一覧に戻ります</p>
-                  </div>
-                </label>
-                <label className="flex items-center gap-2 rounded-lg border-2 p-3 cursor-pointer hover:bg-gray-50">
-                  <input
-                    type="radio"
-                    name="itemHandling"
-                    value="delete"
-                    checked={deleteItemHandling === "delete"}
-                    onChange={() => setDeleteItemHandling("delete")}
-                    disabled={isDeletingList}
-                    className="h-4 w-4 text-blue-600"
-                    data-testid="list-delete-option-with-items"
-                  />
-                  <div>
-                    <span className="font-medium text-gray-900">リストの商品ごと削除</span>
-                    <p className="text-xs text-gray-500">同じ名前のまだ買っていない商品も削除します。買った商品と履歴は残ります</p>
-                  </div>
-                </label>
-              </div>
-            </div>
-          )}
-
-          {deleteError && (
-            <p role="alert" className="text-sm text-red-700" data-testid="list-delete-error">
-              {deleteError}
+        {(isBusy) => (
+          <>
+            <p className="text-gray-600">
+              このリストを削除しますか？
             </p>
-          )}
 
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setShowDeleteConfirm(false)}
-              disabled={isDeletingList}
-              data-testid="list-delete-cancel"
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={() => handleDeleteList(deleteItemHandling === "delete")}
-              disabled={isDeletingList}
-              data-testid="list-delete-confirm"
-            >
-              削除する
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+            {visibleItems.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-gray-900">
+                  リストの商品（{visibleItems.length}件）はどうしますか？
+                </p>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 rounded-lg border-2 p-3 cursor-pointer hover:bg-gray-50">
+                    <input
+                      type="radio"
+                      name="itemHandling"
+                      value="return"
+                      checked={deleteItemHandling === "return"}
+                      onChange={() => setDeleteItemHandling("return")}
+                      disabled={isBusy}
+                      className="h-4 w-4 text-blue-600"
+                      data-testid="list-delete-option-list-only"
+                    />
+                    <div>
+                      <span className="font-medium text-gray-900">リストだけ削除して商品は元に戻す</span>
+                      <p className="text-xs text-gray-500">買いたいものの一覧に戻ります</p>
+                    </div>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border-2 p-3 cursor-pointer hover:bg-gray-50">
+                    <input
+                      type="radio"
+                      name="itemHandling"
+                      value="delete"
+                      checked={deleteItemHandling === "delete"}
+                      onChange={() => setDeleteItemHandling("delete")}
+                      disabled={isBusy}
+                      className="h-4 w-4 text-blue-600"
+                      data-testid="list-delete-option-with-items"
+                    />
+                    <div>
+                      <span className="font-medium text-gray-900">リストの商品ごと削除</span>
+                      <p className="text-xs text-gray-500">同じ名前のまだ買っていない商品も削除します。買った商品と履歴は残ります</p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </ConfirmSheet>
 
       {/* チェック 0 件の完了の確認ダイアログ（179b。文言はユーザーの承認どおり 2026-11-18） */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showNoCheckedConfirm}
         onClose={() => setShowNoCheckedConfirm(false)}
         title="カゴに入れたものがありません"
+        error={{ message: deleteError, testId: "no-checked-error" }}
+        actions={[
+          {
+            label: "リストの商品ごと削除",
+            onConfirm: () => handleDeleteList(true),
+            testId: "no-checked-delete-with-items",
+          },
+          {
+            label: "リストだけ削除して商品は元に戻す",
+            variant: "secondary",
+            onConfirm: () => handleDeleteList(false),
+            testId: "no-checked-delete-list-only",
+          },
+        ]}
+        isStacked
+        testId="no-checked-dialog"
+        cancelTestId="no-checked-cancel"
       >
-        <div className="space-y-4" data-testid="no-checked-dialog">
-          <p className="text-gray-600">
-            履歴は作らずに、このリストを削除します。リストの商品はどうしますか？
-          </p>
-          {deleteError && (
-            <p role="alert" className="text-sm text-red-700" data-testid="no-checked-error">
-              {deleteError}
-            </p>
-          )}
-          <div className="space-y-2">
-            <Button
-              variant="danger"
-              className="w-full"
-              onClick={() => handleDeleteList(true)}
-              disabled={isDeletingList}
-              data-testid="no-checked-delete-with-items"
-            >
-              リストの商品ごと削除
-            </Button>
-            <Button
-              variant="secondary"
-              className="w-full"
-              onClick={() => handleDeleteList(false)}
-              disabled={isDeletingList}
-              data-testid="no-checked-delete-list-only"
-            >
-              リストだけ削除して商品は元に戻す
-            </Button>
-            <Button
-              variant="ghost"
-              className="w-full"
-              onClick={() => setShowNoCheckedConfirm(false)}
-              disabled={isDeletingList}
-              data-testid="no-checked-cancel"
-            >
-              キャンセル
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          履歴は作らずに、このリストを削除します。リストの商品はどうしますか？
+        </p>
+      </ConfirmSheet>
 
     </AppLayout>
   )

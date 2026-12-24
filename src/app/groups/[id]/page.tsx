@@ -1,6 +1,7 @@
 "use client"
 
 import { AppLayout } from "@/components/layouts/AppLayout"
+import { EditableTitle, EditableTitleError, useEditableTitle } from "@/components/layouts/EditableTitle"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
@@ -12,29 +13,24 @@ import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/gro
 import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
+import { PlainInviteSection, PlainInviteSheetContent } from "@/components/features/groups/PlainInviteSection"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
+import { BottomSheet, Button, ConfirmSheet, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { type GroupMember } from "@/lib/db"
-import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroup } from "@/hooks/data"
 import { codeOf } from "@/modules/e2ee/application/client/groupHandover"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
-import { isInviteCodeExpired } from "@/modules/identity/domain/entities/InviteCode"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import {
-  Check,
-  Copy,
   Crown,
   KeyRound,
   LogOut,
   MoreVertical,
-  Pencil,
-  RefreshCw,
   Share2,
   Trash2,
   User,
@@ -42,7 +38,7 @@ import {
   Users,
 } from "lucide-react"
 import { useParams, useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 
 /** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
@@ -64,19 +60,15 @@ export default function GroupDetailPage() {
   const groupId = params.id as string
 
   const [showMenu, setShowMenu] = useState(false)
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editName, setEditName] = useState("")
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   /** 消すと読めなくなるものがあると、サーバーに断られた */
   const [losesData, setLosesData] = useState(false)
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [showInviteSheet, setShowInviteSheet] = useState(false)
   const [handover, setHandover] = useState<Handover>("closed")
-  const [isRegeneratingCode, setIsRegeneratingCode] = useState(false)
-  const [isTogglingInvite, setIsTogglingInvite] = useState(false)
-  const [copiedCode, setCopiedCode] = useState(false)
-  const [removeMemberTarget, setRemoveMemberTarget] = useState<GroupMember | null>(null)
-  const [isProcessing, setIsProcessing] = useState(false)
+  // 外すメンバー。確認が閉じる動きの間も名前を出すので、閉じても残す
+  const [removeTarget, setRemoveTarget] = useState<{ userId: string; name: string } | null>(null)
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false)
   // 名前の変更・削除・退出・メンバーの削除・招待の切り替え・再発行はサーバーに送る操作なので、
   // ローカルファーストでオフラインのときは押せない（開いたあとにオフラインになったとき。#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
@@ -105,30 +97,8 @@ export default function GroupDetailPage() {
   // どちらのグループか分かるまでは、使えないコードを出さないように、招待を出さない
   const canInvite = !isCheckingEncryption && (!isEncrypted || isOwner)
   const inviteEnabled = group?.inviteEnabled ?? true
-  // 招待コードの有効期限（サーバーのグループのみ。ゲストのローカルグループには無い）
-  const inviteCodeExpiresAt =
-    group && "inviteCodeExpiresAt" in group ? new Date(group.inviteCodeExpiresAt) : null
-  const isCodeExpired = inviteCodeExpiresAt ? isInviteCodeExpired(inviteCodeExpiresAt) : false
-  const expiryLabel = inviteCodeExpiresAt
-    ? inviteCodeExpiresAt.toLocaleString("ja-JP", {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : null
 
   // tRPC mutations
-  const regenerateInviteCodeMutation = trpc.identity.regenerateInviteCode.useMutation({
-    onSuccess: () => {
-      refetchGroup()
-    },
-  })
-  const setInviteEnabledMutation = trpc.identity.setInviteEnabled.useMutation({
-    onSuccess: () => {
-      refetchGroup()
-    },
-  })
   const updateGroupMutation = trpc.identity.updateGroup.useMutation({
     onSuccess: () => {
       refetchGroup()
@@ -141,19 +111,9 @@ export default function GroupDetailPage() {
     },
   })
 
-  useEffect(() => {
-    if (group) {
-      // group の読み込み後に編集欄の初期値を入れるため。TODO: key か派生 state に置き換える
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setEditName(group.name)
-    }
-  }, [group])
-
-  const handleSaveName = async () => {
-    // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
-    if (!editName.trim() || offlineDisabled) return
+  const handleSaveName = async (name: string) => {
     // 暗号化したグループなら今の鍵で包んで送る（鍵待ちなら送らない。#300）
-    const send = async () => updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(editName.trim()) })
+    const send = async () => updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(name) })
     try {
       try {
         await send()
@@ -163,80 +123,35 @@ export default function GroupDetailPage() {
         await syncNow()
         await send()
       }
-      setIsEditingName(false)
+      return true
     } catch (error) {
       console.error("Failed to update group name:", error)
       showError(error instanceof GroupKeyWaitingError ? error.message : "保存できませんでした")
+      return false
     }
   }
-
-  const handleRegenerateCode = async () => {
-    setIsRegeneratingCode(true)
-    try {
-      await regenerateInviteCodeMutation.mutateAsync({ groupId })
-    } catch (error) {
-      console.error("Failed to regenerate invite code:", error)
-      showError("招待コードを再発行できませんでした")
-    } finally {
-      setIsRegeneratingCode(false)
-    }
-  }
-
-  const handleToggleInviteEnabled = async () => {
-    if (!group) return
-    setIsTogglingInvite(true)
-    try {
-      await setInviteEnabledMutation.mutateAsync({
-        groupId,
-        enabled: !inviteEnabled,
-      })
-    } catch (error) {
-      console.error("Failed to toggle invite enabled:", error)
-      showError("招待の設定を変更できませんでした")
-    } finally {
-      setIsTogglingInvite(false)
-    }
-  }
-
-  const handleCopyInviteCode = async () => {
-    if (!group?.inviteCode) return
-    await navigator.clipboard.writeText(group.inviteCode)
-    setCopiedCode(true)
-    setTimeout(() => setCopiedCode(false), 2000)
-  }
-
-  const handleShareInvite = async () => {
-    if (!group?.inviteCode) return
-    const expiryText = expiryLabel ? `（${expiryLabel}まで有効）` : ""
-    const shareText = `「${group.name}」に参加しませんか？\n招待コード: ${group.inviteCode}${expiryText}`
-    if (navigator.share) {
-      try {
-        await navigator.share({ text: shareText })
-      } catch {
-        // ユーザーがキャンセルした場合
-      }
-    } else {
-      await navigator.clipboard.writeText(shareText)
-      setCopiedCode(true)
-      setTimeout(() => setCopiedCode(false), 2000)
-    }
-  }
+  const title = useEditableTitle({
+    kind: "groupName",
+    value: group?.name ?? "",
+    onSave: handleSaveName,
+    isDisabled: offlineDisabled,
+  })
 
   const handleDeleteGroup = async () => {
-    setIsProcessing(true)
     try {
       await deleteGroupMutation.mutateAsync(losesData ? { id: groupId, confirmDataLoss: true } : { id: groupId })
       syncGroups()
       router.push("/groups")
+      return true
     } catch (error) {
-      setIsProcessing(false)
       if (codeOf(error) === E2EE_ERRORS.groupDeleteLosesData) {
         // 鍵待ちのオーナー。失うものを示して、もう一度確かめる（#300）
         setLosesData(true)
-        return
+        return false
       }
       console.error("Failed to delete group:", error)
       showError("削除できませんでした")
+      return false
     }
   }
 
@@ -259,13 +174,13 @@ export default function GroupDetailPage() {
   }
 
   const handleLeaveGroup = async () => {
-    if (!user) return
-    setIsProcessing(true)
+    if (!user) return false
     try {
       // 自分自身を削除 = グループ退出
       await removeMemberMutation.mutateAsync({ groupId, userId: user.id })
       syncGroups()
       router.push("/groups")
+      return true
     } catch (error) {
       console.error("Failed to leave group:", error)
       if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
@@ -276,31 +191,30 @@ export default function GroupDetailPage() {
       } else {
         showError("退出できませんでした")
       }
-      setIsProcessing(false)
+      return false
     }
   }
 
   const handleRemoveMember = async () => {
-    if (!removeMemberTarget) return
-    setIsProcessing(true)
+    if (!removeTarget) return false
     try {
-      await removeMemberMutation.mutateAsync({ groupId, userId: removeMemberTarget.userId })
-      setRemoveMemberTarget(null)
+      await removeMemberMutation.mutateAsync({ groupId, userId: removeTarget.userId })
+      setShowRemoveConfirm(false)
+      return true
     } catch (error) {
       console.error("Failed to remove member:", error)
       if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
         // 外そうとした人が、鍵を持つ最後の人。自分は鍵待ちなので、先にその人から渡してもらう
         showToast({
           tone: "error",
-          message: `鍵を持っているのは${memberNameOf(removeMemberTarget)}さんだけです。先に、鍵を渡してもらってください`,
+          message: `鍵を持っているのは${removeTarget.name}さんだけです。先に、鍵を渡してもらってください`,
         })
-        setRemoveMemberTarget(null)
+        setShowRemoveConfirm(false)
         focusKeyWaiting()
       } else {
         showError("メンバーを削除できませんでした")
       }
-    } finally {
-      setIsProcessing(false)
+      return false
     }
   }
 
@@ -356,56 +270,7 @@ export default function GroupDetailPage() {
             </svg>
           </button>
 
-          {isEditingName ? (
-            <div className="flex flex-1 items-center gap-2 px-2">
-              <input
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                autoFocus
-                data-testid="group-name-input"
-                className={cn(
-                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
-                  "text-base font-semibold text-gray-900",
-                  "focus:outline-none"
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleSaveName()
-                  }
-                  if (e.key === "Escape") {
-                    setIsEditingName(false)
-                    setEditName(group.name)
-                  }
-                }}
-              />
-              <Button
-                size="sm"
-                onClick={handleSaveName}
-                disabled={offlineDisabled}
-                aria-describedby={hintRef}
-                data-testid="group-name-save"
-              >
-                保存
-              </Button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => isOwner && setIsEditingName(true)}
-              className={cn(
-                "flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white",
-                isOwner && "active:bg-white/20"
-              )}
-              disabled={!isOwner || offlineDisabled}
-              aria-describedby={isOwner ? hintRef : undefined}
-              data-testid="group-name"
-            >
-              <span className="truncate">{group.name}</span>
-              {isOwner && <Pencil className="h-4 w-4 shrink-0 text-white/80" />}
-            </button>
-          )}
+          <EditableTitle title={title} canEdit={isOwner} disabledHintId={hintRef} testId="group-name" />
 
           <div className="relative">
             <button
@@ -488,6 +353,7 @@ export default function GroupDetailPage() {
             )}
           </div>
         </div>
+        <EditableTitleError title={title} />
         {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
         <AccountDeletionBanner />
@@ -563,7 +429,10 @@ export default function GroupDetailPage() {
                     {isOwner && member.userId !== user?.id && (
                       <button
                         type="button"
-                        onClick={() => setRemoveMemberTarget(member as GroupMember)}
+                        onClick={() => {
+                          setRemoveTarget({ userId: member.userId, name: memberName })
+                          setShowRemoveConfirm(true)
+                        }}
                         disabled={offlineDisabled}
                         aria-describedby={hintRef}
                         className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50"
@@ -581,95 +450,12 @@ export default function GroupDetailPage() {
 
           {/* 招待コード */}
           {isOwner && !isEncrypted && !isCheckingEncryption && (
-            <section>
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-500">
-                  招待コード
-                </h2>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={inviteEnabled}
-                  aria-label="招待を有効にする"
-                  disabled={isTogglingInvite || offlineDisabled}
-                  aria-describedby={hintRef}
-                  onClick={handleToggleInviteEnabled}
-                  data-testid="group-invite-toggle"
-                  className={cn(
-                    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out",
-                    inviteEnabled ? "bg-blue-600" : "bg-gray-200",
-                    (isTogglingInvite || offlineDisabled) && "opacity-50"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
-                      inviteEnabled ? "translate-x-5" : "translate-x-0"
-                    )}
-                  />
-                </button>
-              </div>
-              <div className={cn("rounded-xl bg-white p-4 shadow-sm", !inviteEnabled && "opacity-50")}>
-                <div className="mb-3 flex items-center justify-between">
-                  <code className={cn("selectable text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
-                    {group.inviteCode}
-                  </code>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={handleCopyInviteCode}
-                      disabled={!inviteEnabled || isCodeExpired}
-                      className={cn(
-                        "flex h-9 w-9 items-center justify-center rounded-full",
-                        "text-gray-500 hover:bg-gray-100 hover:text-gray-700",
-                        "disabled:opacity-50 disabled:cursor-not-allowed"
-                      )}
-                      aria-label="コピー"
-                      data-testid="group-invite-copy"
-                    >
-                      {copiedCode ? (
-                        <Check className="h-5 w-5 text-green-600" />
-                      ) : (
-                        <Copy className="h-5 w-5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRegenerateCode}
-                      disabled={isRegeneratingCode || !inviteEnabled || offlineDisabled}
-                      aria-describedby={hintRef}
-                      className={cn(
-                        "flex h-9 w-9 items-center justify-center rounded-full",
-                        "text-gray-500 hover:bg-gray-100 hover:text-gray-700",
-                        "disabled:opacity-50 disabled:cursor-not-allowed"
-                      )}
-                      aria-label="再生成"
-                      data-testid="group-invite-regenerate"
-                    >
-                      <RefreshCw className={cn("h-5 w-5", isRegeneratingCode && "animate-spin")} />
-                    </button>
-                  </div>
-                </div>
-                {!inviteEnabled ? (
-                  <p className="text-sm text-gray-500">招待が一時停止中です</p>
-                ) : isCodeExpired ? (
-                  <p className="text-sm text-red-600" data-testid="group-invite-expired">
-                    有効期限が切れています。再生成して新しいコードを共有してください
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-sm text-gray-500">
-                      このコードを共有して、家族をグループに招待しましょう
-                    </p>
-                    {expiryLabel && (
-                      <p className="mt-1 text-xs text-gray-400" data-testid="group-invite-expiry">
-                        {expiryLabel}まで有効
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
+            <PlainInviteSection
+              group={group}
+              disabled={offlineDisabled}
+              disabledHintId={hintRef}
+              onChanged={refetchGroup}
+            />
           )}
         </div>
       </PageContainer>
@@ -693,177 +479,91 @@ export default function GroupDetailPage() {
                 onQrClosed={refetchGroup}
               />
             )
-          ) : isCheckingEncryption ? null : !inviteEnabled ? (
-            <div className="rounded-lg bg-yellow-50 p-4 text-center">
-              <p className="text-sm font-medium text-yellow-800">
-                招待が一時停止中です
-              </p>
-              <p className="mt-1 text-sm text-yellow-600">
-                オーナーが招待を再開するまでお待ちください
-              </p>
-            </div>
-          ) : isCodeExpired ? (
-            <div className="rounded-lg bg-yellow-50 p-4 text-center">
-              <p className="text-sm font-medium text-yellow-800">
-                招待コードの有効期限が切れています
-              </p>
-              <p className="mt-1 text-sm text-yellow-600">
-                オーナーが招待コードを再生成すると、再び招待できます
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="rounded-lg bg-gray-50 p-4 text-center">
-                <p className="mb-2 text-sm text-gray-500">招待コード</p>
-                <code className="selectable text-3xl font-bold tracking-widest text-gray-900">
-                  {group.inviteCode}
-                </code>
-                {expiryLabel && (
-                  <p className="mt-2 text-xs text-gray-400">{expiryLabel}まで有効</p>
-                )}
-              </div>
-              <p className="text-sm text-gray-600">
-                招待コードを共有して、家族やパートナーをグループに招待しましょう。
-                招待された人は「設定」→「グループ管理」から参加できます。
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={handleCopyInviteCode}
-                >
-                  {copiedCode ? (
-                    <>
-                      <Check className="mr-2 h-5 w-5" />
-                      コピーしました
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="mr-2 h-5 w-5" />
-                      コピー
-                    </>
-                  )}
-                </Button>
-                <Button className="flex-1" onClick={handleShareInvite}>
-                  <Share2 className="mr-2 h-5 w-5" />
-                  共有
-                </Button>
-              </div>
-            </>
+          ) : isCheckingEncryption ? null : (
+            <PlainInviteSheetContent group={group} />
           )}
         </div>
       </BottomSheet>
 
       {/* グループ削除確認 */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showDeleteConfirm}
         onClose={closeDeleteConfirm}
         title="グループを削除"
+        isEscalated={losesData}
+        actions={[
+          {
+            label: losesData ? "失うことを承知で削除" : "削除する",
+            busyLabel: "削除中...",
+            disabled: offlineDisabled,
+            onConfirm: handleDeleteGroup,
+            testId: "group-delete-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            「{group.name}」を削除しますか？
-          </p>
-          <p className="text-sm text-red-600">
-            この操作は取り消せません。すべてのメンバーがグループから削除されます。
-          </p>
-          {losesData && (
-            <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
-              先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
+        {(isBusy) => (
+          <>
+            <p className="text-gray-600">
+              「{group.name}」を削除しますか？
             </p>
-          )}
-          {losesData && keyStatus === "waiting" && (
-            <Button className="w-full" onClick={goToKeyWaiting} disabled={isProcessing} data-testid="group-delete-ask-key">
-              鍵を渡してもらう
-            </Button>
-          )}
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={closeDeleteConfirm}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleDeleteGroup}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-delete-confirm"
-            >
-              {isProcessing ? "削除中..." : losesData ? "失うことを承知で削除" : "削除する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+            <p className="text-sm text-red-600">
+              この操作は取り消せません。すべてのメンバーがグループから削除されます。
+            </p>
+            {losesData && (
+              <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
+                先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
+              </p>
+            )}
+            {losesData && keyStatus === "waiting" && (
+              <Button className="w-full" onClick={goToKeyWaiting} disabled={isBusy} data-testid="group-delete-ask-key">
+                鍵を渡してもらう
+              </Button>
+            )}
+          </>
+        )}
+      </ConfirmSheet>
 
       {/* 退出確認 */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showLeaveConfirm}
         onClose={() => setShowLeaveConfirm(false)}
         title="グループから退出"
+        actions={[
+          {
+            label: "退出する",
+            busyLabel: "退出中...",
+            disabled: offlineDisabled,
+            onConfirm: handleLeaveGroup,
+            testId: "group-leave-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            「{group.name}」から退出しますか？
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setShowLeaveConfirm(false)}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleLeaveGroup}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-leave-confirm"
-            >
-              {isProcessing ? "退出中..." : "退出する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          「{group.name}」から退出しますか？
+        </p>
+      </ConfirmSheet>
 
       {/* メンバー削除確認 */}
-      <BottomSheet
-        isOpen={removeMemberTarget !== null}
-        onClose={() => setRemoveMemberTarget(null)}
+      <ConfirmSheet
+        isOpen={showRemoveConfirm}
+        onClose={() => setShowRemoveConfirm(false)}
         title="メンバーを削除"
+        actions={[
+          {
+            label: "削除する",
+            busyLabel: "削除中...",
+            disabled: offlineDisabled,
+            onConfirm: handleRemoveMember,
+            testId: "group-remove-member-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            {removeMemberTarget?.userName}さんをグループから削除しますか？
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setRemoveMemberTarget(null)}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleRemoveMember}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-remove-member-confirm"
-            >
-              {isProcessing ? "削除中..." : "削除する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          {removeTarget?.name}さんをグループから削除しますか？
+        </p>
+      </ConfirmSheet>
 
-      {/* 鍵の渡し方（ほかのシートを閉じて開くので、背景を止める順が後になるように最後に置く） */}
+      {/* 鍵の渡し方 */}
       <BottomSheet isOpen={handover !== "closed"} onClose={() => setHandover("closed")} title="メンバーに鍵を渡す">
         {/* 閉じる動きを待たずに外して、QR コードを画面から消す */}
         {handover !== "closed" && user && (
