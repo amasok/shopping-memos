@@ -8,11 +8,12 @@ import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useCreateGroup, useGroups } from "@/hooks/data"
+import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
 import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-import { ChevronRight, LogIn, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
+import { ChevronRight, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useState } from "react"
@@ -27,7 +28,7 @@ const GroupQrScanner = dynamic(
 const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
 
 export default function GroupsPage() {
-  const { user, isLoading: authLoading, login } = useAuth()
+  const { user, isLoading: authLoading } = useAuth()
   const { showError, showToast } = useToast()
   // グループの作成・参加はサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
@@ -44,10 +45,6 @@ export default function GroupsPage() {
   const { groups, isLoading: isGroupsLoading, refetch: refetchGroups } = useGroups()
 
   const isLoading = authLoading || isGroupsLoading
-
-  const handleLogin = async () => {
-    await login()
-  }
 
   const createGroup = useCreateGroup()
 
@@ -118,24 +115,7 @@ export default function GroupsPage() {
       <AppLayout showBottomNav={false}>
         <Header title="グループ管理" showBackButton backHref="/settings" />
         <PageContainer>
-          <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
-            <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-blue-100">
-              <Users className="h-10 w-10 text-blue-600" />
-            </div>
-            <h2 className="mb-2 text-xl font-bold text-gray-900">
-              家族と共有しよう
-            </h2>
-            <p className="mb-6 max-w-xs text-gray-600">
-              グループを作成すると、家族やパートナーと買いたいものを共有できます
-            </p>
-            <Button className="w-full max-w-xs" onClick={handleLogin}>
-              <LogIn className="mr-2 h-5 w-5" />
-              ログイン
-            </Button>
-            <p className="mt-4 text-sm text-gray-500">
-              ログインするとグループ機能が使えます
-            </p>
-          </div>
+          <GroupLoginPrompt />
         </PageContainer>
       </AppLayout>
     )

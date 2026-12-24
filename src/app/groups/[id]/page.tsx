@@ -9,6 +9,7 @@ import { GroupDepartureNotice } from "@/components/features/groups/GroupDepartur
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { GroupKeyHandover } from "@/components/features/groups/GroupKeyHandover"
 import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/groups/GroupKeyWaiting"
+import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
@@ -58,7 +59,7 @@ const isConflict = (error: unknown) => (error as { data?: { code?: unknown } | n
 export default function GroupDetailPage() {
   const params = useParams()
   const router = useRouter()
-  const { user } = useAuth()
+  const { user, isLoading: isAuthLoading } = useAuth()
   const { showError, showToast } = useToast()
   const groupId = params.id as string
 
@@ -301,6 +302,18 @@ export default function GroupDetailPage() {
     } finally {
       setIsProcessing(false)
     }
+  }
+
+  // ゲストにはログインの案内だけを出す（グループがあるかどうかは言わない。#388）
+  if (!isAuthLoading && !user) {
+    return (
+      <AppLayout showBottomNav={false}>
+        <Header title="グループ" showBackButton backHref="/groups" />
+        <PageContainer>
+          <GroupLoginPrompt />
+        </PageContainer>
+      </AppLayout>
+    )
   }
 
   if (isLoading) {
