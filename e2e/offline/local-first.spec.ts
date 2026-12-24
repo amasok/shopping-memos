@@ -107,6 +107,14 @@ test("ローカルファーストでログイン中にオフラインになっ�
     await expect(page.locator("[data-testid='item-list']")).toContainText(offline)
   })
 
+  await test.step("オフラインで開き直したお知らせの画面は、読めないと出す（#376）", async () => {
+    await page.goto("/notifications")
+    await expect(page).not.toHaveURL(/~offline/)
+    await expect(page.getByText("オフラインでは、お知らせを読めません")).toBeVisible()
+    await page.goto("/")
+    await expect(page.locator("[data-testid='item-list']")).toContainText(offline)
+  })
+
   await test.step("オンラインに戻すと送られて未同期が消え、バナーも消える", async () => {
     await context.setOffline(false)
     await expectQueueDrained(page)
