@@ -12,8 +12,6 @@ const isDev = process.env.NODE_ENV !== "production"
 type GroupContextType = {
   selectedGroupId: string | undefined
   setSelectedGroupId: (groupId: string | undefined) => void
-  /** グループIDが有効かどうかを確認中 */
-  isValidating: boolean
 }
 
 const GroupContext = createContext<GroupContextType | undefined>(undefined)
@@ -91,13 +89,11 @@ export function GroupProvider({ children }: { children: ReactNode }) {
     }
   }, [selectedGroupId])
 
-  // バリデーション中かどうか
   // ゲストとして出している間（ログインしていない・わからない）は、グループで絞り込まない
   const effectiveGroupId = !user && !isAuthLoading ? undefined : selectedGroupId
-  const isValidating = !!user && !isAuthLoading && groupsQuery.isLoading && !!selectedGroupId
 
   return (
-    <GroupContext.Provider value={{ selectedGroupId: effectiveGroupId, setSelectedGroupId, isValidating }}>
+    <GroupContext.Provider value={{ selectedGroupId: effectiveGroupId, setSelectedGroupId }}>
       {children}
     </GroupContext.Provider>
   )
