@@ -10,7 +10,6 @@ import {
   groupDepartureNoticeInputSchema,
   requestAccountDeletionInputSchema,
 } from "@/shared/schemas/accountDeletion"
-import { assertExpectedUser } from "../middleware/expectedUser"
 import { verifyGroupMembership } from "../middleware/groupAuth"
 import { RATE_LIMITED_MESSAGE } from "../middleware/rateLimit"
 import { freshSessionProcedure, protectedProcedure, router } from "../server"
@@ -41,7 +40,6 @@ export const accountDeletionRouter = router({
 
   /** 申し込む。すでにあれば、期限を変えずにそれを返す。直近のログインが要る */
   request: freshSessionProcedure.input(requestAccountDeletionInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     const { executeAfter, created, keyLossGroups } = await repository.request(ctx.userId, input, {
       now: new Date(),
       beforeSave: () => countRequest(ctx.userId),
@@ -54,8 +52,7 @@ export const accountDeletionRouter = router({
   }),
 
   /** 取り消す。ログインだけででき、回数では止めない。申し込みがなければ cancelled が false */
-  cancel: protectedProcedure.input(cancelAccountDeletionInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
+  cancel: protectedProcedure.input(cancelAccountDeletionInputSchema).mutation(async ({ ctx }) => {
     const cancelled = await repository.cancel(ctx.userId)
     if (cancelled) await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "account-deletion-cancelled" })
     return { cancelled }

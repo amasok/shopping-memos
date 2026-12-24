@@ -1,5 +1,6 @@
 import { initTRPC, TRPCError } from "@trpc/server"
 import { LOGIN_REQUIRED_MESSAGE, formatErrorShape, toClientError } from "./error-format"
+import { assertExpectedUser } from "./middleware/expectedUser"
 import superjson from "superjson"
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { getAuth } from "@/infrastructure/auth/server"
@@ -69,11 +70,8 @@ export const router = t.router
  */
 export const publicProcedure = t.procedure
 
-/**
- * 認証必須プロシージャ
- * ログイン済みユーザーのみアクセス可能
- */
-export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
+/** ログインの確認と、エラーの変換 */
+const loggedInProcedure = t.procedure.use(async ({ ctx, next }) => {
   if (!ctx.userId) {
     throw new TRPCError({
       code: "UNAUTHORIZED",
@@ -93,6 +91,23 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next }) => {
     if (clientError) throw clientError
   }
   return result
+})
+
+/**
+ * 認証必須プロシージャ
+ * ログイン済みユーザーのみアクセス可能。入力に expectedUserId があれば、ログイン中の利用者と同じかも確かめる（#299・#388）
+ */
+export const protectedProcedure = loggedInProcedure.use(async ({ ctx, getRawInput, next }) => {
+  let rawInput: unknown
+  try {
+    rawInput = await getRawInput()
+  } catch {
+    // 読めない入力（壊れた JSON など）は、入力を取る手続きなら、あとの入力の検証が読み直して断る。
+    // ここで断ると、まとめて送られた、入力を取らない手続きまで失敗する
+    return next()
+  }
+  assertExpectedUser(ctx.userId, rawInput)
+  return next()
 })
 
 /**

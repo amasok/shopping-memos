@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server"
 import { router, protectedProcedure } from "../server"
-import { assertExpectedUser } from "../middleware/expectedUser"
 import { rateLimit } from "../middleware/rateLimit"
 import { canStartGroupEncryption } from "@/infrastructure/env/switches"
 import { policies } from "@/infrastructure/rate-limit/policies"
@@ -62,7 +61,6 @@ export const identityRouter = router({
     .input(createGroupSchema)
     .mutation(async ({ input, ctx }) => {
       if (input.encryption) {
-        assertExpectedUser(ctx, input.encryption)
         return encryptedGroupService.create(ctx.userId, input.name, input.encryption)
       }
       const group = await groupRepository.createWithOwner({

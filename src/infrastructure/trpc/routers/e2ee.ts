@@ -19,7 +19,6 @@ import {
   e2eeRequestResetInputSchema,
   e2eeSetupInputSchema,
 } from "@/shared/schemas/e2ee"
-import { assertExpectedUser } from "../middleware/expectedUser"
 import { RATE_LIMITED_MESSAGE, rateLimit } from "../middleware/rateLimit"
 import { freshSessionProcedure, protectedProcedure, router } from "../server"
 
@@ -52,13 +51,12 @@ const RESET_NOTICE_LABEL = "作り直しの通知"
 
 /**
  * E2EE コンテキストのルーター（#299）。どれもログイン中の本人の鍵の組だけを扱う（利用者は ctx で決める。入力の expectedUserId は、
- * 画面とセッションの利用者が同じかを確かめるだけに使う）。
+ * 画面とセッションの利用者が同じかを、protectedProcedure が確かめるだけに使う）。
  * 入力の authKey は鍵を持つことの証しなので、ログ・エラーに出さない
  */
 export const e2eeRouter = router({
   /** 自分の鍵の組と包み。準備の前は null */
-  getKeySet: protectedProcedure.input(e2eeExpectedUserInputSchema).query(({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
+  getKeySet: protectedProcedure.input(e2eeExpectedUserInputSchema).query(({ ctx }) => {
     return keySetService.getKeySet(ctx.userId)
   }),
 
@@ -67,7 +65,6 @@ export const e2eeRouter = router({
     .use(rateLimit(policies.e2eeSetup, "user"))
     .input(e2eeSetupInputSchema)
     .mutation(async ({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
       const { generation, created } = await keySetService.setup(ctx.userId, input)
       // 他人が先に鍵を作っても、本人が気づけるように知らせる（同じ準備の送り直しでは送らない）
       if (created) await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-keys-created" })
@@ -76,28 +73,24 @@ export const e2eeRouter = router({
 
   /** パスキーの包みを足す（上書きはしない） */
   addWrap: protectedProcedure.input(e2eeAddWrapInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     await keySetService.addPasskeyWrap(ctx.userId, input, countWrapChange(ctx))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-added" })
   }),
 
   /** 復旧キーの包みを差し替える（前の包みは論理削除） */
   replaceRecovery: protectedProcedure.input(e2eeReplaceRecoveryInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     await keySetService.replaceRecovery(ctx.userId, input, countWrapChange(ctx))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-recovery-replaced" })
   }),
 
   /** パスキーの包みを論理削除する */
   deleteWrap: protectedProcedure.input(e2eeDeleteWrapInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     await keySetService.deletePasskeyWrap(ctx.userId, input)
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-removed" })
   }),
 
   /** 個人のデータの暗号化を始める（何度呼んでもよい） */
-  startEncryption: protectedProcedure.input(e2eeExpectedUserInputSchema).mutation(({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
+  startEncryption: protectedProcedure.input(e2eeExpectedUserInputSchema).mutation(({ ctx }) => {
     return keySetService.startEncryption(ctx.userId)
   }),
 
@@ -106,7 +99,6 @@ export const e2eeRouter = router({
     .use(rateLimit(policies.e2eeMigration, "user"))
     .input(e2eePendingRowsInputSchema)
     .query(({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
       return migrationService.pendingRows(ctx.userId, input.limit)
     }),
 
@@ -115,7 +107,6 @@ export const e2eeRouter = router({
     .use(rateLimit(policies.e2eeMigration, "user"))
     .input(e2eeReencryptInputSchema)
     .mutation(({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
       return migrationService.reencrypt(ctx.userId, input.rows)
     }),
 
@@ -123,8 +114,7 @@ export const e2eeRouter = router({
   completeMigration: protectedProcedure
     .use(rateLimit(policies.e2eeMigration, "user"))
     .input(e2eeExpectedUserInputSchema)
-    .mutation(({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
+    .mutation(({ ctx }) => {
       return migrationService.complete(ctx.userId)
     }),
 
@@ -132,8 +122,7 @@ export const e2eeRouter = router({
   requestReset: freshSessionProcedure
     .use(rateLimit(policies.e2eeReset, "user"))
     .input(e2eeRequestResetInputSchema)
-    .mutation(async ({ input, ctx }) => {
-      assertExpectedUser(ctx, input)
+    .mutation(async ({ ctx }) => {
       const { created, ...request } = await keyResetService.request(ctx.userId)
       if (created) {
         await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, {
@@ -146,7 +135,6 @@ export const e2eeRouter = router({
 
   /** 作り直しの申し込みの取り消し。鍵を持つ人（authKey）だけ。回数では止めない */
   cancelReset: protectedProcedure.input(e2eeCancelResetInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     await keyResetService.cancel(ctx.userId, input)
     await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, { kind: "e2ee-reset-cancelled" })
   }),
@@ -155,9 +143,7 @@ export const e2eeRouter = router({
   executeReset: freshSessionProcedure
     .use(rateLimit(policies.e2eeReset, "user"))
     .input(e2eeExpectedUserInputSchema)
-    .mutation(async ({ input, ctx }) => {
-      // 別のタブで利用者が替わったのに気づいていない画面が、今の利用者のデータを消さないように
-      assertExpectedUser(ctx, input)
+    .mutation(async ({ ctx }) => {
       const result = await keyResetService.execute(ctx.userId)
       await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, { kind: "e2ee-reset-executed" })
       return result
