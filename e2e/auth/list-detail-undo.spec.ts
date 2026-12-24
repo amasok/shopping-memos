@@ -42,14 +42,15 @@ test.describe("リストの詳細の元に戻す（ログイン中）", () => {
   })
 
   test("外して元に戻すと何も書かず、知らせが消えるまで待つとリストから外す", async ({ page }) => {
-    // 知らせの時間（5 秒）を待たずに進める。画面のタイマーを全部同じ時計に載せるため、開く前に入れる（#386）
-    await page.clock.install()
     const [keep, drop] = [name("戻す"), name("外す")]
     await seedItems({ userId: userA.id, items: [keep, drop].map((n) => ({ id: testUUID(), name: n })) })
     await openPersonal(page, userA.id)
     await expect(page.getByTestId("item-list")).toContainText(drop)
     const listId = await createListFrom(page, [keep, drop])
     const savedItems = () => countUserDbRows(page, userA.id, "listItems", { listId })
+    // 知らせの時間（5 秒）を待たずに進める。開く前に入れると、Dexie が偽の Date を日時と見分けられず、
+    // 同期で届いた商品が一覧に出ないので、開いた後に入れる（#386）
+    await page.clock.install()
 
     // 元に戻すと、知らせの時間を過ぎてもリストに残っている
     await page.getByRole("button", { name: `「${keep}」をリストから外す` }).click()

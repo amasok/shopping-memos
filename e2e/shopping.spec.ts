@@ -327,9 +327,9 @@ test.describe("買い物中", () => {
     }
 
     test("E-15: 外すと一覧から消えて知らせが出て、元に戻すと何も書かずに戻る", async ({ page }) => {
-      // 知らせの時間（5 秒）を待たずに進める。画面のタイマーを全部同じ時計に載せるため、開く前に入れる（#386）
-      await page.clock.install()
       await createListWithItems(page, ["牛乳", "パン"])
+      // 知らせの時間（5 秒）を待たずに進める。開く前に入れると Dexie が日時を見分けられないので、開いた後に入れる（#386）
+      await page.clock.install()
 
       await page.getByRole("button", { name: "「牛乳」をリストから外す" }).click()
 
