@@ -119,7 +119,8 @@ describe.skipIf(!TEST_DB_URL)("パスキーの上限と通知（実 DB・攻撃�
     return email;
   }
 
-  function setup({ failNotice = false }: { failNotice?: boolean } = {}) {
+  /** background を渡すと、本番と同じく応答と切り離した仕事が、そこに入る */
+  function setup({ failNotice = false, background }: { failNotice?: boolean; background?: Promise<unknown>[] } = {}) {
     const base = resolveAuthEnv({});
     const env = {
       ...base,
@@ -153,6 +154,7 @@ describe.skipIf(!TEST_DB_URL)("パスキーの上限と通知（実 DB・攻撃�
       otpEvents: repo,
       verifyTurnstile: async () => true,
       now: () => new Date(clock),
+      runInBackground: background && ((task) => void background.push(task)),
     });
     const route = createAuthRouteHandler({
       handle: (r) => auth.handler(r),
@@ -405,11 +407,13 @@ describe.skipIf(!TEST_DB_URL)("パスキーの上限と通知（実 DB・攻撃�
     });
 
     it("断られた回の通知は、あとから待っても出ない", async () => {
-      const t = setup();
+      const background: Promise<unknown>[] = [];
+      const t = setup({ background });
       const { cookie, userId, email } = await t.login();
       for (let i = 0; i < 9; i++) await insertPasskey(userId);
       await concurrentRegister(t, cookie, 4);
-      await new Promise((r) => setTimeout(r, 300));
+      // 切り離した仕事（通知の送信も入る）が、途中で増えた分も含めて全部終わってから数える
+      while (background.length > 0) await Promise.all(background.splice(0));
       expect(added(t)).toHaveLength(1);
       // 通知の記録（passkey_notified）も 1 回だけ
       const rows = await db

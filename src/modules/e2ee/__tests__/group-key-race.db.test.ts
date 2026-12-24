@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterRoundTrips, waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import {
   accessOf,
@@ -126,10 +127,9 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
         opId: crypto.randomUUID(), entity: "item" as const, entityId: crypto.randomUUID(), type: "create" as const,
         patch: { name: PLAIN, groupId }, clientTime: new Date().toISOString(),
       }
-      // どちらが先になる場合も通るように、始める時刻をずらす
-      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+      // どちらが先になる場合も通るように、始める所をずらす
       const [completed, pushed] = await Promise.allSettled([
-        wait((i % 5) * 3).then(() => migration.complete(a.userId, access)),
+        afterRoundTrips(db, (i % 5) * 3).then(() => migration.complete(a.userId, access)),
         pushService.push(b.userId, [operation], 4),
       ])
       if (pushed.status === "rejected") throw pushed.reason
@@ -174,7 +174,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
     })
     let settled = false
     const pushed = pushService.push(a.userId, [createItem(groupId)], 4).finally(() => (settled = true))
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await waitUntilBlocked(pushed)
     expect(settled).toBe(false)
     release()
     await done
@@ -194,7 +194,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
       })
     })
     const pushed = pushService.push(a.userId, [create], 4)
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await waitUntilBlocked(pushed)
     await db.insert(schema.shoppingLists).values({ id: listId, name: "e1", groupId, userId: a.userId })
     release(new Error("rollback"))
     await expect(done).rejects.toThrow("rollback")
@@ -223,7 +223,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作（実 DB、�
     let settled = false
     const complete = migration.complete(a.userId, access).finally(() => (settled = true))
     const checked = expect(complete).rejects.toMatchObject({ code: "E2EE_MIGRATION_INCOMPLETE" })
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await waitUntilBlocked(complete)
     expect(settled).toBe(false)
     release()
     await write

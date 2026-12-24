@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
+import { afterRoundTrips } from "@/test/dbRace"
 import { createE2eeFixture, e1g } from "@/test/e2eeDb"
 import {
   accessOf,
@@ -32,7 +33,6 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 const PLAIN = "牛乳"
 const ROUNDS = 10
 const EMPTY = { items: [], tags: [], lists: [], listItems: [], history: [] }
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（実 DB、複数の接続）", () => {
   let client: import("postgres").Sql
@@ -137,7 +137,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
         op({ entity: "item", type: "create", entityId: crypto.randomUUID(), patch: { name: PLAIN, groupId } }),
       ]
       const [started, pushed] = await Promise.allSettled([
-        wait(i % 4).then(() => keys.start(a.userId, input)),
+        afterRoundTrips(db, i % 4).then(() => keys.start(a.userId, input)),
         pushService.push(b.userId, operations, 4),
       ])
       expectOnly([started, pushed], [])
@@ -153,7 +153,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
         op({ entity: "item", type: "update", entityId: rows[0].item, patch: { name: e1g(key.keyId) } })
       )
       const [rotated, pushed] = await Promise.all([
-        wait(i).then(() => keys.rotate(a.userId, input)),
+        afterRoundTrips(db, i).then(() => keys.rotate(a.userId, input)),
         pushService.push(b.userId, operations, 4),
       ])
       expect(rotated.keyId).toBe(next.keyId)
@@ -200,7 +200,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
       const theirs = await encryptedRows(b, key)
       const { input } = await rotation(key, a, [b])
       const results = await Promise.allSettled([
-        wait(i % 4).then(() => keys.rotate(a.userId, input)),
+        afterRoundTrips(db, i % 4).then(() => keys.rotate(a.userId, input)),
         migration.reencrypt(b.userId, theirs.access, theirs.rows),
       ])
       expect(results[0].status).toBe("fulfilled")
@@ -220,7 +220,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
         patch: { location: e1g(key.keyId), itemIds: rows.map((r) => r.item), checkedEntryIds: [rows[0].listItem] },
       })
       const results = await Promise.allSettled([
-        wait(i % 4).then(() => pushService.push(b.userId, [finish], 4)),
+        afterRoundTrips(db, i % 4).then(() => pushService.push(b.userId, [finish], 4)),
         migration.reencrypt(a.userId, mine.access, mine.rows),
       ])
       expectOnly(results, [])
@@ -243,7 +243,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
       }
       const rename = op({ entity: "list", type: "update", entityId: rows[0].list, patch: { name: PLAIN } })
       const results = await Promise.allSettled([
-        wait((i % 5) * 3).then(() => migration.complete(a.userId, mine.access)),
+        afterRoundTrips(db, (i % 5) * 3).then(() => migration.complete(a.userId, mine.access)),
         mergeService.merge(b.userId, { ...EMPTY, listItems: [entry] }, undefined, 4),
         pushService.push(b.userId, [rename], 4),
       ])
@@ -263,7 +263,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
       const { input } = await rotation(key, a, [b])
       const operation = op({ entity: "item", type: "update", entityId: rows[0].item, patch: { name: e1g(key.keyId) } })
       const results = await Promise.allSettled([
-        wait(i % 4).then(() => groupRepository.delete(groupId)),
+        afterRoundTrips(db, i % 4).then(() => groupRepository.delete(groupId)),
         keys.rotate(a.userId, input),
         pushService.push(b.userId, [operation], 4),
         migration.reencrypt(a.userId, mine.access, mine.rows),

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture, type KeyState } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
@@ -55,7 +56,6 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
 
   type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
   const eq = (...args: Parameters<typeof drizzle.eq>) => drizzle.eq(...args)
-  const pause = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms))
 
   /** work を流したトランザクションを、release を呼ぶまで開いておく */
   async function hold(work: (tx: Tx) => Promise<unknown>) {
@@ -76,8 +76,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
   async function executeBehind(userId: string, held: Awaited<ReturnType<typeof hold>>) {
     let settled = false
     const running = deletions.execute(userId).finally(() => (settled = true))
-    running.catch(() => {})
-    await pause()
+    await waitUntilBlocked(running)
     expect(settled).toBe(false)
     await held.finish()
     return running
@@ -311,7 +310,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         let settled = false
         const writing = write(user).finally(() => (settled = true))
         const refused = expect(writing).rejects.toBeInstanceOf(DepartedUserError)
-        await pause()
+        await waitUntilBlocked(writing)
         expect(settled).toBe(false)
         await held.finish()
         await refused
@@ -342,7 +341,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       // 鍵の組のロックの後、グループの行で止める
       const held = await hold((tx) => tx.execute(drizzle.sql`SELECT id FROM groups WHERE id = ${group} FOR UPDATE`))
       const running = deletions.execute(user)
-      await pause()
+      await waitUntilBlocked(running)
       await db.insert(schema.e2eeKeySets).values({ userId: user, authKeyHash: "h" })
       const entry = { id: crypto.randomUUID(), userId: user, entity: "item", entityId: "x", operation: "update", payload: "{}" }
       const writing = await hold(async (tx) => {
@@ -350,7 +349,8 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         await tx.insert(schema.syncOperations).values(entry)
       })
       await held.finish()
-      await pause()
+      // グループの行は放したので、待つ相手は新しい鍵の組での書き込みだけ
+      await waitUntilBlocked(running)
       await writing.finish()
       expect(await running).toMatchObject({ status: "executed" })
       expect(await operationsOf(user)).toEqual([])
