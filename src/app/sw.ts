@@ -2,6 +2,7 @@
 /// <reference lib="webworker" />
 import { Serwist, type PrecacheEntry, type SerwistGlobalConfig } from "serwist"
 import { isStaleAppCache } from "@/lib/sw/config"
+import { handlePush, openNotices, PUSH_SUPPORT_MESSAGE, type PushScope } from "@/lib/sw/pushMessages"
 import { SKIP_WAITING_MESSAGE, USER_DB_VERSION, USER_DB_VERSION_MESSAGE } from "@/lib/sw/version"
 import { runtimeCaching } from "@/lib/sw/runtime-caching"
 
@@ -52,6 +53,22 @@ self.addEventListener("message", (event) => {
     void self.skipWaiting()
   }
   if (event.data?.type === USER_DB_VERSION_MESSAGE) event.ports[0]?.postMessage(USER_DB_VERSION)
+  if (event.data?.type === PUSH_SUPPORT_MESSAGE) event.ports[0]?.postMessage(true)
+})
+
+const pushScope: PushScope = {
+  showNotification: (title, options) => self.registration.showNotification(title, options),
+  listWindows: () => self.clients.matchAll({ type: "window", includeUncontrolled: true }),
+  openWindow: (path) => self.clients.openWindow(path),
+}
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(handlePush(pushScope, () => event.data?.text() ?? null))
+})
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close()
+  event.waitUntil(openNotices(pushScope))
 })
 
 serwist.addEventListeners()

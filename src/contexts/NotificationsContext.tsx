@@ -16,6 +16,8 @@ const LIST_STALE_MS = 30_000
 
 const QUERY_SCOPE = "notifications"
 
+const isUserChanged = (error: unknown) => serverErrorCode(error) === SESSION_USER_CHANGED
+
 export interface NoticeItem {
   id: string
   kind: NotificationKind
@@ -53,7 +55,7 @@ const NOTHING_SEEN: ReadonlySet<string> = new Set()
 
 /**
  * 自分のお知らせ（#376）。ホーム・ベル・一覧が同じものを見るので、ここで 1 つだけ持つ。
- * 取り直すのは、起動・画面に戻ったときだけ。端末の DB には置かない
+ * 取り直すのは、起動・画面に戻ったとき・プッシュの合図が来たとき（PushContext）だけ。端末の DB には置かない
  */
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const { user, status, refresh } = useAuth()
@@ -66,7 +68,15 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   const { data, dataUpdatedAt, isLoadingError, refetch } = useQuery({
     queryKey: [QUERY_SCOPE, userId],
-    queryFn: () => client.notifications.list.query(),
+    queryFn: async () => {
+      try {
+        return await client.notifications.list.query({ expectedUserId: userId ?? undefined })
+      } catch (error) {
+        // 別のタブで利用者が替わっていた。画面のほうを今の利用者に合わせる
+        if (isUserChanged(error)) void refresh()
+        throw error
+      }
+    },
     enabled: canAsk,
     staleTime: LIST_STALE_MS,
     refetchOnWindowFocus: true,
@@ -105,7 +115,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         update((next) => keys.forEach((key) => next.delete(key)))
         // 別のタブで利用者が替わっていた。画面のほうを今の利用者に合わせる
-        if (serverErrorCode(error) === SESSION_USER_CHANGED) void refresh()
+        if (isUserChanged(error)) void refresh()
         return false
       }
     },

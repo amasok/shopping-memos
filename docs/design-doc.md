@@ -98,7 +98,7 @@ flowchart TB
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`、`routers/shopping.ts` |
 | identity | グループ、メンバー（owner / member）、招待リンク（7 日・1 回） | `src/modules/identity/`、`routers/identity.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
-| notifications | お知らせ（#376）。identity と e2ee の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる | `src/modules/notifications/`、`routers/notifications.ts` |
+| notifications | お知らせ（#376）。identity と e2ee の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる。コミットの後に、応答と切り離してプッシュを送る（`dispatchPush.ts`） | `src/modules/notifications/`、`routers/notifications.ts` |
 
 - 共有カーネル: `src/shared/schemas/`（Zod・`limits.ts` の上限）、`src/infrastructure/db/ownership.ts`（自分のデータか所属グループのデータか）
 - データの範囲（スコープ）: 個人のデータは `userId` で、グループのデータは `groupId` で持つ。tRPC では `middleware/groupAuth.ts` がメンバーかを確かめる
@@ -167,7 +167,8 @@ sequenceDiagram
 
 - ログアウトすると merge 済みの印を消し、空のゲストに戻る（offline-support.md「4b」）
 - グループの選択は `GroupContext`（`selectedGroupId`）。グループの一覧はログイン中は常にサーバーから読む（ゲストはグループなし）
-- お知らせは `NotificationsContext` が 1 つだけ持ち、ホーム・ヘッダーのベル・`/notifications` が同じものを見る。取り直すのは起動と画面に戻ったとき（前から 30 秒以上）だけ。端末の DB には置かず、利用者が替わったらメモリからも消す。グループの名前はサーバーに尋ねず、端末が持つ名前を ID で引く（#376）
+- お知らせは `NotificationsContext` が 1 つだけ持ち、ホーム・ヘッダーのベル・`/notifications` が同じものを見る。取り直すのは起動・画面に戻ったとき（前から 30 秒以上）・プッシュの合図が来たときだけ。端末の DB には置かず、利用者が替わったらメモリからも消す。グループの名前はサーバーに尋ねず、端末が持つ名前を ID で引く（#376）
+- プッシュ通知は端末ごと。`PushContext` が、起動とセッションの入れ替わりのたびに購読と登録を確かめ直す。だれがオンにしたかを localStorage の `pushOwner` に置き、ログアウト・違う人のログインでは `releaseDevicePush`（`src/lib/push/pushSubscription.ts`）が前の人の購読を解く（#376）
 
 ## 5. 同期の仕組み（要約）
 
@@ -218,11 +219,12 @@ sequenceDiagram
 | otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
 | auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
 | notifications | お知らせ（受け取る人・種類・グループの ID・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけ。#376） |
+| push_subscriptions | プッシュ通知の送り先（端末ごと。セッションに結び付き、一緒に消える。受けた環境と同じ環境からだけ送る。#376） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
-- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
+- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）と、プッシュの送り先（`push_subscriptions.endpoint`・`p256dh`・`auth`。#376）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
 - `otp_events` の回数の計算は `ip_hash` だけで行い、`ip` は調査用の API だけが読む。`ip_hash` が `legacy` の行は、暗号化の切り替えの前の記録（30 日で消える。#306）
-- 認証の記録の照合は、`OTP_EVENT_HMAC_KEY` から用途ごとに導いた鍵の HMAC で行う（`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key`。`keyedHash.ts`）。`otp_events.email_hash` は `OTP_EVENT_HMAC_KEY` をそのまま鍵にした HMAC
+- 認証の記録の照合は、`OTP_EVENT_HMAC_KEY` から用途ごとに導いた鍵の HMAC で行う（`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key`・`push_subscriptions.endpoint_hash`。`keyedHash.ts`）。`otp_events.email_hash` は `OTP_EVENT_HMAC_KEY` をそのまま鍵にした HMAC
 - 期限を過ぎた認証の記録と、期限の切れたセッション・検証の行は、ログインと `sync.pull` のついでに消す（`authRecordPurge.ts`。プロセスごとに 1 日 1 回まで）。運営者が中身を見るのは調査用の API（`/api/maintenance/auth-records`。`AUTH_INVESTIGATION_TOKEN` が無ければ 404）で、手順は `docs/operations/auth-investigation.md`
 - メールでユーザーを探すときは `users.email_hash`（正規化したアドレスの HMAC-SHA256、NOT NULL・一意のインデックス）だけで引く（`findUserIdByEmail`）。`users.email` は暗号文なので一意の制約を持たない。鍵の入れ替えと状態の確かめは、保守用の API（`src/infrastructure/crypto/backfill.ts` の rekey・status）で流す
 - items・tags・shopping_lists・list_items には同期用の列 `updated_at`（pull のカーソル）・`field_modified_at`（LWW）・`deleted_at`（論理削除・tombstone）がある

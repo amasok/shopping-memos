@@ -59,14 +59,27 @@ describe("プライバシーの説明", () => {
   })
 
   // Scenario: プライバシーポリシーにお知らせの記録が出る（#376）
-  it("お知らせの記録の中身・残す期間・名前を入れないことが書いてあり、まだないプッシュ通知のことは書かない", () => {
+  it("お知らせの記録の中身・残す期間・名前を入れないことが書いてある", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent(
       "お知らせの記録：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時"
     )
     expect(container).toHaveTextContent("お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します")
     expect(container).toHaveTextContent("グループや人の名前は入れません")
-    expect(container).not.toHaveTextContent("プッシュ")
+  })
+
+  // Scenario: 配信のサービスを通ることが書いてある（#376）
+  it("プッシュ通知の宛先の保存と消す時期・配信のサービスを通ること・名前を入れないことが書いてある", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent("プッシュ通知の宛先：通知をオンにした端末の、ブラウザが発行する宛先と鍵")
+    expect(container).toHaveTextContent(
+      "お使いのブラウザの会社（Google・Apple・Mozilla・Microsoft など）の配信のサービスを通ります"
+    )
+    expect(container).toHaveTextContent("中身は暗号化していて、配信の会社には読めません")
+    expect(container).toHaveTextContent("グループ・人・商品の名前は、通知に入れません")
+    expect(container).toHaveTextContent(
+      "通知の宛先は、暗号化して保存し、通知をオフにするか、ログアウトするか、ログインの期限が切れたときに使うのをやめ、削除します"
+    )
   })
 
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {
