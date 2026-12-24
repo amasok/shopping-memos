@@ -1,0 +1,58 @@
+"use client"
+
+import Link from "next/link"
+import { useAccountDeletion } from "@/contexts/AccountDeletionContext"
+import { noticeKey, useNotifications, type NoticeItem } from "@/contexts/NotificationsContext"
+import { useToast } from "@/contexts/ToastContext"
+import { findGroupName } from "./messages"
+import { NoticeRow } from "./NoticeRow"
+
+/** ホームに出す件数。残りは一覧で見る */
+const MAX_HOME_NOTICES = 3
+
+/** ホームの一番上に、まだ見ていないお知らせを出す（#376）。なければ何も出さない */
+export function HomeNotices({ groups }: { groups: readonly { id: string; name: string }[] }) {
+  const notifications = useNotifications()
+  const deletion = useAccountDeletion()
+  const { showError } = useToast()
+  if (!notifications?.notices) return null
+
+  const { markRead } = notifications
+  const waiting = notifications.notices.filter(({ isRead, isDone }) => !isRead && !isDone)
+  // 上の赤い知らせと二重に出さない。申し込みを読み終える前も、出してすぐ消えることがないよう待つ
+  const isDeletionElsewhere = deletion !== null && (deletion.isBannerShown || deletion.isLoading)
+  const candidates = waiting.filter(({ kind }) => !(kind === "deletion_requested" && isDeletionElsewhere))
+  if (candidates.length === 0) return null
+
+  const shown = candidates.slice(0, MAX_HOME_NOTICES)
+  const restCount = notifications.unreadCount - (waiting.length - candidates.length) - shown.length
+
+  const handleClose = async (notice: NoticeItem) => {
+    if (!(await markRead([notice]))) showError("お知らせを閉じられませんでした")
+  }
+
+  return (
+    <section aria-label="お知らせ" className="mb-4" data-testid="home-notices">
+      <ul className="space-y-2">
+        {shown.map((notice) => (
+          <NoticeRow
+            key={noticeKey(notice)}
+            notice={notice}
+            groupName={findGroupName(groups, notice.groupId)}
+            onOpen={() => void markRead([notice])}
+            onClose={() => void handleClose(notice)}
+          />
+        ))}
+      </ul>
+      {restCount > 0 && (
+        <Link
+          href="/notifications"
+          data-testid="home-notices-more"
+          className="flex min-h-11 items-center justify-center text-sm font-semibold text-[var(--theme-bar)] underline"
+        >
+          ほか {restCount} 件を見る
+        </Link>
+      )}
+    </section>
+  )
+}

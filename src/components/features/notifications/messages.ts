@@ -1,0 +1,152 @@
+import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
+import type { NotificationKind } from "@/modules/notifications/domain/notificationKinds"
+
+/** お知らせの文と、押した先（#376。design-ui.md の承認済みの文） */
+
+interface NoticeMessage {
+  text: string
+  /** グループの名前を引けたときの文。name は「」付き */
+  named?: (name: string) => string
+  /** 2 行目。今のメールの案内と中身をそろえる */
+  detail?: string
+  /** 押した先。group は、そのグループの画面 */
+  opens: "group" | "/groups" | "/settings" | null
+}
+
+const CHECK_PASSKEYS = "心当たりがなければ、すべての端末からログアウトし、身に覚えのないパスキーを削除してください。"
+const RECREATE_RECOVERY = "心当たりがなければ、すべての端末からログアウトし、復旧キーを作り直してください。"
+
+const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
+  join_requested: {
+    text: "グループに、参加の申し込みが届いています",
+    named: (name) => `${name}に、参加の申し込みが届いています`,
+    opens: "group",
+  },
+  rekey_requested: {
+    text: "グループで、鍵の渡し直しを頼まれています",
+    named: (name) => `${name}で、鍵の渡し直しを頼まれています`,
+    opens: "group",
+  },
+  invite_received: { text: "グループへの招待が届いています", opens: "/groups" },
+  join_approved: {
+    text: "グループへの参加が承認されました",
+    named: (name) => `${name}への参加が承認されました`,
+    opens: "group",
+  },
+  join_declined: { text: "グループへの参加は承認されませんでした", opens: null },
+  group_ownership_received: {
+    text: "前のオーナーが退会したため、グループのオーナーになりました",
+    named: (name) => `前のオーナーが退会したため、${name}のオーナーになりました`,
+    opens: "group",
+  },
+  group_removed: {
+    text: "グループから外されました",
+    named: (name) => `${name}から外されました`,
+    opens: null,
+  },
+  group_deleted: {
+    text: "入っていたグループが削除されました",
+    named: (name) => `${name}は削除されました`,
+    opens: null,
+  },
+  group_key_loss: {
+    text: "グループのデータを読めなくなるおそれがあります",
+    named: (name) => `${name}のデータを読めなくなるおそれがあります`,
+    detail:
+      "鍵を持つ最後のメンバーが退会を申し込みました。グループの画面を開き、商品の名前が読めなければ「鍵を渡してもらう」を押して、承認してもらってください。",
+    opens: "group",
+  },
+  passkey_added: { text: "パスキーが追加されました", detail: CHECK_PASSKEYS, opens: "/settings" },
+  passkey_removed: { text: "パスキーが削除されました", detail: CHECK_PASSKEYS, opens: "/settings" },
+  key_passkey_added: {
+    text: "暗号化の鍵を開けるパスキーが追加されました",
+    detail:
+      "心当たりがなければ、すべての端末からログアウトし、身に覚えのないパスキーを削除して、復旧キーを作り直してください。",
+    opens: "/settings",
+  },
+  key_passkey_removed: {
+    text: "暗号化の鍵を開けるパスキーが外されました",
+    detail: RECREATE_RECOVERY,
+    opens: "/settings",
+  },
+  recovery_replaced: { text: "復旧キーが作り直されました", detail: RECREATE_RECOVERY, opens: "/settings" },
+  reset_requested: {
+    text: "暗号化の鍵の作り直しが申し込まれました",
+    detail: "心当たりがなければ、鍵を開ける端末で取り消してください。",
+    opens: "/settings",
+  },
+  reset_cancelled: {
+    text: "暗号化の鍵の作り直しが取り消されました",
+    detail: RECREATE_RECOVERY,
+    opens: "/settings",
+  },
+  reset_executed: {
+    text: "暗号化の鍵が作り直されました",
+    detail: "続けて使うには、新しい鍵を準備してください。",
+    opens: "/settings",
+  },
+  deletion_requested: {
+    text: "退会が申し込まれました",
+    detail: "心当たりがなければ、すぐに取り消し、すべての端末からログアウトしてください。",
+    opens: "/settings",
+  },
+  deletion_cancelled: {
+    text: "退会の申し込みが取り消されました",
+    detail: "心当たりがなければ、すべての端末からログアウトしてください。",
+    opens: "/settings",
+  },
+  deletion_postponed: {
+    text: "退会の日が延びました",
+    detail: "グループの鍵を持つのがあなただけです。ほかのメンバーに鍵を渡してください。",
+    opens: "/settings",
+  },
+}
+
+/** この版の画面が文を持つ種類か。新しいサーバーが足した種類は、前の版の画面では出せない */
+export function hasNoticeMessage(kind: string): kind is NotificationKind {
+  return Object.hasOwn(NOTICE_MESSAGES, kind)
+}
+
+/** 端末が持つグループの名前。ない・解けないなら null */
+export function findGroupName(groups: readonly { id: string; name: string }[], groupId: string | null): string | null {
+  const name = groups.find(({ id }) => id === groupId)?.name
+  return name && name !== UNREADABLE_TEXT ? name : null
+}
+
+export function noticeText(kind: NotificationKind, groupName: string | null): string {
+  const { text, named } = NOTICE_MESSAGES[kind]
+  return named && groupName ? named(`「${groupName}」`) : text
+}
+
+export function noticeDetail(kind: NotificationKind): string | null {
+  return NOTICE_MESSAGES[kind].detail ?? null
+}
+
+/** 押した先。開くものがなければ null */
+export function noticeHref(kind: NotificationKind, groupId: string | null): string | null {
+  const { opens } = NOTICE_MESSAGES[kind]
+  if (opens !== "group") return opens
+  return groupId ? `/groups/${encodeURIComponent(groupId)}` : null
+}
+
+const jstDateTime = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+})
+
+/** 日本時間の日時（例: 1月7日 9:05） */
+export function formatNoticeDate(date: Date): string {
+  return jstDateTime.format(date)
+}
+
+export const NOTICE_LIST_MESSAGES = {
+  done: "対応は終わっています",
+  empty: "お知らせはありません",
+  emptyDetail: "90 日より前のものは消えます",
+  offline: "オフラインでは、お知らせを読めません",
+  signedOut: "お知らせを見るには、ログインしてください",
+  failed: "お知らせを読めませんでした",
+} as const
