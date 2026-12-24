@@ -2,10 +2,10 @@ import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { sealChecked } from "@/modules/e2ee/application/client/groupHandover"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { decryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
-import { E2EE_COLUMNS, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_COLUMNS, E2EE_TABLE_OF, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
 import { needsCompoundBackfill } from "./backfillCompoundPatch"
-import { E2EE_TABLE_OF, hasOutdatedValues, hasPlainValues, scopeOfOperation, type OperationScope } from "./personalValues"
+import { hasOutdatedValues, hasPlainValues, scopeOfOperation, type OperationScope } from "./personalValues"
 
 /**
  * グループの鍵が合わないときの、キューの操作の扱い（#300。design-migration.md の「断られた変更を失わない」）

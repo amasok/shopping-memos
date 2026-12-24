@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { createE2eeFixture, e1 } from "@/test/e2eeDb"
-import type { MergeData } from "@/modules/sync/application/services/DataMergeService"
+import type { MergeData } from "@/shared/schemas/sync"
 
 /**
  * sync.merge が残す同期の記録（sync_operations）を実 DB で確かめる（#90・#116・#388）。

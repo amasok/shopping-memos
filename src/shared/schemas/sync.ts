@@ -281,6 +281,11 @@ export const syncMergeStrictInputSchema = z.object({ data: syncMergeDataSchema }
 
 export type MergeData = z.infer<typeof syncMergeDataSchema>
 
+/** 端末が送る形（検証の前）。サーバーが受け取る列は省略できるものも含めて必須にし、送り忘れをコンパイルエラーにする */
+export type CompleteMergeInput = {
+  [E in MergeEntityName]: Required<z.input<typeof syncMergeDataSchema>[E][number]>[]
+}
+
 /**
  * tRPC の入力スキーマ。配列の件数の上限だけをここで検証し（超えると BAD_REQUEST）、
  * 各要素は `parseMergeData` で 1 件ずつ検証する。
