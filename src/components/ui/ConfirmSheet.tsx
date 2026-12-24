@@ -1,7 +1,8 @@
 "use client"
 
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useExclusive } from "@/hooks/useExclusive"
+import { cn } from "@/lib/utils"
 import { BottomSheet } from "./BottomSheet"
 import { Button, type ButtonProps } from "./Button"
 
@@ -82,9 +83,10 @@ export function ConfirmSheet({
     if (!isBusy) onClose()
   }
 
-  // Enter の押し続けも重い確定に届かないよう、フォーカスはキャンセルに置く（処理中は押せず、フォーカスも受けない）
+  // Enter の押し続けも重い確定に届かないよう、フォーカスはキャンセルに置く（処理中は押せず、フォーカスも受けない）。
+  // 中身が画面からはみ出すときは、ここでシートの一番下まで送られる。ずれたまま描かないよう、描く前に移す
   const cancelRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen && isEscalated && !isBusy) cancelRef.current?.focus()
   }, [isOpen, isEscalated, isBusy])
 
@@ -93,7 +95,11 @@ export function ConfirmSheet({
     <Button
       ref={cancelRef}
       variant="ghost"
-      className={isColumn ? "w-full" : "flex-1"}
+      className={cn(
+        isColumn ? "w-full" : "flex-1",
+        // BottomSheet の中身の下の余白と同じ分。余白まで送らないと、前の確定の場所に重い確定が重なる
+        isEscalated && "scroll-mb-[calc(1rem+env(safe-area-inset-bottom))]"
+      )}
       onClick={close}
       disabled={isBusy}
       data-testid={cancelTestId}

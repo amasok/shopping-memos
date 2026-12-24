@@ -109,6 +109,10 @@ describe("ConfirmSheet", () => {
     // 横に並べると、前の確定の場所に重なる
     expect(row).not.toHaveClass("flex")
     expect(button("キャンセル")).toHaveFocus()
+    // はみ出す画面でも一番下まで送るよう、シートの下の余白と同じ分を空ける（片方だけ変えると、場所がずれる）
+    const bottomSpace = "[calc(1rem+env(safe-area-inset-bottom))]"
+    expect(button("キャンセル")).toHaveClass(`scroll-mb-${bottomSpace}`)
+    expect(screen.getByTestId("bottom-sheet-content")).toHaveClass(`pb-${bottomSpace}`)
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
