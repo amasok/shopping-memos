@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { ShoppingMemosDB } from "@/lib/db"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { SyncEngine } from "@/infrastructure/sync/SyncEngine"
+import { flushPromises } from "@/test/settle"
 
 const state = vi.hoisted(() => ({ isOffline: false, isLocalMode: true, engine: null as unknown, sync: null as unknown }))
 
@@ -122,15 +123,24 @@ describe("手動の更新（本物の SyncEngine）", () => {
       calls += 1
       return calls === 1 ? new Promise<SyncPullOutput>((resolve) => (release = () => resolve(page()))) : Promise.resolve(page())
     })
+    const syncs: Promise<void>[] = []
+    state.sync = () => {
+      const work = instance.sync()
+      syncs.push(work)
+      return work
+    }
     renderButton()
     fireEvent.click(button())
     fireEvent.click(button())
     await waitFor(() => expect(pull).toHaveBeenCalledTimes(1))
     await act(async () => release())
-    await screen.findByText(REFRESHED_TOAST_TEXT)
+    // 押した分の同期が全部終わり、その知らせが出るところまで待つ（2 つ目の押下が無視される実装でもよい）
+    expect(syncs.length).toBeGreaterThan(0)
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 50))
+      await Promise.all(syncs)
+      await flushPromises()
     })
+    expect(screen.getByText(REFRESHED_TOAST_TEXT)).toBeInTheDocument()
     // 同じ tick の二度押しは React が disabled にする前に 2 つ目が走る。エンジンの rerun で pull は 2 回になりうる（low）。
     // 画面に出す成功の知らせは 1 つにとどめる
     expect(screen.getAllByText(REFRESHED_TOAST_TEXT).length).toBeLessThanOrEqual(1)

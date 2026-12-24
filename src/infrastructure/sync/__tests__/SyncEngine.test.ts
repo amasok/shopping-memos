@@ -8,6 +8,7 @@ import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } fro
 import { applyServerChanges } from "../applyServerRows"
 import { discardFailedOperation } from "../failedOperations"
 import { FakeLocks } from "@/test/fakeLocks"
+import { flushPromises } from "@/test/settle"
 import {
   BACKOFF_MAX_MS,
   PUSH_DEBOUNCE_MS,
@@ -641,10 +642,12 @@ describe("同時実行の防止", () => {
   it("同時に呼んでも 1 本しか走らず、実行中に呼ばれた分は終わった後に 1 回だけ流す", async () => {
     let active = 0
     let maxActive = 0
+    const { instance: other } = engine()
     const pull = vi.fn(async () => {
       active += 1
       maxActive = Math.max(maxActive, active)
-      await new Promise((r) => setTimeout(r, 5))
+      // 後から始めた別のエンジンの同期が終わるまで待つ（同時に走る実装なら、その間に 2 本目がここへ来る）
+      await other.sync()
       active -= 1
       return pullPage()
     })
@@ -835,7 +838,7 @@ describe("止める（#232）", () => {
 
     let stopped = false
     const stopping = instance.stop().then(() => (stopped = true))
-    await new Promise((r) => setTimeout(r, 10))
+    await flushPromises()
     expect(stopped).toBe(false)
 
     open()
@@ -886,7 +889,8 @@ describe("止める（#232）", () => {
       database.close()
       open()
       await stopping
-      await new Promise((r) => setTimeout(r, 10))
+      // 未処理の拒否は、Promise の続きがなくなったときに知らされる
+      await flushPromises()
 
       expect(unhandled).not.toHaveBeenCalled()
       expect(error).not.toHaveBeenCalled()

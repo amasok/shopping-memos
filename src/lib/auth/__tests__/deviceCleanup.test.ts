@@ -119,8 +119,11 @@ describe("cleanupUserDevice", () => {
       }),
     }
 
+    await getUserDb(B).syncQueue.add(op("qb"))
     const done = cleanupUserDevice(A, { locks })
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    // ロックを使わない、後から始めた同じ後始末が終わるまで待つ（ロックの前に消していれば、先に消えている）
+    await cleanupUserDevice(B, { locks: null })
+    expect(await Dexie.exists(userDbName(B))).toBe(false)
     expect(await Dexie.exists(userDbName(A))).toBe(true)
     release()
     await done
@@ -327,10 +330,13 @@ describe("後始末で同期のロックを取れないとき（#354）", () => 
     await storeKey(A)
     saveLastKnownUser(user(A))
     const release = locks.hold(syncLockName(A))
+    const request = vi.spyOn(locks, "request")
 
     await cleanupUserDevice(A, { locks, timeoutMs: 50 })
     release()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // 諦めたロックの要求が、後から取れて消し始めていれば、それが終わるまで待つ
+    expect(request).toHaveBeenCalledTimes(1)
+    await Promise.allSettled(request.mock.results.map((result) => result.value))
 
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(readPendingUserDbDeletion()).toEqual([A])

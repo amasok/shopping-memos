@@ -25,8 +25,6 @@ function op(id: string): SyncQueueItem {
   return { id, seq: 1, entity: "item", entityId: `e-${id}`, type: "create", clientTime: new Date().toISOString(), retryCount: 0, status: "pending" }
 }
 
-const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
 beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal("caches", { delete: vi.fn(async () => true) })
@@ -94,9 +92,11 @@ describe("Web Lock の待ち・失敗", () => {
     const held = new Promise<void>((resolve) => (release = resolve))
     const locks = { request: async (_n: string, _o: object, cb: (lock: unknown) => Promise<void>) => { await held; await cb({}) } }
     const done = cleanupUserDevice(A, { locks })
-    await tick(20)
+    // ロックを使わない、後から始めた同じ後始末が終わるまで待つ（ロックの前に消していれば、先に消えている）
+    await cleanupUserDevice(B, { locks: null })
     expect(readLastKnownUser()?.id).toBe(A)
-    expect(globalThis.caches.delete).not.toHaveBeenCalled()
+    // 消したキャッシュは、B の後始末の分（3 つ）だけ
+    expect(globalThis.caches.delete).toHaveBeenCalledTimes(3)
     release()
     await done
     expect(readLastKnownUser()).toBeNull()

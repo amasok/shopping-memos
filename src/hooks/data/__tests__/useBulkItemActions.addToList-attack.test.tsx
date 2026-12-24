@@ -6,6 +6,7 @@ import { createClock } from "@/infrastructure/local/clock"
 import * as catalogRepository from "@/infrastructure/local/catalogRepository"
 import * as shoppingRepository from "@/infrastructure/local/shoppingRepository"
 import type { LocalStore } from "@/infrastructure/local/repository"
+import { flushPromises } from "@/test/settle"
 
 /**
  * リストへの追加の攻撃テスト（#293）
@@ -175,7 +176,8 @@ describe("リストへの追加の攻撃（ログイン中。#293）", () => {
     state.addItemToList.mockImplementation(async () => {
       inflight += 1
       maxInflight = Math.max(maxInflight, inflight)
-      await new Promise((r) => setTimeout(r, 1))
+      // 待たずに次を送る実装なら、この間に 2 件目が始まる
+      await flushPromises()
       inflight -= 1
       return { id: "li" }
     })

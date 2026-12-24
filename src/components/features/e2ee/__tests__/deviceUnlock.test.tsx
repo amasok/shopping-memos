@@ -73,7 +73,16 @@ async function openByLogin() {
   await server.prepare([prfOf(PASSKEY_A, 1)])
   keyVault.addPendingPrf(prfOf(PASSKEY_A, 1))
   await renderApp()
-  await waitFor(async () => expect(await deviceKeyStore.read(USER)).not.toBeNull())
+  // 端末への保存が終わると、PRF の値を捨てる。DB に鍵が見えただけで進むと、保存の後の確かめの前に
+  // 画面を閉じることになり、ログアウトとみなされて、置いた鍵が消える（#386）
+  await waitFor(() => expect(keyVault.getSnapshot().pendingPrfs).toHaveLength(0))
+  expect(await deviceKeyStore.read(USER)).not.toBeNull()
+}
+
+/** 開いた鍵の保存が終わり、解除の画面が閉じるまで待つ（DB に見えただけで画面を閉じてはいけないのは、openByLogin と同じ） */
+async function waitUntilOpened() {
+  await waitFor(() => expect(screen.queryByTestId("key-unlock")).toBeNull())
+  expect(openVault()).not.toBeNull()
 }
 
 beforeAll(polyfillDialog)
@@ -165,6 +174,8 @@ describe("24 時間の期限（パスキーで開いた端末）", () => {
 async function openFromSettings() {
   state.pathname = "/settings"
   await renderApp()
+  // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+  await waitFor(() => expect(screen.getByTestId("encryption-unlock")).toBeEnabled())
   await click("encryption-unlock")
   await screen.findByTestId("recovery-key-input")
 }
@@ -198,6 +209,8 @@ describe("復旧キーで開いた直後にパスキーの包みを送れない�
     state.pathname = "/settings"
     await renderApp()
     keyVault.addPendingPrf(prfOf(PASSKEY_A, 3))
+    // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+    await waitFor(() => expect(screen.getByTestId("encryption-add-passkey")).toBeEnabled())
     await click("encryption-add-passkey")
     server.api.addWrap.mockRejectedValueOnce(new TypeError("Failed to fetch"))
     await openByRecoveryKey(key)
@@ -240,7 +253,8 @@ describe("端末の決め方", () => {
     expect(screen.getByTestId("e2ee-error")).toHaveTextContent("暗号化の鍵を開くのには使えません")
     expect(openVault()).toBeNull()
     await click("unlock-offer-skip")
-    await waitFor(async () => expect((await deviceKeyStore.read(USER))?.method).toBe("persistent"))
+    await waitUntilOpened()
+    expect((await deviceKeyStore.read(USER))?.method).toBe("persistent")
 
     startEncryption()
     await reopenAfter(48 * HOUR)
@@ -320,7 +334,8 @@ describe("設定画面", () => {
     await renderApp()
     await screen.findByTestId("recovery-key-input")
     await openByRecoveryKey(key)
-    await waitFor(async () => expect((await deviceKeyStore.read(USER))?.accountKey).toBeDefined())
+    await waitUntilOpened()
+    expect((await deviceKeyStore.read(USER))?.accountKey).toBeDefined()
     state.passkeys = [{ id: "p1", name: "iPhone", credentialID: PASSKEY_A }]
     await reopenAfter(MINUTE)
     // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない

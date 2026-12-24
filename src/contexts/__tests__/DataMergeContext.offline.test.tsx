@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * "offline" の間は merge を始めない（#62 O9 の D1）
@@ -44,16 +45,9 @@ const guestData = vi.hoisted(() => ({
 vi.mock("@/lib/db/guestData", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/db/guestData")>()),
   clearGuestData: guestData.clearGuestData,
-  // ゲストの DB の読み書きは、このテストの疑似 DB（@/lib/db のモック）から読み、結果の反映は呼び出しだけを記録する
-  loadGuestDataForMerge: async () => {
-    const { db } = await import("@/lib/db")
-    return {
-      tags: await db.tags.toArray(),
-      items: await db.items.toArray(),
-      lists: await db.lists.toArray(),
-      listItems: await db.listItems.toArray(),
-    }
-  },
+  // ゲストの DB の代わりに state から読み、結果の反映は呼び出しだけを記録する。
+  // Promise の続きだけで進むので、merge が始まるなら flushPromises の間に必ず送る
+  loadGuestDataForMerge: async () => ({ tags: state.tags, items: state.items, lists: [], listItems: [] }),
   applyMergeOutcome: guestData.applyMergeOutcome,
   // ゲストの DB への書き込みの見張りは guestData.test.ts で確かめる。ここでは呼ばれたかと、知らせたときの動きを見る
   watchGuestWrites: guestData.watchGuestWrites,
@@ -137,7 +131,7 @@ describe("offline の間の merge（#62 O9）", () => {
     state.status = "offline"
     state.sessionKnown = false
     renderProvider()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await act(flushPromises)
     expect(state.mutateAsync).not.toHaveBeenCalled()
     expect(guestData.clearGuestData).not.toHaveBeenCalled()
     expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
@@ -158,7 +152,7 @@ describe("offline の間の merge（#62 O9）", () => {
     state.status = "offline"
     state.sessionKnown = false
     const { rerender } = renderProvider()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await act(flushPromises)
     expect(state.mutateAsync).not.toHaveBeenCalled()
     state.status = "authenticated"
     state.sessionKnown = true

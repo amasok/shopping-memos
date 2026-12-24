@@ -123,7 +123,10 @@ describe("v11 → v12 の移行（#299 の段階 4）", () => {
     const database = new ShoppingMemosDB(`wait-${crypto.randomUUID()}`, () => waiting)
     const counted = vi.fn()
     const count = database.items.count().then(counted)
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    // 待つもののない DB で、後から始めた同じ読み込みが終わるまで待つ（待たずに開いていれば、先に読み終えている）
+    const other = new ShoppingMemosDB(`no-wait-${crypto.randomUUID()}`)
+    await other.items.count()
+    await other.delete()
     expect(database.isOpen()).toBe(false)
     expect(counted).not.toHaveBeenCalled()
     finish()
