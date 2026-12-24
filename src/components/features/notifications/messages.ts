@@ -106,7 +106,11 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
       "心当たりがなければ、そのトークンを取り消し、すべての端末からログアウトして、復旧キーを作り直してください。",
     opens: "/settings",
   },
-  mcp_token_revoked: { text: "外部のエージェントのトークンが取り消されました", opens: "/settings" },
+  mcp_token_revoked: {
+    text: "外部のエージェントのトークンが取り消されました",
+    detail: "心当たりがなければ、すべての端末からログアウトしてください。",
+    opens: "/settings",
+  },
 }
 
 /** この版の画面が文を持つ種類か。新しいサーバーが足した種類は、前の版の画面では出せない */

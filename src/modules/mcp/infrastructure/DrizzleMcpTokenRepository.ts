@@ -148,17 +148,20 @@ export class DrizzleMcpTokenRepository implements McpTokenRepository {
   }
 }
 
-/**
- * 期限の切れたトークンの包みを消し、期限から 30 日たった行を消す（日ごとの掃除）。どの環境のものも対象。
- * 取り消しや退会が押さえている行は、待たずに飛ばす（次の日にまた試す）
- */
-export async function purgeExpiredMcpTokens(db: Pick<Db, "delete" | "update">, now: Date): Promise<void> {
-  const unlocked = (condition: SQL | undefined) =>
-    sql`${mcpTokens.id} IN (SELECT ${mcpTokens.id} FROM ${mcpTokens} WHERE ${condition} FOR UPDATE SKIP LOCKED)`
+// 日ごとの掃除。どの環境のものも対象にし、取り消しや退会が押さえている行は、待たずに飛ばす（次の日にまた試す）
+const unlocked = (condition: SQL | undefined) =>
+  sql`${mcpTokens.id} IN (SELECT ${mcpTokens.id} FROM ${mcpTokens} WHERE ${condition} FOR UPDATE SKIP LOCKED)`
+
+/** 期限の切れたトークンの包みを消す。行は、一覧に「期限切れ」と出すために残す */
+export async function clearExpiredMcpWraps(db: Pick<Db, "update">, now: Date): Promise<void> {
   await db
     .update(mcpTokens)
     .set({ wrappedDataKey: null })
     .where(unlocked(and(lt(mcpTokens.expiresAt, now), isNotNull(mcpTokens.wrappedDataKey))))
+}
+
+/** 期限から 30 日たった行を消す */
+export async function purgeExpiredMcpTokens(db: Pick<Db, "delete">, now: Date): Promise<void> {
   await db
     .delete(mcpTokens)
     .where(unlocked(lt(mcpTokens.expiresAt, new Date(now.getTime() - EXPIRED_MCP_TOKEN_RETENTION_MS))))

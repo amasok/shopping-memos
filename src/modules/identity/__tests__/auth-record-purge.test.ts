@@ -59,7 +59,7 @@ beforeEach(() => {
 afterEach(() => log.mockRestore())
 
 describe("認証の記録の掃除", () => {
-  it("9 つの表を 1 つずつ消す", async () => {
+  it("9 つの表を 1 つずつ掃除する", async () => {
     const { db, deleted } = fakeDb()
     await purgeAuthRecords(db, NOW)
     expect(deleted).toEqual(TABLES)

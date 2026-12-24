@@ -10,7 +10,11 @@ import { SEARCH_SCAN_ROWS, createListItemsTool } from "../listItemsTool"
 let key: ValueKey
 let page: McpItemPage
 const read = vi.fn(async (_userId: string, query: McpItemQuery) => ({ ...page, rows: page.rows.slice(0, query.limit) }))
-const withDataKey = vi.fn(<T>(work: (key: ValueKey) => Promise<T>) => work(key))
+const opened = vi.fn()
+const withDataKey = <T>(work: (key: ValueKey) => Promise<T>) => {
+  opened()
+  return work(key)
+}
 const tool = createListItemsTool({ read })
 
 const id = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`
@@ -73,7 +77,7 @@ describe("list_items", () => {
     expect(refused).toHaveProperty("message", expect.stringContaining("アプリを開いて、暗号化を済ませて"))
     page = { ...page, migrated: true, generation: 2 }
     expect(await call()).toMatchObject({ ok: false, code: "key_changed" })
-    expect(withDataKey).not.toHaveBeenCalled()
+    expect(opened).not.toHaveBeenCalled()
   })
 
   it("読めない商品は並べず、数だけ返す（別の行・別の版・グループの鍵・平文・壊れた値）", async () => {

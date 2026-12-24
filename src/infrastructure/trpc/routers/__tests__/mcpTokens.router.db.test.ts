@@ -286,7 +286,7 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
   })
 
   it("期限が切れた包みは消え、行は 30 日の間だけ残る", async () => {
-    const { purgeExpiredMcpTokens } = await import("@/modules/mcp/infrastructure/DrizzleMcpTokenRepository")
+    const { purgeAuthRecords } = await import("@/modules/identity/infrastructure/authRecordPurge")
     const userId = await newUser()
     const now = new Date()
     const at = (ms: number) => ({ expiresAt: new Date(now.getTime() + ms) })
@@ -294,7 +294,7 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
     await change(active.id, at(1000))
     await change(expired.id, at(-1000))
     await change(old.id, at(-30 * DAY - 1000))
-    await purgeExpiredMcpTokens(db, now)
+    await purgeAuthRecords(db, now)
     const rows = new Map((await rowsOf(userId)).map((row) => [row.id, row.wrappedDataKey]))
     expect(rows).toEqual(
       new Map([

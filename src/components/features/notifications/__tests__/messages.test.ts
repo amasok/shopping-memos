@@ -80,7 +80,7 @@ describe("お知らせの文（#376）", () => {
   it("2 行目は、安全の種類と、読めなくなるおそれにだけある", () => {
     const withDetail = NOTIFICATION_KINDS.filter((kind) => noticeDetail(kind) !== null)
     const safety = NOTIFICATION_KINDS.filter((kind) => noticeHref(kind, null) === "/settings")
-    expect(safety).toHaveLength(11)
+    expect(safety).toHaveLength(13)
     expect(withDetail.sort()).toEqual([...safety, "group_key_loss"].sort())
   })
 })

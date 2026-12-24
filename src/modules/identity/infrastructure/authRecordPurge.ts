@@ -5,7 +5,7 @@ import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { authRecordViews, authSessions, authVerifications, loginEvents } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { purgeExpiredEmailInvites, purgeExpiredQrInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
-import { purgeExpiredMcpTokens } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
+import { clearExpiredMcpWraps, purgeExpiredMcpTokens } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
 import { purgeExpiredNotifications } from "@/modules/notifications/infrastructure/DrizzleNotificationRepository"
 import { accountDeletionEnvironment } from "../domain/services/accountDeletionPolicy"
 import { AUTH_RECORD_VIEW_RETENTION_MS, LOGIN_HISTORY_POLICY } from "../domain/services/loginHistoryPolicy"
@@ -40,6 +40,7 @@ export async function purgeAuthRecords(db: Db, now: Date): Promise<void> {
     ["グループの招待", () => purgeExpiredEmailInvites(db, now)],
     ["グループの QR", () => purgeExpiredQrInvites(db, now)],
     ["お知らせ", () => purgeExpiredNotifications(db, now)],
+    ["外部のエージェントの包み", () => clearExpiredMcpWraps(db, now)],
     ["外部のエージェントのトークン", () => purgeExpiredMcpTokens(db, now)],
     // 時間がかかりうるので最後にする
     [
