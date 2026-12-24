@@ -2,7 +2,7 @@
 
 Issue: #376（https://github.com/amasok/shopping-memos/issues/376）
 
-**状態: 承認待ち。**
+**状態: 承認済み（2026-12-24）。**
 
 ## Why
 
