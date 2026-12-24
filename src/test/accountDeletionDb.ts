@@ -8,13 +8,18 @@ import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
 const DAY = 24 * 60 * 60 * 1000
 
-export const TEST_ENVIRONMENT = "local"
+/**
+ * 同時に動くほかのテストファイルの掃除（purgeAuthRecords。環境は local）に、期限を過ぎた申し込みを実行されないように、
+ * どの環境でもない値にする。掃除そのもののテストは、ファイルごとに別の値を渡す
+ */
+export const TEST_ENVIRONMENT = "test-execution"
 
 export type RowIds = { item: string; tag: string; list: string; listItem: string }
 
-export function createAccountDeletions(db: DrizzleDB) {
+export function createAccountDeletions(db: DrizzleDB, environment = TEST_ENVIRONMENT) {
   const one = async <T,>(rows: PromiseLike<T[]>) => (await rows)[0] as T | undefined
   return {
+    environment,
     /** 期限を過ぎた申し込みを置く */
     async request(
       userId: string,
@@ -28,12 +33,12 @@ export function createAccountDeletions(db: DrizzleDB) {
         executeAfter: new Date(now - DAY),
         groupChoices: choices,
         warnedGroupIds: [],
-        environment: TEST_ENVIRONMENT,
+        environment,
         ...over,
       })
     },
     execute: (userId: string, now = new Date(), clock?: () => number) =>
-      executeAccountDeletion(db, userId, { now, environment: TEST_ENVIRONMENT, clock }),
+      executeAccountDeletion(db, userId, { now, environment, clock }),
     requestOf: (userId: string) =>
       one(db.select().from(schema.accountDeletions).where(eq(schema.accountDeletions.userId, userId))),
     async exists(userId: string): Promise<boolean> {

@@ -41,21 +41,43 @@ export function createUserNotifier(deps: UserNotifierDeps) {
     )
   }
 
+  async function send(label: string, findEmail: () => Promise<string | null>, notice: EmailNotice): Promise<void> {
+    const email = await findEmail()
+    if (!email) return
+    // 本人への通知を、送信数の記録・監視より優先する（記録か確認が DB のエラーで失敗しても送る。#250）
+    try {
+      await deps.otpEvents.recordPasskeyNotified(email, now())
+      await checkSendVolume()
+    } catch (error) {
+      console.error(`[auth] ${label}の記録か送信数の確認に失敗しました: ${safeErrorSummary(error)}`)
+    }
+    await deps.emailSender.sendNotice({ to: email, notice })
+  }
+
   /** 本人への通知。送信数の監視に数える。宛先は送るときに引く（なければ送らない） */
   async function notifyUser(label: string, findEmail: () => Promise<string | null>, notice: EmailNotice): Promise<void> {
+    await runDetached(`${label}の送信`, () => send(label, findEmail, notice))
+  }
+
+  /**
+   * 何人かへの同じ通知（#360）。1 人に 1 通ずつ順に送り（宛先をまとめない。送信サービスの 1 秒ごとの上限も避ける）、
+   * 1 人に送れなくても次へ進む
+   */
+  async function notifyUsers(
+    label: string,
+    findEmails: readonly (() => Promise<string | null>)[],
+    notice: EmailNotice
+  ): Promise<void> {
     await runDetached(`${label}の送信`, async () => {
-      const email = await findEmail()
-      if (!email) return
-      // 本人への通知を、送信数の記録・監視より優先する（記録か確認が DB のエラーで失敗しても送る。#250）
-      try {
-        await deps.otpEvents.recordPasskeyNotified(email, now())
-        await checkSendVolume()
-      } catch (error) {
-        console.error(`[auth] ${label}の記録か送信数の確認に失敗しました: ${safeErrorSummary(error)}`)
+      for (const findEmail of findEmails) {
+        try {
+          await send(label, findEmail, notice)
+        } catch (error) {
+          console.error(`[auth] ${label}の送信に失敗しました: ${safeErrorSummary(error)}`)
+        }
       }
-      await deps.emailSender.sendNotice({ to: email, notice })
     })
   }
 
-  return { runDetached, checkSendVolume, notifyUser }
+  return { runDetached, checkSendVolume, notifyUser, notifyUsers }
 }

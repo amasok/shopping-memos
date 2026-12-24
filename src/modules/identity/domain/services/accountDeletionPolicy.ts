@@ -1,4 +1,4 @@
-import type { GroupChoice } from "@/shared/schemas/accountDeletion"
+import { ACCOUNT_DELETION_ERRORS, type AccountDeletionErrorCode, type GroupChoice } from "@/shared/schemas/accountDeletion"
 
 /** 退会の決まり（#360 の design D1〜D5）。純粋関数だけを置く */
 
@@ -76,4 +76,45 @@ export function shouldPostpone(
   warnedGroupIds: readonly string[]
 ): boolean {
   return group.outcome !== "delete" && group.isLastKeyHolder && !warnedGroupIds.includes(group.groupId)
+}
+
+/** 申し込む時の、本人がメンバーであるグループ */
+export interface DepartingGroup {
+  groupId: string
+  isOwner: boolean
+  /** 本人を除いた今のメンバー */
+  otherMemberIds: readonly string[]
+  isLastKeyHolder: boolean
+}
+
+/** 残るグループのうち、本人が鍵を持つ最後の人で、残る人が読めなくなりうるもの */
+export function findKeyLossGroups<T extends DepartingGroup>(groups: readonly T[], choices: readonly GroupChoice[]): T[] {
+  return groups.filter((group) => {
+    const choice = choices.find(({ groupId }) => groupId === group.groupId)
+    const outcome = decideGroupOutcome({ isOwner: group.isOwner, otherMemberCount: group.otherMemberIds.length, choice })
+    return outcome !== "delete" && group.isLastKeyHolder
+  })
+}
+
+/** 申し込みを断る理由。なければ null。オーナーでないグループの中のことは、どの理由にも出さない */
+export function findRequestProblem(
+  groups: readonly DepartingGroup[],
+  { choices, confirmedKeyLossGroupIds }: { choices: readonly GroupChoice[]; confirmedKeyLossGroupIds: readonly string[] }
+): AccountDeletionErrorCode | null {
+  const chosenIds = new Set(choices.map(({ groupId }) => groupId))
+  if (chosenIds.size !== choices.length) return ACCOUNT_DELETION_ERRORS.choiceDuplicated
+  const owned = new Map(groups.filter(({ isOwner }) => isOwner).map((group) => [group.groupId, group]))
+  if (choices.some(({ groupId }) => !owned.has(groupId))) return ACCOUNT_DELETION_ERRORS.groupNotOwned
+  const hasStranger = choices.some(
+    (choice) => choice.action === "transfer" && !owned.get(choice.groupId)?.otherMemberIds.includes(choice.successorId)
+  )
+  if (hasStranger) return ACCOUNT_DELETION_ERRORS.successorNotMember
+  const isMissing = [...owned.values()].some(
+    ({ groupId, otherMemberIds }) => otherMemberIds.length > 0 && !chosenIds.has(groupId)
+  )
+  if (isMissing) return ACCOUNT_DELETION_ERRORS.choiceMissing
+  const isUnconfirmed = findKeyLossGroups(groups, choices).some(
+    ({ groupId }) => !confirmedKeyLossGroupIds.includes(groupId)
+  )
+  return isUnconfirmed ? ACCOUNT_DELETION_ERRORS.keyLossUnconfirmed : null
 }

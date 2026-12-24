@@ -68,4 +68,25 @@ describe("利用者の ID での通知の失敗", () => {
     await notify()
     expect(m.sendNotice).toHaveBeenCalledExactlyOnceWith({ to: EMAIL, notice: { kind: "e2ee-recovery-replaced" } })
   })
+
+  it("もういない利用者には、DB を引かずに渡したアドレスへ送り、送れなくても投げず、ログに宛先を出さない（#360）", async () => {
+    const { notifyByEmail } = await import("../notifyUserById")
+    const notice = { kind: "account-deletion-executed" } as const
+    m.sendNotice.mockRejectedValue(boom())
+    await expect(notifyByEmail(EMAIL, "通知", notice)).resolves.toBeUndefined()
+    await vi.waitFor(() => expect(log).toHaveBeenCalled())
+    expect(m.sendNotice).toHaveBeenCalledExactlyOnceWith({ to: EMAIL, notice })
+    expect(m.select).not.toHaveBeenCalled()
+    expect(log.mock.calls.flat().join("\n")).not.toContain(EMAIL)
+  })
+
+  it("何人かへの通知は、1 人の宛先を読めなくても残りに送る（#360）", async () => {
+    const { notifyUsersById } = await import("../notifyUserById")
+    const notice = { kind: "group-key-loss", executeAfter: new Date() } as const
+    m.select.mockRejectedValueOnce(boom())
+    await expect(notifyUsersById(["u1", "u2"], "通知", notice)).resolves.toBeUndefined()
+    await vi.waitFor(() => expect(m.sendNotice).toHaveBeenCalledExactlyOnceWith({ to: EMAIL, notice }))
+    expect(m.select).toHaveBeenCalledTimes(2)
+    expect(log.mock.calls.flat().join("\n")).not.toContain(EMAIL)
+  })
 })

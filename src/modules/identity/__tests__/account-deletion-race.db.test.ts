@@ -400,7 +400,8 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       },
     })
     const { executeAccountDeletion } = await import("../infrastructure/accountDeletionExecution")
-    await expect(executeAccountDeletion(racing, user, { now: new Date(), environment: "local" })).rejects.toThrow("続けて増えた")
+    const options = { now: new Date(), environment: deletions.environment }
+    await expect(executeAccountDeletion(racing, user, options)).rejects.toThrow("続けて増えた")
     expect(attempts).toBe(5)
     expect(await deletions.exists(user)).toBe(true)
     expect(await deletions.requestOf(user)).toBeDefined()

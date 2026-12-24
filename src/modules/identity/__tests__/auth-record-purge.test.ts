@@ -25,10 +25,12 @@ const TABLES = [
   "group_qr_invites",
 ]
 
-/** delete した表の名前を記録する偽の DB。failing の表では DB のエラーになる */
-function fakeDb(failing: string[] = []) {
+/** delete した表の名前を記録する偽の DB。failing の表では DB のエラーになる。期限を過ぎた退会（#360）は due 人 */
+function fakeDb(failing: string[] = [], due = 0) {
   const deleted: string[] = []
+  const users = Array.from({ length: due }, (_, i) => ({ userId: `departing-${i}` }))
   const db = {
+    select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => users }) }) }) }),
     transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
     delete(table: Table) {
       const name = getTableName(table)
@@ -65,6 +67,16 @@ describe("認証の記録の掃除", () => {
     expect(deleted).toEqual(TABLES)
     expect(log).toHaveBeenCalledTimes(3)
     expect(JSON.stringify(log.mock.calls)).not.toContain("203.0.113.5")
+  })
+
+  it("退会（#360）は、期限を過ぎた記録を消した後に実行し、失敗しても投げない", async () => {
+    const { db, deleted } = fakeDb([], 1)
+    await expect(purgeAuthRecords(db, NOW)).resolves.toBeUndefined()
+    expect(deleted).toEqual(TABLES)
+    // 偽の DB では実行できない。だれの退会かは、ログに出さない
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(String(log.mock.calls[0][0])).toContain("退会の実行に失敗しました")
+    expect(String(log.mock.calls[0][0])).not.toContain("departing-0")
   })
 
   it("1 日に 1 回まで流す（ログインと同期で同じ回数を使い、DB が違えば別に数える）", async () => {

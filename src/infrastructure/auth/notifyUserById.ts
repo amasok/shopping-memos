@@ -28,21 +28,32 @@ function getNotifier() {
   return notifier
 }
 
-/**
- * 利用者に通知のメールを送る（認証の API の外から使う。#299）。宛先は送るときにだけ復号して使う。
- * 済んだ変更の後に呼ぶので、失敗しても投げない（ログに出すだけ）
- */
-export async function notifyUserById(userId: string, label: string, notice: EmailNotice): Promise<void> {
+async function findEmailOf(userId: string): Promise<string | null> {
+  const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1)
+  return normalizeEmail(user?.email)
+}
+
+/** 済んだ変更の後に呼ぶので、失敗しても投げない（ログに出すだけ） */
+async function withoutThrowing(label: string, work: () => Promise<void>): Promise<void> {
   try {
-    await getNotifier().notifyUser(
-      label,
-      async () => {
-        const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1)
-        return normalizeEmail(user?.email)
-      },
-      notice
-    )
+    await work()
   } catch (error) {
     console.error(`[auth] ${label}を送れませんでした: ${safeErrorSummary(error)}`)
   }
+}
+
+/** 利用者に通知のメールを送る（認証の API の外から使う。#299）。宛先は送るときにだけ復号して使う。失敗しても投げない */
+export async function notifyUserById(userId: string, label: string, notice: EmailNotice): Promise<void> {
+  await withoutThrowing(label, () => getNotifier().notifyUser(label, () => findEmailOf(userId), notice))
+}
+
+/** 何人かの利用者に、同じ通知を 1 人 1 通ずつ順に送る（#360）。失敗しても投げない */
+export async function notifyUsersById(userIds: readonly string[], label: string, notice: EmailNotice): Promise<void> {
+  const findEmails = userIds.map((userId) => () => findEmailOf(userId))
+  await withoutThrowing(label, () => getNotifier().notifyUsers(label, findEmails, notice))
+}
+
+/** もういない利用者に、消す前に読んでおいたアドレスで通知を送る（退会の完了。#360）。失敗しても投げない */
+export async function notifyByEmail(email: string, label: string, notice: EmailNotice): Promise<void> {
+  await withoutThrowing(label, () => getNotifier().notifyUser(label, async () => normalizeEmail(email), notice))
 }

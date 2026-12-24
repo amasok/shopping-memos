@@ -10,6 +10,8 @@ const NOW = new Date("2026-12-22T03:00:00.000Z")
 function fakeDb() {
   let deletes = 0
   const db = {
+    // 期限を過ぎた退会（#360）はない
+    select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [] }) }) }) }),
     transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
     delete: () => ({
       where() {
