@@ -44,6 +44,14 @@ const READ_LIMIT_PER_IP = 500
 /** 最新の sent の後の attempted（1 つのコードの 3 回の判定用。ロックの中で記録するので 3 件を超えない） */
 const READ_LIMIT_ATTEMPTS_ON_CODE = 100
 
+/**
+ * 数える記録の期間。now はロックを待つ前の時刻で、サーバーごとの時計もずれるので、先にロックを取った要求の記録が
+ * now より後でも数える（上限を同時の要求の分だけ超えないように。#340）
+ */
+function windowAround(now: Date, windowMs: number): { since: Date; until: Date } {
+  return { since: new Date(now.getTime() - windowMs), until: new Date(now.getTime() + windowMs) }
+}
+
 /** 保持期間（30 日）を過ぎた記録を消す。消した件数を返す。HMAC の鍵が要らないので、期限の掃除（authRecordPurge）でも使う */
 export async function purgeExpiredOtpEvents(db: Db, now: Date): Promise<number> {
   const cutoff = new Date(now.getTime() - OTP_POLICY.retentionMs)
@@ -190,7 +198,7 @@ export class OtpEventRepository {
    * 合わせて数える
    */
   async checkAlert(now: Date = new Date()): Promise<{ alert: boolean; sentLast24h: number }> {
-    const since = new Date(now.getTime() - OTP_POLICY.windowMs)
+    const { since, until } = windowAround(now, OTP_POLICY.windowMs)
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('otp-events:alert', 0))`)
       const [sent] = await tx
@@ -200,15 +208,15 @@ export class OtpEventRepository {
           and(
             inArray(otpEvents.kind, ["sent", "passkey_notified", "group_invite_sent"]),
             gt(otpEvents.createdAt, since),
-            lte(otpEvents.createdAt, now)
+            lte(otpEvents.createdAt, until)
           )
         )
       const sentLast24h = sent?.n ?? 0
       const [last] = await tx
         .select({ createdAt: otpEvents.createdAt })
         .from(otpEvents)
-        // 判定の時刻より後の行は見ない（本番ではない。テストで時計を進めたときに混ざらないように）
-        .where(and(eq(otpEvents.kind, "alerted"), isNull(otpEvents.emailHash), lte(otpEvents.createdAt, now)))
+        // 期間より先の行は見ない（本番ではない。テストで時計を進めたときに混ざらないように）
+        .where(and(eq(otpEvents.kind, "alerted"), isNull(otpEvents.emailHash), lte(otpEvents.createdAt, until)))
         .orderBy(desc(otpEvents.createdAt))
         .limit(1)
       if (!shouldAlert({ sentLast24h, lastAlertedAt: last?.createdAt, now })) return { alert: false, sentLast24h }
@@ -260,10 +268,7 @@ export class OtpEventRepository {
     const recipientHash = this.hashEmail(recipient)
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('otp-events:group-invite', 0))`)
-      const { windowMs } = GROUP_INVITE_MAIL_POLICY
-      const since = new Date(now.getTime() - windowMs)
-      // now はロックを待つ前の時刻で、サーバーごとの時計もずれる。先にロックを取った要求の記録が now より後でも数える
-      const until = new Date(now.getTime() + windowMs)
+      const { since, until } = windowAround(now, GROUP_INVITE_MAIL_POLICY.windowMs)
       const countOf = async (kind: OtpEventKind, condition?: SQL) => {
         const [row] = await tx
           .select({ n: count() })
@@ -290,11 +295,11 @@ export class OtpEventRepository {
     ip: string,
     now: Date
   ): Promise<{ userCount: number; ipCount: number }> {
-    const since = new Date(now.getTime() - PASSKEY_POLICY.windowMs)
+    const { since, until } = windowAround(now, PASSKEY_POLICY.windowMs)
     const registered = and(
       eq(otpEvents.kind, "passkey_registered"),
       gt(otpEvents.createdAt, since),
-      lte(otpEvents.createdAt, now)
+      lte(otpEvents.createdAt, until)
     )
     const [byUser] = await db
       .select({ n: count() })
