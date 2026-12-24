@@ -91,6 +91,23 @@ describe("useTagInput", () => {
     expect(onPick).not.toHaveBeenCalled()
   })
 
+  it("作り終わって描き直される前にもう一度押されても 2 つ作らず、次の入力ではまた作れる", async () => {
+    const { result, type } = setup()
+    type("お菓子")
+    // 描き直される前の add を続けて呼ぶ
+    const { add } = result.current
+    await act(async () => {
+      await add()
+      await add()
+    })
+    expect(h.createTag).toHaveBeenCalledTimes(1)
+
+    type("飲み物")
+    await act(() => result.current.add())
+    expect(h.createTag).toHaveBeenLastCalledWith({ name: "飲み物", groupId: undefined })
+    expect(h.createTag).toHaveBeenCalledTimes(2)
+  })
+
   it("作っている間に閉じて開き直した入力は、作り終わっても閉じない", async () => {
     const finish = pendingCreate()
     const { result, type } = setup()

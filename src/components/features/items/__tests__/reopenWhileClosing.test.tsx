@@ -9,6 +9,8 @@ import type { ShoppingItem, Tag } from "@/lib/db"
  * タイマーは止めておき、閉じ終わる前であることを確かにする
  */
 const h = vi.hoisted(() => ({
+  user: null as { id: string } | null,
+  groups: [] as { id: string; name: string }[],
   tags: [] as Tag[],
   createItem: vi.fn(),
   updateItem: vi.fn(),
@@ -18,12 +20,12 @@ const h = vi.hoisted(() => ({
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/components/features/groups/GroupSelector", () => ({ GroupSelector: () => null }))
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null }) }))
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: h.user }) }))
 vi.mock("@/contexts/GroupContext", () => ({
   useGroup: () => ({ selectedGroupId: undefined, setSelectedGroupId: vi.fn() }),
 }))
 vi.mock("@/hooks/data", () => ({
-  useGroups: () => ({ groups: [], isLoading: false }),
+  useGroups: () => ({ groups: h.groups, isLoading: false }),
   useTags: () => ({ tags: h.tags, isLoading: false }),
   useItems: () => ({ items: [], isLoading: false }),
   useItemMutations: () => ({ createItem: h.createItem, updateItem: h.updateItem, deleteItem: vi.fn() }),
@@ -52,6 +54,8 @@ const type = (target: HTMLElement, value: string) => fireEvent.change(target, { 
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  h.user = null
+  h.groups = []
   h.tags = []
   h.createItem.mockReset().mockResolvedValue({ id: "new" })
   h.updateItem.mockReset().mockResolvedValue({ id: "i1" })
@@ -98,6 +102,22 @@ describe("商品のシートを閉じる途中に開き直す", () => {
     await click(screen.getByTestId("item-add-close"))
     expect(h.createItem).toHaveBeenCalledTimes(2)
     expect(h.createItem).toHaveBeenLastCalledWith(expect.objectContaining({ name: "卵", memo: undefined }))
+  })
+
+  it("別の共有先に追加したあとも、始めの共有先に戻る", async () => {
+    h.user = { id: "u" }
+    h.groups = [{ id: "g1", name: "家族" }]
+    render(<ItemSheet />)
+    await click(screen.getByText("新しく"))
+    await click(screen.getByRole("button", { name: "家族" }))
+    type(screen.getByTestId("item-name-input"), "牛乳")
+    await click(screen.getByTestId("item-add-close"))
+    expect(h.createItem).toHaveBeenLastCalledWith(expect.objectContaining({ groupId: "g1" }))
+
+    await click(screen.getByText("新しく"))
+    type(screen.getByTestId("item-name-input"), "卵")
+    await click(screen.getByTestId("item-add-close"))
+    expect(h.createItem).toHaveBeenLastCalledWith(expect.objectContaining({ name: "卵", groupId: undefined }))
   })
 
   it.each(["牛乳を編集", "卵を編集"])("更新したあとの「%s」でも更新を押せる", async (next) => {
@@ -149,6 +169,23 @@ describe("リストに商品を足すシートを閉じる途中に開き直す"
     expect(screen.getByTestId("item-selector-submit")).toBeEnabled()
     await click(screen.getByTestId("item-selector-submit"))
     expect(onSubmit).toHaveBeenCalledTimes(2)
+  })
+
+  it("新規入力の商品も、閉じる途中の押し直しや開き直しで二重に送らない", async () => {
+    const onSubmit = vi.fn(async () => {})
+    render(<SelectorSheet onSubmit={onSubmit} />)
+    await click(screen.getByText("開く"))
+    await click(screen.getByTestId("tab-new"))
+    type(screen.getByPlaceholderText("例: 牛乳"), "パン")
+    await click(screen.getByRole("button", { name: "リストに追加" }))
+    type(screen.getByPlaceholderText("例: 牛乳"), "バター")
+    await click(screen.getByTestId("item-selector-submit"))
+    await click(screen.getByTestId("item-selector-submit"))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+
+    await click(screen.getByText("開く"))
+    expect(screen.queryByText(/新しく追加する商品/)).toBeNull()
+    expect(screen.getByTestId("item-selector-submit")).toBeDisabled()
   })
 })
 

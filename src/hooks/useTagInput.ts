@@ -34,6 +34,8 @@ export function useTagInput(
   const rule = useFieldRule("tagName")
   // session は入力を閉じるたびに変わる番号。作成を待つ間に閉じて開き直した入力を、終わったときに閉じないために使う
   const [input, setInput] = useState({ isOpen: false, name: "", session: 0 })
+  // タグを作り終えた入力の session。1 つの入力からは 1 つしか作らない
+  const createdSession = useRef<number | null>(null)
 
   // タグの作成を待つ間にグループが変わったかを見るため、今のグループを控える (#263)
   const groupIdRef = useRef(groupId)
@@ -60,10 +62,13 @@ export function useTagInput(
       return
     }
 
+    // 作り終わってから入力が閉じた画面に描き直されるまでの間に、もう一度押された (#388)
+    if (createdSession.current === input.session) return
     if (!rule.check(name)) return
     try {
       const created = await run(() => createTag({ name, groupId }))
       if (created === null) return
+      createdSession.current = input.session
       // 作っている間にグループが変わったら、前のグループのタグは選ばない (#263)
       if (groupIdRef.current === groupId) onPick?.({ id: created.id, name })
     } catch (error) {
