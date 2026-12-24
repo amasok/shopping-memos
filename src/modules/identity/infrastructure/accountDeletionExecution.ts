@@ -81,7 +81,7 @@ interface GroupPlan {
 
 /** 期限を過ぎた 1 人分の退会を実行する。失敗したら例外にし、何も変えない（次の掃除でやり直す） */
 export async function executeAccountDeletion(
-  db: Pick<DrizzleDB, "transaction">,
+  db: Pick<DrizzleDB, "transaction" | "select" | "delete">,
   userId: string,
   options: AccountDeletionOptions
 ): Promise<AccountDeletionResult> {

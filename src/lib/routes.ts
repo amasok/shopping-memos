@@ -13,6 +13,9 @@ export const PAGE_QUERY = {
 /** Service Worker が無視するクエリ名の一覧 */
 export const CLIENT_ONLY_QUERY_NAMES: readonly string[] = Object.values(PAGE_QUERY).flatMap((names) => Object.values(names))
 
+/** お知らせの画面。プッシュ通知を押したときに、Service Worker と画面の両方が使う（#376） */
+export const NOTICES_PATH = "/notifications"
+
 /** リスト詳細の URL。静的ルート（プリキャッシュできる）に ID をクエリで渡す */
 export function listDetailHref(listId: string): string {
   return `/lists/detail?${PAGE_QUERY.listDetail.id}=${encodeURIComponent(listId)}`

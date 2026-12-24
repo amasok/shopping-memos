@@ -91,8 +91,12 @@ const GUARDS: Record<string, Guards> = {
   "accountDeletion.cancel": ["login", "required", null],
   "accountDeletion.groupNotice": ["login", null, null],
 
-  "notifications.list": ["login", null, null],
+  "notifications.list": ["login", "optional", null],
   "notifications.markRead": ["login", "required", null],
+  "notifications.pushConfig": ["login", null, null],
+  "notifications.registerPush": ["login", "required", "pushRegister/user"],
+  // 前の利用者の登録を今の利用者が消すので、利用者を照合しない
+  "notifications.releasePush": ["login", null, null],
 }
 
 const ME = "user-1"

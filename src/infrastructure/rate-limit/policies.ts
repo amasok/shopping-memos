@@ -49,6 +49,16 @@ export const policies = {
    */
   groupKeyLossPerGroup: createLimiter({ name: "groupKeyLossGroup", limit: 1, windowSec: 86400, store: "redis-or-memory" }),
   groupKeyLossPerRequester: createLimiter({ name: "groupKeyLossUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /** notifications.registerPush: ユーザーごとに 1 時間 60 回（#376）。起動のたびに 1 回呼ぶ */
+  pushRegister: createLimiter({ name: "pushRegister", limit: 60, windowSec: 3600, store: "redis-or-memory" }),
+  /**
+   * グループのお知らせのプッシュ（#376 の design D7）: 相手・種類・グループごとに 6 時間に 1 回、相手ごとに 24 時間 20 回。
+   * 申し込みや招待のくり返しで、相手の端末を鳴らし続けさせない。超えた分は、アプリの中のお知らせにだけ残る
+   */
+  pushGroupPerKind: createLimiter({ name: "pushGroupKind", limit: 1, windowSec: 21600, store: "redis-or-memory" }),
+  pushGroupPerUser: createLimiter({ name: "pushGroupUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /** 安全のお知らせのプッシュ: 相手ごとに 24 時間 20 回。他人の出来事で使い切られないよう、グループの枠とは別に数える */
+  pushSafetyPerUser: createLimiter({ name: "pushSafetyUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

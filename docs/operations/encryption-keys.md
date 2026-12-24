@@ -129,6 +129,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
   - コードの送信と照合の回数・ロック・パスキーの登録の回数は、数え直しになる（24 時間ぶん）
   - 送ったばかりで、まだ入れていないコードは使えなくなる（送り直してもらう）。途中のパスキーの登録やログインもやり直しになる
   - `email_hash` も変わるので、入れ替えの前の `otp_events` は調査用の API（`docs/operations/auth-investigation.md`）で引けなくなる。調査の途中なら、先に見ておく
+  - プッシュの登録（#376）の照合の値が合わなくなり、同じ端末が 2 件になって、オフにしても古い登録が残る。Redeploy の直後に `DELETE FROM push_subscriptions;` を流す（オンにした端末は、次にアプリを開いたときに登録し直される）
 - `EMAIL_LOOKUP_KEY` は入れ替えを予定しない（入れ替えるには、新旧の鍵で引くコードと `email_hash` の計算し直しが別に要る）。退会した人のログイン履歴（90 日）とその閲覧の記録（365 日）は、アドレスを持たずにこの HMAC だけで残しているので計算し直せず、入れ替えの前に退会した人の分は調査用の API で引けなくなる（#360）
 
 ## 7. 後始末
@@ -320,3 +321,57 @@ Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
 ### 9.3 切り方
 
 `off` にして Redeploy する。効き目と、戻せるデプロイの範囲は `rollback.md` の 1.7。
+
+## 10. プッシュ通知の鍵（VAPID。#376）
+
+`VAPID_PUBLIC_KEY`（65 バイト）と `VAPID_PRIVATE_KEY`（32 バイト）は、配信元に「このアプリが送った」と示す鍵の組で、どちらも base64url。公開鍵はブラウザに渡すので秘密ではない。秘密鍵は Sensitive にする。
+
+- **Production と Preview は、必ず別の組にする。** 列の暗号化の鍵（1）とは逆。Preview の DB は本番から作るので、同じ鍵だと、設定を誤ったときに Preview から本番の端末へ送れてしまう
+- 2 つともないか、片方だけ・形が違う・組が合わないときは、プッシュだけが使えない。サイトは止まらず、設定に「通知」が出ない。2 つともないときのほかは、ログに鍵が正しくないと出る（値は出ない）
+
+### 10.1 作り方と置き方
+
+値を画面・シェルの履歴・リポジトリに残さないよう、一時のフォルダのファイルに書き、そこから渡す。**Production と Preview で 1 回ずつ、始めから流す。**
+
+1. リポジトリのフォルダ（`npx vercel link` 済み）で、鍵の組を作る。出力は「組を作りました」だけ
+
+   ```bash
+   umask 077 && VAPID_DIR=$(mktemp -d) && node -e '
+   const { createECDH } = require("node:crypto"), { writeFileSync } = require("node:fs")
+   const pair = createECDH("prime256v1")
+   do pair.generateKeys(); while (pair.getPrivateKey().length !== 32)
+   writeFileSync(process.argv[1] + "/public", pair.getPublicKey("base64url"))
+   writeFileSync(process.argv[1] + "/private", pair.getPrivateKey("base64url"))
+   console.log("組を作りました")
+   ' "$VAPID_DIR"
+   ```
+
+2. 置く。Production は、ファイルから渡す
+
+   ```bash
+   npx vercel env add VAPID_PUBLIC_KEY production < "$VAPID_DIR/public"
+   npx vercel env add VAPID_PRIVATE_KEY production --sensitive < "$VAPID_DIR/private"
+   ```
+
+   Preview は、ファイルから渡すと「Git branch?」の問いで止まる（2）ので、クリップボードから貼り付ける。1 行ずつ流し、「Git branch?」は空のまま Enter
+
+   ```bash
+   pbcopy < "$VAPID_DIR/public" && npx vercel env add VAPID_PUBLIC_KEY preview
+   pbcopy < "$VAPID_DIR/private" && npx vercel env add VAPID_PRIVATE_KEY preview --sensitive
+   ```
+
+3. 名前だけを確かめ、一時のファイルとクリップボードを消す
+
+   ```bash
+   npx vercel env ls | grep VAPID
+   rm "$VAPID_DIR/public" "$VAPID_DIR/private" && rmdir "$VAPID_DIR" && pbcopy < /dev/null
+   ```
+
+4. その環境の最新のデプロイを Redeploy する。ログインして設定に「通知」が出れば、組は合っている
+
+控えは要らない。なくしたら、新しい組に替える。
+
+### 10.2 替えるとき・止めるとき
+
+- 替える（秘密鍵が漏れたときも）: 2 つを `npx vercel env rm` で消し、10.1 を流し直す。前の鍵で購読した端末には届かなくなり、それぞれの端末が次にアプリを開いたときに、自動で購読し直して届くようになる。前の購読の登録が残るのが気になるなら `DELETE FROM push_subscriptions;` を流す
+- 止める: `rollback.md` の 1.10

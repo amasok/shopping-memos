@@ -18,7 +18,7 @@ vi.mock("@/hooks/useConnectivity", () => ({ useConnectivity: () => ({ isOffline:
 vi.mock("@/infrastructure/trpc/client", () => {
   const client = {
     notifications: {
-      list: { query: () => h.list() },
+      list: { query: (input: unknown) => h.list(input) },
       markRead: { mutate: (input: unknown) => h.markRead(input) },
     },
   }
@@ -215,6 +215,15 @@ describe("見たことにする", () => {
 })
 
 describe("利用者が替わる", () => {
+  // Scenario: 別のタブで利用者が替わっても、前の人の画面に出ない
+  it("画面の利用者を渡して読み、サーバーが違うと断ったら、何も出さずに画面の利用者を読み直す", async () => {
+    h.list.mockRejectedValue(serverError(SESSION_USER_CHANGED, "UNAUTHORIZED"))
+    renderWithQuery(ui())
+    await waitFor(() => expect(h.auth.refresh).toHaveBeenCalled())
+    expect(h.list).toHaveBeenCalledWith({ expectedUserId: "u1" })
+    expect(value?.notices).toBeUndefined()
+  })
+
   it("前の人のお知らせを、すぐに画面から消し、メモリのキャッシュにも残さない", async () => {
     const view = renderWithQuery(ui())
     await waitFor(() => expect(ids()).toEqual(["n1"]))

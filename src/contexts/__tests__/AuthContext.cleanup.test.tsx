@@ -29,6 +29,8 @@ const state = vi.hoisted(() => {
     signOut: vi.fn(async (): Promise<unknown> => undefined),
     revokeSessions: vi.fn(async (): Promise<unknown> => undefined),
     cleanupCalls: [] as string[],
+    /** 後始末に渡した「だれかがログインしている」（#376） */
+    signedInFlags: [] as (boolean | undefined)[],
     locked: [] as string[],
     /** 端末の DB を読めない状態の代わり（null なら本物を使う） */
     countQueue: null as null | ((userId: string) => Promise<number>),
@@ -68,6 +70,7 @@ vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => {
     ...actual,
     cleanupUserDevice: work.track(async (userId: string, options: CleanupOptions = {}) => {
       state.cleanupCalls.push(userId)
+      state.signedInFlags.push(options.isSignedIn)
       return actual.cleanupUserDevice(userId, { ...options, locks: state.locks, timeoutMs: 200 })
     }),
     retryPendingUserDbDeletion: work.track(actual.retryPendingUserDbDeletion),
@@ -153,6 +156,7 @@ beforeEach(() => {
   outcomes.length = 0
   deletedCaches.length = 0
   state.cleanupCalls = []
+  state.signedInFlags = []
   state.locked = []
   state.countQueue = null
   state.hasResetCopy = null
@@ -344,6 +348,8 @@ describe("違うユーザーでのログイン", () => {
     expect(await exists(A)).toBe(false)
     expect(deletedCaches).toHaveLength(3)
     expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
+    // 前の人のプッシュの登録を、今の人のセッションで消せる（#376）
+    expect(state.signedInFlags).toEqual([true])
   })
 
   it("作り直しの待ちの写しがあるユーザーの DB は、違うユーザーでログインしても消さず、戻れば続けられる", async () => {

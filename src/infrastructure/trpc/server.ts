@@ -18,6 +18,8 @@ export interface Context {
     name?: string | null
     email?: string | null
   }
+  /** 今のセッションの ID（プッシュの登録を結び付ける。#376）。Cookie の値（トークン）とは別のもの */
+  sessionId?: string
   /** セッションを作った時刻（直近のログインを求める操作に使う。#299）。なければ直近のログインではない扱い */
   sessionCreatedAt?: Date | string
   /** 送信元 IP（回数の制限に使う。#239）。createCaller で作ったときは無い */
@@ -38,6 +40,7 @@ export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "re
   if (!session) return { clientIp }
   return {
     clientIp,
+    sessionId: session.session.id,
     sessionCreatedAt: session.session.createdAt,
     userId: session.user.id,
     user: {
