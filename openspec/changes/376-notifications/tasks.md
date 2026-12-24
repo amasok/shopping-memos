@@ -24,7 +24,7 @@
 - [x] 2.3 ホームに出す（「ホームに出て閉じると消える」「4 件目からは一覧に回す」「退会の申し込みは上の知らせと二重に出ない」）
 - [x] 2.4 ベルと一覧を作る（「一覧を開くと件数が消える」「オフラインでは読めないと出す」と、対応が済んだものの画面の分）
 - [x] 2.5 E2E `e2e/group-e2ee/notifications.spec.ts` に、申し込み → オーナーのホームに出る → 一覧 → 消える、を 1 本足す（参加の申し込みは暗号化したグループにしかなく、`e2e/auth` のサーバーはその切り替えが off のため）。`docs/design-doc.md` にコンテキストを、`rollback.md` に戻し方を書く
-- [ ] 2.6 `npm run lint`・`test:run`・`build`・`spec:validate` と、関係する E2E（notifications・account-deletion・navigation・fab-overlap・offline）を通す
+- [x] 2.6 `npm run lint`・`test:run`・`build`・`spec:validate` と、関係する E2E（notifications・account-deletion・navigation・fab-overlap・offline）を通す
 
 ## 段階 3: プッシュ
 
