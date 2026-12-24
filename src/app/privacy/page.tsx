@@ -75,6 +75,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mt-3">
                 <li>ユーザーが参加するグループのメンバーへの共有データ</li>
+                <li>ユーザーが外部のエージェントをつないだ場合の、エージェントが見た商品（「9. 外部のエージェント」）</li>
                 <li>法令に基づく開示要請があった場合</li>
               </ul>
               <p className="text-gray-700 leading-relaxed mt-3">
@@ -157,10 +158,38 @@ export default function PrivacyPolicyPage() {
                 {E2EE_MESSAGES.groupLoss}。
                 鍵そのものと復旧キーは、サーバーに送りません。
               </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                外部のエージェントをつないだ場合だけは、エージェントが呼び出している間、サーバーが鍵を開きます（「9. 外部のエージェント」）。
+              </p>
+            </section>
+
+            <section className="mb-8" data-testid="privacy-agents">
+              <h2 className="text-lg font-bold text-gray-900 mb-3">9. 外部のエージェント</h2>
+              <p className="text-gray-700 leading-relaxed mb-3">
+                設定画面でトークンを発行すると、AI などの外部のエージェントから、個人の商品を見られるようになります。
+                この節の内容は、トークンを発行した人だけに当てはまります。発行しなければ、何も変わりません。
+              </p>
+              <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
+                <li>
+                  <strong>サーバー</strong>：エージェントが呼び出すたびに、その間だけ、届いたトークンで暗号化の鍵を開き、個人のデータを読める状態になります。トークンと開いた鍵は、保存も記録もしません
+                </li>
+                <li>
+                  <strong>エージェントの会社</strong>：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります。渡った後の扱いは、その会社の決まりによります
+                </li>
+                <li>
+                  <strong>グループのデータ</strong>：エージェントには渡しません。ただし、預ける鍵の仕組みではグループのデータも開けるため、止めているのは暗号ではなく、本アプリの決まりです
+                </li>
+              </ul>
+              <p className="text-gray-700 leading-relaxed mb-3">
+                サーバーには、トークンの名前、できること、作った日時、期限、最後に使った日時と、トークンがないと開けない形に包んだ鍵を保存します。期限が切れると包んだ鍵を消し、その 30 日後から順に、残りの記録も削除します。
+              </p>
+              <p className="text-gray-700 leading-relaxed">
+                止めるときは、設定画面の「外部のエージェント」でトークンを取り消してください。取り消すと、トークンの記録と包んだ鍵を削除し、次の呼び出しから使えなくなります。ログアウトしただけでは止まりません。すでにエージェントの会社に渡ったものは、取り消しても戻りません。
+              </p>
             </section>
 
             <section className="mb-8">
-              <h2 className="text-lg font-bold text-gray-900 mb-3">9. URL のプレビュー</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">10. URL のプレビュー</h2>
               <p className="text-gray-700 leading-relaxed">
                 メモに URL を書くと、ページの題名や画像を表示するために、その URL をサーバーに送ります。
                 サーバーは URL を記録しません。設定画面の「URL のプレビューを表示する」を切ると、URL を送りません。
@@ -168,7 +197,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section className="mb-8">
-              <h2 className="text-lg font-bold text-gray-900 mb-3">10. ポリシーの変更</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">11. ポリシーの変更</h2>
               <p className="text-gray-700 leading-relaxed">
                 本ポリシーは、必要に応じて更新されることがあります。
                 重要な変更がある場合は、アプリ内でお知らせします。
@@ -176,7 +205,7 @@ export default function PrivacyPolicyPage() {
             </section>
 
             <section>
-              <h2 className="text-lg font-bold text-gray-900 mb-3">11. お問い合わせ</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">12. お問い合わせ</h2>
               <p className="text-gray-700 leading-relaxed">
                 本ポリシーに関するご質問は、アプリの開発者までお問い合わせください。
               </p>

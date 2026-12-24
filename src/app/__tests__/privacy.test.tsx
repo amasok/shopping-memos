@@ -82,6 +82,23 @@ describe("プライバシーの説明", () => {
     )
   })
 
+  // Scenario: ポリシーで外部のエージェントの扱いが分かる（#304）
+  it("外部のエージェントをつないだときに、だれが何を読めるかと、止め方が書いてある", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-agents")
+    expect(section).toHaveTextContent("トークンを発行した人だけに当てはまります")
+    expect(section).toHaveTextContent("呼び出すたびに、その間だけ、届いたトークンで暗号化の鍵を開き、個人のデータを読める状態になります")
+    expect(section).toHaveTextContent("エージェントの会社：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります")
+    expect(section).toHaveTextContent("預ける鍵の仕組みではグループのデータも開けるため")
+    expect(section).toHaveTextContent("設定画面の「外部のエージェント」でトークンを取り消してください")
+    expect(section).toHaveTextContent("ログアウトしただけでは止まりません")
+    // 「共有しません」と「サーバーでは読めなくなります」の例外だとわかる
+    expect(container).toHaveTextContent("ユーザーが外部のエージェントをつないだ場合の、エージェントが見た商品")
+    expect(screen.getByTestId("privacy-encryption")).toHaveTextContent(
+      "外部のエージェントをつないだ場合だけは、エージェントが呼び出している間、サーバーが鍵を開きます"
+    )
+  })
+
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent("以前 Google でログインしていた場合は、 そのときに取得した名前・メールアドレス）")
