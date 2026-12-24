@@ -19,11 +19,11 @@
 
 触るファイル: 新しい `src/contexts/NotificationsContext.tsx`・`src/components/features/notifications/`（`HomeNotices.tsx`・`NoticeRow.tsx`・`NotificationBell.tsx`・`messages.ts`）・`src/app/notifications/page.tsx`、`providers.tsx`、`Header.tsx`、`src/app/page.tsx`、`src/lib/sw/config.ts`（`APP_SHELL_URLS`）
 
-- [ ] 2.1 文の表と名前の引き方を作る（「名前を引けないグループは名前のない文になる」。「種類ごとに今のメールと同じ対処を案内する」。20 種類の全部に文があることも見る）
-- [ ] 2.2 `NotificationsContext` を作る（「ゲストには出ない」。起動と画面に戻ったときだけ取り直すこと、利用者が替わったら前の人の分を出さないことも見る）
-- [ ] 2.3 ホームに出す（「ホームに出て閉じると消える」「4 件目からは一覧に回す」「退会の申し込みは上の知らせと二重に出ない」）
-- [ ] 2.4 ベルと一覧を作る（「一覧を開くと件数が消える」「オフラインでは読めないと出す」と、対応が済んだものの画面の分）
-- [ ] 2.5 E2E `e2e/auth/notifications.spec.ts` に、申し込み → オーナーのホームに出る → 一覧 → 消える、を 1 本足す。`docs/design-doc.md` にコンテキストを、`rollback.md` に戻し方を書く
+- [x] 2.1 文の表と名前の引き方を作る（「名前を引けないグループは名前のない文になる」。「種類ごとに今のメールと同じ対処を案内する」。20 種類の全部に文があることも見る）
+- [x] 2.2 `NotificationsContext` を作る（「ゲストには出ない」。起動と画面に戻ったときだけ取り直すこと、利用者が替わったら前の人の分を出さないことも見る）
+- [x] 2.3 ホームに出す（「ホームに出て閉じると消える」「4 件目からは一覧に回す」「退会の申し込みは上の知らせと二重に出ない」）
+- [x] 2.4 ベルと一覧を作る（「一覧を開くと件数が消える」「オフラインでは読めないと出す」と、対応が済んだものの画面の分）
+- [x] 2.5 E2E `e2e/group-e2ee/notifications.spec.ts` に、申し込み → オーナーのホームに出る → 一覧 → 消える、を 1 本足す（参加の申し込みは暗号化したグループにしかなく、`e2e/auth` のサーバーはその切り替えが off のため）。`docs/design-doc.md` にコンテキストを、`rollback.md` に戻し方を書く
 - [ ] 2.6 `npm run lint`・`test:run`・`build`・`spec:validate` と、関係する E2E（notifications・account-deletion・navigation・fab-overlap・offline）を通す
 
 ## 段階 3: プッシュ

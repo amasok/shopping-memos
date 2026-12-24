@@ -83,11 +83,13 @@ flowchart TB
   catalog["catalog<br/>商品（items）・タグ・item_tags"]
   shopping["shopping<br/>買い物リスト・リストの商品・購入履歴"]
   sync["sync<br/>push / pull / merge・操作の記録"]
+  notifications["notifications<br/>お知らせ"]
   shopping -->|商品のスナップショット・購入済みにする| catalog
   catalog -->|所有・グループの範囲| identity
   shopping -->|所有・グループの範囲| identity
   sync -->|各コンテキストの表に適用| catalog
   sync --> shopping
+  identity -->|出来事と一緒に記録する| notifications
 ```
 
 | コンテキスト | 持つもの | 主なコード |
@@ -96,6 +98,7 @@ flowchart TB
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`、`routers/shopping.ts` |
 | identity | グループ、メンバー（owner / member）、招待リンク（7 日・1 回） | `src/modules/identity/`、`routers/identity.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
+| notifications | お知らせ（#376）。identity と e2ee の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる | `src/modules/notifications/`、`routers/notifications.ts` |
 
 - 共有カーネル: `src/shared/schemas/`（Zod・`limits.ts` の上限）、`src/infrastructure/db/ownership.ts`（自分のデータか所属グループのデータか）
 - データの範囲（スコープ）: 個人のデータは `userId` で、グループのデータは `groupId` で持つ。tRPC では `middleware/groupAuth.ts` がメンバーかを確かめる
@@ -132,6 +135,7 @@ src/lib/db/*         Dexie の定義（ShoppingMemosDB、version 10）と CRUD�
 src/infrastructure/local/   ユーザー DB のリポジトリ（syncQueue と同じトランザクションで書く）・キューの圧縮
 src/infrastructure/sync/    SyncEngine・サーバーの行の反映（applyServerRows）
 src/contexts/*       Auth → DataMerge → Sync → Group の Provider（src/app/providers.tsx）
+                     その内側に AccountDeletion・Notifications（サーバーだけにある、画面をまたぐ状態）
 ```
 
 ## 4. データの流れ
@@ -163,6 +167,7 @@ sequenceDiagram
 
 - ログアウトすると merge 済みの印を消し、空のゲストに戻る（offline-support.md「4b」）
 - グループの選択は `GroupContext`（`selectedGroupId`）。グループの一覧はログイン中は常にサーバーから読む（ゲストはグループなし）
+- お知らせは `NotificationsContext` が 1 つだけ持ち、ホーム・ヘッダーのベル・`/notifications` が同じものを見る。取り直すのは起動と画面に戻ったとき（前から 30 秒以上）だけ。端末の DB には置かず、利用者が替わったらメモリからも消す。グループの名前はサーバーに尋ねず、端末が持つ名前を ID で引く（#376）
 
 ## 5. 同期の仕組み（要約）
 
@@ -212,6 +217,7 @@ sequenceDiagram
 | login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306）。`user_id` か `email_hash` のどちらか 1 つを持ち、退会すると `email_hash` に付け替わる（#360） |
 | otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
 | auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
+| notifications | お知らせ（受け取る人・種類・グループの ID・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけ。#376） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
 - 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
