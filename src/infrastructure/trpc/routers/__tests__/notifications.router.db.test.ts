@@ -24,7 +24,9 @@ vi.mock("@/infrastructure/auth/groupInviteMail", () => ({ sendGroupInviteMail: a
 
 const DAY = 24 * 60 * 60 * 1000
 const ENVIRONMENT = "test-notifications-router"
-const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds, 123))
+/** 同時に動くほかのテストファイルの掃除（90 日）に消されないよう、最近の時刻にする */
+const BASE = Date.now() - 60 * 60 * 1000
+const at = (seconds: number) => new Date(BASE + seconds * 1000)
 const emailOf = (userId: string) => `${userId}@example.com`
 
 describe.skipIf(!TEST_DB_URL)("notifications ルーター（実 DB）", () => {

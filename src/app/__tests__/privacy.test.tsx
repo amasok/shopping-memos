@@ -58,6 +58,17 @@ describe("プライバシーの説明", () => {
     expect(container).not.toHaveTextContent(/完全に\s*削除/)
   })
 
+  // Scenario: プライバシーポリシーにお知らせの記録が出る（#376）
+  it("お知らせの記録の中身・残す期間・名前を入れないことが書いてあり、まだないプッシュ通知のことは書かない", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent(
+      "お知らせの記録：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時"
+    )
+    expect(container).toHaveTextContent("お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します")
+    expect(container).toHaveTextContent("グループや人の名前は入れません")
+    expect(container).not.toHaveTextContent("プッシュ")
+  })
+
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent("以前 Google でログインしていた場合は、 そのときに取得した名前・メールアドレス）")

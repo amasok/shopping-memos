@@ -14,7 +14,9 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
   throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
 }
 
-const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds, 123))
+/** 同時に動くほかのテストファイルの掃除（90 日）に消されないよう、最近の時刻にする */
+const BASE = Date.now() - 60 * 60 * 1000
+const at = (seconds: number) => new Date(BASE + seconds * 1000)
 
 describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
   let client: import("postgres").Sql
