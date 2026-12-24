@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { notifications } from "@/infrastructure/db/drizzle/schema"
@@ -66,11 +66,17 @@ function knownKindsOf(userId: string) {
   return and(eq(notifications.userId, userId), inArray(notifications.kind, NOTIFICATION_KINDS))
 }
 
-/** 期限を過ぎたお知らせを消し、消した件数を返す。見たかどうかによらない */
+/**
+ * 期限を過ぎたお知らせを消し、消した件数を返す。見たかどうかによらない。
+ * 書いている途中の行は待たずに飛ばす（お知らせを書く側と、行を取る順が違うため）。残った行は次の日に消える
+ */
 export async function purgeExpiredNotifications(db: Pick<Db, "delete">, now: Date): Promise<number> {
+  const expired = lt(notifications.createdAt, new Date(now.getTime() - NOTIFICATION_RETENTION_MS))
   const deleted = await db
     .delete(notifications)
-    .where(lt(notifications.createdAt, new Date(now.getTime() - NOTIFICATION_RETENTION_MS)))
+    .where(
+      sql`${notifications.id} IN (SELECT ${notifications.id} FROM ${notifications} WHERE ${expired} FOR UPDATE SKIP LOCKED)`
+    )
     .returning({ id: notifications.id })
   return deleted.length
 }

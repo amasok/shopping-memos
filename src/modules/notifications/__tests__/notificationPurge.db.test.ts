@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createE2eeFixture, rolledBack } from "@/test/e2eeDb"
 import { createNotices } from "@/test/noticesDb"
@@ -51,6 +52,26 @@ describe.skipIf(!TEST_DB_URL)("お知らせの掃除（実 DB）", () => {
       ])
       expect(await purgeExpiredNotifications(tx, now)).toBe(3)
       expect(await createNotices(tx).kindsOf(userId)).toEqual(["reset_cancelled", "reset_requested"])
+    })
+  })
+
+  it("ほかのトランザクションが書いている行は、待たずに飛ばす（お知らせを書く側とデッドロックしない）", async () => {
+    const { purgeExpiredNotifications } = await import("../infrastructure/DrizzleNotificationRepository")
+    const userId = await fixture.user()
+    const id = crypto.randomUUID()
+    const createdAt = new Date(Date.now() - 91 * DAY)
+    await db.transaction(async (holder) => {
+      // 同時に動くほかのテストファイルの掃除に先に消されたら、入れ直す
+      let locked: unknown[] = []
+      while (locked.length === 0) {
+        await db.insert(schema.notifications).values({ id, userId, kind: "passkey_added", createdAt })
+        locked = await holder.select().from(schema.notifications).where(eq(schema.notifications.id, id)).for("update")
+      }
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '1s'`)
+        await purgeExpiredNotifications(tx, new Date())
+      })
+      expect(await createNotices(holder as never).kindsOf(userId)).toEqual(["passkey_added"])
     })
   })
 })

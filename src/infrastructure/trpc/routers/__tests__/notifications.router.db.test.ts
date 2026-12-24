@@ -303,7 +303,8 @@ describe.skipIf(!TEST_DB_URL)("notifications ルーター（実 DB）", () => {
         expect(await state()).toEqual({ isDone: false, unreadCount: 1 })
         // 自分の申し込みは、自分への知らせの理由にならない
         await insert(owner.userId, { kind: "group_key_loss", groupId })
-        expect(await stateOf(owner.userId, "group_key_loss")).toEqual(done)      })
+        expect(await stateOf(owner.userId, "group_key_loss")).toEqual(done)
+      })
     })
   })
 })
