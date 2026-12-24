@@ -11,6 +11,7 @@ import { OGPPreview } from "./OGPPreview"
 import { Check, Minus, Plus, Trash2, Users, X } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { useGroups, useTags, useItemMutations, useTagMutations } from "@/hooks/data"
+import { useExclusive } from "@/hooks/useExclusive"
 import { useFieldRule } from "@/hooks/useFieldRule"
 
 export interface ItemFormProps {
@@ -56,6 +57,7 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
   const { createItem, updateItem, deleteItem } = useItemMutations()
   const { showError } = useToast()
   const { createTag } = useTagMutations()
+  const { run: exclusive } = useExclusive()
 
   const isEditing = !!item
   const isLoading = isTagsLoading || (user && isGroupsLoading)
@@ -128,9 +130,11 @@ export function ItemForm({ item, onClose, onSaved, onDeleted, allowContinue = fa
       if (!tagRule.check(trimmed)) return
       // 新しいタグを作成（同じグループに紐付け）
       const groupIdAtCreate = selectedGroupId
-      let newTag: Awaited<ReturnType<typeof createTag>>
+      let newTag: Awaited<ReturnType<typeof createTag>> | null
       try {
-        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+        // 作り終わる前にもう一度押されても、同じ名前のタグを 2 つ作らない (#388)
+        newTag = await exclusive(() => createTag({ name: trimmed, groupId: groupIdAtCreate }))
+        if (newTag === null) return
       } catch (error) {
         // 入力欄は残し、押し直せるようにする (#259)
         console.error("Failed to create tag:", error)

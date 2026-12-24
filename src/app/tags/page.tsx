@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { Pencil, Plus, Tag as TagIcon, Trash2, X } from "lucide-react"
 import { useState } from "react"
 import { useGroups, useTags, useItems, useTagMutations } from "@/hooks/data"
+import { useExclusive } from "@/hooks/useExclusive"
 import { useFieldRule } from "@/hooks/useFieldRule"
 
 export default function TagsPage() {
@@ -37,6 +38,7 @@ export default function TagsPage() {
   // 削除の確認で出す件数は、紐付く商品をすべて数える (購入済み・進行中のリストに入っているものも含む。#263)
   const { items, isLoading: isItemsLoading } = useItems({ includePurchased: true, includeInActiveLists: true })
   const { createTag, updateTag, deleteTag } = useTagMutations()
+  const { run: exclusive } = useExclusive()
   const { showError } = useToast()
 
   const isLoading = isTagsLoading || isItemsLoading || (user && isGroupsLoading)
@@ -63,7 +65,9 @@ export default function TagsPage() {
     if (!newTagRule.check(trimmed)) return
 
     try {
-      await createTag({ name: trimmed, groupId: selectedGroupId })
+      // 作り終わる前にもう一度押されても、同じ名前のタグを 2 つ作らない (#388)
+      const created = await exclusive(() => createTag({ name: trimmed, groupId: selectedGroupId }))
+      if (created === null) return
     } catch (error) {
       console.error("Failed to create tag:", error)
       showError("タグを追加できませんでした")

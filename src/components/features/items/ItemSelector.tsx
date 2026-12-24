@@ -5,6 +5,7 @@ import { Badge, Button, Checkbox, FieldError } from "@/components/ui"
 import type { ShoppingItem, Tag } from "@/lib/db"
 import { cn } from "@/lib/utils"
 import { useTagMutations } from "@/hooks/data"
+import { useExclusive } from "@/hooks/useExclusive"
 import { useFieldRule } from "@/hooks/useFieldRule"
 import { useToast } from "@/contexts/ToastContext"
 import { PartialSubmitError } from "./partialSubmit"
@@ -143,6 +144,7 @@ export function ItemSelector({
   }
 
   const { createTag } = useTagMutations()
+  const { run: exclusive } = useExclusive()
   const { showError } = useToast()
 
   // タグの作成を待つ間にグループが変わったかを見るため、今のグループを控える (#263)
@@ -223,9 +225,11 @@ export function ItemSelector({
     } else {
       if (!tagRule.check(trimmed)) return
       const groupIdAtCreate = groupId
-      let newTag: Awaited<ReturnType<typeof createTag>>
+      let newTag: Awaited<ReturnType<typeof createTag>> | null
       try {
-        newTag = await createTag({ name: trimmed, groupId: groupIdAtCreate })
+        // 作り終わる前にもう一度押されても、同じ名前のタグを 2 つ作らない (#388)
+        newTag = await exclusive(() => createTag({ name: trimmed, groupId: groupIdAtCreate }))
+        if (newTag === null) return
       } catch (error) {
         // 入力欄は残し、押し直せるようにする (#259)
         console.error("Failed to create tag:", error)
