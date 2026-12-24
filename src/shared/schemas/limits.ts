@@ -112,13 +112,6 @@ export function isWithinRecordBytes(value: unknown, limit: number = REQUEST_LIMI
   return jsonByteLength(value) <= limit
 }
 
-/** JSON にしたときの大きさが上限以内のレコード（sync のパッチ用） */
-export const boundedRecordSchema = z
-  .record(z.string(), z.unknown())
-  .refine((value) => isWithinRecordBytes(value), {
-    message: `1 件のデータは ${REQUEST_LIMITS.recordBytes} バイト以内です`,
-  })
-
 /** タグの ID の配列。重なった ID は 1 つにする（item_tags の主キーの違反で 500 にしない。#285） */
 export const tagIdsSchema = z
   .array(z.string().uuid())

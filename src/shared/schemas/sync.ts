@@ -3,48 +3,12 @@ import {
   MERGE_LIMITS,
   REQUEST_LIMITS,
   TEXT_LIMITS,
-  boundedRecordSchema,
   isWithinRecordBytes,
 } from "./limits"
 import { TEXT_BYTE_LIMITS, encryptedTextSchema, expectedUserIdSchema } from "./e2ee"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
 export { MERGE_LIMITS }
-
-/**
- * 同期可能なエンティティタイプ
- */
-export const syncEntitySchema = z.enum([
-  "item",
-  "tag",
-  "list",
-  "listItem",
-  "history",
-])
-
-export type SyncEntity = z.infer<typeof syncEntitySchema>
-
-/**
- * 同期操作タイプ
- */
-export const syncOperationTypeSchema = z.enum(["create", "update", "delete"])
-
-export type SyncOperationType = z.infer<typeof syncOperationTypeSchema>
-
-/**
- * 同期キューアイテム（クライアント側）
- */
-export const syncQueueItemSchema = z.object({
-  id: z.string().uuid(),
-  entity: syncEntitySchema,
-  entityId: z.string().uuid(),
-  operation: syncOperationTypeSchema,
-  payload: boundedRecordSchema,
-  createdAt: z.coerce.date(),
-  retryCount: z.number().int().min(0).default(0),
-})
-
-export type SyncQueueItem = z.infer<typeof syncQueueItemSchema>
 
 /**
  * 同期のプロトコルのバージョン（#62 O4）。
@@ -247,20 +211,6 @@ export const syncPullOutputSchema = z.object({
 export type SyncPullOutput = z.infer<typeof syncPullOutputSchema>
 
 /**
- * サーバーのデータ（sync.merge のレスポンスで返す、エンティティごとの全件）
- */
-export const syncServerDataSchema = z.object({
-  items: z.array(z.record(z.string(), z.unknown())),
-  tags: z.array(z.record(z.string(), z.unknown())),
-  lists: z.array(z.record(z.string(), z.unknown())),
-  listItems: z.array(z.record(z.string(), z.unknown())),
-  history: z.array(z.record(z.string(), z.unknown())),
-  syncedAt: z.coerce.date(),
-})
-
-export type SyncServerData = z.infer<typeof syncServerDataSchema>
-
-/**
  * 初回ログイン時のマージリクエスト
  */
 // マージ入力の上限（MERGE_LIMITS）は limits.ts に置く
@@ -415,26 +365,3 @@ export function parseMergeData(input: z.infer<typeof syncMergeInputSchema>["data
     errors,
   }
 }
-
-export type SyncMergeInput = z.infer<typeof syncMergeInputSchema>
-
-/**
- * IDマッピング（ローカルID → サーバーID）
- */
-export const idMappingSchema = z.object({
-  entity: syncEntitySchema,
-  localId: z.string().uuid(),
-  serverId: z.string().uuid(),
-})
-
-export type IdMapping = z.infer<typeof idMappingSchema>
-
-/**
- * マージレスポンス
- */
-export const syncMergeOutputSchema = z.object({
-  idMappings: z.array(idMappingSchema),
-  serverData: syncServerDataSchema,
-})
-
-export type SyncMergeOutput = z.infer<typeof syncMergeOutputSchema>

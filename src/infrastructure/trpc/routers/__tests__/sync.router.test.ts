@@ -1,29 +1,18 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
-const syncRepo = vi.hoisted(() => ({
-  createOperation: vi.fn(), getChangedEntities: vi.fn(), countPendingOperations: vi.fn(),
-}))
 const pushService = vi.hoisted(() => vi.fn())
 const pullService = vi.hoisted(() => vi.fn())
-const groupRepo = vi.hoisted(() => ({ findByUserId: vi.fn() }))
 const merge = vi.hoisted(() => vi.fn())
 const recordUserSeen = vi.hoisted(() => vi.fn())
 const purgeAuthRecordsInBackground = vi.hoisted(() => vi.fn())
-const readKeySet = vi.hoisted(() => vi.fn())
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
-vi.mock("@/modules/sync/infrastructure/repositories/DrizzleSyncRepository", () => ({ syncRepository: syncRepo }))
-vi.mock("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository", () => ({ groupRepository: groupRepo }))
 vi.mock("@/modules/identity/infrastructure/repositories/userActivity", async (orig) => ({
   ...(await orig<typeof import("@/modules/identity/infrastructure/repositories/userActivity")>()),
   recordUserSeen,
 }))
 vi.mock("@/modules/identity/infrastructure/authRecordPurge", () => ({ purgeAuthRecordsInBackground }))
-vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", async (orig) => ({
-  ...(await orig<typeof import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")>()),
-  readKeySet,
-}))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({ dataMergeService: { merge } }))
 vi.mock("@/modules/sync/application/services/SyncPushService", () => ({ syncPushService: { push: pushService } }))
 vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => ({
@@ -37,13 +26,11 @@ import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 
 const OP = "11111111-1111-4111-8111-111111111111"
 const ENT = "33333333-3333-4333-8333-333333333333"
-const G1 = "22222222-2222-4222-8222-222222222221"
 const caller = () => syncRouter.createCaller({ userId: "user-1" } as never)
 
 beforeEach(() => {
   vi.resetAllMocks()
   resetRateLimiters()
-  readKeySet.mockResolvedValue(null)
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
@@ -171,14 +158,6 @@ describe("sync.pull（#62 O5）", () => {
   })
 })
 
-describe("sync.getStatus", () => {
-  it("未送信の操作数を返す", async () => {
-    syncRepo.countPendingOperations.mockResolvedValue(3)
-    expect(await caller().getStatus()).toEqual({ pendingCount: 3, lastSyncAt: null })
-    expect(syncRepo.countPendingOperations).toHaveBeenCalledWith("user-1")
-  })
-})
-
 describe("sync.merge", () => {
   const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
   const okResult = {
@@ -194,34 +173,21 @@ describe("sync.merge", () => {
   it("全体が失敗したら INTERNAL_SERVER_ERROR にして、完了扱いにしない", async () => {
     merge.mockResolvedValue({ ...okResult, success: false, fatal: true, errors: ["tx"] })
     await expect(caller().merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
-    expect(syncRepo.getChangedEntities).not.toHaveBeenCalled()
   })
 
-  it("成功したらサーバーのデータとマッピングを返す", async () => {
+  it.each([2, 3, 4])("版 %i に、結果とマッピングだけを返す（サーバーの行は返さない。#300・#388）", async (protocolVersion) => {
     merge.mockResolvedValue(okResult)
-    groupRepo.findByUserId.mockResolvedValue([{ id: G1 }])
-    syncRepo.getChangedEntities.mockResolvedValue({ items: [], tags: [], lists: [], listItems: [], history: [] })
-    const res = await caller().merge({ data: empty })
-    expect(res.mergeResult).toMatchObject({ success: true, notImportedCount: 0, notImported: [], errors: [] })
-    expect(res.idMappings).toEqual({ tags: {} })
-    expect(syncRepo.getChangedEntities).toHaveBeenCalledWith([G1])
-  })
-
-  it("取り込みの間に所属するグループの切り替えが始まったら、版 3 にはその行を返さずに断る（#300）", async () => {
-    merge.mockResolvedValue(okResult)
-    groupRepo.findByUserId.mockResolvedValue([{ id: G1 }])
-    syncRepo.getChangedEntities.mockResolvedValue({ items: [{ id: ENT }], tags: [], lists: [], listItems: [], history: [] })
-    readKeySet.mockResolvedValue({ encryptionStartedAt: new Date(), groupEncryptedAt: new Date() })
-    await expect(caller().merge({ protocolVersion: 3, data: empty })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
-    await expect(caller().merge({ protocolVersion: 4, data: empty })).resolves.toMatchObject({
-      serverData: { items: [{ id: ENT }] },
+    const res = await caller().merge({ protocolVersion, data: empty })
+    expect(res).toEqual({
+      idMappings: { tags: {} },
+      mergeResult: {
+        success: true, mergedCounts: { items: 0 }, notImportedCount: 0, notImported: [], alreadyMergedCount: 0, errors: [],
+      },
     })
   })
 
   it("形式が不正な要素は取り込めなかった件数に数え、成功扱いにしない", async () => {
     merge.mockResolvedValue(okResult)
-    groupRepo.findByUserId.mockResolvedValue([])
-    syncRepo.getChangedEntities.mockResolvedValue({ items: [], tags: [], lists: [], listItems: [], history: [] })
     const res = await caller().merge({ data: { ...empty, items: [{ bogus: true }] } })
     expect(res.mergeResult.success).toBe(false)
     expect(res.mergeResult.notImportedCount).toBe(1)
@@ -230,8 +196,6 @@ describe("sync.merge", () => {
 
   it("サービスで失敗したレコードは、リクエスト内の位置に直して返す", async () => {
     merge.mockResolvedValue({ ...okResult, success: false, failedCount: 1, errors: ["e"], failedRecords: [{ entity: "tags", index: 0 }] })
-    groupRepo.findByUserId.mockResolvedValue([])
-    syncRepo.getChangedEntities.mockResolvedValue({ items: [], tags: [], lists: [], listItems: [], history: [] })
     // 1 件目は形式不正でスキップされ、2 件目（有効）がサービスに渡って失敗する → リクエスト内の位置は 1
     const valid = { id: "44444444-4444-4444-8444-444444444444", name: "食品", createdAt: "2026-03-01T00:00:00Z" }
     const res = await caller().merge({ data: { ...empty, tags: [{ bogus: true }, valid] } })

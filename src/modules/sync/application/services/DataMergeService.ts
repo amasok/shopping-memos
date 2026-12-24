@@ -5,8 +5,7 @@ import { areTagsInScope } from "@/modules/catalog/application/services/ownership
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import { createdFieldTimes, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
 import { findEntityScope, findListScope } from "@/modules/sync/infrastructure/entityAccess"
-import type { SyncEntity } from "@/modules/sync/domain/entities/SyncOperation"
-import { OLDEST_SYNC_PROTOCOL_VERSION, type MergeEntityName } from "@/shared/schemas/sync"
+import { OLDEST_SYNC_PROTOCOL_VERSION, type MergeEntityName, type SyncPushEntity } from "@/shared/schemas/sync"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
@@ -216,7 +215,7 @@ export class DataMergeService {
      */
     const isAlreadyMerged = async (
       executor: DbExecutor,
-      entity: SyncEntity,
+      entity: SyncPushEntity,
       id: string
     ): Promise<boolean> => {
       try {
@@ -231,7 +230,7 @@ export class DataMergeService {
     /** INSERT に失敗したレコードを、取り込み済みか失敗かに振り分ける（失敗のときだけログに残す） */
     const handleInsertFailure = async (
       executor: DbExecutor,
-      entity: SyncEntity,
+      entity: SyncPushEntity,
       id: string,
       ref: MergeResult["failedRecords"][number],
       message: string,
@@ -257,7 +256,7 @@ export class DataMergeService {
      */
     const isDenied = async (
       executor: DbExecutor,
-      target: { entity: SyncEntity; id: string; groupId: string | null | undefined; values: readonly unknown[] },
+      target: { entity: SyncPushEntity; id: string; groupId: string | null | undefined; values: readonly unknown[] },
       ref: MergeResult["failedRecords"][number],
       label: string
     ): Promise<boolean> => {
