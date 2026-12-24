@@ -133,6 +133,15 @@ User Action → React Component → Context Hook → Dexie → IndexedDB
 - ログイン / ログアウト
 - グループ作成 / 編集 / 削除
 - メンバー招待 / 承認 / 削除
+- 退会の申し込み / 取り消し / 実行（#360）
+
+**退会（#360）**:
+- 申し込みは `account_deletions` に 1 人 1 行。7 日の猶予の間は今までどおり使え、どの端末からでも取り消せる（`accountDeletion` ルーター）。申し込みには、作って 10 分以内のセッションが要る
+- 期限を過ぎた申し込みは、ログインと `sync.pull` のついでの掃除が 1 人ずつ 1 つのトランザクションで実行する（`accountDeletionPurge.ts`・`accountDeletionExecution.ts`）。定期実行の仕組みは持たない
+- オーナーのグループは、選んだ人に引き継ぐか消す。残るグループの商品・タグ・リストは、グループのオーナーのものに付け替えて残す
+- ログインの履歴などの調査用の記録は、利用者から切り離し、メールアドレスの HMAC と一緒に期限まで残す
+- 画面は `/settings/delete-account`。申し込みの間は、どの画面にも上の知らせ（`AccountDeletionBanner`）を、なくなるか読めなくなるグループの画面にも知らせ（`GroupDepartureNotice`）を出す
+- 本番で問題が起きたときの戻し方は `docs/operations/rollback.md` の 1.8
 
 ### 3.3 Catalog コンテキスト
 
@@ -437,6 +446,7 @@ export const users = pgTable('users', {
 
 // ログインの表（auth_sessions・auth_accounts・auth_verifications・passkeys・rate_limits）は Better Auth 用。
 // 定義は schema.ts を見る。前の Auth.js の表（accounts・sessions・verification_tokens）は migration 0014 で消した（#61）
+// 退会の申し込みの表（account_deletions。#360）も schema.ts を見る
 
 export const groups = pgTable('groups', {
   id: text('id').primaryKey(),

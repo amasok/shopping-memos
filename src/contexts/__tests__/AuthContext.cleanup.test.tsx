@@ -710,6 +710,31 @@ describe("セッション切れ（セッションがないと確かめたとき�
     await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
   })
 
+  // Scenario: 退会の後に開いた端末のデータが消える（#360。退会した人のセッションはなくなり、401 か空の答えになる）
+  it("退会した人の端末は、送っていない変更がなければ開くと消え、あれば「消す」を押すと消えて、どちらもゲストに戻る", async () => {
+    const tag = { id: "t", name: "野菜", createdAt: new Date(), updatedAt: new Date() }
+    await getUserDb(A).tags.add(tag)
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    const view = renderProbe()
+    expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
+    act(() => state.setSession({ data: null, isPending: false, error: { status: 401 } }))
+    await waitFor(async () => expect(await exists(A)).toBe(false))
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    expect(knownId()).toBeNull()
+    view.unmount()
+
+    await getUserDb(B).tags.add(tag)
+    await getUserDb(B).syncQueue.add(op("q1"))
+    storeKnown(B)
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(B))
+    expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
+    await act(async () => screen.getByText("discard-expired").click())
+    await waitFor(() => expect(outcomes).toEqual(["discard:ok"]))
+    expect(await exists(B)).toBe(false)
+    expect(knownId()).toBeNull()
+  })
+
   it("ユーザー DB がなければ lastKnownUser だけを消す", async () => {
     storeKnown(A)
     renderProbe()

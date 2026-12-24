@@ -41,6 +41,8 @@ vi.mock("@/components/features/settings/AccountActions", () => ({
 vi.mock("@/components/features/settings/PasskeySection", () => ({ PasskeySection: () => null }))
 vi.mock("@/components/features/settings/EncryptionSection", () => ({ EncryptionSection: () => null }))
 vi.mock("@/components/pwa/InstallPrompt", () => ({ InstallPrompt: () => null }))
+const push = vi.hoisted(() => vi.fn())
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 
 import { UserDbTimeoutError } from "@/lib/auth/deviceCleanup"
 import SettingsPage from "../page"
@@ -76,6 +78,17 @@ describe("設定画面のアカウント欄（#306）", () => {
 it("グループ管理のリンクに、承認待ちの件数を出す（#300）", () => {
   render(<SettingsPage />)
   expect(screen.getByTestId("settings-groups-link")).toHaveTextContent("承認待ち 2 件")
+})
+
+it("「退会する」で退会の画面に移り、オフラインでは押せない（#360）", () => {
+  const { rerender } = render(<SettingsPage />)
+  const button = screen.getByRole("button", { name: "退会する" })
+  fireEvent.click(button)
+  expect(push).toHaveBeenCalledWith("/settings/delete-account")
+  onlineOnly.disabled = true
+  rerender(<SettingsPage />)
+  expect(button).toBeDisabled()
+  expect(button).toHaveAttribute("aria-describedby", "account-online-only-hint")
 })
 
 describe("設定画面のログアウト（#62 O9 の D6）", () => {

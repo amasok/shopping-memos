@@ -3,7 +3,9 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
+import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
 import { EncryptedInvites } from "@/components/features/groups/EncryptedInvites"
+import { GroupDepartureNotice } from "@/components/features/groups/GroupDepartureNotice"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { GroupKeyHandover } from "@/components/features/groups/GroupKeyHandover"
 import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/groups/GroupKeyWaiting"
@@ -473,13 +475,15 @@ export default function GroupDetailPage() {
             )}
           </div>
         </div>
-        {/* バーの下にオフラインの知らせ（#62 O9） */}
+        {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
+        <AccountDeletionBanner />
       </header>
 
       <PageContainer>
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
+          {user && <GroupDepartureNotice groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
           {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
           {user && !isEncrypted && !isCheckingEncryption && (
             <GroupReadiness

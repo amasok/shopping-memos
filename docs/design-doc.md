@@ -208,9 +208,10 @@ sequenceDiagram
 | groups / group_members / invite_links / invite_code_attempts | グループ・メンバー・招待・招待コードの総当たり対策 |
 | items / tags / item_tags | カタログ。`groupId` が null なら個人用 |
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |
-| login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306） |
+| account_deletions | 退会の申し込み（1 人に 1 行。期限・オーナーのグループの行き先・知らせ済みのグループ・受けた環境。取り消すと消え、実行すると利用者と一緒に消える。#360） |
+| login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306）。`user_id` か `email_hash` のどちらか 1 つを持ち、退会すると `email_hash` に付け替わる（#360） |
 | otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
-| auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306） |
+| auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）のほか、tRPC の mutation（`DrizzleSyncRepository` 経由）と merge も書く |
 
 - 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）

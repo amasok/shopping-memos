@@ -15,8 +15,9 @@ import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
 import { InstallPrompt } from "@/components/pwa/InstallPrompt"
 import { cn } from "@/lib/utils"
-import { Check, ChevronRight, FileText, LogIn, LogOut, Palette, Shield, Tag, User, Users } from "lucide-react"
+import { Check, ChevronRight, FileText, LogIn, LogOut, Palette, Shield, Tag, User, Users, UserX } from "lucide-react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 
 interface SettingItem {
   icon: React.ReactNode
@@ -42,6 +43,7 @@ const settingItems: SettingItem[] = [
 
 export default function SettingsPage() {
   const { user, isLoading, login, logout } = useAuth()
+  const router = useRouter()
   // ログアウトはサーバーに送る操作なので、ローカルファーストでオフラインのときは押せない（#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
   const { theme, setTheme, isHydrated } = useTheme()
@@ -117,6 +119,18 @@ export default function SettingsPage() {
                   {logoutFailedMessage(logoutFailure)}
                 </p>
               )}
+              {/* 退会の画面へ（#360）。申し込みはオンラインでしかできないので、ほかのアカウントの操作と同じく押せなくする */}
+              <Button
+                variant="ghost"
+                className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+                data-testid="delete-account-button"
+                disabled={onlineOnly.disabled}
+                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
+                onClick={() => router.push("/settings/delete-account")}
+              >
+                <UserX className="mr-2 h-5 w-5" />
+                退会する
+              </Button>
             </div>
           ) : (
             <div
