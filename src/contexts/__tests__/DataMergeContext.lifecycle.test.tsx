@@ -211,6 +211,24 @@ describe("merge が回数の上限で断られたとき (#239)", () => {
   })
 })
 
+describe("merge がサーバーの符号のエラーで断られたとき (#388)", () => {
+  it.each([
+    ["PRECONDITION_FAILED", "CLIENT_TOO_OLD", "アプリが古いため取り込めませんでした"],
+    ["UNAUTHORIZED", "SESSION_USER_CHANGED", "ログインの状態が変わったため取り込めませんでした"],
+    ["CONFLICT", "E2EE_KEY_OUTDATED", "データを取り込めませんでした"],
+  ])("%s の %s は、符号を出さずに文言にし、ゲストのデータを残す", async (code, message, shown) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    state.items = [guestItem()]
+    state.mutateAsync.mockRejectedValueOnce(Object.assign(new Error(message), { data: { code } }))
+    renderProvider()
+
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(shown))
+    expect(screen.getByTestId("error")).not.toHaveTextContent(message)
+    expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MERGE_KEY)).toBeNull()
+  })
+})
+
 describe("ゲストに戻ったとき（ログアウト・セッション切れ）", () => {
   it("merge 済みの印と選んでいたグループを消す（次のログインで、ゲストのデータがあれば merge する）", async () => {
     state.user = null
