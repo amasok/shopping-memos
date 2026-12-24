@@ -38,4 +38,4 @@
 - [x] 4.4 セッションのない端末の扱いを、退会した利用者で確かめる（「退会の後に開いた端末のデータが消える」）。E2E `e2e/auth/account-deletion.spec.ts` に、申し込み → 知らせ → 取り消しを 1 本足す
 - [x] 4.5 `docs/operations/rollback.md` に戻し方と Preview の DB の Reset を、`ARCHITECTURE.md`・`PRD.md` に退会を書く
 - [x] 4.6 `npm run lint`・`npm run test:run`・`npm run build`・`npm run spec:validate` と、`test:e2e:local` で関係する spec（settings・group-crud・login・account-deletion）を通す
-- [ ] 4.7 リリース: develop へのマージを止める → ユーザーの確認 → `migrate-production.yml` → 成功を確かめる → main の PR をマージ → Preview の DB を Reset する
+- [x] 4.7 リリース: develop へのマージを止める → ユーザーの確認 → `migrate-production.yml` → 成功を確かめる → main の PR をマージ → Preview の DB を Reset する

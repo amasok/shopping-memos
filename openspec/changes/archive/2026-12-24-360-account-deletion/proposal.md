@@ -2,7 +2,7 @@
 
 Issue: #360（https://github.com/amasok/shopping-memos/issues/360）
 
-**状態: 承認待ち。**
+**状態: 完了（2026-12-24 に本番へ）。**
 
 ## Why
 
