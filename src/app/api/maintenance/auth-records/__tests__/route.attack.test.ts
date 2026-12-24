@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { flushPromises } from "@/test/settle"
 
 /**
  * 調査用の API（#306 の design D7）を壊しにいくテスト: トークンの形、本文の不正な入力、
@@ -148,13 +149,16 @@ describe("閲覧の記録と読み出しの順番", () => {
     let reject!: (error: Error) => void
     const inserted = new Promise((_resolve, r) => (reject = r))
     const select = vi.fn()
+    const values = vi.fn(() => inserted)
     const fake = {
       execute: vi.fn().mockResolvedValue([{ id: "u1" }]),
-      insert: () => ({ values: () => inserted }),
+      insert: () => ({ values }),
       select,
     }
     const result = actual(fake as never, request, new Date())
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.waitFor(() => expect(values).toHaveBeenCalled())
+    // 記録を待たない実装なら、続けて読むところまで進む
+    await flushPromises()
     expect(select).not.toHaveBeenCalled()
     reject(new Error("insert failed"))
     await expect(result).rejects.toThrow("insert failed")

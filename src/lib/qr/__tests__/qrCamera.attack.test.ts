@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { flushPromises } from "@/test/settle"
 import { startQrCamera } from "../qrCamera"
 
 /** カメラの track が残らないことを、失敗と中断の場合で確かめる（#300 の 2.6） */
@@ -44,7 +45,7 @@ describe("startQrCamera の後片づけ", () => {
     stop()
     expect(stoppedAll()).toBe(true)
     fail(new DOMException("removed", "AbortError"))
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await flushPromises()
     expect(handlers.onUnavailable).not.toHaveBeenCalled()
     expect(handlers.onText).not.toHaveBeenCalled()
   })

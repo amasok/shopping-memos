@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
+import { flushPromises } from "@/test/settle"
 import type { Serwist } from "@serwist/window"
 
 const fetchVersionInfo = vi.fn()
@@ -37,6 +38,12 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
+
+/** 出し直した画面が、waiting の SW を調べ、リロードするかを決め終わるまで待つ */
+async function expectSecondCheckDone() {
+  await waitFor(() => expect(navigator.serviceWorker.getRegistration).toHaveBeenCalledTimes(2))
+  await act(flushPromises)
+}
 
 describe("ForceUpdateModal", () => {
   it("最低リリース番号以上ならモーダルを出さない", async () => {
@@ -107,7 +114,7 @@ describe("ForceUpdateModal", () => {
     unmount()
     render(<ForceUpdateModal serwist={mkSerwist() as unknown as Serwist} />)
     await screen.findByTestId("force-update-modal")
-    await new Promise((r) => setTimeout(r, 20))
+    await expectSecondCheckDone()
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
@@ -151,7 +158,7 @@ describe("ForceUpdateModal", () => {
 
       render(<ForceUpdateModal serwist={null} />)
       await screen.findByTestId("force-update-modal")
-      await new Promise((r) => setTimeout(r, 20))
+      await expectSecondCheckDone()
       expect(reload).toHaveBeenCalledTimes(1)
     })
 

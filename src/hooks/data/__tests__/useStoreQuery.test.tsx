@@ -5,8 +5,10 @@ import { createItem } from "@/infrastructure/local/catalogRepository"
 import { createClock } from "@/infrastructure/local/clock"
 import type { LocalStore } from "@/infrastructure/local/repository"
 import { ShoppingMemosDB } from "@/lib/db"
+import { KeyClosedError } from "@/modules/e2ee/application/client/e2eeSession"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
+import { flushPromises } from "@/test/settle"
 import { newValueKey } from "@/test/valueKey"
 import { queryItems } from "../catalogQueries"
 import { useStoreQuery } from "../useStoreQuery"
@@ -41,13 +43,24 @@ afterEach(async () => {
 })
 
 describe("端末の DB を見張って読む", () => {
-  const names = (groupId?: string) =>
-    renderHook(() => useStoreQuery(store, async (s) => (await queryItems(s, { groupId })).map((item) => item.name), [groupId]))
-
   it("鍵が閉じている間は読み込み中のまま（e1 を出さない）、開くと読み、閉じると消える", async () => {
     await createItem(store, { name: "牛乳", quantity: 1, tagIds: [] })
-    const { result } = names()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const reads: Promise<unknown>[] = []
+    const { result } = renderHook(() =>
+      useStoreQuery(
+        store,
+        async (s) => {
+          const read = queryItems(s, { groupId: undefined })
+          reads.push(read)
+          return (await read).map((item) => item.name)
+        },
+        []
+      )
+    )
+    // 鍵がなくて読めずに終わり、画面に反映されるところまで待つ
+    await waitFor(() => expect(reads).toHaveLength(1))
+    await expect(reads[0]).rejects.toBeInstanceOf(KeyClosedError)
+    await act(flushPromises)
     expect(result.current).toBeUndefined()
     act(open)
     await waitFor(() => expect(result.current).toEqual(["牛乳"]))
@@ -57,7 +70,9 @@ describe("端末の DB を見張って読む", () => {
 
   it("グループの商品は、鍵が閉じていても読める", async () => {
     await createItem(store, { name: "みんなの卵", quantity: 1, tagIds: [], groupId: GROUP })
-    const { result } = names(GROUP)
+    const { result } = renderHook(() =>
+      useStoreQuery(store, async (s) => (await queryItems(s, { groupId: GROUP })).map((item) => item.name), [])
+    )
     await waitFor(() => expect(result.current).toEqual(["みんなの卵"]))
   })
 })

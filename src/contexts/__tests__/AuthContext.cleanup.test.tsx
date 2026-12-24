@@ -60,22 +60,29 @@ vi.mock("@/lib/db/guestData", () => ({
   ensureGuestDataMigrated: async () => true,
   clearLoginScopedState: () => {},
 }))
+/** AuthContext が呼ぶ、端末の DB を読み書きする関数。判定と後始末の列が全部終わるのを待つために数える */
+const work = await vi.hoisted(async () => (await import("@/test/settle")).trackWork())
 vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/deviceCleanup")>()
   return {
     ...actual,
-    cleanupUserDevice: async (userId: string, options: CleanupOptions = {}) => {
+    cleanupUserDevice: work.track(async (userId: string, options: CleanupOptions = {}) => {
       state.cleanupCalls.push(userId)
       return actual.cleanupUserDevice(userId, { ...options, locks: state.locks, timeoutMs: 200 })
-    },
-    countQueue: (userId: string) => (state.countQueue ?? actual.countQueue)(userId),
+    }),
+    retryPendingUserDbDeletion: work.track(actual.retryPendingUserDbDeletion),
+    userDbExists: work.track(actual.userDbExists),
+    countQueue: work.track((userId: string) => (state.countQueue ?? actual.countQueue)(userId)),
+    // ログアウトの前の確かめだけが使う（判定と後始末の列には入らない）。終わらない読みを試すテストがあるので、数えない
     hasResetCopy: (userId: string) => (state.hasResetCopy ?? actual.hasResetCopy)(userId),
-    lockUserDevice: async (userId: string) => {
+    lockUserDevice: work.track(async (userId: string) => {
       state.locked.push(userId)
       return actual.lockUserDevice(userId)
-    },
+    }),
   }
 })
+/** 判定と後始末の列が空になるまで（ロックの期限の 200 ミリ秒も、その処理が終わることで待つ） */
+const settle = () => act(() => work.idle())
 
 import { AuthProvider, UnsentChangesError, useAuth } from "../AuthContext"
 import {
@@ -374,7 +381,7 @@ describe("違うユーザーでのログイン", () => {
     state.session = { data: sessionOf(A, "新しい名前"), isPending: false, error: null }
     renderProbe()
 
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     expect(state.cleanupCalls).toEqual([])
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(JSON.parse(localStorage.getItem("lastKnownUser")!).name).toBe("新しい名前")
@@ -397,7 +404,7 @@ describe("違うユーザーでのログイン", () => {
     state.session = { data: sessionOf(A), isPending: false, error: null }
     renderProbe()
 
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
   })
@@ -425,8 +432,6 @@ describe("後始末で同期のロックを取れないとき（#354）", () => 
   const relogin = (id: string) => act(() => state.setSession({ data: sessionOf(id), isPending: false, error: null }))
   /** 後始末がロックを待つところまで進むのを待つ */
   const waitForLock = () => waitFor(() => expect(locks.requests.length).toBeGreaterThan(0))
-  /** 期限（200 ミリ秒）と、その後の処理が終わるまで */
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 400)))
 
   it.each([
     ["logout", 0, [A]],
@@ -748,9 +753,11 @@ describe("セッション切れ（セッションがないと確かめたとき�
     storeKnown(A)
     state.session = { data: null, isPending: false, error: new TypeError("Failed to fetch") }
     renderProbe()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     expect(screen.getByTestId("expired")).toHaveTextContent("none")
     expect(knownId()).toBe(A)
+    expect(state.locked).toEqual([])
+    expect(state.cleanupCalls).toEqual([])
   })
 
   it("消すを押して確かめると前の人のデータを消して知らせを閉じる", async () => {
@@ -778,7 +785,7 @@ describe("セッション切れ（セッションがないと確かめたとき�
 
     expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     expect(screen.getByTestId("expired")).toHaveTextContent("none")
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
     expect(state.cleanupCalls).toEqual([])
   })

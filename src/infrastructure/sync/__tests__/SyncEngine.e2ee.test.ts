@@ -249,20 +249,20 @@ describe("移行", () => {
       table: "items" as const, id: uuid(10 + i), updatedAt: TIME, values: { name: `商品${i}`, memo: "" },
     }))
     const { server, device, instance } = await setup(rows)
+    const key = device.state.key
     server.api.pendingRows.mockImplementationOnce(async () => ({ rows: [{ ...rows[0], values: { ...rows[0].values } }] }))
     server.api.reencrypt.mockImplementationOnce(async (input) => {
       Object.assign(rows[0].values, input.rows[0].values)
       // 送った直後に鍵が閉じた
-      const key = device.state.key
       device.state.key = null
-      setTimeout(() => (device.state.key = key), 0)
       return { updated: 1, skipped: 0 }
     })
     await instance.sync()
     expect(server.state.keySet!.migratedAt).toBeNull()
     expect(rows[1].values.name).toBe("商品1")
 
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    // 鍵を開き直した
+    device.state.key = key
     await instance.sync()
     expect(server.state.keySet!.migratedAt).not.toBeNull()
     for (const [i, row] of rows.entries()) {
