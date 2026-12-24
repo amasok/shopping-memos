@@ -138,8 +138,8 @@ src/
 │   ├── features/{account,auth,e2ee,groups,items,notifications,settings,sync,tags}/
 │   └── pwa/                # InstallPrompt、SW の登録と更新
 ├── shared/
-│   ├── schemas/            # Zod スキーマ（sync, tag, group, e2ee, common など）。tRPC 入力と共有
-│   └── types/
+│   ├── domain/             # 所有スコープの型と判定（ownerScope.ts）
+│   └── schemas/            # Zod スキーマ（sync, tag, group, e2ee, common など）。tRPC 入力と共有
 └── test/                   # Vitest のセットアップ（setup.ts）と、テスト用の部品
 
 e2e/                        # Playwright（fixtures/, auth/ はログイン必須のグループ系テスト）
@@ -160,6 +160,7 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
   - ログイン中かつマージ完了: ユーザー DB（`ShoppingMemosDB-u-<id>`）を読み書きし、書き込みを `syncQueue` に積む。
   - ログイン直後: `DataMergeContext` がゲストのデータをサーバーへマージし、完了まではゲスト DB を使う。ログインのたびにゲストのデータがあれば送り、全部取り込めたらゲスト DB を空にする。ログアウトすると空のゲストに戻る（docs/features/offline-support.md「4b」）。
 - `src/hooks/data/*` のフックは `src/infrastructure/local/*Repository.ts` を通して読み書きするので、ページ・コンポーネントはフック経由でデータにアクセスする。
+- tRPC の `protectedProcedure` が、ログイン・画面の利用者の照合（入力の `expectedUserId`）・domain のエラーの変換（`error-format.ts` の表）をまとめて行う。手続きを足したら `routers/__tests__/guards.test.ts` の守りの一覧にも足す。
 - グループ選択は `GroupContext`（`selectedGroupId`）。tRPC 側は `middleware/groupAuth.ts` でメンバーシップを検証する。
 - ログイン中でマージが終わると `SyncProvider` が `SyncEngine` を動かし、`sync.push` と `sync.pull` でサーバー（PostgreSQL）と同期する。サーバーファースト（tRPC で直に読み書きする経路）とフラグ `NEXT_PUBLIC_LOCAL_FIRST` は #62 O11 で消した。詳しくは `docs/design-doc.md`。
 

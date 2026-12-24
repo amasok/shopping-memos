@@ -5,7 +5,6 @@ import { DrizzleAccountDeletionRepository } from "@/modules/identity/infrastruct
 import { NotificationListService } from "@/modules/notifications/application/services/NotificationListService"
 import { DrizzleNotificationRepository } from "@/modules/notifications/infrastructure/DrizzleNotificationRepository"
 import { MAX_LISTED_NOTICES, markNoticesReadInputSchema } from "@/shared/schemas/notifications"
-import { assertExpectedUser } from "../middleware/expectedUser"
 import { protectedProcedure, router } from "../server"
 
 const repository = new DrizzleNotificationRepository(db)
@@ -28,7 +27,6 @@ export const notificationsRouter = router({
 
   /** 一覧で見たものを、見たことにする。ほかの人の行や、ない行は、何もせず成功する（有無を分からせない） */
   markRead: protectedProcedure.input(markNoticesReadInputSchema).mutation(async ({ input, ctx }) => {
-    assertExpectedUser(ctx, input)
     return { updated: await repository.markRead(ctx.userId, input.notices, new Date()) }
   }),
 })

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { withEmailHash } from "@/test/userRows"
+import { InvalidCursorError } from "../application/errors"
 
 /**
  * sync.pull（#62 O5）を実 DB で確かめるテスト
@@ -206,7 +207,7 @@ describe.skipIf(!TEST_DB_URL)("sync.pull（実 DB）", () => {
     const cursor = Buffer.from(
       JSON.stringify({ v: 1, pos: { tags: { at: "2026-13-45 99:99:99.000000", id: "x", started: false }, items: null, lists: null, listItems: null } })
     ).toString("base64url")
-    await expect(ctx.pull.syncPullService.pull(me, cursor)).rejects.toBeInstanceOf(ctx.pull.InvalidCursorError)
+    await expect(ctx.pull.syncPullService.pull(me, cursor)).rejects.toBeInstanceOf(InvalidCursorError)
   })
 
   it("ページが埋まって取れなかったエンティティは、次のページで最初から（さかのぼって）取る", async () => {
@@ -252,6 +253,6 @@ describe.skipIf(!TEST_DB_URL)("sync.pull（実 DB）", () => {
 
   it("不正なカーソルは InvalidCursorError", async () => {
     const me = await newUser()
-    await expect(ctx.pull.syncPullService.pull(me, "not-a-cursor")).rejects.toBeInstanceOf(ctx.pull.InvalidCursorError)
+    await expect(ctx.pull.syncPullService.pull(me, "not-a-cursor")).rejects.toBeInstanceOf(InvalidCursorError)
   })
 })

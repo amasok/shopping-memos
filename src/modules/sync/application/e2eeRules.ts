@@ -10,7 +10,7 @@ import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository
  * グループの行をロックして読んだものを渡す
  */
 
-/** 端末の版が古い（ルーターで CLIENT_TOO_OLD にする） */
+/** 端末の版が古い（tRPC のミドルウェアで CLIENT_TOO_OLD にする） */
 export class ClientTooOldError extends Error {
   constructor() {
     super("同期のプロトコルの版が古いです")

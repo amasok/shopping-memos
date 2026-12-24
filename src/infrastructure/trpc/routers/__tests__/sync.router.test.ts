@@ -15,12 +15,10 @@ vi.mock("@/modules/identity/infrastructure/repositories/userActivity", async (or
 vi.mock("@/modules/identity/infrastructure/authRecordPurge", () => ({ purgeAuthRecordsInBackground }))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({ dataMergeService: { merge } }))
 vi.mock("@/modules/sync/application/services/SyncPushService", () => ({ syncPushService: { push: pushService } }))
-vi.mock("@/modules/sync/application/services/SyncPullService", async (orig) => ({
-  ...(await orig<typeof import("@/modules/sync/application/services/SyncPullService")>()),
-  syncPullService: { pull: pullService },
-}))
+vi.mock("@/modules/sync/application/services/SyncPullService", () => ({ syncPullService: { pull: pullService } }))
 
 import { syncRouter } from "../sync"
+import { InvalidCursorError } from "@/modules/sync/application/errors"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 
@@ -145,9 +143,6 @@ describe("sync.pull（#62 O5）", () => {
   })
 
   it("カーソルが不正なら BAD_REQUEST", async () => {
-    const { InvalidCursorError } = await vi.importActual<typeof import("@/modules/sync/application/services/SyncPullService")>(
-      "@/modules/sync/application/services/SyncPullService"
-    )
     pullService.mockRejectedValue(new InvalidCursorError())
     await expect(caller().pull({ protocolVersion: 2, cursor: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
   })

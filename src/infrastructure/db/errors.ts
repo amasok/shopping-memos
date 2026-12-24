@@ -41,7 +41,7 @@ export class RowNotFoundError extends Error {
 
 /**
  * 書き込む利用者が、もういない（退会の実行と重なった同期の送信など。#360 の design D6）。
- * セッションも消えているので、ルーターで UNAUTHORIZED にする。利用者の ID は含めない
+ * セッションも消えているので、tRPC のミドルウェアで UNAUTHORIZED にする。利用者の ID は含めない
  */
 export class DepartedUserError extends Error {
   constructor() {
