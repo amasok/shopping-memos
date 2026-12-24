@@ -75,7 +75,9 @@ export default function GroupDetailPage() {
   const [isRegeneratingCode, setIsRegeneratingCode] = useState(false)
   const [isTogglingInvite, setIsTogglingInvite] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
-  const [removeMemberTarget, setRemoveMemberTarget] = useState<GroupMember | null>(null)
+  // 外すメンバー。確認が閉じる動きの間も名前を出すので、閉じても残す
+  const [removeTarget, setRemoveTarget] = useState<{ userId: string; name: string } | null>(null)
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false)
   // 名前の変更・削除・退出・メンバーの削除・招待の切り替え・再発行はサーバーに送る操作なので、
   // ローカルファーストでオフラインのときは押せない（開いたあとにオフラインになったとき。#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
@@ -280,10 +282,10 @@ export default function GroupDetailPage() {
   }
 
   const handleRemoveMember = async () => {
-    if (!removeMemberTarget) return false
+    if (!removeTarget) return false
     try {
-      await removeMemberMutation.mutateAsync({ groupId, userId: removeMemberTarget.userId })
-      setRemoveMemberTarget(null)
+      await removeMemberMutation.mutateAsync({ groupId, userId: removeTarget.userId })
+      setShowRemoveConfirm(false)
       return true
     } catch (error) {
       console.error("Failed to remove member:", error)
@@ -291,9 +293,9 @@ export default function GroupDetailPage() {
         // 外そうとした人が、鍵を持つ最後の人。自分は鍵待ちなので、先にその人から渡してもらう
         showToast({
           tone: "error",
-          message: `鍵を持っているのは${memberNameOf(removeMemberTarget)}さんだけです。先に、鍵を渡してもらってください`,
+          message: `鍵を持っているのは${removeTarget.name}さんだけです。先に、鍵を渡してもらってください`,
         })
-        setRemoveMemberTarget(null)
+        setShowRemoveConfirm(false)
         focusKeyWaiting()
       } else {
         showError("メンバーを削除できませんでした")
@@ -561,7 +563,10 @@ export default function GroupDetailPage() {
                     {isOwner && member.userId !== user?.id && (
                       <button
                         type="button"
-                        onClick={() => setRemoveMemberTarget(member as GroupMember)}
+                        onClick={() => {
+                          setRemoveTarget({ userId: member.userId, name: memberName })
+                          setShowRemoveConfirm(true)
+                        }}
                         disabled={offlineDisabled}
                         aria-describedby={hintRef}
                         className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50"
@@ -811,8 +816,8 @@ export default function GroupDetailPage() {
 
       {/* メンバー削除確認 */}
       <ConfirmSheet
-        isOpen={removeMemberTarget !== null}
-        onClose={() => setRemoveMemberTarget(null)}
+        isOpen={showRemoveConfirm}
+        onClose={() => setShowRemoveConfirm(false)}
         title="メンバーを削除"
         actions={[
           {
@@ -825,7 +830,7 @@ export default function GroupDetailPage() {
         ]}
       >
         <p className="text-gray-600">
-          {removeMemberTarget?.userName}さんをグループから削除しますか？
+          {removeTarget?.name}さんをグループから削除しますか？
         </p>
       </ConfirmSheet>
 
