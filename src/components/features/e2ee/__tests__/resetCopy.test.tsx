@@ -171,7 +171,8 @@ describe("設定画面", () => {
     })
     await apply()
     await waitFor(() => expect(screen.getByTestId("reset-copy")).toHaveTextContent("作り直しの待ち"))
-    expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 })
+    // 文は写しの準備の間（preparing）から出るので、申し込みの後の保存まで待つ
+    await waitFor(async () => expect(await readResetCopyView(USER)).toMatchObject({ phase: "waiting", rowCount: 1 }))
   })
 
   it("申し込みが断られたら、写しを残さない", async () => {
