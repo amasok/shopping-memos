@@ -13,6 +13,7 @@ import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/gro
 import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
+import { PlainInviteSection, PlainInviteSheetContent } from "@/components/features/groups/PlainInviteSection"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
@@ -20,21 +21,16 @@ import { BottomSheet, Button, ConfirmSheet, LoadingPage, PageContainer } from "@
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { type GroupMember } from "@/lib/db"
-import { cn } from "@/lib/utils"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroup } from "@/hooks/data"
 import { codeOf } from "@/modules/e2ee/application/client/groupHandover"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
-import { isInviteCodeExpired } from "@/modules/identity/domain/entities/InviteCode"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import {
-  Check,
-  Copy,
   Crown,
   KeyRound,
   LogOut,
   MoreVertical,
-  RefreshCw,
   Share2,
   Trash2,
   User,
@@ -70,9 +66,6 @@ export default function GroupDetailPage() {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [showInviteSheet, setShowInviteSheet] = useState(false)
   const [handover, setHandover] = useState<Handover>("closed")
-  const [isRegeneratingCode, setIsRegeneratingCode] = useState(false)
-  const [isTogglingInvite, setIsTogglingInvite] = useState(false)
-  const [copiedCode, setCopiedCode] = useState(false)
   // 外すメンバー。確認が閉じる動きの間も名前を出すので、閉じても残す
   const [removeTarget, setRemoveTarget] = useState<{ userId: string; name: string } | null>(null)
   const [showRemoveConfirm, setShowRemoveConfirm] = useState(false)
@@ -104,30 +97,8 @@ export default function GroupDetailPage() {
   // どちらのグループか分かるまでは、使えないコードを出さないように、招待を出さない
   const canInvite = !isCheckingEncryption && (!isEncrypted || isOwner)
   const inviteEnabled = group?.inviteEnabled ?? true
-  // 招待コードの有効期限（サーバーのグループのみ。ゲストのローカルグループには無い）
-  const inviteCodeExpiresAt =
-    group && "inviteCodeExpiresAt" in group ? new Date(group.inviteCodeExpiresAt) : null
-  const isCodeExpired = inviteCodeExpiresAt ? isInviteCodeExpired(inviteCodeExpiresAt) : false
-  const expiryLabel = inviteCodeExpiresAt
-    ? inviteCodeExpiresAt.toLocaleString("ja-JP", {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : null
 
   // tRPC mutations
-  const regenerateInviteCodeMutation = trpc.identity.regenerateInviteCode.useMutation({
-    onSuccess: () => {
-      refetchGroup()
-    },
-  })
-  const setInviteEnabledMutation = trpc.identity.setInviteEnabled.useMutation({
-    onSuccess: () => {
-      refetchGroup()
-    },
-  })
   const updateGroupMutation = trpc.identity.updateGroup.useMutation({
     onSuccess: () => {
       refetchGroup()
@@ -165,58 +136,6 @@ export default function GroupDetailPage() {
     onSave: handleSaveName,
     isDisabled: offlineDisabled,
   })
-
-  const handleRegenerateCode = async () => {
-    setIsRegeneratingCode(true)
-    try {
-      await regenerateInviteCodeMutation.mutateAsync({ groupId })
-    } catch (error) {
-      console.error("Failed to regenerate invite code:", error)
-      showError("招待コードを再発行できませんでした")
-    } finally {
-      setIsRegeneratingCode(false)
-    }
-  }
-
-  const handleToggleInviteEnabled = async () => {
-    if (!group) return
-    setIsTogglingInvite(true)
-    try {
-      await setInviteEnabledMutation.mutateAsync({
-        groupId,
-        enabled: !inviteEnabled,
-      })
-    } catch (error) {
-      console.error("Failed to toggle invite enabled:", error)
-      showError("招待の設定を変更できませんでした")
-    } finally {
-      setIsTogglingInvite(false)
-    }
-  }
-
-  const handleCopyInviteCode = async () => {
-    if (!group?.inviteCode) return
-    await navigator.clipboard.writeText(group.inviteCode)
-    setCopiedCode(true)
-    setTimeout(() => setCopiedCode(false), 2000)
-  }
-
-  const handleShareInvite = async () => {
-    if (!group?.inviteCode) return
-    const expiryText = expiryLabel ? `（${expiryLabel}まで有効）` : ""
-    const shareText = `「${group.name}」に参加しませんか？\n招待コード: ${group.inviteCode}${expiryText}`
-    if (navigator.share) {
-      try {
-        await navigator.share({ text: shareText })
-      } catch {
-        // ユーザーがキャンセルした場合
-      }
-    } else {
-      await navigator.clipboard.writeText(shareText)
-      setCopiedCode(true)
-      setTimeout(() => setCopiedCode(false), 2000)
-    }
-  }
 
   const handleDeleteGroup = async () => {
     try {
@@ -531,95 +450,12 @@ export default function GroupDetailPage() {
 
           {/* 招待コード */}
           {isOwner && !isEncrypted && !isCheckingEncryption && (
-            <section>
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-500">
-                  招待コード
-                </h2>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={inviteEnabled}
-                  aria-label="招待を有効にする"
-                  disabled={isTogglingInvite || offlineDisabled}
-                  aria-describedby={hintRef}
-                  onClick={handleToggleInviteEnabled}
-                  data-testid="group-invite-toggle"
-                  className={cn(
-                    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out",
-                    inviteEnabled ? "bg-blue-600" : "bg-gray-200",
-                    (isTogglingInvite || offlineDisabled) && "opacity-50"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
-                      inviteEnabled ? "translate-x-5" : "translate-x-0"
-                    )}
-                  />
-                </button>
-              </div>
-              <div className={cn("rounded-xl bg-white p-4 shadow-sm", !inviteEnabled && "opacity-50")}>
-                <div className="mb-3 flex items-center justify-between">
-                  <code className={cn("selectable text-2xl font-bold tracking-widest", inviteEnabled ? "text-gray-900" : "text-gray-400")} data-testid="group-invite-code">
-                    {group.inviteCode}
-                  </code>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={handleCopyInviteCode}
-                      disabled={!inviteEnabled || isCodeExpired}
-                      className={cn(
-                        "flex h-9 w-9 items-center justify-center rounded-full",
-                        "text-gray-500 hover:bg-gray-100 hover:text-gray-700",
-                        "disabled:opacity-50 disabled:cursor-not-allowed"
-                      )}
-                      aria-label="コピー"
-                      data-testid="group-invite-copy"
-                    >
-                      {copiedCode ? (
-                        <Check className="h-5 w-5 text-green-600" />
-                      ) : (
-                        <Copy className="h-5 w-5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRegenerateCode}
-                      disabled={isRegeneratingCode || !inviteEnabled || offlineDisabled}
-                      aria-describedby={hintRef}
-                      className={cn(
-                        "flex h-9 w-9 items-center justify-center rounded-full",
-                        "text-gray-500 hover:bg-gray-100 hover:text-gray-700",
-                        "disabled:opacity-50 disabled:cursor-not-allowed"
-                      )}
-                      aria-label="再生成"
-                      data-testid="group-invite-regenerate"
-                    >
-                      <RefreshCw className={cn("h-5 w-5", isRegeneratingCode && "animate-spin")} />
-                    </button>
-                  </div>
-                </div>
-                {!inviteEnabled ? (
-                  <p className="text-sm text-gray-500">招待が一時停止中です</p>
-                ) : isCodeExpired ? (
-                  <p className="text-sm text-red-600" data-testid="group-invite-expired">
-                    有効期限が切れています。再生成して新しいコードを共有してください
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-sm text-gray-500">
-                      このコードを共有して、家族をグループに招待しましょう
-                    </p>
-                    {expiryLabel && (
-                      <p className="mt-1 text-xs text-gray-400" data-testid="group-invite-expiry">
-                        {expiryLabel}まで有効
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            </section>
+            <PlainInviteSection
+              group={group}
+              disabled={offlineDisabled}
+              disabledHintId={hintRef}
+              onChanged={refetchGroup}
+            />
           )}
         </div>
       </PageContainer>
@@ -643,63 +479,8 @@ export default function GroupDetailPage() {
                 onQrClosed={refetchGroup}
               />
             )
-          ) : isCheckingEncryption ? null : !inviteEnabled ? (
-            <div className="rounded-lg bg-yellow-50 p-4 text-center">
-              <p className="text-sm font-medium text-yellow-800">
-                招待が一時停止中です
-              </p>
-              <p className="mt-1 text-sm text-yellow-600">
-                オーナーが招待を再開するまでお待ちください
-              </p>
-            </div>
-          ) : isCodeExpired ? (
-            <div className="rounded-lg bg-yellow-50 p-4 text-center">
-              <p className="text-sm font-medium text-yellow-800">
-                招待コードの有効期限が切れています
-              </p>
-              <p className="mt-1 text-sm text-yellow-600">
-                オーナーが招待コードを再生成すると、再び招待できます
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="rounded-lg bg-gray-50 p-4 text-center">
-                <p className="mb-2 text-sm text-gray-500">招待コード</p>
-                <code className="selectable text-3xl font-bold tracking-widest text-gray-900">
-                  {group.inviteCode}
-                </code>
-                {expiryLabel && (
-                  <p className="mt-2 text-xs text-gray-400">{expiryLabel}まで有効</p>
-                )}
-              </div>
-              <p className="text-sm text-gray-600">
-                招待コードを共有して、家族やパートナーをグループに招待しましょう。
-                招待された人は「設定」→「グループ管理」から参加できます。
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={handleCopyInviteCode}
-                >
-                  {copiedCode ? (
-                    <>
-                      <Check className="mr-2 h-5 w-5" />
-                      コピーしました
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="mr-2 h-5 w-5" />
-                      コピー
-                    </>
-                  )}
-                </Button>
-                <Button className="flex-1" onClick={handleShareInvite}>
-                  <Share2 className="mr-2 h-5 w-5" />
-                  共有
-                </Button>
-              </div>
-            </>
+          ) : isCheckingEncryption ? null : (
+            <PlainInviteSheetContent group={group} />
           )}
         </div>
       </BottomSheet>
