@@ -13,7 +13,19 @@ const DEFAULT_ITEMS = 50
 /** 名前で探すとき、1 回に解いて比べる行の数（DB では名前を比べられない） */
 export const SEARCH_SCAN_ROWS = 1000
 
-const positionSchema = z.object({ at: z.string().regex(/^\d{1,16}$/), id: idSchema }).strict()
+// 作った日時は端末が決めるので、1970 年より前も、遠い先もありうる。DB と JS の日時に収まる範囲（紀元前 4714 年〜275760 年）は受け取る
+const MIN_POSITION = BigInt("-210866803200000000")
+const MAX_POSITION = BigInt("8640000000000000000")
+
+const positionSchema = z
+  .object({
+    at: z
+      .string()
+      .regex(/^-?\d{1,19}$/)
+      .refine((at) => BigInt(at) >= MIN_POSITION && BigInt(at) <= MAX_POSITION),
+    id: idSchema,
+  })
+  .strict()
 
 /** カーソルは、最後に調べた行の位置。改ざんされても、範囲は本人の行のまま */
 const cursorSchema = z

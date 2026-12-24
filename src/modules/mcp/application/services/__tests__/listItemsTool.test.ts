@@ -18,6 +18,7 @@ const withDataKey = <T>(work: (key: ValueKey) => Promise<T>) => {
 const tool = createListItemsTool({ read })
 
 const id = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`
+const cursorAt = (at: string) => Buffer.from(JSON.stringify({ at, id: id(1) })).toString("base64url")
 const seal = (table: "items" | "tags" | "list_items", rowId: string, value: string) =>
   encryptValue(key, { table, column: "name", rowId }, value)
 async function row(n: number, name: string, extra: Partial<McpItemRow> = {}): Promise<McpItemRow> {
@@ -69,6 +70,14 @@ describe("list_items", () => {
     await data({ query: "乳", limit: 2, cursor: first.next_cursor })
     expect(read).toHaveBeenLastCalledWith("me", expect.objectContaining({ after: { at: "997", id: id(3) } }))
   })
+
+  it.each(["-1", "-210866803200000000", "10000000000000000", "8640000000000000000"])(
+    "1970 年より前や 2286 年より後（%s）の位置からも、続きを取れる",
+    async (at) => {
+      await data({ cursor: cursorAt(at) })
+      expect(read).toHaveBeenLastCalledWith("me", expect.objectContaining({ after: { at, id: id(1) } }))
+    }
+  )
 
   it("平文が混じっている間と、鍵が作り直された後は、鍵を開かずに断る", async () => {
     page = { ...page, migrated: false }
@@ -148,6 +157,9 @@ describe("list_items", () => {
     [{ cursor: "ひみつ" }, "cursor"],
     [{ cursor: Buffer.from('{"at":"1","id":"x"}').toString("base64url") }, "cursor"],
     [{ cursor: Buffer.from(`{"at":"1); DROP","id":"${id(1)}"}`).toString("base64url") }, "cursor"],
+    [{ cursor: cursorAt("8640000000000000001") }, "cursor"],
+    [{ cursor: cursorAt("-210866803200000001") }, "cursor"],
+    [{ cursor: cursorAt("--1") }, "cursor"],
     [{ ひみつ: 1 }, "使えない項目"],
     [[], "使えない項目"],
   ])("合わない入力 %j は、値を入れない決まった文で断る", async (input, expected) => {

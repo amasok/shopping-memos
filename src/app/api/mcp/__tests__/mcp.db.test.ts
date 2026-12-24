@@ -156,6 +156,37 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp（実 DB）", () => {
     expect([...first.items, ...second.items].map(({ id }) => id).sort()).toEqual([...ids].sort())
   })
 
+  it("1970 年より前と 2286 年より後の日時の商品も、カーソルで重なりと抜けなしに取れる", async () => {
+    const me = await connected()
+    // 近い日時を並べ、位置が丸まると重なるか抜けるようにする
+    const dates = [
+      "9999-12-31 23:59:59.999002",
+      "9999-12-31 23:59:59.999001",
+      "9999-12-31 23:59:59.999",
+      "2286-11-20 17:46:40.000001",
+      "1969-12-31 23:59:59.999999",
+      "0001-01-01 00:00:00.000002",
+      "0001-01-01 00:00:00.000001",
+      "0001-01-01 00:00:00",
+    ]
+    for (const [i, date] of dates.entries()) {
+      const id = await addItem(me, `商品${i}`)
+      await db
+        .update(schema.items)
+        .set({ createdAt: drizzle.sql`${date}::text::timestamp` })
+        .where(drizzle.eq(schema.items.id, id))
+    }
+    const names: string[] = []
+    let cursor: string | null = null
+    for (let calls = 0; calls < dates.length; calls++) {
+      const { structuredContent } = await list(me.token, { limit: 1, ...(cursor && { cursor }) })
+      names.push(...structuredContent.items.map(({ name }) => name))
+      cursor = structuredContent.next_cursor
+    }
+    expect(names).toEqual(dates.map((_, i) => `商品${i}`))
+    expect(cursor).toBeNull()
+  })
+
   it("個人のタグと、個人の進行中のリストにあることを付ける", async () => {
     const me = await connected()
     const group = await fixture.group(me.userId)
