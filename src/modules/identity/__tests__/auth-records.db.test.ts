@@ -29,6 +29,7 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
   let otp: import("@/modules/identity/infrastructure/OtpEventRepository").OtpEventRepository
   const userIds: string[] = []
   const emailHashes: string[] = []
+  const departedHashes: string[] = []
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
@@ -56,6 +57,10 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
     if (userIds.length) await db.delete(schema.users).where(drizzle.inArray(schema.users.id, userIds))
     if (emailHashes.length) {
       await db.delete(schema.otpEvents).where(drizzle.inArray(schema.otpEvents.emailHash, emailHashes))
+    }
+    if (departedHashes.length) {
+      await db.delete(schema.loginEvents).where(drizzle.inArray(schema.loginEvents.emailHash, departedHashes))
+      await db.delete(schema.authRecordViews).where(drizzle.inArray(schema.authRecordViews.emailHash, departedHashes))
     }
     await db.$client.end()
   })
@@ -363,6 +368,134 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
       expect.objectContaining({ kind: "sent", ip: { unreadable: true } }),
     ])
     expect(text).not.toContain("203.0.113.9")
+  })
+
+  describe("退会した人（#360）", () => {
+    /** 利用者を消し、ログイン履歴だけを HMAC に替えて残す（退会の実行の後と同じ形） */
+    async function depart(user: { id: string; email: string }) {
+      const hash = withEmailHash({ email: user.email }).emailHash
+      await db
+        .update(schema.loginEvents)
+        .set({ userId: null, emailHash: hash })
+        .where(drizzle.eq(schema.loginEvents.userId, user.id))
+      await db.delete(schema.users).where(drizzle.eq(schema.users.id, user.id))
+      departedHashes.push(hash)
+      return hash
+    }
+
+    async function register(email: string) {
+      const id = crypto.randomUUID()
+      await db.insert(schema.users).values(withEmailHash({ id, email, name: "太郎" }))
+      userIds.push(id)
+      return id
+    }
+
+    const viewsOfHash = (hash: string) =>
+      db.select().from(schema.authRecordViews).where(drizzle.eq(schema.authRecordViews.emailHash, hash))
+
+    it("残っているログイン履歴を印付きで返し、アドレスの HMAC で閲覧を記録する。次の閲覧にはそれが出る", async () => {
+      const user = await newUser()
+      const other = await newUser()
+      const now = Date.now()
+      await db.insert(schema.loginEvents).values([login(user.id, new Date(now - 1000)), login(other.id, new Date(now - 500), "192.0.2.99")])
+      await depart(other)
+      const hash = await depart(user)
+
+      const first = await call({ email: user.email, reason: "1 回目" })
+      expect(first.status).toBe(200)
+      expect(first.json).toMatchObject({ found: true, sessions: { items: [] }, views: { items: [] } })
+      expect(first.json.logins).toEqual({
+        items: [
+          {
+            at: new Date(now - 1000).toISOString(),
+            method: "email-otp",
+            ip: "203.0.113.5",
+            userAgent: "TestBrowser/1.0",
+            departed: true,
+          },
+        ],
+        nextCursor: null,
+      })
+      for (const secret of [hash, user.id, user.email, "192.0.2.99"]) expect(first.text).not.toContain(secret)
+      expect(await viewsOfHash(hash)).toEqual([expect.objectContaining({ userId: null, reason: "1 回目" })])
+
+      const second = await call({ email: user.email })
+      expect(second.json.views.items).toEqual([expect.objectContaining({ reason: "1 回目", ip: "198.51.100.7" })])
+    })
+
+    it("登録し直した人は、前の履歴と今の履歴が新しい順に並び、前の分にだけ印が付く", async () => {
+      const user = await newUser()
+      const now = Date.now()
+      await db.insert(schema.loginEvents).values([login(user.id, new Date(now - 4000), "10.2.0.1"), login(user.id, new Date(now - 3000), "10.2.0.2")])
+      const hash = await depart(user)
+      await call({ email: user.email, reason: "退会の後の閲覧" })
+      const again = await register(user.email)
+      await db.insert(schema.loginEvents).values(login(again, new Date(now - 1000), "10.2.0.3"))
+
+      const { json } = await call({ email: user.email })
+      expect(json.logins.items.map((r: { ip: string; departed?: boolean }) => [r.ip, r.departed])).toEqual([
+        ["10.2.0.3", undefined],
+        ["10.2.0.2", true],
+        ["10.2.0.1", true],
+      ])
+      expect(json.views.items.map((r: { reason: string }) => r.reason)).toEqual(["退会の後の閲覧"])
+      // 今の利用者がいるので、閲覧は利用者の ID で残る
+      expect(await viewsOf(again)).toHaveLength(1)
+      expect(await viewsOfHash(hash)).toHaveLength(1)
+    })
+
+    it("前の履歴と今の履歴を合わせて 500 件を超えても、続きで最初の 1 件まで見られる", async () => {
+      const user = await newUser()
+      const base = Date.now() - DAY
+      const rows = (userId: string, from: number, length: number) =>
+        Array.from({ length }, (_, i) => login(userId, new Date(base + (from + i) * 1000), `10.3.${(from + i) >> 8}.${(from + i) & 255}`))
+      await db.insert(schema.loginEvents).values(rows(user.id, 0, 251))
+      await depart(user)
+      const again = await register(user.email)
+      await db.insert(schema.loginEvents).values(rows(again, 251, 250))
+
+      const first = await call({ email: user.email })
+      expect(first.json.logins.items).toHaveLength(500)
+      const second = await call({ email: user.email, section: "logins", cursor: first.json.logins.nextCursor })
+      expect(second.json.logins).toEqual({
+        items: [expect.objectContaining({ ip: "10.3.0.0", departed: true })],
+        nextCursor: null,
+      })
+    })
+
+    it("期限を過ぎた履歴しかなければ見つからないと返し、閲覧の記録は増えない", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      const user = await newUser()
+      await db.insert(schema.loginEvents).values(login(user.id, new Date(Date.now() - 91 * DAY)))
+      const hash = await depart(user)
+      const { status, json } = await call({ email: user.email })
+      expect(status).toBe(200)
+      expect(json).toEqual({ found: false })
+      expect(await viewsOfHash(hash)).toHaveLength(0)
+    })
+
+    it("閲覧を記録できなければ、退会した人の履歴も返さない", async () => {
+      const user = await newUser()
+      await db.insert(schema.loginEvents).values(login(user.id, new Date()))
+      const hash = await depart(user)
+      const name = `fail_view_${user.id.replaceAll("-", "")}`
+      await db.execute(
+        drizzle.sql.raw(`
+          CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+          CREATE TRIGGER ${name} BEFORE INSERT ON auth_record_views FOR EACH ROW
+            WHEN (NEW.email_hash = '${hash}') EXECUTE FUNCTION ${name}();`)
+      )
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      try {
+        const { status, text } = await call({ email: user.email })
+        expect(status).toBe(500)
+        expect(text).toBe("")
+        const output = JSON.stringify(error.mock.calls)
+        for (const value of [user.email, hash, REASON, "203.0.113.5"]) expect(output).not.toContain(value)
+      } finally {
+        await db.execute(drizzle.sql.raw(`DROP TRIGGER ${name} ON auth_record_views; DROP FUNCTION ${name}();`))
+      }
+    })
   })
 
   it("トークンが違えば 404 で、閲覧の記録は増えない", async () => {

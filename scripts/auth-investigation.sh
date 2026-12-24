@@ -87,7 +87,8 @@ show() {
       c === "\\" ? "\\\\" : `\\u{${c.codePointAt(0).toString(16)}}`)
     const text = (v) => (v === null ? "（なし）" : typeof v === "string" ? safe(v) : v?.unreadable === true ? "（読めない）" : "（不明）")
     const columns = {
-      logins: (r) => [text(r.at), text(r.method), text(r.ip), text(r.userAgent)],
+      // 退会した人の印は、他人が決められる User-Agent より前に置く（User-Agent に同じ文字を入れても見分けられる）
+      logins: (r) => [text(r.at), ...(r.departed === true ? ["（退会した人の記録）"] : []), text(r.method), text(r.ip), text(r.userAgent)],
       sessions: (r) => [text(r.at), `期限 ${text(r.expiresAt)}`, text(r.ip), text(r.userAgent)],
       otpEvents: (r) => [text(r.at), text(r.kind), text(r.ip)],
       views: (r) => [text(r.at), text(r.ip), text(r.reason)],
