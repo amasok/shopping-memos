@@ -92,6 +92,15 @@ describe("sync.push", () => {
     expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 2)
   })
 
+  it("退会の実行と重なった push・merge（DepartedUserError）は UNAUTHORIZED にする（#360）", async () => {
+    const { DepartedUserError } = await import("@/infrastructure/db/errors")
+    pushService.mockRejectedValue(new DepartedUserError())
+    merge.mockRejectedValue(new DepartedUserError())
+    await expect(push(3)).rejects.toMatchObject({ code: "UNAUTHORIZED" })
+    const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
+    await expect(caller().merge({ protocolVersion: 3, data })).rejects.toMatchObject({ code: "UNAUTHORIZED" })
+  })
+
   it("画面の利用者とログイン中の利用者が違えば UNAUTHORIZED で、push・pull・merge のどれも動かさない（#299）", async () => {
     const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
     const refused = { code: "UNAUTHORIZED", message: "SESSION_USER_CHANGED" }

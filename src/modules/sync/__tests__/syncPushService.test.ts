@@ -154,7 +154,8 @@ const putItem = (row: Record<string, unknown>): Record<string, unknown> => {
 }
 
 beforeEach(() => {
-  state.tables = new Map()
+  // 鍵の組がない利用者は、消えていないかを users で確かめる（#360）
+  state.tables = new Map([["users", new Map([ME, OTHER].map((id) => [id, { id }]))]])
   state.members = new Set()
   state.tagsInScope = true
   state.deleted = []
