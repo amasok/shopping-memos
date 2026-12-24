@@ -15,7 +15,7 @@ import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
-import { BottomSheet, Button, LoadingPage, PageContainer } from "@/components/ui"
+import { BottomSheet, Button, ConfirmSheet, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { type GroupMember } from "@/lib/db"
@@ -76,7 +76,6 @@ export default function GroupDetailPage() {
   const [isTogglingInvite, setIsTogglingInvite] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
   const [removeMemberTarget, setRemoveMemberTarget] = useState<GroupMember | null>(null)
-  const [isProcessing, setIsProcessing] = useState(false)
   // 名前の変更・削除・退出・メンバーの削除・招待の切り替え・再発行はサーバーに送る操作なので、
   // ローカルファーストでオフラインのときは押せない（開いたあとにオフラインになったとき。#62 O9 の D6）
   const onlineOnly = useOnlineOnly()
@@ -223,20 +222,20 @@ export default function GroupDetailPage() {
   }
 
   const handleDeleteGroup = async () => {
-    setIsProcessing(true)
     try {
       await deleteGroupMutation.mutateAsync(losesData ? { id: groupId, confirmDataLoss: true } : { id: groupId })
       syncGroups()
       router.push("/groups")
+      return true
     } catch (error) {
-      setIsProcessing(false)
       if (codeOf(error) === E2EE_ERRORS.groupDeleteLosesData) {
         // 鍵待ちのオーナー。失うものを示して、もう一度確かめる（#300）
         setLosesData(true)
-        return
+        return false
       }
       console.error("Failed to delete group:", error)
       showError("削除できませんでした")
+      return false
     }
   }
 
@@ -259,13 +258,13 @@ export default function GroupDetailPage() {
   }
 
   const handleLeaveGroup = async () => {
-    if (!user) return
-    setIsProcessing(true)
+    if (!user) return false
     try {
       // 自分自身を削除 = グループ退出
       await removeMemberMutation.mutateAsync({ groupId, userId: user.id })
       syncGroups()
       router.push("/groups")
+      return true
     } catch (error) {
       console.error("Failed to leave group:", error)
       if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
@@ -276,16 +275,16 @@ export default function GroupDetailPage() {
       } else {
         showError("退出できませんでした")
       }
-      setIsProcessing(false)
+      return false
     }
   }
 
   const handleRemoveMember = async () => {
-    if (!removeMemberTarget) return
-    setIsProcessing(true)
+    if (!removeMemberTarget) return false
     try {
       await removeMemberMutation.mutateAsync({ groupId, userId: removeMemberTarget.userId })
       setRemoveMemberTarget(null)
+      return true
     } catch (error) {
       console.error("Failed to remove member:", error)
       if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
@@ -299,8 +298,7 @@ export default function GroupDetailPage() {
       } else {
         showError("メンバーを削除できませんでした")
       }
-    } finally {
-      setIsProcessing(false)
+      return false
     }
   }
 
@@ -755,115 +753,83 @@ export default function GroupDetailPage() {
       </BottomSheet>
 
       {/* グループ削除確認 */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showDeleteConfirm}
         onClose={closeDeleteConfirm}
         title="グループを削除"
+        actions={[
+          {
+            label: losesData ? "失うことを承知で削除" : "削除する",
+            busyLabel: "削除中...",
+            disabled: offlineDisabled,
+            onConfirm: handleDeleteGroup,
+            testId: "group-delete-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            「{group.name}」を削除しますか？
-          </p>
-          <p className="text-sm text-red-600">
-            この操作は取り消せません。すべてのメンバーがグループから削除されます。
-          </p>
-          {losesData && (
-            <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
-              先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
+        {(isBusy) => (
+          <>
+            <p className="text-gray-600">
+              「{group.name}」を削除しますか？
             </p>
-          )}
-          {losesData && keyStatus === "waiting" && (
-            <Button className="w-full" onClick={goToKeyWaiting} disabled={isProcessing} data-testid="group-delete-ask-key">
-              鍵を渡してもらう
-            </Button>
-          )}
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={closeDeleteConfirm}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleDeleteGroup}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-delete-confirm"
-            >
-              {isProcessing ? "削除中..." : losesData ? "失うことを承知で削除" : "削除する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+            <p className="text-sm text-red-600">
+              この操作は取り消せません。すべてのメンバーがグループから削除されます。
+            </p>
+            {losesData && (
+              <p role="alert" className="text-sm font-medium text-red-600" data-testid="group-delete-loses-data">
+                先に鍵を渡し直してもらってください。このまま削除すると、鍵を持つメンバーが作ったもののほかは消えて、元に戻せません。
+              </p>
+            )}
+            {losesData && keyStatus === "waiting" && (
+              <Button className="w-full" onClick={goToKeyWaiting} disabled={isBusy} data-testid="group-delete-ask-key">
+                鍵を渡してもらう
+              </Button>
+            )}
+          </>
+        )}
+      </ConfirmSheet>
 
       {/* 退出確認 */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={showLeaveConfirm}
         onClose={() => setShowLeaveConfirm(false)}
         title="グループから退出"
+        actions={[
+          {
+            label: "退出する",
+            busyLabel: "退出中...",
+            disabled: offlineDisabled,
+            onConfirm: handleLeaveGroup,
+            testId: "group-leave-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            「{group.name}」から退出しますか？
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setShowLeaveConfirm(false)}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleLeaveGroup}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-leave-confirm"
-            >
-              {isProcessing ? "退出中..." : "退出する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          「{group.name}」から退出しますか？
+        </p>
+      </ConfirmSheet>
 
       {/* メンバー削除確認 */}
-      <BottomSheet
+      <ConfirmSheet
         isOpen={removeMemberTarget !== null}
         onClose={() => setRemoveMemberTarget(null)}
         title="メンバーを削除"
+        actions={[
+          {
+            label: "削除する",
+            busyLabel: "削除中...",
+            disabled: offlineDisabled,
+            onConfirm: handleRemoveMember,
+            testId: "group-remove-member-confirm",
+          },
+        ]}
       >
-        <div className="space-y-4">
-          <p className="text-gray-600">
-            {removeMemberTarget?.userName}さんをグループから削除しますか？
-          </p>
-          <div className="flex gap-2 pt-2">
-            <Button
-              variant="ghost"
-              className="flex-1"
-              onClick={() => setRemoveMemberTarget(null)}
-              disabled={isProcessing}
-            >
-              キャンセル
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={handleRemoveMember}
-              disabled={isProcessing || offlineDisabled}
-              data-testid="group-remove-member-confirm"
-            >
-              {isProcessing ? "削除中..." : "削除する"}
-            </Button>
-          </div>
-        </div>
-      </BottomSheet>
+        <p className="text-gray-600">
+          {removeMemberTarget?.userName}さんをグループから削除しますか？
+        </p>
+      </ConfirmSheet>
 
-      {/* 鍵の渡し方（ほかのシートを閉じて開くので、背景を止める順が後になるように最後に置く） */}
+      {/* 鍵の渡し方 */}
       <BottomSheet isOpen={handover !== "closed"} onClose={() => setHandover("closed")} title="メンバーに鍵を渡す">
         {/* 閉じる動きを待たずに外して、QR コードを画面から消す */}
         {handover !== "closed" && user && (
