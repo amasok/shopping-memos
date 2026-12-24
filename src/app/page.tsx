@@ -4,6 +4,7 @@ import { listDetailHref } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { ItemForm } from "@/components/features/items/ItemForm"
 import { MemoText } from "@/components/features/items/MemoText"
+import { HomeNotices } from "@/components/features/notifications/HomeNotices"
 import { TagFilter } from "@/components/features/tags/TagFilter"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
@@ -264,6 +265,8 @@ export default function HomePage() {
     <AppLayout hasFab>
       <Header title="買いたいもの" rightAction={<SyncHeaderActions />} />
       <PageContainer>
+        <HomeNotices groups={groups} />
+
         {/* グループ選択（ログイン時のみ、常に表示） */}
         {user && (
           <div className="mb-4">

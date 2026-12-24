@@ -47,7 +47,7 @@ test.describe("セキュリティヘッダ", () => {
   test("主要な画面で CSP に違反しない", async ({ page }) => {
     await collectCspViolations(page)
 
-    for (const path of ["/", "/lists", "/lists/new", "/tags", "/history", "/settings", "/login", "/groups", "/privacy", "/terms", "/~offline"]) {
+    for (const path of ["/", "/lists", "/lists/new", "/tags", "/history", "/settings", "/login", "/groups", "/notifications", "/privacy", "/terms", "/~offline"]) {
       await page.goto(path)
       await page.waitForLoadState("networkidle")
       expect(await getCspViolations(page), `${path} の CSP 違反`).toEqual([])

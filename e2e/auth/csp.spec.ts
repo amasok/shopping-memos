@@ -21,7 +21,7 @@ test.describe("CSP（ログイン済み）", () => {
     await page.waitForLoadState("networkidle")
     expect(await getCspViolations(page), "/ の CSP 違反").toEqual([])
 
-    for (const path of ["/lists", "/groups", "/settings", "/tags", "/history"]) {
+    for (const path of ["/lists", "/groups", "/notifications", "/settings", "/tags", "/history"]) {
       await page.goto(path)
       await page.waitForLoadState("networkidle")
       expect(await getCspViolations(page), `${path} の CSP 違反`).toEqual([])

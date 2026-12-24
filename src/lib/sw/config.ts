@@ -23,6 +23,7 @@ export const APP_SHELL_URLS = [
   "/tags",
   "/settings",
   "/groups",
+  "/notifications",
   "/login",
   "/~offline",
 ] as const

@@ -1,0 +1,395 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import type { ReactNode } from "react"
+import { renderWithQuery } from "@/components/features/groups/__tests__/inviteTestkit"
+
+/** ホーム・ベル・一覧（#376）。状態は本物の NotificationsProvider が持ち、サーバーだけを差し替える */
+interface Row {
+  id: string
+  kind: string
+  groupId: string | null
+  createdAt: Date
+  readAt: Date | null
+  isDone: boolean
+}
+const h = vi.hoisted(() => ({
+  auth: {} as { user: { id: string } | null; status: string; isLoading: boolean; login: () => Promise<void>; refresh: () => void },
+  sync: { sessionExpired: false },
+  isOffline: false,
+  deletion: null as null | {
+    status: { executeAfter: Date } | null | undefined
+    isBannerShown: boolean
+    isLoading: boolean
+  },
+  rows: [] as Row[],
+  list: vi.fn(),
+  markRead: vi.fn(),
+  showError: vi.fn(),
+}))
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => h.auth }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => h.sync }))
+vi.mock("@/contexts/AccountDeletionContext", () => ({ useAccountDeletion: () => h.deletion }))
+vi.mock("@/contexts/ToastContext", () => ({ useToast: () => ({ showError: h.showError }) }))
+vi.mock("@/hooks/useConnectivity", () => ({ useConnectivity: () => ({ isOffline: h.isOffline }) }))
+vi.mock("@/hooks/data", () => ({ useGroups: () => ({ groups: GROUPS }) }))
+vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock("@/components/layouts/Header", () => ({ Header: ({ title }: { title: string }) => <h1>{title}</h1> }))
+// jsdom は画面を移れないので、押したことだけを確かめる
+vi.mock("next/link", () => ({
+  default: ({ onClick, ...props }: React.ComponentProps<"a">) => (
+    <a
+      {...props}
+      onClick={(event) => {
+        event.preventDefault()
+        onClick?.(event)
+      }}
+    />
+  ),
+}))
+vi.mock("@/infrastructure/trpc/client", () => {
+  const client = {
+    notifications: {
+      list: { query: () => h.list() },
+      markRead: { mutate: (input: unknown) => h.markRead(input) },
+    },
+  }
+  return { trpc: { useUtils: () => ({ client }) } }
+})
+
+import NotificationsPage from "@/app/notifications/page"
+import { NotificationsProvider } from "@/contexts/NotificationsContext"
+import { HomeNotices } from "../HomeNotices"
+import { NotificationBell } from "../NotificationBell"
+
+const GROUPS = [{ id: "g1", name: "見本の家族" }]
+/** 退会の申し込みがあるとき */
+const PENDING = { executeAfter: new Date(Date.UTC(2026, 11, 31)) }
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 24, 0, minute))
+const row = (id: string, overrides: Partial<Row> = {}): Row => ({
+  id,
+  kind: "join_approved",
+  groupId: "g1",
+  createdAt: at(1),
+  readAt: null,
+  isDone: false,
+  ...overrides,
+})
+
+const Home = () => (
+  <>
+    <NotificationBell />
+    <HomeNotices groups={GROUPS} />
+  </>
+)
+const inApp = (children: ReactNode) => <NotificationsProvider>{children}</NotificationsProvider>
+const bell = () => screen.getByTestId("notification-bell")
+const rowsIn = (testId: string) => within(screen.getByTestId(testId)).getAllByRole("listitem")
+
+beforeEach(() => {
+  h.auth = { user: { id: "u1" }, status: "authenticated", isLoading: false, login: vi.fn(async () => {}), refresh: vi.fn() }
+  h.sync.sessionExpired = false
+  h.isOffline = false
+  h.deletion = { status: null, isBannerShown: false, isLoading: false }
+  h.rows = []
+  h.list.mockReset().mockImplementation(async () => ({
+    notices: h.rows.map((each) => ({ ...each })),
+    unreadCount: h.rows.filter(({ readAt, isDone }) => !readAt && !isDone).length,
+  }))
+  h.markRead.mockReset().mockImplementation(async (input: { notices: { id: string; createdAt: Date }[] }) => {
+    for (const { id, createdAt } of input.notices) {
+      const found = h.rows.find((each) => each.id === id && each.createdAt.getTime() === createdAt.getTime())
+      if (found) found.readAt = new Date()
+    }
+  })
+  h.showError.mockReset()
+})
+afterEach(cleanup)
+
+describe("ホーム", () => {
+  // Scenario: ホームに出て閉じると消える
+  it("まだ見ていないお知らせを出し、閉じると消えて、サーバーでも見たことになる", async () => {
+    h.rows = [row("n1")]
+    renderWithQuery(inApp(<Home />))
+    const item = await screen.findByTestId("notice-join_approved")
+    expect(item).toHaveTextContent("「見本の家族」への参加が承認されました")
+    expect(item).toHaveTextContent("12月24日 9:01")
+    fireEvent.click(within(item).getByRole("button", { name: "閉じる" }))
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    expect(bell()).toHaveAccessibleName("お知らせ")
+    await waitFor(() => expect(h.rows[0].readAt).not.toBeNull())
+    expect(h.showError).not.toHaveBeenCalled()
+  })
+
+  it("閉じるのに失敗したら、元に戻して知らせる", async () => {
+    h.rows = [row("n1")]
+    h.markRead.mockRejectedValue(new Error("Failed to fetch"))
+    renderWithQuery(inApp(<Home />))
+    fireEvent.click(await screen.findByRole("button", { name: "閉じる" }))
+    await waitFor(() => expect(h.showError).toHaveBeenCalledWith("お知らせを閉じられませんでした"))
+    expect(screen.getByTestId("notice-join_approved")).toBeInTheDocument()
+  })
+
+  it("文を押すと開く先へ移り、見たことになる", async () => {
+    h.rows = [row("n1")]
+    renderWithQuery(inApp(<Home />))
+    const link = await screen.findByRole("link", { name: /参加が承認されました/ })
+    expect(link).toHaveAttribute("href", "/groups/g1")
+    fireEvent.click(link)
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    await waitFor(() => expect(h.rows[0].readAt).not.toBeNull())
+  })
+
+  it("開くもののないお知らせは、押せるようにせず、閉じるだけを置く", async () => {
+    h.rows = [row("n1", { kind: "join_declined", groupId: null })]
+    renderWithQuery(inApp(<Home />))
+    const item = await screen.findByTestId("notice-join_declined")
+    expect(within(item).queryByRole("link")).toBeNull()
+    expect(within(item).getByRole("button", { name: "閉じる" })).toHaveClass("h-11", "w-11")
+  })
+
+  // Scenario: 4 件目からは一覧に回す
+  it("5 件あれば、新しい 3 件と「ほか 2 件を見る」を出し、ベルの名前は「お知らせ 5 件」になる", async () => {
+    h.rows = [5, 4, 3, 2, 1].map((minute) => row(`n${minute}`, { createdAt: at(minute) }))
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices").map((each) => each.querySelector("time")?.textContent)).toEqual([
+      "12月24日 9:05",
+      "12月24日 9:04",
+      "12月24日 9:03",
+    ])
+    expect(screen.getByRole("link", { name: "ほか 2 件を見る" })).toHaveAttribute("href", "/notifications")
+    expect(bell()).toHaveAccessibleName("お知らせ 5 件")
+  })
+
+  it("3 件までなら「ほか」を出さない", async () => {
+    h.rows = [3, 2, 1].map((minute) => row(`n${minute}`, { createdAt: at(minute) }))
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(screen.queryByTestId("home-notices-more")).toBeNull()
+  })
+
+  it("見たものと、対応が済んだものは出さない", async () => {
+    h.rows = [row("n1", { readAt: at(2) }), row("n2", { kind: "join_requested", isDone: true })]
+    renderWithQuery(inApp(<Home />))
+    await waitFor(() => expect(h.list).toHaveBeenCalled())
+    await act(async () => {})
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    expect(bell()).toHaveAccessibleName("お知らせ")
+  })
+
+  // Scenario: 退会の申し込みは上の知らせと二重に出ない
+  it("上の赤い知らせが出ている間は、退会の申し込みを出さず、「ほか」にも数えない", async () => {
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
+    h.rows = [row("n0", { kind: "deletion_requested", groupId: null }), ...[3, 2, 1].map((n) => row(`n${n}`))]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices")).toHaveLength(3)
+    expect(screen.queryByTestId("notice-deletion_requested")).toBeNull()
+    expect(screen.queryByTestId("home-notices-more")).toBeNull()
+    expect(bell()).toHaveAccessibleName("お知らせ 4 件")
+  })
+
+  it.each([
+    ["読み終える前", { status: undefined, isBannerShown: false, isLoading: true }, false],
+    ["申し込みがないと読めた", { status: null, isBannerShown: false, isLoading: false }, false],
+    ["申し込みがあり、赤い知らせが出ている", { status: PENDING, isBannerShown: true, isLoading: false }, false],
+    ["申し込みがあるが、赤い知らせは隠れている", { status: PENDING, isBannerShown: false, isLoading: false }, true],
+    ["読めなくて分からない", { status: undefined, isBannerShown: false, isLoading: false }, true],
+  ])("退会の状態が「%s」のとき、ホームに退会の申し込みを出すか", async (_, deletion, isShown) => {
+    h.deletion = deletion
+    h.rows = [row("n0", { kind: "deletion_requested", groupId: null })]
+    renderWithQuery(inApp(<Home />))
+    await waitFor(() => expect(bell()).toHaveAccessibleName("お知らせ 1 件"))
+    expect(screen.queryAllByTestId("notice-deletion_requested")).toHaveLength(isShown ? 1 : 0)
+  })
+
+  it("赤い知らせから取り消した後も、オフラインになっても、退会の申し込みをホームに出さない", async () => {
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
+    h.rows = [row("n0", { kind: "deletion_requested", groupId: null })]
+    const view = renderWithQuery(inApp(<Home />))
+    await waitFor(() => expect(bell()).toHaveAccessibleName("お知らせ 1 件"))
+    h.deletion = { status: null, isBannerShown: false, isLoading: false }
+    view.rerender(inApp(<Home />))
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    h.isOffline = true
+    view.rerender(inApp(<Home />))
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    expect(bell()).toHaveAccessibleName("お知らせ 1 件")
+  })
+
+  it("取り消し済みの申し込みは「ほか」に数えず、ベルの件数は、ホームの分と「ほか」にその 1 件を足した数になる", async () => {
+    h.deletion = { status: null, isBannerShown: false, isLoading: false }
+    h.rows = [
+      row("n0", { kind: "deletion_requested", groupId: null, createdAt: at(6) }),
+      ...[5, 4, 3, 2, 1].map((minute) => row(`n${minute}`, { createdAt: at(minute) })),
+    ]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices")).toHaveLength(3)
+    expect(screen.queryByTestId("notice-deletion_requested")).toBeNull()
+    expect(screen.getByTestId("home-notices-more")).toHaveTextContent("ほか 2 件を見る")
+    expect(bell()).toHaveAccessibleName("お知らせ 6 件")
+  })
+
+  // Scenario: 名前を引けないグループは名前のない文になる
+  it("端末にないグループは、ID も空の「」も出さず、名前のない文にする", async () => {
+    h.rows = [row("n1", { kind: "group_removed", groupId: "gone-group" })]
+    renderWithQuery(inApp(<Home />))
+    const item = await screen.findByTestId("notice-group_removed")
+    expect(item).toHaveTextContent("グループから外されました")
+    expect(item.textContent).not.toMatch(/「|gone-group/)
+  })
+
+  // Scenario: ゲストには出ない
+  it("ゲストには、ベルもお知らせも出さず、API を呼ばない", async () => {
+    h.auth = { ...h.auth, user: null, status: "unauthenticated" }
+    h.rows = [row("n1")]
+    renderWithQuery(inApp(<Home />))
+    await act(async () => {})
+    expect(screen.queryByTestId("notification-bell")).toBeNull()
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+    expect(h.list).not.toHaveBeenCalled()
+  })
+})
+
+describe("ベル", () => {
+  it.each([
+    [9, "9"],
+    [10, "9+"],
+  ])("%i 件なら印は %s で、名前には本当の件数が入る", async (count, badge) => {
+    h.rows = Array.from({ length: count }, (_, i) => row(`n${i}`))
+    renderWithQuery(inApp(<Home />))
+    expect(await screen.findByTestId("notification-badge")).toHaveTextContent(badge)
+    expect(bell()).toHaveAccessibleName(`お知らせ ${count} 件`)
+    expect(bell()).toHaveAttribute("href", "/notifications")
+  })
+
+  it("まだ見ていないものがなければ、印を出さない", async () => {
+    renderWithQuery(inApp(<Home />))
+    await act(async () => {})
+    expect(bell()).toHaveAccessibleName("お知らせ")
+    expect(screen.queryByTestId("notification-badge")).toBeNull()
+  })
+})
+
+describe("一覧", () => {
+  // Scenario: 一覧を開くと件数が消える
+  it("開いたら出した分を見たことにし、離れるまで印を残す。ホームに戻ると件数もお知らせも消えている", async () => {
+    h.rows = [row("n1"), row("n2", { kind: "passkey_added", groupId: null, readAt: at(2) })]
+    const view = renderWithQuery(inApp(<NotificationsPage />))
+    await screen.findByTestId("notice-list")
+    await waitFor(() => expect(h.rows[0].readAt).not.toBeNull())
+    expect(h.markRead).toHaveBeenCalledTimes(1)
+    expect(h.markRead).toHaveBeenCalledWith({ notices: [{ id: "n1", createdAt: at(1) }], expectedUserId: "u1" })
+    expect(within(screen.getByTestId("notice-join_approved")).getByText("まだ見ていないお知らせ")).toBeInTheDocument()
+    expect(within(screen.getByTestId("notice-passkey_added")).queryByText("まだ見ていないお知らせ")).toBeNull()
+
+    view.rerender(inApp(<Home />))
+    expect(bell()).toHaveAccessibleName("お知らせ")
+    expect(screen.queryByTestId("home-notices")).toBeNull()
+
+    view.rerender(inApp(<NotificationsPage />))
+    expect(rowsIn("notice-list")).toHaveLength(2)
+    expect(screen.queryByText("まだ見ていないお知らせ")).toBeNull()
+  })
+
+  it("見たことにできなくても送り続けず、次に読んだときに送り直す", async () => {
+    h.rows = [row("n1")]
+    h.markRead.mockRejectedValueOnce(new Error("Failed to fetch"))
+    const view = renderWithQuery(inApp(<NotificationsPage />))
+    await screen.findByTestId("notice-list")
+    await act(async () => {})
+    expect(h.markRead).toHaveBeenCalledTimes(1)
+    await act(async () => void (await view.client.refetchQueries()))
+    await waitFor(() => expect(h.rows[0].readAt).not.toBeNull())
+    expect(h.markRead).toHaveBeenCalledTimes(2)
+  })
+
+  // Scenario: 退会の申し込みは上の知らせと二重に出ない（一覧には出る）
+  it("退会の申し込みは、上の赤い知らせが出ていても一覧には出す", async () => {
+    h.deletion = { status: PENDING, isBannerShown: true, isLoading: false }
+    h.rows = [row("n1", { kind: "deletion_requested", groupId: null })]
+    renderWithQuery(inApp(<NotificationsPage />))
+    const item = await screen.findByTestId("notice-deletion_requested")
+    expect(item).toHaveTextContent("心当たりがなければ、すぐに取り消し")
+    expect(within(item).getByRole("link")).toHaveAttribute("href", "/settings")
+  })
+
+  // Scenario: 承認した申し込みは件数から消える・読めなくなるおそれがなくなると済みになる（画面の分）
+  it("対応が済んだものは、終わったと出し、押せず、これからの案内も出さない", async () => {
+    h.rows = [
+      row("n1", { kind: "join_requested", isDone: true }),
+      row("n2", { kind: "group_key_loss", isDone: true }),
+    ]
+    renderWithQuery(inApp(<NotificationsPage />))
+    for (const testId of ["notice-join_requested", "notice-group_key_loss"]) {
+      const item = await screen.findByTestId(testId)
+      expect(item).toHaveTextContent("対応は終わっています")
+      expect(within(item).queryByRole("link")).toBeNull()
+      expect(within(item).queryByText("まだ見ていないお知らせ")).toBeNull()
+      expect(item).not.toHaveTextContent("鍵を渡してもらう")
+    }
+  })
+
+  it("1 件もなければ、ないことと、消える時期を出す", async () => {
+    renderWithQuery(inApp(<NotificationsPage />))
+    expect(await screen.findByText("お知らせはありません")).toBeInTheDocument()
+    expect(screen.getByText("90 日より前のものは消えます")).toBeInTheDocument()
+    expect(h.markRead).not.toHaveBeenCalled()
+  })
+
+  // Scenario: オフラインでは読めないと出す
+  it("オフラインで開き直したら、読めないと出す", async () => {
+    h.auth = { ...h.auth, status: "offline" }
+    h.isOffline = true
+    renderWithQuery(inApp(<NotificationsPage />))
+    expect(await screen.findByText("オフラインでは、お知らせを読めません")).toBeInTheDocument()
+    expect(h.list).not.toHaveBeenCalled()
+  })
+
+  it("オフラインでも、前に読んだ分があれば出し、見たことは、つながってから送る", async () => {
+    h.rows = [row("n1")]
+    const view = renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    h.isOffline = true
+    view.rerender(inApp(<NotificationsPage />))
+    expect(rowsIn("notice-list")).toHaveLength(1)
+    expect(h.markRead).not.toHaveBeenCalled()
+    h.isOffline = false
+    view.rerender(inApp(<NotificationsPage />))
+    await waitFor(() => expect(h.markRead).toHaveBeenCalledTimes(1))
+  })
+
+  it.each([
+    ["ログインしていない", () => (h.auth = { ...h.auth, user: null, status: "unauthenticated" })],
+    ["セッションが切れて読めない", () => (h.sync.sessionExpired = true)],
+  ])("%s ときは、ログインを案内する", async (_label, arrange) => {
+    arrange()
+    renderWithQuery(inApp(<NotificationsPage />))
+    expect(await screen.findByText("お知らせを見るには、ログインしてください")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "ログイン" }))
+    expect(h.auth.login).toHaveBeenCalled()
+    expect(h.list).not.toHaveBeenCalled()
+  })
+
+  it("読むのに失敗したら、もう一度読み込める", async () => {
+    h.rows = [row("n1")]
+    h.list.mockRejectedValueOnce(new Error("Failed to fetch"))
+    renderWithQuery(inApp(<NotificationsPage />))
+    expect(await screen.findByText("お知らせを読めませんでした")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }))
+    expect(await screen.findByTestId("notice-list")).toBeInTheDocument()
+  })
+
+  it("開いたまま利用者が替わったら、前の人のお知らせも印も残さない", async () => {
+    h.rows = [row("n1")]
+    const view = renderWithQuery(inApp(<NotificationsPage />))
+    await screen.findByTestId("notice-list")
+    h.rows = [row("n1", { kind: "passkey_added", groupId: null, readAt: at(3) })]
+    h.auth = { ...h.auth, user: { id: "u2" } }
+    view.rerender(inApp(<NotificationsPage />))
+    expect(screen.queryByTestId("notice-join_approved")).toBeNull()
+    expect(await screen.findByTestId("notice-passkey_added")).toBeInTheDocument()
+    expect(screen.queryByText("まだ見ていないお知らせ")).toBeNull()
+  })
+})
