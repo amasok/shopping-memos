@@ -437,7 +437,11 @@ export const itemTags = pgTable(
       .notNull()
       .references(() => tags.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.itemId, table.tagId] })]
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.tagId] }),
+    // タグを消すときの cascade が、表全体を読まずに行を探せるように（退会はタグをまとめて消す。#360）
+    index("item_tags_tag_id_idx").on(table.tagId),
+  ]
 )
 
 // ============================================================
