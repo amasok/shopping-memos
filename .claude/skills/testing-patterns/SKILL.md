@@ -124,6 +124,14 @@ it('存在しない ID の場合は null を返す', async () => {
 })
 ```
 
+## 単体・画面のテストの待ち方（#386）
+
+決まった時間だけ待たない。`src/**/*.test.{ts,tsx}` の `setTimeout`・`setInterval`・`timers` は ESLint が止める（`vi.useFakeTimers` は使ってよい）。残すときは、理由を書いて行ごとに外す。
+
+- 起きるのを待つ: `vi.waitFor`・`findBy…` か、その処理の Promise
+- 「起きないこと」を見る: `src/test/settle.ts` の `flushPromises`・`trackWork` で、起きうる処理を全部終わらせてから確かめる
+- アプリのタイマー: `vi.useFakeTimers` で進める
+
 ## 実 DB のテスト（`*.db.test.ts`。#386）
 
 `npm run test:db` で流す。DB の作り方と環境変数は `scripts/test-db.sh`。
