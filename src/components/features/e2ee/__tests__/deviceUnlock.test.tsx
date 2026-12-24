@@ -174,6 +174,8 @@ describe("24 時間の期限（パスキーで開いた端末）", () => {
 async function openFromSettings() {
   state.pathname = "/settings"
   await renderApp()
+  // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+  await waitFor(() => expect(screen.getByTestId("encryption-unlock")).toBeEnabled())
   await click("encryption-unlock")
   await screen.findByTestId("recovery-key-input")
 }
@@ -207,6 +209,8 @@ describe("復旧キーで開いた直後にパスキーの包みを送れない�
     state.pathname = "/settings"
     await renderApp()
     keyVault.addPendingPrf(prfOf(PASSKEY_A, 3))
+    // 端末に残った前のデータの片づけを確かめ終わるまで、設定画面のボタンは押せない
+    await waitFor(() => expect(screen.getByTestId("encryption-add-passkey")).toBeEnabled())
     await click("encryption-add-passkey")
     server.api.addWrap.mockRejectedValueOnce(new TypeError("Failed to fetch"))
     await openByRecoveryKey(key)
