@@ -204,13 +204,14 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       const { purgeAuthRecords } = await import("../infrastructure/authRecordPurge")
       const user = await fixture.user()
       const hash = await hashOf(user)
-      const now = new Date()
-      const ago = (days: number) => new Date(now.getTime() - days * DAY)
-      await db.insert(schema.loginEvents).values([login(user, ago(91)), login(user, ago(89))])
       await deletions.request(user)
-      await deletions.execute(user)
-      // 掃除は表の全体が対象なので、ほかのテストの行を消さないよう、最後に捨てる
+      // 掃除は表の全体が対象なので、ほかのテストの行に触れない昔の時刻で、ほかから見えないトランザクションの中で確かめる
+      const now = new Date("2010-01-01T00:00:00Z")
+      const ago = (days: number) => new Date(now.getTime() - days * DAY)
       await rolledBack(db, async (tx) => {
+        await tx.insert(schema.loginEvents).values([login(user, ago(91)), login(user, ago(89))])
+        const options = { now: new Date(), environment: "local" }
+        expect(await executeAccountDeletion(tx, user, options)).toMatchObject({ status: "executed" })
         await purgeAuthRecords(tx, now)
         const kept = await tx.select().from(schema.loginEvents).where(eq(schema.loginEvents.emailHash, hash))
         expect(kept.map((row) => row.createdAt)).toEqual([ago(89)])

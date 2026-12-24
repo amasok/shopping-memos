@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
 import { createE2eeFixture, type KeyState } from "@/test/e2eeDb"
+import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
 /**
@@ -165,6 +166,22 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
     }
   })
 
+  it("暗号化したグループで鍵を持つ 2 人が同時に退会すると、後の人は最後の人として延期になる", async () => {
+    const groupsWithKeys = createEncryptedGroups(db, fixture)
+    for (let i = 0; i < 5; i++) {
+      const { devices, groupId, key } = await groupsWithKeys.encrypted(3)
+      const [owner, holder, waiting] = devices.map((device) => device.userId)
+      await groupsWithKeys.openApp(devices[1], key)
+      await deletions.request(owner)
+      await deletions.request(holder)
+      const results = await Promise.all([deletions.execute(owner), deletions.execute(holder)])
+      expect(results.map((result) => result.status).sort()).toEqual(["executed", "postponed"])
+      const left = results[0].status === "postponed" ? owner : holder
+      expect(await deletions.requestOf(left)).toMatchObject({ warnedGroupIds: [groupId] })
+      expect(await deletions.rolesOf(groupId)).toEqual({ [left]: "owner", [waiting]: "member" })
+    }
+  })
+
   describe("平文のグループの作成・参加", () => {
     it("グループを作るのが先なら、そのグループも一緒に消える", async () => {
       const user = await fixture.user()
@@ -315,6 +332,28 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         const rows = await db.select().from(schema.items).where(eq(schema.items.groupId, group))
         for (const row of rows) expect(row.userId).toBe(other)
       }
+    })
+
+    it("実行がロックを待つ間に鍵の準備が終わっても、新しい鍵の組での書き込みを待ち、記録は残らない", async () => {
+      const { lockKeySetForWrite } = await import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")
+      const [owner, user] = [await fixture.user(), await fixture.user()]
+      const group = await fixture.group(owner, user)
+      await deletions.request(user)
+      // 鍵の組のロックの後、グループの行で止める
+      const held = await hold((tx) => tx.execute(drizzle.sql`SELECT id FROM groups WHERE id = ${group} FOR UPDATE`))
+      const running = deletions.execute(user)
+      await pause()
+      await db.insert(schema.e2eeKeySets).values({ userId: user, authKeyHash: "h" })
+      const entry = { id: crypto.randomUUID(), userId: user, entity: "item", entityId: "x", operation: "update", payload: "{}" }
+      const writing = await hold(async (tx) => {
+        await lockKeySetForWrite(tx, user)
+        await tx.insert(schema.syncOperations).values(entry)
+      })
+      await held.finish()
+      await pause()
+      await writing.finish()
+      expect(await running).toMatchObject({ status: "executed" })
+      expect(await operationsOf(user)).toEqual([])
     })
 
     it("消すグループへのほかの人の push と重なっても、その人の商品は消えない", async () => {

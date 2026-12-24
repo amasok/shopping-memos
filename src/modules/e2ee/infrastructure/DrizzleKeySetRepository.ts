@@ -87,10 +87,13 @@ async function waitForKeylessWriters(tx: Tx, userId: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${keylessWriteLockKey(userId)})`)
 }
 
-/** 鍵の組の行があってもなくても、その利用者の書き込みを全部止めるロック（グループの削除・退会の実行） */
-export async function lockOutWrites(tx: Tx, userId: string): Promise<void> {
+/**
+ * 鍵の組の行があってもなくても、その利用者の書き込みを全部止めるロック（グループの削除・退会の実行）。
+ * 返すのは、ロックした鍵の組（行がなければ null。この後に鍵の準備で行ができると、その行のロックだけを取る書き込みは止まらない）
+ */
+export async function lockOutWrites(tx: Tx, userId: string): Promise<KeySet | null> {
   await waitForKeylessWriters(tx, userId)
-  await lockKeySet(tx, userId)
+  return lockKeySet(tx, userId)
 }
 
 /** 移行済みの利用者を、移行の途中に戻す（平文の個人の行ができたとき。鍵の組の行をロックしてから呼ぶ） */

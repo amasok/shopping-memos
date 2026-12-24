@@ -17,7 +17,7 @@ import {
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import { clearDepartingUserInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
-import { lockOutWrites } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { lockOutWrites, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember, findKeyHolders } from "@/modules/e2ee/infrastructure/encryptedGroup"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { deleteOperations } from "@/modules/e2ee/infrastructure/operationLog"
@@ -156,12 +156,16 @@ async function executeInTransaction(
   return { status: "executed", email }
 }
 
-/** 鍵の組 → グループ → 本人の users の行の順にロックし、行き先を決め直す。ロックしていないものが増えていたら null */
+/** 鍵の組 → グループ → 本人の users の行の順にロックし、行き先を決め直す。ロックしていないもの（グループ・利用者・本人の鍵の組）が増えていたら null */
 async function lockAll(tx: DbTransaction, userId: string, choices: readonly GroupChoice[]) {
   const before = await planGroups(tx, userId, choices)
   const lockedUsers = await findAffectedUsers(tx, userId, before)
   // 並べ方は、グループの削除（DrizzleGroupRepository）と同じにする
-  for (const id of [...lockedUsers].sort()) await lockOutWrites(tx, id)
+  let hadKeySet = false
+  for (const id of [...lockedUsers].sort()) {
+    const keySet = await lockOutWrites(tx, id)
+    if (id === userId) hadKeySet = keySet !== null
+  }
 
   const groupIds = before.map(({ groupId }) => groupId)
   const states = new Map<string, GroupEncryption>()
@@ -181,6 +185,9 @@ async function lockAll(tx: DbTransaction, userId: string, choices: readonly Grou
     .from(users)
     .where(eq(users.id, userId))
     .for("update")
+  // 鍵の準備も、外部キーの確かめで users の行を待つ。ロックの間に本人の鍵の組ができていたら、その行をロックした書き込みが
+  // 動いているかもしれない（sync_operations に記録が残る）ので、やり直してロックする
+  if (!hadKeySet && (await readKeySet(tx, userId))) return null
 
   const plans = await planGroups(tx, userId, choices)
   if (plans.some(({ groupId }) => !states.has(groupId))) return null
