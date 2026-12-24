@@ -27,7 +27,7 @@ export interface DueDeletionOptions {
  * 1 人の失敗では止めない（次の掃除でやり直す）。ログには、だれの申し込みかを出さない
  */
 export async function executeDueAccountDeletions(
-  db: Pick<DrizzleDB, "select" | "transaction">,
+  db: Pick<DrizzleDB, "select" | "delete" | "transaction">,
   { now, environment, clock = Date.now }: DueDeletionOptions
 ): Promise<void> {
   const startedAt = clock()

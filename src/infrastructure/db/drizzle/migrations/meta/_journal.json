@@ -134,6 +134,13 @@
       "when": 1798106738755,
       "tag": "0018_376_notifications_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798114548420,
+      "tag": "0019_376_push_subscriptions_expand",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,10 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm"
+import { after } from "next/server"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { notifications, users } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { Notice } from "../domain/notificationKinds"
+import { dispatchPush, type WrittenNotice } from "./dispatchPush"
 
 /**
  * 出来事と同じトランザクションで、お知らせを入れる（#376 の design D3）。
@@ -20,40 +22,62 @@ export interface NoticeWriter {
 }
 
 /**
- * work を 1 つのトランザクションで流す。例外で戻ったら、お知らせも残らない
+ * work を 1 つのトランザクションで流す。例外で戻ったら、お知らせも残らず、プッシュも送らない。
+ * コミットしたら、書いたお知らせを、応答を待たせずにプッシュで送る
  */
-export function runWithNotices<T>(
-  db: Pick<DrizzleDB, "transaction">,
+export async function runWithNotices<T>(
+  db: Pick<DrizzleDB, "transaction" | "select" | "delete">,
   work: (tx: DbTransaction, notices: NoticeWriter) => Promise<T>
 ): Promise<T> {
-  return db.transaction((tx) =>
-    work(tx, {
+  const written: WrittenNotice[] = []
+  const result = await db.transaction((tx) => {
+    const write = async (recipients: SQL | undefined, notice: Notice, now: Date) => {
+      const userIds = await insertNotices(tx, recipients, notice, now)
+      written.push(...userIds.map((userId) => ({ userId, kind: notice.kind, groupId: notice.groupId ?? "" })))
+    }
+    return work(tx, {
       async add(userIds, notice, now) {
         if (userIds.length === 0) return
-        await insertNotices(tx, inArray(users.id, [...new Set(userIds)]), notice, now)
+        await write(inArray(users.id, [...new Set(userIds)]), notice, now)
       },
       addByEmailHash: (emailHash, notice, now, condition) =>
-        insertNotices(tx, and(eq(users.emailHash, emailHash), condition), notice, now),
+        write(and(eq(users.emailHash, emailHash), condition), notice, now),
     })
-  )
+  })
+  if (written.length > 0) pushInBackground(db, written)
+  return result
+}
+
+function pushInBackground(db: Parameters<typeof dispatchPush>[0], notices: readonly WrittenNotice[]): void {
+  // 応答の後に始める。登録済みの人への招待だけ応答が遅れて、登録の有無が分かることがないように
+  const send = () => dispatchPush(db, notices)
+  try {
+    after(send)
+  } catch {
+    // リクエストの外では待たずに流す（失敗は dispatchPush がログに出す）
+    void send()
+  }
 }
 
 /**
  * 受け取る人の users の行を、入れる前に ID の順で押さえる。素の VALUES だと、まだ見ていない行があるときは users を待たずに
- * 進んで退会の実行とデッドロックし、ないときは消えた人への外部キー違反で、出来事そのものが失敗する
+ * 進んで退会の実行とデッドロックし、ないときは消えた人への外部キー違反で、出来事そのものが失敗する。
+ * 書けた人の ID を返す
  */
 async function insertNotices(
   tx: DbTransaction,
   recipients: SQL | undefined,
   { kind, groupId = "" }: Notice,
   now: Date
-): Promise<void> {
-  await tx.execute(sql`
+): Promise<string[]> {
+  const rows = await tx.execute<{ user_id: string }>(sql`
     INSERT INTO ${notifications} (id, user_id, kind, group_id, created_at)
     SELECT gen_random_uuid()::text, ${users.id}, ${kind}::text, ${groupId}::text, ${now.toISOString()}::timestamp(3)
     FROM ${users}
     WHERE ${recipients}
     ORDER BY ${users.id}
     FOR KEY SHARE
-    ON CONFLICT (user_id, kind, group_id) WHERE read_at IS NULL DO UPDATE SET created_at = excluded.created_at`)
+    ON CONFLICT (user_id, kind, group_id) WHERE read_at IS NULL DO UPDATE SET created_at = excluded.created_at
+    RETURNING user_id`)
+  return rows.map((row) => row.user_id)
 }

@@ -90,6 +90,34 @@ export const authSessions = pgTable(
   (table) => [index("auth_sessions_user_idx").on(table.userId)]
 )
 
+/**
+ * プッシュ通知の送り先（#376 の D6）。端末ごとに 1 行
+ * - sessionId: 登録した端末のセッション。ログアウト・退会・期限切れでセッションが消えると、一緒に消える。
+ *   利用者は、食い違わないように、ここには持たずにセッションから引く
+ * - endpoint・p256dh・auth: ブラウザが発行した送り先の URL と鍵
+ * - endpointHash: 送り先の HMAC（keyedHash.ts の pushEndpoint）。同じ端末を 1 行にする
+ * - environment: 登録を受けた環境。本番の写しの DB から本番の端末に送らないように、今の環境と同じ行にだけ送る
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => authSessions.id, { onDelete: "cascade" }),
+    endpoint: encryptedText("push_subscriptions", "endpoint").notNull(),
+    p256dh: encryptedText("push_subscriptions", "p256dh").notNull(),
+    auth: encryptedText("push_subscriptions", "auth").notNull(),
+    endpointHash: text("endpoint_hash").notNull(),
+    environment: text("environment").notNull(),
+    registeredAt: timestamp("registered_at").notNull(),
+  },
+  (table) => [
+    index("push_subscriptions_session_idx").on(table.sessionId),
+    uniqueIndex("push_subscriptions_endpoint_hash_idx").on(table.endpointHash),
+  ]
+)
+
 /** Better Auth のアカウント（ログイン方法ごとの行） */
 export const authAccounts = pgTable(
   "auth_accounts",
