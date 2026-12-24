@@ -10,6 +10,7 @@ import { ItemSelector, type NewItemInput } from "@/components/features/items/Ite
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
 import { BottomSheet, Button, Checkbox, FieldError, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
+import { completedHistoryHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { TOAST_DURATION_MS, useToast } from "@/contexts/ToastContext"
@@ -47,7 +48,7 @@ export default function ShoppingListPage() {
 function ShoppingListContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const listId = searchParams.get("id") ?? ""
+  const listId = searchParams.get(PAGE_QUERY.listDetail.id) ?? ""
 
   // id が無い URL は一覧へ戻す
   useEffect(() => {
@@ -293,7 +294,7 @@ function ShoppingListContent() {
     try {
       await finishShopping(listId, list?.name)
       // 「元に戻す」の知らせは履歴の画面が出す（この画面は移ると無くなるため。#262）
-      router.push(`/history?completed=${encodeURIComponent(listId)}`)
+      router.push(completedHistoryHref(listId))
     } catch (error) {
       console.error("Failed to complete shopping:", error)
       setCompleteError(error instanceof Error ? error.message : "")

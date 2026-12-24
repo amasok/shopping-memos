@@ -1,7 +1,7 @@
 "use client"
 
 import { REQUEST_LIMITS, TEXT_LIMITS } from "@/shared/schemas/limits"
-import { listDetailHref } from "@/lib/routes"
+import { listDetailHref, PAGE_QUERY } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { ItemSelector } from "@/components/features/items/ItemSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
@@ -18,12 +18,12 @@ import { Suspense, useEffect, useState } from "react"
 function NewListPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const urlGroupId = searchParams.get("groupId")
+  const urlGroupId = searchParams.get(PAGE_QUERY.newList.groupId)
   // 初めから選んでおく商品（#256。「買いたいもの」の選ぶモードの itemIds と、前からの itemId）
   // 並びのまま重なりを除き、サーバーの上限（createListSchema の itemIds）の件数で切る（#260）
   const initialItemIds = [
     ...new Set(
-      [...(searchParams.get("itemIds") ?? "").split(","), searchParams.get("itemId") ?? ""]
+      [...(searchParams.get(PAGE_QUERY.newList.itemIds) ?? "").split(","), searchParams.get(PAGE_QUERY.newList.itemId) ?? ""]
         .map((id) => id.trim())
         .filter((id) => id !== "")
     ),

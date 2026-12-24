@@ -7,6 +7,7 @@ import { Badge, BottomSheet, Button, EmptyState, LoadingPage, PageContainer } fr
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { useToast } from "@/contexts/ToastContext"
+import { listDetailHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { formatQuantity } from "@/lib/format"
 import { ChevronDown, ChevronUp, History, RotateCcw, ShoppingBag, Trash2 } from "lucide-react"
@@ -35,7 +36,7 @@ function HistoryContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   // リストの詳細で購入完了した直後なら、そのリストの ID（#262）
-  const completedId = searchParams.get("completed")
+  const completedId = searchParams.get(PAGE_QUERY.history.completed)
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -68,7 +69,7 @@ function HistoryContent() {
   const undoComplete = async (listId: string) => {
     try {
       await revertHistory(listId)
-      router.push(`/lists/detail?id=${encodeURIComponent(listId)}`)
+      router.push(listDetailHref(listId))
     } catch (error) {
       console.error("Failed to undo completion:", error)
       showError("元に戻せませんでした")
