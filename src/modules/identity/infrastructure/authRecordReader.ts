@@ -276,6 +276,11 @@ async function recordView(
   return id
 }
 
+async function isViewRecorded(db: Db, viewId: string): Promise<boolean> {
+  const rows = await db.select({ id: authRecordViews.id }).from(authRecordViews).where(eq(authRecordViews.id, viewId))
+  return rows.length > 0
+}
+
 /**
  * 閲覧を記録してから、認証の記録を読む。その利用者も、期限内の退会した人の履歴もなければ null（閲覧も記録しない）。
  * section を渡すと、その種類だけ（cursor があればその続き）を返す
@@ -290,11 +295,15 @@ export async function viewAuthRecords(db: Db, request: AuthRecordRequest, now: D
   const viewId = await recordView(db, subject, request, now)
 
   const wants = (name: AuthRecordSection) => section === undefined || section === name
-  return {
+  const records: AuthRecords = {
     ...(wants("logins") && { logins: await readLogins(db, subject, now, cursor) }),
     ...(wants("sessions") && { sessions: await readSessions(db, userId, now, cursor) }),
     ...(wants("otpEvents") && { otpEvents: await readOtpEvents(db, emailHash, now, cursor) }),
     ...(wants("views") && { views: await readViews(db, subject, viewId, now, cursor) }),
     recentViews: await readRecentViews(db, viewId, now),
   }
+  // 読んでいる間に退会が実行されると、閲覧の記録も利用者と一緒に消える。記録のない閲覧にしない
+  // （もう一度送れば、退会した人の記録として、アドレスの HMAC で残る）
+  if (!(await isViewRecorded(db, viewId))) throw new Error("閲覧の記録が、読んでいる間に消えました")
+  return records
 }

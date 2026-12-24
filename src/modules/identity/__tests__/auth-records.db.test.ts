@@ -300,6 +300,27 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
     }
   })
 
+  it("読んでいる間に退会が実行されて閲覧の記録が消えたら、何も返さない（#360）", async () => {
+    const { viewAuthRecords } = await import("../infrastructure/authRecordReader")
+    const user = await newUser()
+    await db.insert(schema.loginEvents).values(login(user.id, new Date()))
+    // 閲覧を記録した後の、最初の読み取りの前に、利用者を消す
+    const departing = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        if (key !== "insert") return typeof value === "function" ? value.bind(target) : value
+        return () => ({
+          values: async (row: typeof schema.authRecordViews.$inferInsert) => {
+            await target.insert(schema.authRecordViews).values(row)
+            await target.delete(schema.users).where(drizzle.eq(schema.users.id, user.id))
+          },
+        })
+      },
+    })
+    const request = { email: user.email, emailHash: otp.hashEmail(user.email), reason: REASON, ip: "198.51.100.7" }
+    await expect(viewAuthRecords(departing, request, new Date())).rejects.toThrow("閲覧の記録")
+  })
+
   it("いない利用者なら見つからないと返し、閲覧の記録は増えない", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const reason = `いない利用者 ${crypto.randomUUID()}`
