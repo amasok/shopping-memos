@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto"
 import { sql, type SQL } from "drizzle-orm"
+import { decodeBase64Key, hasDummyMarker, isDeployed, isVercelDeployment, type Env } from "@/infrastructure/env/deployment"
 import { normalizeEmail } from "@/shared/schemas/email"
 
 /**
@@ -17,8 +18,6 @@ import { normalizeEmail } from "@/shared/schemas/email"
  * 段階 4 で、email_hash が NULL の平文の行の email と比べる OR を外した（email_hash は NOT NULL）
  */
 
-type Env = Record<string, string | undefined>
-
 export class EmailLookupConfigError extends Error {
   constructor(message: string) {
     super(message)
@@ -26,18 +25,8 @@ export class EmailLookupConfigError extends Error {
   }
 }
 
-const KEY_BYTES = 32
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
-
 /** 開発用の鍵（"dev-only-email-lookup-key-000000" の base64）。ローカルの開発で鍵が空のときだけ使う */
 export const DEV_EMAIL_LOOKUP_KEY = "ZGV2LW9ubHktZW1haWwtbG9va3VwLWtleS0wMDAwMDA="
-
-/** テスト・CI・開発用の鍵の印（鍵のバイト列を ASCII として読んで探す）。Vercel で使われたら断る */
-const DUMMY_KEY_MARKERS = /not-for-production|dev-only|e2e-ci-only|e2e-local|test-only/i
-
-function isDeployed(env: Env): boolean {
-  return Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== "development") || env.NODE_ENV === "production"
-}
 
 /** 環境変数から鍵を読み、確かめる。誤りがあれば EmailLookupConfigError */
 export function resolveEmailLookupKey(env: Env): Buffer {
@@ -48,14 +37,14 @@ export function resolveEmailLookupKey(env: Env): Buffer {
     }
     raw = DEV_EMAIL_LOOKUP_KEY
   }
-  const key = BASE64_PATTERN.test(raw) ? Buffer.from(raw, "base64") : null
-  if (!key || key.length !== KEY_BYTES || key.toString("base64") !== raw) {
+  const key = decodeBase64Key(raw)
+  if (!key) {
     throw new EmailLookupConfigError("メールの照合の鍵は base64 の 32 バイトにしてください: EMAIL_LOOKUP_KEY")
   }
   if (env.OTP_EVENT_HMAC_KEY?.trim() === raw) {
     throw new EmailLookupConfigError("EMAIL_LOOKUP_KEY は OTP_EVENT_HMAC_KEY と別の値にしてください")
   }
-  if ((env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview") && DUMMY_KEY_MARKERS.test(key.toString("latin1"))) {
+  if (isVercelDeployment(env) && hasDummyMarker(key)) {
     throw new EmailLookupConfigError("Vercel ではテスト用・開発用の鍵を使えません: EMAIL_LOOKUP_KEY")
   }
   return key
