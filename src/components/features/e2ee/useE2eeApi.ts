@@ -53,13 +53,15 @@ export function useE2eeApi(userId: string | null) {
         await queryClient.cancelQueries({ queryKey }, { revert: true })
         return queryClient.fetchQuery({ queryKey, queryFn: () => e2ee.getKeySet.query({ expectedUserId }), staleTime: 0 })
       },
-      setup: (input: Inputs["setup"]) => thenRefresh(e2ee.setup.mutate(input)),
-      addWrap: (input: Inputs["addWrap"]) => thenRefresh(e2ee.addWrap.mutate(input)),
-      deleteWrap: (input: Inputs["deleteWrap"]) => thenRefresh(e2ee.deleteWrap.mutate(input)),
-      replaceRecovery: (input: Inputs["replaceRecovery"]) => thenRefresh(e2ee.replaceRecovery.mutate(input)),
+      setup: (input: Inputs["setup"]) => thenRefresh(e2ee.setup.mutate({ ...input, expectedUserId })),
+      addWrap: (input: Inputs["addWrap"]) => thenRefresh(e2ee.addWrap.mutate({ ...input, expectedUserId })),
+      deleteWrap: (input: Inputs["deleteWrap"]) => thenRefresh(e2ee.deleteWrap.mutate({ ...input, expectedUserId })),
+      replaceRecovery: (input: Inputs["replaceRecovery"]) =>
+        thenRefresh(e2ee.replaceRecovery.mutate({ ...input, expectedUserId })),
       requestReset: (input: Inputs["requestReset"]) =>
         thenRefresh(e2ee.requestReset.mutate({ ...input, expectedUserId })),
-      cancelReset: (input: Inputs["cancelReset"]) => thenRefresh(e2ee.cancelReset.mutate(input)),
+      cancelReset: (input: Inputs["cancelReset"]) =>
+        thenRefresh(e2ee.cancelReset.mutate({ ...input, expectedUserId })),
       executeReset: () => thenRefresh(e2ee.executeReset.mutate({ expectedUserId })),
       // データの暗号化と移行（e2eeSession）。別のタブで利用者が替わっていたら、サーバーが断る
       startEncryption: () => thenRefresh(e2ee.startEncryption.mutate({ expectedUserId })),

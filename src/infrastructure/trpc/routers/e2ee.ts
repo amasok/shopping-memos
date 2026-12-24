@@ -67,6 +67,7 @@ export const e2eeRouter = router({
     .use(rateLimit(policies.e2eeSetup, "user"))
     .input(e2eeSetupInputSchema)
     .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx, input)
       const { generation, created } = await withClientErrors(keySetService.setup(ctx.userId, input))
       // 他人が先に鍵を作っても、本人が気づけるように知らせる（同じ準備の送り直しでは送らない）
       if (created) await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-keys-created" })
@@ -75,18 +76,21 @@ export const e2eeRouter = router({
 
   /** パスキーの包みを足す（上書きはしない） */
   addWrap: protectedProcedure.input(e2eeAddWrapInputSchema).mutation(async ({ input, ctx }) => {
+    assertExpectedUser(ctx, input)
     await withClientErrors(keySetService.addPasskeyWrap(ctx.userId, input, countWrapChange(ctx)))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-added" })
   }),
 
   /** 復旧キーの包みを差し替える（前の包みは論理削除） */
   replaceRecovery: protectedProcedure.input(e2eeReplaceRecoveryInputSchema).mutation(async ({ input, ctx }) => {
+    assertExpectedUser(ctx, input)
     await withClientErrors(keySetService.replaceRecovery(ctx.userId, input, countWrapChange(ctx)))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-recovery-replaced" })
   }),
 
   /** パスキーの包みを論理削除する */
   deleteWrap: protectedProcedure.input(e2eeDeleteWrapInputSchema).mutation(async ({ input, ctx }) => {
+    assertExpectedUser(ctx, input)
     await withClientErrors(keySetService.deletePasskeyWrap(ctx.userId, input))
     await notifyUserById(ctx.userId, NOTICE_LABEL, { kind: "e2ee-passkey-removed" })
   }),
@@ -142,6 +146,7 @@ export const e2eeRouter = router({
 
   /** 作り直しの申し込みの取り消し。鍵を持つ人（authKey）だけ。回数では止めない */
   cancelReset: protectedProcedure.input(e2eeCancelResetInputSchema).mutation(async ({ input, ctx }) => {
+    assertExpectedUser(ctx, input)
     await withClientErrors(keyResetService.cancel(ctx.userId, input))
     await notifyUserById(ctx.userId, RESET_NOTICE_LABEL, { kind: "e2ee-reset-cancelled" })
   }),
