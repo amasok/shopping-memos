@@ -20,7 +20,7 @@ function NewListPageContent() {
   const searchParams = useSearchParams()
   const urlGroupId = searchParams.get("groupId")
   // 初めから選んでおく商品（#256。「買いたいもの」の選ぶモードの itemIds と、前からの itemId）
-  // 並びのまま重なりを除き、サーバーの上限（createListSchema の itemIds）の件数で切る（#260）
+  // 並びのまま重なりを除き、1 つのリストに入れる件数の上限（REQUEST_LIMITS.itemIds）で切る（#260）
   const initialItemIds = [
     ...new Set(
       [...(searchParams.get("itemIds") ?? "").split(","), searchParams.get("itemId") ?? ""]

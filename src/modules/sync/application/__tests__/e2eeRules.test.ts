@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { E2EE_COLUMNS, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
+import { updateGroupSchema } from "@/shared/schemas/group"
+import { mergeItemSchema, mergeListItemSchema, mergeListSchema, mergeTagSchema } from "@/shared/schemas/sync"
+import { compoundPatchSchemas, createPatchSchemas } from "../pushPatches"
 import { ClientTooOldError, assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
 
 const body = Buffer.alloc(40, 7).toString("base64url")
@@ -57,6 +61,24 @@ describe("見る列（#388）", () => {
     const row: Record<string, unknown> = { id: "x", [column]: "平文" }
     expect(rejectEncryptedColumns(null, encrypted, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
     expect(rejectEncryptedColumns(keySet({ migratedAt: AT }), null, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
+  })
+
+  it("暗号化する列の名前は、同期の入力のキーと同じ（違うと、平文を見落とす）", () => {
+    const { item, tag, list, listItem } = createPatchSchemas
+    const inputs = {
+      items: [Object.keys(item.shape), Object.keys(mergeItemSchema.shape)],
+      tags: [Object.keys(tag.shape), Object.keys(mergeTagSchema.shape)],
+      // 購入場所は、作成ではなく完了の操作で送る
+      shopping_lists: [
+        [...Object.keys(list.shape), ...Object.keys(compoundPatchSchemas.finishShopping.shape)],
+        Object.keys(mergeListSchema.shape),
+      ],
+      list_items: [Object.keys(listItem.shape), Object.keys(mergeListItemSchema.shape)],
+      groups: [Object.keys(updateGroupSchema.shape)],
+    }
+    for (const table of Object.keys(E2EE_COLUMNS) as E2eeTable[]) {
+      for (const keys of inputs[table]) expect(keys).toEqual(expect.arrayContaining([...E2EE_COLUMNS[table]]))
+    }
   })
 
   it("暗号化しない列の文字列は見ない", () => {

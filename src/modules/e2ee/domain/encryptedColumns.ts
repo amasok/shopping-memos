@@ -2,7 +2,8 @@ import type { SyncPushEntity } from "@/shared/schemas/sync"
 
 /**
  * 端末が暗号化する列（#299 の design.md の D3 と、#300 の D3）。名前は SQL のテーブル名・列名で、値の AAD に入る。
- * 一度使った名前は変えない（変えると、前に暗号化した値が解けなくなる）
+ * 一度使った名前は変えない（変えると、前に暗号化した値が解けなくなる）。
+ * 同期のパッチ・merge の行もこの名前で引く（rejectEncryptedColumns）ので、同期の入力のキーとも同じにする
  */
 export const E2EE_COLUMNS = {
   items: ["name", "memo"],
