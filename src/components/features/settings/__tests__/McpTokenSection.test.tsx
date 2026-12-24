@@ -29,7 +29,14 @@ interface Row {
   lastUsedAt: Date | null
 }
 
-const state = vi.hoisted(() => ({ disabled: false, client: {} as Record<string, unknown> }))
+const state = vi.hoisted(() => ({
+  disabled: false,
+  client: {} as Record<string, unknown>,
+  keySetFails: false,
+  /** null なら本物の片づけ */
+  retireStatus: null as "pending" | "failed" | null,
+  retry: vi.fn(),
+}))
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "11111111-1111-4111-8111-111111111111", name: "太郎" }, status: "authenticated" }),
 }))
@@ -45,11 +52,23 @@ vi.mock("@/components/features/e2ee/useE2eeApi", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("@/components/features/e2ee/useE2eeApi")>()),
     useE2eeApi: () => fake.server.api,
-    useKeySet: fake.useFakeKeySet,
+    useKeySet: (userId: string | null) =>
+      state.keySetFails ? { data: undefined, isError: true } : fake.useFakeKeySet(userId),
+  }
+})
+vi.mock("@/components/features/e2ee/useResetCopy", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/components/features/e2ee/useResetCopy")>()
+  return {
+    ...original,
+    useRetiredData: (...args: Parameters<typeof original.useRetiredData>) => {
+      const actual = original.useRetiredData(...args)
+      return state.retireStatus === null ? actual : { status: state.retireStatus, retry: state.retry }
+    },
   }
 })
 
-import { McpTokenSection } from "../McpTokenSection"
+import { EncryptionSection } from "../EncryptionSection"
+import { McpProtectionNote, McpTokenSection } from "../McpTokenSection"
 
 let serverOn: boolean
 let rows: Row[]
@@ -123,6 +142,9 @@ beforeAll(polyfillDialog)
 beforeEach(() => {
   server.reset()
   state.disabled = false
+  state.keySetFails = false
+  state.retireStatus = null
+  state.retry.mockReset()
   serverOn = true
   rows = []
   issue.mockReset().mockImplementation(store)
@@ -431,12 +453,80 @@ describe("一覧と取り消し", () => {
     for (const button of screen.getAllByTestId("mcp-token-revoke")) expect(button).toBeDisabled()
   })
 
-  it("一覧を読めなければ、読み直せる", async () => {
+  const listState = () => queryClient.getQueryCache().getAll()[0]?.state
+
+  it("一度も読めていなければ、失敗しても欄もエラーも出さず、読み直せたら出す", async () => {
     list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
     rows = [row("Muse")]
     await renderSection()
-    expect(await screen.findByText("トークンの一覧を読み込めませんでした")).toBeInTheDocument()
-    await act(async () => screen.getByRole("button", { name: "もう一度読み込む" }).click())
+    await waitFor(() => expect(listState()?.status).toBe("error"))
+    expect(screen.queryByTestId("mcp-section")).toBeNull()
+    expect(document.body).toHaveTextContent(/^$/)
+    await act(() => queryClient.invalidateQueries())
     expect(await screen.findByTestId("mcp-token-item")).toHaveTextContent("Muse")
+  })
+
+  it("止めているときに読み直しが失敗しても、前に読めたトークンは取り消せる", async () => {
+    serverOn = false
+    rows = [row("Muse")]
+    await renderSection()
+    await screen.findByTestId("mcp-token-item")
+    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(listState()?.status).toBe("error"))
+    await click("mcp-token-revoke")
+    await click("mcp-revoke-confirm")
+    expect(revoke).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("発行のボタンが押せない理由", () => {
+  it.each([
+    ["鍵の状態を読めない", () => (state.keySetFails = true), "暗号化の状態を読み込めないので、発行できません"],
+    ["片づけの途中", () => (state.retireStatus = "pending"), "発行できるかを確かめています"],
+    ["片づけに失敗した", () => (state.retireStatus = "failed"), "前のデータを片づけられないので、発行できません"],
+  ])("%s", async (_, arrange, reason) => {
+    await preparedUser()
+    arrange()
+    await renderSection()
+    const button = await screen.findByTestId("mcp-issue-open")
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription(expect.stringContaining(reason))
+  })
+
+  it("片づけに失敗したら、その場でやり直せる", async () => {
+    await preparedUser()
+    state.retireStatus = "failed"
+    await renderSection()
+    const retry = await screen.findByRole("button", { name: "もう一度試す" })
+    await act(async () => retry.click())
+    expect(state.retry).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("「暗号化」の欄の「守られるもの」の例外", () => {
+  const renderEncryption = () =>
+    act(
+      async () =>
+        void render(
+          <QueryClientProvider client={queryClient}>
+            <EncryptionSection protectionNote={<McpProtectionNote />} />
+          </QueryClientProvider>
+        )
+    )
+
+  it("発行できるときは、つなぐとサーバーが読める間ができると出る", async () => {
+    await renderEncryption()
+    expect(await screen.findByTestId("mcp-protection-note")).toHaveTextContent(
+      "エージェントが呼び出している間は例外で、サーバーが鍵を開き、中身を読める状態になります"
+    )
+  })
+
+  it("止めていれば出ない", async () => {
+    serverOn = false
+    await renderEncryption()
+    await waitFor(() => expect(queryClient.getQueryCache().getAll()[0]?.state.status).toBe("success"))
+    expect(screen.getByTestId("encryption-section")).toBeInTheDocument()
+    expect(screen.queryByTestId("mcp-protection-note")).toBeNull()
   })
 })

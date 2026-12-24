@@ -26,31 +26,35 @@ const scopesOf = ({ scopes }: McpTokenItem) =>
 
 /**
  * 設定画面の「外部のエージェント」の欄（#304。ログイン中だけ）。
- * サーバーのスイッチが off なら発行は出さず、残っているトークンの一覧と取り消しだけを出す。それもなければ何も出さない
+ * サーバーのスイッチが off なら発行は出さず、残っているトークンの一覧と取り消しだけを出す。それもなければ何も出さない。
+ * 一度も読めていない間は、off かもしれないので、失敗しても何も出さない（画面に戻ると読み直す）。前に読めた一覧は出し続ける
  */
 export function McpTokenSection() {
   const { user, status } = useAuth()
   const userId = status === "authenticated" ? (user?.id ?? null) : null
-  const { data, isError, refetch } = useMcpTokens(userId)
-  if (userId === null) return null
-  if (data === undefined ? !isError : !data.serverOn && data.tokens.length === 0) return null
+  const { data } = useMcpTokens(userId)
+  if (userId === null || data === undefined) return null
+  if (!data.serverOn && data.tokens.length === 0) return null
   return (
     <div className="rounded-xl bg-card p-4 shadow-sm" data-testid="mcp-section">
       <div className="flex items-center gap-2">
         <Bot className="h-5 w-5" style={{ color: "var(--theme-primary)" }} />
         <h2 className="font-semibold text-gray-900">外部のエージェント</h2>
       </div>
-      {data ? (
-        <McpTokenContent key={userId} userId={userId} data={data} />
-      ) : (
-        <>
-          <p className="mt-3 text-sm text-gray-500">{MCP_MESSAGES.loadFailed}</p>
-          <Button size="sm" variant="secondary" className="mt-2 min-h-11" onClick={() => void refetch()}>
-            もう一度読み込む
-          </Button>
-        </>
-      )}
+      <McpTokenContent key={userId} userId={userId} data={data} />
     </div>
+  )
+}
+
+/** 「暗号化」の欄の「守られるもの」に足す例外。発行できない間は出さない */
+export function McpProtectionNote() {
+  const { user, status } = useAuth()
+  const { data } = useMcpTokens(status === "authenticated" ? (user?.id ?? null) : null)
+  if (!data?.serverOn) return null
+  return (
+    <p className="mt-2 text-sm leading-relaxed text-gray-700" data-testid="mcp-protection-note">
+      {MCP_MESSAGES.protectionNote}
+    </p>
   )
 }
 
@@ -205,21 +209,21 @@ function IssueArea({
   onOpen: () => void
 }) {
   const e2eeApi = useE2eeApi(userId)
-  const { data: keySet } = useKeySet(userId)
+  const { data: keySet, isError } = useKeySet(userId)
   // 作り直しの後、端末に残った前のデータが片づくまで、新しい鍵を置かせない（「暗号化」の欄と同じ）
   const retired = useRetiredData(userId, keySet)
   /** 開いたときの鍵の組。途中で読み直しても替えない */
   const [issuingWith, setIssuingWith] = useState<KeySet | null>(null)
 
-  const isMigrated = keySet?.ready === true && keySet.migratedAt !== null
-  const hint =
-    keySet === undefined
-      ? null
-      : !isMigrated
-        ? MCP_MESSAGES.migrateFirst
-        : usableCount >= MAX_MCP_TOKENS
-          ? MCP_MESSAGES.limit
-          : null
+  /** 発行できない理由。オフラインの分は、欄の上に出ている */
+  function blockedReason(): string | null {
+    if (keySet === undefined) return isError ? MCP_MESSAGES.keySetFailed : MCP_MESSAGES.preparing
+    if (!keySet?.ready || keySet.migratedAt === null) return MCP_MESSAGES.migrateFirst
+    if (usableCount >= MAX_MCP_TOKENS) return MCP_MESSAGES.limit
+    if (retired.status === "failed") return MCP_MESSAGES.retireFailed
+    return retired.status === "pending" ? MCP_MESSAGES.preparing : null
+  }
+  const hint = blockedReason()
   const describedBy = [offlineHintId, hint !== null && ISSUE_HINT_ID].filter(Boolean).join(" ") || undefined
 
   return (
@@ -229,10 +233,15 @@ function IssueArea({
           {hint}
         </p>
       )}
+      {hint === MCP_MESSAGES.retireFailed && (
+        <Button size="sm" variant="secondary" className="mt-2 min-h-11" onClick={retired.retry}>
+          もう一度試す
+        </Button>
+      )}
       <Button
         variant="secondary"
         className="mt-3 w-full"
-        disabled={!isMigrated || hint !== null || offlineHintId !== undefined || retired.status !== "done"}
+        disabled={hint !== null || offlineHintId !== undefined}
         aria-describedby={describedBy}
         onClick={() => {
           onOpen()
