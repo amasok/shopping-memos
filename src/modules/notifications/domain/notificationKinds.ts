@@ -32,6 +32,9 @@ const KIND_SPECS = {
   deletion_requested: { hasGroup: false, needsAction: false },
   deletion_cancelled: { hasGroup: false, needsAction: false },
   deletion_postponed: { hasGroup: false, needsAction: false },
+  /** 外部のエージェントのトークン（#304） */
+  mcp_token_created: { hasGroup: false, needsAction: false },
+  mcp_token_revoked: { hasGroup: false, needsAction: false },
 } as const satisfies Record<string, KindSpec>
 
 export type NotificationKind = keyof typeof KIND_SPECS

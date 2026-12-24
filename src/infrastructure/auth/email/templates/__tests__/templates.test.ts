@@ -70,7 +70,14 @@ describe("通知のメール", () => {
     { kind: "account-deletion-postponed", executeAfter: new Date("2026-12-28T15:30:00Z") },
     { kind: "account-deletion-executed" },
     { kind: "group-key-loss", executeAfter: new Date("2026-12-28T15:30:00Z") },
+    { kind: "mcp-token-created" },
   ]
+
+  it("外部のエージェントのトークンの発行の通知は、できることと止め方を案内する（#304）", () => {
+    const { text } = renderNoticeEmail({ kind: "mcp-token-created" })
+    expect(text).toContain("あなたの個人の商品を読めます")
+    expect(text).toContain("設定画面でそのトークンを取り消し、［すべての端末からログアウト］を押して、復旧キーを作り直してください")
+  })
 
   it.each(["account-deletion-requested", "account-deletion-postponed", "group-key-loss"] as const)(
     "%s の通知は、消える日時を日本時間で書く（#360）",

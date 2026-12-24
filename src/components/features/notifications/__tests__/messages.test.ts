@@ -37,6 +37,8 @@ const TABLE: [NotificationKind, string, string, string | null][] = [
   ["deletion_requested", "退会が申し込まれました", "退会が申し込まれました", "/settings"],
   ["deletion_cancelled", "退会の申し込みが取り消されました", "退会の申し込みが取り消されました", "/settings"],
   ["deletion_postponed", "退会の日が延びました", "退会の日が延びました", "/settings"],
+  ["mcp_token_created", "外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
+  ["mcp_token_revoked", "外部のエージェントのトークンが取り消されました", "外部のエージェントのトークンが取り消されました", "/settings"],
 ]
 
 describe("お知らせの文（#376）", () => {

@@ -49,6 +49,18 @@ export const policies = {
    */
   groupKeyLossPerGroup: createLimiter({ name: "groupKeyLossGroup", limit: 1, windowSec: 86400, store: "redis-or-memory" }),
   groupKeyLossPerRequester: createLimiter({ name: "groupKeyLossUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /**
+   * /api/mcp（#304）: トークンを確かめる前に、送信元 IP ごとに 1 分 300 回。いつもメモリ（トークンなしで呼べるので Redis を使わない）。
+   * クラウドのエージェントでは多くの人が同じ IP から来るので、緩くする
+   */
+  mcpPerIp: createLimiter({ name: "mcpIp", limit: 300, windowSec: 60, store: "memory" }),
+  /** /api/mcp（#304）: トークンごとに 1 分 60 回 */
+  mcpPerToken: createLimiter({ name: "mcpToken", limit: 60, windowSec: 60, store: "redis-or-memory" }),
+  /**
+   * mcpTokens.issue: ユーザーごとに 24 時間 10 回（#304）。authKey が合った要求だけを数える。発行のたびにメールを送るため。
+   * 取り消しは数えない（止める側を止めない）
+   */
+  mcpTokenIssue: createLimiter({ name: "mcpTokenIssue", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */
