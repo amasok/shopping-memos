@@ -13,32 +13,23 @@ import { cn } from "@/lib/utils"
 import { Pencil, Plus, Tag as TagIcon, Trash2, X } from "lucide-react"
 import { useState } from "react"
 import { useGroups, useTags, useItems, useTagMutations } from "@/hooks/data"
-import { useExclusive } from "@/hooks/useExclusive"
 import { useFieldRule } from "@/hooks/useFieldRule"
+import { useTagInput } from "@/hooks/useTagInput"
 
 export default function TagsPage() {
   const { user } = useAuth()
   const { selectedGroupId, setSelectedGroupId } = useGroup()
-  const [isAdding, setIsAdding] = useState(false)
-  const [newTagName, setNewTagName] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [editingTag, setEditingTag] = useState<Tag | null>(null)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
-  // 書けない名前の理由（#299）
-  const newTagRule = useFieldRule("tagName")
-  const closeTagInput = () => {
-    setNewTagName("")
-    setIsAdding(false)
-    newTagRule.clear()
-  }
 
   // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
   const { groups, isLoading: isGroupsLoading } = useGroups()
   const { tags, isLoading: isTagsLoading } = useTags()
   // 削除の確認で出す件数は、紐付く商品をすべて数える (購入済み・進行中のリストに入っているものも含む。#263)
   const { items, isLoading: isItemsLoading } = useItems({ includePurchased: true, includeInActiveLists: true })
-  const { createTag, updateTag, deleteTag } = useTagMutations()
-  const { run: exclusive } = useExclusive()
+  const { updateTag, deleteTag } = useTagMutations()
+  const newTag = useTagInput(selectedGroupId, tags)
   const { showError } = useToast()
 
   const isLoading = isTagsLoading || isItemsLoading || (user && isGroupsLoading)
@@ -50,30 +41,6 @@ export default function TagsPage() {
       const count = items.filter((item) => item.tagIds.includes(tag.id)).length
       tagItemCounts.set(tag.id, count)
     }
-  }
-
-  const handleAddTag = async () => {
-    const trimmed = newTagName.trim()
-    if (!trimmed) return
-
-    // 重複チェック（同じグループ内で）。グループの切り替えの直後は前のグループのタグが残ることがあるので、groupId も見る (#263)
-    const existing = tags?.find((t) => t.name === trimmed && t.groupId === selectedGroupId)
-    if (existing) {
-      closeTagInput()
-      return
-    }
-    if (!newTagRule.check(trimmed)) return
-
-    try {
-      // 作り終わる前にもう一度押されても、同じ名前のタグを 2 つ作らない (#388)
-      const created = await exclusive(() => createTag({ name: trimmed, groupId: selectedGroupId }))
-      if (created === null) return
-    } catch (error) {
-      console.error("Failed to create tag:", error)
-      showError("タグを追加できませんでした")
-      return
-    }
-    closeTagInput()
   }
 
   const handleDeleteTag = async (id: string) => {
@@ -127,11 +94,11 @@ export default function TagsPage() {
           )}
 
           {/* 追加ボタン */}
-          {!isAdding ? (
+          {!newTag.isOpen ? (
             <Button
               variant="secondary"
               className="w-full"
-              onClick={() => setIsAdding(true)}
+              onClick={newTag.open}
               data-testid="tag-add-button"
             >
               <Plus className="mr-2 h-5 w-5" />
@@ -141,42 +108,30 @@ export default function TagsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
-                value={newTagName}
-                maxLength={TEXT_LIMITS.tagName}
-                onChange={(e) => {
-                  setNewTagName(e.target.value)
-                  newTagRule.clear()
-                }}
                 placeholder="新しいタグ名"
                 autoFocus
                 data-testid="tag-name-input"
-                {...newTagRule.inputProps}
+                {...newTag.inputProps}
+                onKeyDown={newTag.onKeyDown}
                 className={cn(
                   "min-w-0 flex-1 rounded-lg border-2 border-gray-300 px-4 py-3",
                   "text-base font-medium text-gray-900",
                   "focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20",
                   "aria-invalid:border-red-500"
                 )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleAddTag()
-                  }
-                  if (e.key === "Escape") closeTagInput()
-                }}
               />
-              <Button onClick={handleAddTag} disabled={!newTagName.trim()} data-testid="tag-add-submit">
+              <Button onClick={newTag.add} disabled={!newTag.canAdd} data-testid="tag-add-submit">
                 追加
               </Button>
               <button
                 type="button"
-                onClick={closeTagInput}
+                onClick={newTag.close}
                 className="flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
                 aria-label="キャンセル"
               >
                 <X className="h-5 w-5" />
               </button>
-              <FieldError id={newTagRule.errorId} message={newTagRule.error} className="mt-0 w-full" />
+              <FieldError id={newTag.errorId} message={newTag.error} className="mt-0 w-full" />
             </div>
           )}
 
