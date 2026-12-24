@@ -33,38 +33,41 @@ function NewListPageContent() {
 
   const [listName, setListName] = useState("")
   const listNameRule = useFieldRule("listName")
-  // URLにgroupIdがある場合はそれを使用、なければContextの値を使用
-  const [selectedGroupId, setSelectedGroupIdLocal] = useState<string | undefined>(
-    urlGroupId ?? contextGroupId
+  const { groups, isLoading: isGroupsLoading, isUnknown: isGroupsUnknown } = useGroups()
+  // URLにgroupIdがある場合はそれを使用（"undefined" は個人）、なければContextの値を使用
+  const [requestedGroupId, setRequestedGroupId] = useState<string | undefined>(
+    urlGroupId === "undefined" ? undefined : (urlGroupId ?? contextGroupId)
   )
+  // ゲストと、所属していないグループでは個人にする（作ったリストがどの一覧にも出なくなるため。#388）。
+  // 一覧を読み込み中か、取れていない間は、所属していないと決めない
+  const canUseGroup =
+    !!user && (isGroupsLoading || isGroupsUnknown || groups.some((group) => group.id === requestedGroupId))
+  const selectedGroupId = canUseGroup ? requestedGroupId : undefined
+
+  // グループの一覧を一度読み終えるまでは、作る先が決まらないので入力させない（読み直しでは、書きかけの入力を消さない）
+  const [hasLoadedGroups, setHasLoadedGroups] = useState(false)
+  if (user && !isGroupsLoading && !hasLoadedGroups) setHasLoadedGroups(true)
+  const isCheckingGroup = selectedGroupId !== undefined && !hasLoadedGroups
 
   // グループ変更時にContextも更新
   const setSelectedGroupId = (groupId: string | undefined) => {
-    setSelectedGroupIdLocal(groupId)
+    setRequestedGroupId(groupId)
     setContextGroupId(groupId)
   }
 
-  // URLパラメータがある場合、Contextも同期
+  // URLパラメータがある場合、Contextも同期（ゲストのときは GroupContext が個人にする）
+  const shouldSyncContext = urlGroupId !== null && !!user && !isGroupsLoading
   useEffect(() => {
-    if (urlGroupId !== null) {
-      setContextGroupId(urlGroupId === "undefined" ? undefined : urlGroupId)
-    }
-  }, [urlGroupId, setContextGroupId])
+    if (shouldSyncContext) setContextGroupId(selectedGroupId)
+  }, [shouldSyncContext, selectedGroupId, setContextGroupId])
 
   // データの読み書きは hooks を使う（ゲストはゲスト DB、ログイン中はユーザー DB と同期）
-  const { groups } = useGroups()
   const { items, isLoading: isItemsLoading } = useItems({ groupId: selectedGroupId, includePurchased: false })
   const { tags, isLoading: isTagsLoading } = useTags({ groupId: selectedGroupId })
   const { createList, addNewItemToList } = useListMutations()
   const { showError } = useToast()
 
-  const isLoading = isItemsLoading || isTagsLoading
-
-  // グループ変更時にデータを再取得
-  const [prevGroupId, setPrevGroupId] = useState<string | undefined>(selectedGroupId)
-  if (prevGroupId !== selectedGroupId) {
-    setPrevGroupId(selectedGroupId)
-  }
+  const isLoading = isItemsLoading || isTagsLoading || isCheckingGroup
 
   const handleSubmit = async (data: {
     selectedItemIds: string[]
