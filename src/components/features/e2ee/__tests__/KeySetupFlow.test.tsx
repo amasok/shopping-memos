@@ -16,7 +16,12 @@ import {
 } from "./fakeE2ee"
 
 /** 鍵の準備の画面（#299 の 2.3） */
-const state = vi.hoisted(() => ({ passkeys: [] as { credentialID: string }[], evaluatePrf: vi.fn() }))
+const state = vi.hoisted(() => ({
+  passkeys: [] as { credentialID: string }[],
+  evaluatePrf: vi.fn(),
+  refresh: vi.fn(async () => {}),
+}))
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ refresh: state.refresh }) }))
 vi.mock("@/infrastructure/auth/client", () => ({
   authClient: { useListPasskeys: () => ({ data: state.passkeys }) },
 }))
@@ -36,6 +41,7 @@ beforeEach(() => {
   server.reset()
   state.passkeys = []
   state.evaluatePrf.mockReset()
+  state.refresh.mockClear()
   onClose.mockReset()
   onExisting.mockReset()
 })
@@ -158,6 +164,47 @@ describe("鍵の準備", () => {
     await confirmRecoveryKey()
     await screen.findByTestId("key-setup-done")
     expect(server.api.setup.mock.calls[1][0].passkeyWraps).toEqual([])
+  })
+
+  describe("別のタブで利用者が替わっていたとき", () => {
+    const changed = () => serverError("SESSION_USER_CHANGED", "UNAUTHORIZED")
+
+    it("準備を送り直さずに止め、控えを捨てないよう出して、画面の利用者を読み直す", async () => {
+      server.api.setup.mockRejectedValue(changed())
+      renderFlow()
+      await click("key-setup-start")
+      await confirmRecoveryKey()
+      expect(await screen.findByTestId("e2ee-error")).toHaveTextContent("控えた復旧キーは")
+      expect(screen.getByTestId("key-setup-intro")).toBeInTheDocument()
+      expect(screen.queryByTestId("key-setup-retry-send")).toBeNull()
+      expect(server.api.setup).toHaveBeenCalledTimes(1)
+      expect(state.refresh).toHaveBeenCalledTimes(1)
+      expect(keyVault.getSnapshot().open).toBeNull()
+    })
+
+    it("消したパスキーを除いた送り直しが断られたら、それ以上送らない", async () => {
+      state.passkeys = [{ credentialID: PASSKEY_A }]
+      keyVault.addPendingPrf(prfOf(PASSKEY_A, 1))
+      server.api.setup
+        .mockRejectedValueOnce(serverError("E2EE_PASSKEY_NOT_FOUND", "BAD_REQUEST"))
+        .mockRejectedValue(changed())
+      renderFlow()
+      await click("key-setup-start")
+      await confirmRecoveryKey()
+      await screen.findByTestId("key-setup-intro")
+      expect(server.api.setup).toHaveBeenCalledTimes(2)
+      expect(state.refresh).toHaveBeenCalledTimes(1)
+      expect(keyVault.getSnapshot().open).toBeNull()
+    })
+
+    it("始めるときに分かれば、復旧キーを見せない", async () => {
+      server.api.getKeySet.mockRejectedValue(changed())
+      renderFlow()
+      await click("key-setup-start")
+      expect(await screen.findByTestId("e2ee-error")).toHaveTextContent("アカウントが替わった")
+      expect(screen.queryByTestId("recovery-key")).toBeNull()
+      expect(state.refresh).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("復旧キーを見せた後にやめるときは、控えが使えないことを伝える。鍵は作られない", async () => {

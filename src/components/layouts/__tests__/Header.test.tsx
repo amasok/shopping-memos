@@ -11,6 +11,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 // 退会の知らせの中身は AccountDeletionBanner.test.tsx で確かめる
 vi.mock("@/components/features/account/AccountDeletionBanner", () => ({ AccountDeletionBanner: () => <p>退会の知らせ</p> }))
+vi.mock("@/components/features/notifications/NotificationBell", () => ({
+  NotificationBell: () => <a href="/notifications">お知らせ</a>,
+}))
 
 import { Header } from "../Header"
 
@@ -53,6 +56,17 @@ describe("Header", () => {
     expect(h1).not.toHaveClass("text-center")
     expect(screen.queryByRole("button", { name: "戻る" })).toBeNull()
     expect(screen.queryByRole("link", { name: "戻る" })).toBeNull()
+  })
+
+  // 中身（件数・ログイン中だけ出ること）は features/notifications の screens.test.tsx で確かめる
+  it("お知らせのベルは、タブの画面の右端にだけ出す（#376）", () => {
+    const { container, rerender } = render(<Header title="設定" />)
+    const bar = () => container.querySelector("header > div")!
+    expect(bar().lastElementChild).toBe(screen.getByRole("link", { name: "お知らせ" }))
+    rerender(<Header title="買いたいもの" rightAction={<button type="button">更新</button>} />)
+    expect(bar().lastElementChild!.lastElementChild).toBe(screen.getByRole("link", { name: "お知らせ" }))
+    rerender(<Header title="タグ管理" showBackButton rightAction={<button type="button">編集</button>} />)
+    expect(screen.queryByRole("link", { name: "お知らせ" })).toBeNull()
   })
 
   it("タブの画面でも右の操作を出せる", () => {

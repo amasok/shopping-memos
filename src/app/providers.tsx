@@ -4,6 +4,7 @@ import { AccountDeletionProvider } from "@/contexts/AccountDeletionContext"
 import { AuthProvider } from "@/contexts/AuthContext"
 import { GroupProvider } from "@/contexts/GroupContext"
 import { DataMergeProvider } from "@/contexts/DataMergeContext"
+import { NotificationsProvider } from "@/contexts/NotificationsContext"
 import { SyncProvider } from "@/contexts/SyncContext"
 import { ThemeProvider } from "@/contexts/ThemeContext"
 import { ToastProvider } from "@/contexts/ToastContext"
@@ -28,10 +29,12 @@ export function Providers({ children }: { children: ReactNode }) {
                 <GroupProvider>
                   <DBProvider>
                     <AccountDeletionProvider>
-                      {children}
-                      <DataMergeStatus />
-                      <OnboardingGate />
-                      <PostLoginPrompts />
+                      <NotificationsProvider>
+                        {children}
+                        <DataMergeStatus />
+                        <OnboardingGate />
+                        <PostLoginPrompts />
+                      </NotificationsProvider>
                     </AccountDeletionProvider>
                   </DBProvider>
                 </GroupProvider>

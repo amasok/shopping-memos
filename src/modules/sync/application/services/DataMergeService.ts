@@ -5,13 +5,18 @@ import { areTagsInScope } from "@/modules/catalog/application/services/ownership
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import { createdFieldTimes, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
 import { findEntityScope, findListScope } from "@/modules/sync/infrastructure/entityAccess"
-import type { SyncEntity } from "@/modules/sync/domain/entities/SyncOperation"
-import { OLDEST_SYNC_PROTOCOL_VERSION, type MergeEntityName } from "@/shared/schemas/sync"
+import {
+  OLDEST_SYNC_PROTOCOL_VERSION,
+  type MergeData,
+  type MergeEntityName,
+  type SyncPushEntity,
+} from "@/shared/schemas/sync"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { lockKeySetForWrite } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastructure/groupEncryptionState"
+import { E2EE_TABLE_OF, type E2eeColumnValues, type E2eeRowTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import {
   ClientTooOldError,
@@ -19,6 +24,7 @@ import {
   assertGroupClientVersion,
   rejectEncryptedColumns,
 } from "../e2eeRules"
+import { CREATED_FIELDS } from "../pushPatches"
 import {
   items,
   tags,
@@ -28,57 +34,7 @@ import {
   syncOperations,
 } from "@/infrastructure/db/drizzle/schema"
 
-interface LocalItem {
-  id: string
-  name: string
-  quantity: number
-  memo?: string | null
-  tagIds: string[]
-  purchasedAt?: Date | null
-  createdAt: Date
-}
-
-interface LocalTag {
-  id: string
-  name: string
-  createdAt: Date
-}
-
-interface LocalList {
-  id: string
-  name: string
-  status: "in_progress" | "completed"
-  createdAt: Date
-  completedAt?: Date | null
-  purchasedAt?: Date | null
-  location?: string | null
-}
-
-interface LocalListItem {
-  id: string
-  listId: string
-  name: string
-  quantity: number
-  memo?: string | null
-  tagIds: string[]
-  checked: boolean
-  createdAt: Date
-}
-
-interface LocalHistory {
-  id: string
-  listId: string
-  location?: string | null
-  purchasedAt: Date
-}
-
-export interface MergeData {
-  items: LocalItem[]
-  tags: LocalTag[]
-  lists: LocalList[]
-  listItems: LocalListItem[]
-  history: LocalHistory[]
-}
+type LocalTag = MergeData["tags"][number]
 
 export interface MergeResult {
   success: boolean
@@ -216,7 +172,7 @@ export class DataMergeService {
      */
     const isAlreadyMerged = async (
       executor: DbExecutor,
-      entity: SyncEntity,
+      entity: SyncPushEntity,
       id: string
     ): Promise<boolean> => {
       try {
@@ -231,7 +187,7 @@ export class DataMergeService {
     /** INSERT に失敗したレコードを、取り込み済みか失敗かに振り分ける（失敗のときだけログに残す） */
     const handleInsertFailure = async (
       executor: DbExecutor,
-      entity: SyncEntity,
+      entity: SyncPushEntity,
       id: string,
       ref: MergeResult["failedRecords"][number],
       message: string,
@@ -257,12 +213,20 @@ export class DataMergeService {
      */
     const isDenied = async (
       executor: DbExecutor,
-      target: { entity: SyncEntity; id: string; groupId: string | null | undefined; values: readonly unknown[] },
+      target: {
+        entity: SyncPushEntity
+        id: string
+        groupId: string | null | undefined
+        row: E2eeColumnValues<E2eeRowTable>
+      },
       ref: MergeResult["failedRecords"][number],
       label: string
     ): Promise<boolean> => {
       const group = lockedGroup(target.groupId)
-      const reason = group === undefined ? "invalid_reference" : rejectEncryptedColumns(keySet, group, target.values)
+      const reason =
+        group === undefined
+          ? "invalid_reference"
+          : rejectEncryptedColumns(keySet, group, E2EE_TABLE_OF[target.entity], target.row)
       if (!reason) return false
       if (ref.entity !== "history" && (await isAlreadyMerged(executor, target.entity, target.id))) alreadyMergedCount++
       else recordFailure(ref, `${label} のマージに失敗（${reason}）`)
@@ -279,7 +243,7 @@ export class DataMergeService {
           groupId,
           createdAt: tag.createdAt,
           // updated_at は DB の既定値（now()）にする（#62 O3b）
-          fieldModifiedAt: createdFieldTimes(["name"]),
+          fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.tag),
         })
 
         // 同期ログを記録
@@ -336,7 +300,7 @@ export class DataMergeService {
         // 名前ではまとめない。同じ名前の自分のタグへの付け替えは、端末が送る前にする（planGuestTagMerge。#298）
         for (const [index, tag] of data.tags.entries()) {
           const label = `タグ ${tag.id}`
-          const target = { entity: "tag" as const, id: tag.id, groupId, values: [tag.name] }
+          const target = { entity: "tag" as const, id: tag.id, groupId, row: tag }
           if (await isDenied(tx, target, { entity: "tags", index }, label)) continue
           const result = await insertTag(tx, tag, tag.id)
           if (result.ok) {
@@ -372,7 +336,7 @@ export class DataMergeService {
           // ID を付け替えたタグを参照していれば、付け替え後の ID にする
           const itemTagIds = item.tagIds.map(resolveTagId)
           const label = `アイテム ${item.id}`
-          const target = { entity: "item" as const, id: item.id, groupId, values: [item.name, item.memo] }
+          const target = { entity: "item" as const, id: item.id, groupId, row: item }
           if (await isDenied(tx, target, { entity: "items", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(items).values({
@@ -384,7 +348,7 @@ export class DataMergeService {
               groupId,
               purchasedAt: item.purchasedAt ?? null,
               createdAt: item.createdAt,
-              fieldModifiedAt: createdFieldTimes(["name", "quantity", "memo", "tagIds", "purchasedAt"]),
+              fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.item),
             })
 
             // タグの関連を中間テーブルに挿入
@@ -439,7 +403,7 @@ export class DataMergeService {
         // 3. リストをマージ
         for (const [index, list] of data.lists.entries()) {
           const label = `リスト ${list.id}`
-          const target = { entity: "list" as const, id: list.id, groupId, values: [list.name, list.location] }
+          const target = { entity: "list" as const, id: list.id, groupId, row: list }
           if (await isDenied(tx, target, { entity: "lists", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(shoppingLists).values({
@@ -452,7 +416,7 @@ export class DataMergeService {
               completedAt: list.completedAt ?? null,
               purchasedAt: list.purchasedAt ?? null,
               location: list.location ?? null,
-              fieldModifiedAt: createdFieldTimes(["name", "status", "completedAt", "purchasedAt", "location"]),
+              fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.list),
             })
 
             await sp.insert(syncOperations).values({
@@ -497,12 +461,7 @@ export class DataMergeService {
             continue
           }
           // 個人の行かどうかは、親のリストで決まる
-          const target = {
-            entity: "listItem" as const,
-            id: listItem.id,
-            groupId: scope.groupId,
-            values: [listItem.name, listItem.memo],
-          }
+          const target = { entity: "listItem" as const, id: listItem.id, groupId: scope.groupId, row: listItem }
           if (await isDenied(tx, target, { entity: "listItems", index }, label)) continue
           const listItemTagIds = listItem.tagIds.map(resolveTagId)
           const result = await inSavepoint(tx, async (sp) => {
@@ -517,7 +476,7 @@ export class DataMergeService {
               groupId,
               checked: listItem.checked,
               createdAt: listItem.createdAt,
-              fieldModifiedAt: createdFieldTimes(["name", "quantity", "memo", "tagIds", "checked"]),
+              fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.listItem),
             })
 
             await sp.insert(syncOperations).values({
@@ -551,12 +510,7 @@ export class DataMergeService {
             recordFailure({ entity: "history", index }, `履歴のマージに失敗（リストにアクセスできません）`)
             continue
           }
-          const target = {
-            entity: "list" as const,
-            id: history.listId,
-            groupId: scope.groupId,
-            values: [history.location],
-          }
+          const target = { entity: "list" as const, id: history.listId, groupId: scope.groupId, row: history }
           if (await isDenied(tx, target, { entity: "history", index }, "履歴")) continue
           let notFound = false
           const result = await inSavepoint(tx, async (sp) => {

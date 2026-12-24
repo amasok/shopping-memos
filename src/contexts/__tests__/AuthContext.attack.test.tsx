@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, act, waitFor } from "@testing-library/react"
 import { StrictMode } from "react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * AuthContext の "offline" の状態遷移・改ざん・時計（#62 O9 段階 1。壊しにいく側）
@@ -346,7 +347,9 @@ describe("取り直しのきっかけ", () => {
     await act(async () => {
       window.dispatchEvent(new Event("online"))
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(state.refetch).toHaveBeenCalled()
+    // 未処理の拒否は、Promise の続きがなくなったときに知らされる
+    await flushPromises()
     process.off("unhandledRejection", unhandled)
     expect(unhandled).not.toHaveBeenCalled()
   })

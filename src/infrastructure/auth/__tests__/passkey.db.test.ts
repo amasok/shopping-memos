@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
+import { waitUntilBlocked } from "@/test/dbRace"
 import { createSoftAuthenticator, type SoftAuthenticator } from "@/test/softAuthenticator"
 
 /**
@@ -539,7 +540,6 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
 
   describe("暗号化の鍵の包みの競合と失敗（攻撃。#299）", () => {
     const WRAP = `w1.${Buffer.alloc(60, 7).toString("base64url")}`
-    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
     async function prepare() {
       const t = setup()
@@ -582,11 +582,9 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       await db.transaction(async (tx) => {
         await tx.execute(lock)
         const a = first()
-        a.catch(() => {})
-        await sleep(200)
+        await waitUntilBlocked(a)
         const b = second()
-        b.catch(() => {})
-        await sleep(200)
+        await waitUntilBlocked([a, b])
         results = Promise.allSettled([a, b])
       })
       return results
@@ -625,19 +623,26 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
 
     it("準備がパスキーを確かめた後に削除が来ても、削除は準備の終わりを待ち、包みは残らない", async () => {
       const c = await prepare()
-      // この利用者のパスキーの包みを入れる直前で待たせて、その間に削除を送る
+      // この利用者のパスキーの包みを入れる直前で、gate のロックを待たせて、その間に削除を送る
       const name = `attack_slow_${c.user.userId.replace(/[^A-Za-z0-9]/g, "")}`
+      const gate = `pg_advisory_xact_lock(hashtextextended('${name}', 0))`
       await client.unsafe(
-        `create function ${name}() returns trigger language plpgsql as $$ begin perform pg_sleep(0.4); return new; end $$`
+        `create function ${name}() returns trigger language plpgsql as $$ begin perform ${gate}; return new; end $$`
       )
       await client.unsafe(
         `create trigger ${name} before insert on e2ee_key_wraps for each row when (new.user_id = '${c.user.userId}' and new.kind = 'passkey') execute function ${name}()`
       )
       try {
-        const prepared = c.service.setup(c.user.userId, c.input)
-        await sleep(200)
-        const [, removed] = await Promise.all([prepared, c.remove()])
-        expect(removed.status).toBe(200)
+        let both!: Promise<[unknown, Response]>
+        await db.transaction(async (tx) => {
+          await tx.execute(drizzle.sql.raw(`select ${gate}`))
+          const prepared = c.service.setup(c.user.userId, c.input)
+          await waitUntilBlocked(prepared)
+          const removing = c.remove()
+          await waitUntilBlocked([prepared, removing])
+          both = Promise.all([prepared, removing])
+        })
+        expect((await both)[1].status).toBe(200)
       } finally {
         await client.unsafe(`drop function ${name}() cascade`)
       }
@@ -756,6 +761,82 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
       await t.repo.recordPasskeyNotified(email, new Date(at - MIN))
       expect(await t.repo.checkAlert(new Date(at))).toEqual({ alert: true, sentLast24h: 71 })
       expect((await t.repo.checkAlert(new Date(at + 1000))).alert).toBe(false)
+    })
+  })
+
+  describe("お知らせ（#376）", () => {
+    const noticesOf = async (userId: string) => {
+      const { createNotices } = await import("@/test/noticesDb")
+      return createNotices(db as never).kindsOf(userId)
+    }
+    const remove = (t: ReturnType<typeof setup>, cookie: string, id: string) =>
+      t.call("POST", "/passkey/delete-passkey", { cookie, body: { id } })
+
+    // Scenario: パスキーの追加と削除がお知らせとメールの両方で届く
+    it("追加と削除のお知らせが 1 件ずつでき、同じメールも 1 通ずつ届く", async () => {
+      const t = setup()
+      const { cookie, userId, email } = await t.login()
+      await t.register(cookie, undefined, { name: "iPhone" })
+      expect(await noticesOf(userId)).toEqual(["passkey_added"])
+      expect((await remove(t, cookie, (await t.passkeysOf(userId))[0].id)).status).toBe(200)
+      expect(await noticesOf(userId)).toEqual(["passkey_added", "passkey_removed"])
+      expect(t.notices).toEqual([
+        { to: email, kind: "passkey-added", passkeyName: "iPhone" },
+        { to: email, kind: "passkey-removed", passkeyName: "iPhone" },
+      ])
+    })
+
+    it("メールの送信に失敗しても、お知らせは残る", async () => {
+      const t = setup({ failNotice: true })
+      const { cookie, userId } = await t.login()
+      await t.register(cookie)
+      expect(await noticesOf(userId)).toEqual(["passkey_added"])
+    })
+
+    it("消せなかった削除（ほかの人のもの・ないもの）では、どちらの人にもできない", async () => {
+      const t = setup()
+      const [a, b] = [await t.login(), await t.login()]
+      const id = await insertPasskey(b.userId, "B")
+      expect((await remove(t, a.cookie, id)).status).toBe(404)
+      expect((await remove(t, a.cookie, crypto.randomUUID())).status).toBe(404)
+      expect(await noticesOf(a.userId)).toEqual([])
+      expect(await noticesOf(b.userId)).toEqual([])
+    })
+
+    // Scenario: パスキーの登録が上限で取り消されたら残らない
+    it("同時の登録で上限を超えて取り消された登録では、お知らせはできない", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      for (let i = 0; i < 9; i++) await insertPasskey(userId)
+      const options = await t.registerOptions(cookie)
+      const response = createSoftAuthenticator().register({ challenge: options.json.challenge, origin: ORIGIN, rpID: RP_ID })
+      // before の件数の確認（9 件）を通った後に、別の登録が入った状態を作る
+      const guard = t.repo.guardPasskeyRegistration.bind(t.repo)
+      vi.spyOn(t.repo, "guardPasskeyRegistration").mockImplementation(async (...args) => {
+        await insertPasskey(userId)
+        return guard(...args)
+      })
+      const res = await t.call("POST", "/passkey/verify-registration", { cookie: options.cookie, body: { response } })
+      expect((await res.json()).code).toBe("PASSKEY_LIMIT")
+      expect(await t.passkeysOf(userId)).toHaveLength(10)
+      expect(await noticesOf(userId)).toEqual([])
+    })
+
+    it("パスキーの削除と退会の実行が重なっても、デッドロックせず、退会は成功する", async () => {
+      const { createAccountDeletions } = await import("@/test/accountDeletionDb")
+      const deletions = createAccountDeletions(db as never)
+      const t = setup()
+      for (let i = 0; i < 10; i++) {
+        const { cookie, userId } = await t.login(undefined, newIp())
+        // 鍵の組のある人とない人（ない人は、鍵の組のロックで順に並ばない）
+        if (i % 2) await db.insert(schema.e2eeKeySets).values({ userId, authKeyHash: "h" })
+        const id = await insertPasskey(userId)
+        await deletions.request(userId)
+        const [removed, executed] = await Promise.all([remove(t, cookie, id), deletions.execute(userId)])
+        expect(executed.status).toBe("executed")
+        expect(removed.status).toBeLessThan(500)
+        expect(await noticesOf(userId)).toEqual([])
+      }
     })
   })
 

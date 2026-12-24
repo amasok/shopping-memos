@@ -23,7 +23,7 @@ export interface KeySetView extends Omit<KeySet, "authKeyHash" | "resetCancelled
 
 export interface KeySetServiceDeps {
   repository: KeySetRepository
-  /** 新しく暗号化を始めてよいか（環境変数 E2EE_START_ENCRYPTION が off でない） */
+  /** 新しく暗号化を始めてよいか（環境変数 E2EE_START_ENCRYPTION が未設定か on） */
   canStartEncryption: () => boolean
   now?: () => Date
 }
@@ -97,6 +97,7 @@ export class KeySetService {
     await this.deps.repository.withLock(userId, { create: false }, async (locked) => {
       const keySet = requireAuthKey(locked, authKey)
       await onAuthorized()
+      await locked.addNotice("key_passkey_added", this.now())
       await this.insertPasskeyWrap(locked, credentialId, keySet.generation, wrapped)
     })
   }
@@ -113,7 +114,9 @@ export class KeySetService {
     await this.deps.repository.withLock(userId, { create: false }, async (locked) => {
       const keySet = requireAuthKey(locked, authKey)
       await onAuthorized()
-      await locked.softDeleteWraps(RECOVERY_SLOT, this.now())
+      const now = this.now()
+      await locked.addNotice("recovery_replaced", now)
+      await locked.softDeleteWraps(RECOVERY_SLOT, now)
       await this.insertNew(locked, { ...RECOVERY_SLOT, targetVersion: keySet.generation, wrapped })
     })
   }
@@ -124,7 +127,9 @@ export class KeySetService {
       requireAuthKey(locked, authKey)
       const wrap = (await locked.activeWraps()).find(({ id, kind }) => id === wrapId && kind === "passkey")
       if (!wrap) throw new E2eeError(E2EE_ERRORS.wrapNotFound)
-      await locked.softDeleteWraps(wrap, this.now())
+      const now = this.now()
+      await locked.addNotice("key_passkey_removed", now)
+      await locked.softDeleteWraps(wrap, now)
     })
   }
 

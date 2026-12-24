@@ -8,6 +8,7 @@ import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } fro
 import { applyServerChanges } from "../applyServerRows"
 import { discardFailedOperation } from "../failedOperations"
 import { FakeLocks } from "@/test/fakeLocks"
+import { flushPromises } from "@/test/settle"
 import {
   BACKOFF_MAX_MS,
   PUSH_DEBOUNCE_MS,
@@ -625,6 +626,126 @@ describe("SyncEngine.pull", () => {
     expect(await getMeta(database, "cursor")).toBe("new")
   })
 
+  it("リストの商品は、groupId がリストとずれていても、抜けたグループのリストのものだけを消し、未送信の変更は残す", async () => {
+    const at = new Date(0)
+    const list = (n: number, groupId?: string) => ({ id: uuid(n), name: "l", status: "in_progress" as const, groupId, createdAt: at, updatedAt: at })
+    const entry = (n: number, listId: string, groupId?: string) => ({
+      id: uuid(n), listId, name: "e", quantity: 1, tagIds: [], groupId, checked: false, createdAt: at, updatedAt: at,
+    })
+    await setMeta(database, "cursor", "old")
+    await setMeta(database, "groupIds", ["g1", "g2"])
+    await database.lists.bulkAdd([list(1, "g1"), list(2, "g2"), list(3)])
+    await database.listItems.bulkAdd([
+      entry(11, uuid(1), "g1"),
+      entry(12, uuid(1)), // 抜けたグループのリストにある、ずれた行
+      entry(13, uuid(1), "g2"),
+      entry(14, uuid(9), "g1"), // リストのない行
+      entry(21, uuid(2), "g2"),
+      entry(22, uuid(2), "g1"), // 残るリストにある、ずれた行（まだ読める）
+      entry(31, uuid(3), "g1"),
+      entry(32, uuid(3)),
+    ])
+    // サーバーに届かず、未送信のまま残る変更
+    const unsent = op(1, { entity: "listItem", entityId: uuid(12), patch: { checked: true } })
+    await database.syncQueue.add(unsent)
+    const push = vi.fn(async (input: SyncPushInput): Promise<SyncPushOutput> => ({
+      serverTime: SERVER_TIME,
+      results: input.operations.map((o) => ({ opId: o.opId, status: "rejected" as const, reason: "forbidden" })),
+    }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage({ memberships: { groupIds: ["g2"] } })) } })
+    await instance.sync()
+    expect((await database.listItems.toArray()).map((e) => e.id).sort()).toEqual([21, 22, 31, 32].map(uuid))
+    expect((await database.lists.toArray()).map((l) => l.id).sort()).toEqual([2, 3].map(uuid))
+    expect(await queue()).toEqual([expect.objectContaining({ id: unsent.id, entityId: unsent.entityId, patch: unsent.patch })])
+  })
+
+  describe("2 ページ目から後で所属グループが変わったとき", () => {
+    const item = (n: number, groupId?: string) => ({
+      id: uuid(n), name: "i", quantity: 1, tagIds: [], groupId, createdAt: new Date(0), updatedAt: new Date(0),
+    })
+    /** ページごとの所属グループと行。最後のページだけ hasMore が false */
+    function pages(...all: Array<{ groupIds: string[]; items?: unknown[] }>) {
+      let sentPages = 0
+      return vi.fn<(input: SyncPullInput) => Promise<SyncPullOutput>>(async () => {
+        const { groupIds, items = [] } = all[Math.min(sentPages, all.length - 1)]
+        sentPages += 1
+        return pullPage({
+          memberships: { groupIds },
+          changes: { tags: [], items: items as SyncPullOutput["changes"]["items"], lists: [], listItems: [] },
+          nextCursor: `c${sentPages}`,
+          hasMore: sentPages < all.length,
+        })
+      })
+    }
+    const cursorsOf = (pull: ReturnType<typeof pages>) => pull.mock.calls.map(([input]) => input.cursor)
+    const itemIds = async () => (await database.items.toArray()).map(({ id }) => id).sort()
+
+    it("抜けたグループの行だけを消し、カーソルなしで取り直す。未送信の変更は残す", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1", "g2"])
+      await database.items.bulkAdd([item(1, "g1"), item(2, "g2"), item(3)])
+      const pull = pages({ groupIds: ["g1", "g2"], items: [item(4, "g1")] }, { groupIds: ["g2"] }, { groupIds: ["g2"] })
+      const unsent = op(1, { entity: "item", entityId: uuid(1), patch: { name: "x" } })
+      // push の後、pull の間に積まれた変更
+      pull.mockImplementationOnce(async () => {
+        await database.syncQueue.add(unsent)
+        return pullPage({ memberships: { groupIds: ["g1", "g2"] }, nextCursor: "p1", hasMore: true })
+      })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "p1", "c1", undefined])
+      expect(await itemIds()).toEqual([2, 3].map(uuid))
+      expect(await getMeta(database, "groupIds")).toEqual(["g2"])
+      expect(await queue()).toEqual([expect.objectContaining({ id: unsent.id, status: "pending", patch: unsent.patch })])
+    })
+
+    it("加わったグループの前の行を、カーソルなしで取り直す", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1"])
+      await database.items.add(item(1, "g1"))
+      const pull = pages({ groupIds: ["g1"] }, { groupIds: ["g1", "g2"] }, { groupIds: ["g1", "g2"], items: [item(1, "g1"), item(2, "g2")] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "c1", undefined])
+      expect(await itemIds()).toEqual([1, 2].map(uuid))
+      expect(await getMeta(database, "groupIds")).toEqual(["g1", "g2"])
+    })
+
+    it("前回の一覧がない最初の pull でも、途中で抜けたグループの行を消す", async () => {
+      const pull = pages({ groupIds: ["g1"], items: [item(1, "g1")] }, { groupIds: [] }, { groupIds: [], items: [item(2)] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual([undefined, "c1", undefined])
+      expect(await itemIds()).toEqual([uuid(2)])
+    })
+
+    it("取り直しの前に止まっても、次の同期はカーソルなしで取る", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1"])
+      await database.items.add(item(1, "g1"))
+      const pull = pages({ groupIds: [] })
+        .mockResolvedValueOnce(pullPage({ memberships: { groupIds: ["g1"] }, nextCursor: "p1", hasMore: true }))
+        .mockResolvedValueOnce(pullPage({ memberships: { groupIds: [] }, nextCursor: "p2", hasMore: true }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(await itemIds()).toEqual([])
+      expect(await getMeta(database, "cursor")).toBeUndefined()
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "p1", undefined, undefined])
+    })
+
+    it("所属グループが変わらなければ、続きのカーソルのまま最後まで取る", async () => {
+      await setMeta(database, "cursor", "old")
+      await setMeta(database, "groupIds", ["g1", "g2"])
+      const pull = pages({ groupIds: ["g1", "g2"] }, { groupIds: ["g2", "g1"] }, { groupIds: ["g1", "g2"] })
+      const { instance } = engine({ transport: { push: vi.fn(applyAll), pull } })
+      await instance.sync()
+      expect(cursorsOf(pull)).toEqual(["old", "c1", "c2"])
+    })
+  })
+
   it("壊れたカーソル（BAD_REQUEST）は捨て、次の同期で最初から取る", async () => {
     await setMeta(database, "cursor", "broken")
     vi.spyOn(console, "error").mockImplementation(() => {})
@@ -641,10 +762,12 @@ describe("同時実行の防止", () => {
   it("同時に呼んでも 1 本しか走らず、実行中に呼ばれた分は終わった後に 1 回だけ流す", async () => {
     let active = 0
     let maxActive = 0
+    const { instance: other } = engine()
     const pull = vi.fn(async () => {
       active += 1
       maxActive = Math.max(maxActive, active)
-      await new Promise((r) => setTimeout(r, 5))
+      // 後から始めた別のエンジンの同期が終わるまで待つ（同時に走る実装なら、その間に 2 本目がここへ来る）
+      await other.sync()
       active -= 1
       return pullPage()
     })
@@ -835,7 +958,7 @@ describe("止める（#232）", () => {
 
     let stopped = false
     const stopping = instance.stop().then(() => (stopped = true))
-    await new Promise((r) => setTimeout(r, 10))
+    await flushPromises()
     expect(stopped).toBe(false)
 
     open()
@@ -886,7 +1009,8 @@ describe("止める（#232）", () => {
       database.close()
       open()
       await stopping
-      await new Promise((r) => setTimeout(r, 10))
+      // 未処理の拒否は、Promise の続きがなくなったときに知らされる
+      await flushPromises()
 
       expect(unhandled).not.toHaveBeenCalled()
       expect(error).not.toHaveBeenCalled()

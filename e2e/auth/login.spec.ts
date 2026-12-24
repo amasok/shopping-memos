@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 import { test, expect } from "./fixtures/test"
 import { E2E_ORIGIN } from "../ports"
+import { passResendInterval } from "./fixtures/auth-helpers"
 import { e2eHeaders } from "./fixtures/db-helpers"
 import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
@@ -110,7 +111,7 @@ test("新しいアドレスでログインすると、ホームに移り、そ�
 })
 
 test("既存のユーザーでもう一度ログインできる（同じユーザーのまま）", async ({ page }) => {
-  test.slow() // 同じアドレスへの 2 回目の送信は、再送の間隔（60 秒）を待つ
+  test.slow() // サーバーの DB に届かない環境では、再送の間隔（60 秒）を待つ（passResendInterval）
   const email = uniqueEmail("existing")
   await page.goto("/login")
   await enterCodeAsNewUser(page, await sendCodeFromScreen(page, email))
@@ -119,7 +120,7 @@ test("既存のユーザーでもう一度ログインできる（同じユー�
 
   await page.context().clearCookies()
   const { sentAt } = await latestOtp(page, email)
-  await page.waitForTimeout(61_000)
+  await passResendInterval(page, email)
   await page.goto("/login")
   await enterCode(page, await sendCodeFromScreen(page, email, sentAt))
   await page.waitForURL(`${E2E_ORIGIN}/`)
@@ -202,7 +203,8 @@ test("ログアウトするとゲストに戻り、保護されたデータが�
   // 確認のダイアログは送っていない変更を数えてから開く（#62 O9 の D4）。ダイアログの中のボタンを押す
   await page.getByRole("dialog").getByRole("button", { name: "ログアウト", exact: true }).click()
   await page.waitForURL(`${E2E_ORIGIN}/`)
-  await page.waitForLoadState("networkidle")
+  // ゲストの DB を読み終えて、空の一覧が出るまで待つ（読み込み中に見えないだけ、を通さない）
+  await expect(page.getByTestId("home-empty-state")).toBeVisible()
 
   expect(await sessionEmail(page)).toBeNull()
   await expect(page.getByText(name)).toHaveCount(0)

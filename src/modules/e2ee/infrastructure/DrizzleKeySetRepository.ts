@@ -13,7 +13,9 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import { DepartedUserError } from "@/infrastructure/db/errors"
+import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import type {
+  KeyNoticeKind,
   KeySet,
   KeySetRepository,
   KeyWrapSlot,
@@ -179,8 +181,13 @@ class LockedDrizzleKeySet implements LockedKeySet {
   constructor(
     private readonly tx: Tx,
     private readonly userId: string,
-    readonly keySet: KeySet | null
+    readonly keySet: KeySet | null,
+    private readonly notices: NoticeWriter
   ) {}
+
+  addNotice(kind: KeyNoticeKind, now: Date): Promise<void> {
+    return this.notices.add([this.userId], { kind }, now)
+  }
 
   activeWraps(): Promise<StoredKeyWrap[]> {
     return selectActiveWraps(this.tx, this.userId)
@@ -296,13 +303,13 @@ export class DrizzleKeySetRepository implements KeySetRepository {
     { create, waitForKeylessWrites = false }: LockOptions,
     work: (locked: LockedKeySet) => Promise<T>
   ): Promise<T> {
-    return this.db.transaction(async (tx) => {
+    return runWithNotices(this.db, async (tx, notices) => {
       // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
       if (waitForKeylessWrites) await waitForKeylessWriters(tx, userId)
       // 同時に来た 2 つ目は、1 つ目のトランザクションが終わるまでここで待つ
       if (create) await tx.insert(e2eeKeySets).values({ userId }).onConflictDoNothing()
-      return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId)))
+      return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId), notices))
     })
   }
 }

@@ -7,7 +7,9 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test/setup.ts"],
+    // 実 DB のテスト（*.db.test.ts）は、ファイルごとに専用の DB を使う（#386）。DB の環境変数がなければ何もしない
+    globalSetup: ["./src/test/dbGlobalSetup.ts"],
+    setupFiles: ["./src/test/setup.ts", "./src/test/dbFileSetup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     exclude: ["node_modules", "e2e"],
     coverage: {

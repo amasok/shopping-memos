@@ -283,6 +283,35 @@ export const accountDeletions = pgTable(
 )
 
 /**
+ * アプリの中のお知らせ（#376 の D2）。書くのは runWithNotices だけ。起きてから 90 日で消す
+ * - kind: notificationKinds.ts の種類。種類を足すたびに制約を作り直さないように、CHECK は付けない
+ * - groupId: グループに関わらない種類と、相手がまだ ID を知らない種類では空文字。消えたグループの知らせも残すので、外部キーは付けない
+ * - createdAt: ミリ秒まで。端末が受け取った値と同じかを、「見た」にするときに比べる
+ * グループ・人・商品の名前、メールアドレス、相手の ID は入れない
+ */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    groupId: text("group_id").default("").notNull(),
+    createdAt: timestamp("created_at", { precision: 3 }).notNull(),
+    readAt: timestamp("read_at", { precision: 3 }),
+  },
+  (table) => [
+    index("notifications_user_created_idx").on(table.userId, table.createdAt),
+    index("notifications_created_idx").on(table.createdAt),
+    // 見ていない行は、同じ人・同じ種類・同じグループで 1 つだけ
+    uniqueIndex("notifications_unread_unique")
+      .on(table.userId, table.kind, table.groupId)
+      .where(sql`${table.readAt} is null`),
+  ]
+)
+
+/**
  * グループ
  * 共有単位
  */

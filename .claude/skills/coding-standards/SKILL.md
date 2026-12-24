@@ -320,32 +320,32 @@ export async function POST(request: Request) {
 ```
 src/
 ├── app/                    # Next.js App Router
-│   ├── api/               # Route Handlers（auth, trpc, ogp, e2e）
-│   ├── lists/, items/, groups/, history/, tags/, settings/, login/
+│   ├── api/               # Route Handlers（auth, trpc, ogp, maintenance など）
+│   ├── lists/, groups/, history/, tags/, settings/, login/
 │   ├── layout.tsx
 │   ├── providers.tsx
 │   └── page.tsx
-├── modules/               # 境界づけられたコンテキスト（catalog / identity / shopping / sync）
+├── modules/               # 境界づけられたコンテキスト（catalog / identity / shopping / sync / e2ee / notifications）
 │   └── <context>/{domain,application,infrastructure}/
 ├── infrastructure/
-│   ├── auth/              # NextAuth 設定
+│   ├── auth/              # Better Auth の設定
 │   ├── db/drizzle/        # client.ts, schema.ts, migrations/
 │   ├── trpc/              # server, client, provider, routers/
+│   ├── local/             # 端末の DB（Dexie）のリポジトリ
 │   └── sync/              # SyncEngine
 ├── components/
 │   ├── ui/                # 汎用UI（Button, Input, BottomSheet など）
 │   ├── layouts/
 │   └── features/          # 機能固有（items, tags, groups, sync, auth）
 ├── hooks/
-│   └── data/              # useItems, useLists など（useDataSource で Dexie / tRPC 切り替え）
+│   └── data/              # useItems, useLists など（useCatalogSource でゲスト DB / ユーザー DB を切り替え）
 ├── contexts/              # React Context
 ├── lib/
 │   ├── db/                # Dexie（IndexedDB）
 │   └── utils.ts
-├── shared/
-│   ├── schemas/           # Zod スキーマ
-│   └── types/
-└── types/                 # 型定義（next-auth.d.ts）
+└── shared/
+    ├── schemas/           # Zod スキーマ
+    └── types/
 ```
 
 ## アンチパターン

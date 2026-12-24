@@ -2,30 +2,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 const state = vi.hoisted(() => ({
   merge: vi.fn(),
-  findByUserId: vi.fn(),
-  getChangedEntities: vi.fn(),
 }))
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
-vi.mock(
-  "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository",
-  () => ({
-    groupRepository: { findByUserId: state.findByUserId },
-  }),
-)
-vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", async (orig) => ({
-  ...(await orig<typeof import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")>()),
-  readKeySet: async () => null,
-}))
 vi.mock("@/modules/sync/application/services/DataMergeService", () => ({
   dataMergeService: { merge: state.merge },
 }))
-vi.mock(
-  "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository",
-  () => ({
-    syncRepository: { getChangedEntities: state.getChangedEntities },
-  }),
-)
 
 import { syncRouter } from "@/infrastructure/trpc/routers/sync"
 
@@ -47,14 +29,6 @@ describe("sync.merge の入力検証 (#86)", () => {
         idMappings: [],
         errors: [],
       })
-    state.findByUserId.mockReset().mockResolvedValue([])
-    state.getChangedEntities.mockReset().mockResolvedValue({
-      items: [],
-      tags: [],
-      lists: [],
-      listItems: [],
-      history: [],
-    })
   })
 
   it("形式が不正な 1 件はスキップして errors に入れ、ほかのデータは DataMergeService に渡す", async () => {
@@ -139,7 +113,6 @@ describe("sync.merge の入力検証 (#86)", () => {
       errors: ["マージ処理に失敗しました: connection lost"],
     })
     await expect(call(empty)).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
-    expect(state.getChangedEntities).not.toHaveBeenCalled()
   })
 
   it("付け替えたタグの ID（idMappings）を、そのままクライアントに返す", async () => {

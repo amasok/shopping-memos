@@ -18,11 +18,14 @@ test.describe("CSP（ログイン済み）", () => {
     const trpc = page.waitForResponse((res) => res.url().includes("/api/trpc/") && res.ok())
     await page.reload()
     await trpc
+    // CSP の違反は「起きないこと」で、待つ相手の出来事がない。遅れて読むものまで出そろうのを、通信が静まることで見る（#386）
+    // eslint-disable-next-line no-restricted-syntax -- 上の理由
     await page.waitForLoadState("networkidle")
     expect(await getCspViolations(page), "/ の CSP 違反").toEqual([])
 
-    for (const path of ["/lists", "/groups", "/settings", "/tags", "/history"]) {
+    for (const path of ["/lists", "/groups", "/notifications", "/settings", "/tags", "/history"]) {
       await page.goto(path)
+      // eslint-disable-next-line no-restricted-syntax -- 上と同じ理由
       await page.waitForLoadState("networkidle")
       expect(await getCspViolations(page), `${path} の CSP 違反`).toEqual([])
     }

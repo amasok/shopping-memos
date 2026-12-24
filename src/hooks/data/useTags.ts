@@ -1,7 +1,7 @@
 "use client"
 
 import { useCatalogSource } from "./useCatalogSource"
-import { useStoreQuery } from "./useStoreQuery"
+import { isStoreLoading, useStoreQuery } from "./useStoreQuery"
 import { queryTags } from "./catalogQueries"
 
 interface UseTagsOptions {
@@ -14,7 +14,8 @@ interface UseTagsOptions {
  */
 export function useTags(options: UseTagsOptions = {}) {
   const { groupId } = options
-  const { store, awaitingFirstSync, isAuthLoading, selectedGroupId } = useCatalogSource()
+  const source = useCatalogSource()
+  const { store, selectedGroupId } = source
 
   // 実際に使用するgroupId
   // 明示的にgroupIdが渡された場合（undefinedでも）はそれを使用
@@ -26,8 +27,6 @@ export function useTags(options: UseTagsOptions = {}) {
 
   return {
     tags: localTags ?? [],
-    isLoading: localTags === undefined || awaitingFirstSync || isAuthLoading,
-    error: null,
-    refetch: async () => {},
+    isLoading: isStoreLoading(source, localTags),
   }
 }

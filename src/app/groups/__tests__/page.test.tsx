@@ -131,6 +131,19 @@ describe("グループの一覧の書き込みの失敗（#259）", () => {
     await waitFor(() => expect(screen.getByTestId("group-create-submit")).not.toBeDisabled())
   })
 
+  it("上限を超える名前では作らず、欄に理由を出す（#388）", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-create-button"))
+    const input = await screen.findByTestId("group-create-name-input")
+    fireEvent.change(input, { target: { value: "あ".repeat(51) } })
+    fireEvent.click(screen.getByTestId("group-create-submit"))
+    // 作ろうとして失敗した知らせではなく、欄の理由だけが出る
+    expect((await screen.findAllByRole("alert")).map((alert) => alert.textContent)).toEqual(["グループ名は 50 文字までです"])
+    expect(input).toHaveAccessibleDescription("グループ名は 50 文字までです")
+    fireEvent.change(input, { target: { value: "家族" } })
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("グループへの参加の失敗はシートの中に出す", async () => {
     renderPage()
     fireEvent.click(screen.getByTestId("group-join-button"))

@@ -14,6 +14,7 @@ import { OLDEST_SYNC_PROTOCOL_VERSION, type SyncPullEntity, type SyncPullOutput 
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { readGroupStates } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { assertClientVersion, assertGroupClientVersion } from "../e2eeRules"
+import { InvalidCursorError } from "../errors"
 
 /**
  * sync.pull（#62 O5）: 前回からの差分を、カーソルで少しずつ返す
@@ -50,14 +51,6 @@ function isValidTimestamp(value: string): boolean {
   )
 }
 const ENTITIES = ["tags", "items", "lists", "listItems"] as const satisfies readonly SyncPullEntity[]
-
-/** カーソルの不正（形が壊れている・改ざん）。ルーターで BAD_REQUEST にする */
-export class InvalidCursorError extends Error {
-  constructor() {
-    super("カーソルが不正です")
-    this.name = "InvalidCursorError"
-  }
-}
 
 const positionSchema = z
   .object({

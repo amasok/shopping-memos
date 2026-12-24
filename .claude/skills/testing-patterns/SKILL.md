@@ -46,11 +46,11 @@ it('url パラメータがない場合は 400 を返す', async () => {
 ```
 
 ```typescript
-// src/shared/schemas/__tests__/item.test.ts
-import { createItemSchema } from '../item'
+// src/shared/schemas/__tests__/tag.test.ts
+import { getTagsQuerySchema } from '../tag'
 
-it('空の名前を拒否する', () => {
-  expect(createItemSchema.safeParse({ name: '', quantity: 1 }).success).toBe(false)
+it('UUID でないグループの ID を拒否する', () => {
+  expect(getTagsQuerySchema.safeParse({ groupId: 'abc' }).success).toBe(false)
 })
 ```
 
@@ -68,6 +68,14 @@ test('買い物リストにアイテムを追加できる', async ({ page }) => 
   await expect(page.locator('[data-testid="item-list"]')).toContainText('牛乳')
 })
 ```
+
+時間ではなく出来事を待つ（#386。`waitForTimeout`・`networkidle`・Promise で包んだ `setTimeout` は ESLint が止める。残すときは理由を書いて行ごとに外す）。
+
+- 長押し: 押したまま、選ばれた（`aria-pressed`）のを見てから離す
+- アプリのタイマー（知らせの 5 秒など）: 画面を開いた後、タイマーが始まる操作の前に `page.clock.install()` を入れ、`page.clock.fastForward(ミリ秒)` で進める。時計は止まらないので、ほかのタイマーは動き続ける。`page.goto` の前に入れると、Dexie が偽の `Date` を日時と見分けられず、後から書いた行が一覧に出ない（入れた後に開き直した画面も同じ）
+- 「起きないこと」: 起きるなら必ず先に終わっている、後の操作の結果を待ってから確かめる
+- ログインの後: `waitForKeyOpened`・`waitForFirstSync`（`e2e/auth/fixtures/db-helpers.ts`）
+- サーバーの時計で数えるもの: `passResendInterval`（コードの再送の間隔）のように、サーバーの記録を古くする
 
 ## テストファイル構成
 
@@ -113,6 +121,33 @@ it('存在しない ID の場合は null を返す', async () => {
     '@/modules/catalog/infrastructure/repositories/DrizzleItemRepository'
   )
   expect(await itemRepository.findById('missing')).toBeNull()
+})
+```
+
+## 単体・画面のテストの待ち方（#386）
+
+決まった時間だけ待たない。`src/**/*.test.{ts,tsx}` の `setTimeout`・`setInterval`・`timers` は ESLint が止める（`vi.useFakeTimers` は使ってよい）。残すときは、理由を書いて行ごとに外す。
+
+- 起きるのを待つ: `vi.waitFor`・`findBy…` か、その処理の Promise
+- 「起きないこと」を見る: `src/test/settle.ts` の `flushPromises`・`trackWork` で、起きうる処理を全部終わらせてから確かめる
+- アプリのタイマー: `vi.useFakeTimers` で進める
+
+## 実 DB のテスト（`*.db.test.ts`。#386）
+
+`npm run test:db` で流す。DB の作り方と環境変数は `scripts/test-db.sh`。
+
+- **DB はファイルごと**。`src/test/dbFileSetup.ts` が、migration 済みの DB を写した専用の DB を作り、`DB_TEST_URL`・`DATABASE_URL` をそこに向け、終わったら消す。ファイルに同じコードを書かない。ほかのファイルの行や掃除は気にしなくてよい（同じファイルのテストどうしは、今までどおり行を共有する）
+- **時間ではなく出来事を待つ**。`setTimeout`・`pg_sleep` などは ESLint が止める。どうしても要る所（固まったときの期限など）は、理由を書いて行ごとに外す
+  - 相手がロックを待つのを待つ: `waitUntilBlocked(処理の Promise)`（`src/test/dbRace.ts`）。待たずに終わったら、すぐ失敗する
+  - 途中で止める: トリガーや別のトランザクションで advisory lock を待たせ、確かめてから放す（`pg_sleep` で遅らせない）
+  - 「起きないこと」を見る: 起きるなら先に終わっているはずの処理（`runInBackground` に渡った Promise など）を全部待ってから確かめる
+  - 重なり方をずらす: `afterRoundTrips(db, 回数)`
+
+```typescript
+const done = db.transaction(async (tx) => {
+  await tx.select().from(groups).where(eq(groups.id, id)).for('update')
+  pushed = pushService.push(userId, [operation], 4)
+  await waitUntilBlocked(pushed) // 固定の 200 ミリ秒ではなく、本当に待っていることを確かめる
 })
 ```
 

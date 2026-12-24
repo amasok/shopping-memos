@@ -122,6 +122,10 @@ export function encryptedTextSchema(maxBytes: number) {
 // 鍵の包み（e2ee ルーターの入力）
 // ------------------------------------------------------------
 
+/** 画面が思っている利用者の ID。セッションの利用者と違えば、サーバーは SESSION_USER_CHANGED で断る */
+export const expectedUserIdSchema = z.string().max(100).optional()
+export const SESSION_USER_CHANGED = "SESSION_USER_CHANGED"
+
 /** 鍵の包みの長さの上限（`w1.` を含む文字数） */
 export const KEY_WRAP_MAX_LENGTH = 512
 /** 1 回の準備で送れるパスキーの包みの数（パスキーの上限と同じ） */
@@ -162,18 +166,28 @@ export const e2eeSetupInputSchema = z
       .max(MAX_PASSKEY_WRAPS)
       .refine((wraps) => new Set(wraps.map((w) => w.credentialId)).size === wraps.length)
       .default([]),
+    expectedUserId: expectedUserIdSchema,
   })
   .strict()
 
 export type E2eeSetupInput = z.infer<typeof e2eeSetupInputSchema>
 
 export const e2eeAddWrapInputSchema = z
-  .object({ authKey: authKeySchema, credentialId: credentialIdSchema, wrapped: keyWrapSchema })
+  .object({
+    authKey: authKeySchema,
+    credentialId: credentialIdSchema,
+    wrapped: keyWrapSchema,
+    expectedUserId: expectedUserIdSchema,
+  })
   .strict()
 
-export const e2eeReplaceRecoveryInputSchema = z.object({ authKey: authKeySchema, wrapped: keyWrapSchema }).strict()
+export const e2eeReplaceRecoveryInputSchema = z
+  .object({ authKey: authKeySchema, wrapped: keyWrapSchema, expectedUserId: expectedUserIdSchema })
+  .strict()
 
-export const e2eeDeleteWrapInputSchema = z.object({ authKey: authKeySchema, wrapId: z.string().uuid() }).strict()
+export const e2eeDeleteWrapInputSchema = z
+  .object({ authKey: authKeySchema, wrapId: z.string().uuid(), expectedUserId: expectedUserIdSchema })
+  .strict()
 
 // ------------------------------------------------------------
 // 既存のデータの移行と、作り直し（e2ee ルーターの入力）
@@ -183,10 +197,6 @@ export const e2eeDeleteWrapInputSchema = z.object({ authKey: authKeySchema, wrap
 export const E2EE_MIGRATION_BATCH = 100
 /** `e1.` の値の長さの上限（一番長いメモの暗号文が収まる大きさ）。形と列ごとの大きさは、サーバーが行ごとに確かめる */
 const E1_MAX_LENGTH = 8192
-
-/** 画面が思っている利用者の ID。セッションの利用者と違えば、サーバーは SESSION_USER_CHANGED で断る */
-export const expectedUserIdSchema = z.string().max(100).optional()
-export const SESSION_USER_CHANGED = "SESSION_USER_CHANGED"
 
 /** getKeySet・startEncryption・completeMigration・executeReset の入力 */
 export const e2eeExpectedUserInputSchema = z.object({ expectedUserId: expectedUserIdSchema }).strict().optional()
@@ -241,7 +251,9 @@ export const E2EE_RESET_CONFIRMATION = "削除"
 export const e2eeRequestResetInputSchema = z
   .object({ confirmation: z.literal(E2EE_RESET_CONFIRMATION), expectedUserId: expectedUserIdSchema })
   .strict()
-export const e2eeCancelResetInputSchema = z.object({ authKey: authKeySchema }).strict()
+export const e2eeCancelResetInputSchema = z
+  .object({ authKey: authKeySchema, expectedUserId: expectedUserIdSchema })
+  .strict()
 
 /** 暗号化する列の値を断る理由（sync.push の rejected の reason） */
 export const E2EE_WRITE_REJECTIONS = {

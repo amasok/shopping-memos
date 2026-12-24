@@ -1,6 +1,6 @@
 import { test, expect, type CDPSession, type Page } from "@playwright/test"
 import { E2E_ORIGIN } from "../ports"
-import { e2eHeaders } from "./fixtures/db-helpers"
+import { e2eHeaders, waitForKeyOpened } from "./fixtures/db-helpers"
 import { loginWithOtp } from "./fixtures/auth-helpers"
 import { serverItems } from "./fixtures/trpc-helpers"
 import { seedTable } from "../fixtures/test-helpers"
@@ -315,16 +315,17 @@ test("あとでを押した端末では同じユーザーには勧めず、ほ�
   await logout(page)
 
   // 同じユーザーでもう一度ログインしても、勧めない
-  await loginWithOtp(page, userA)
+  const userId = await loginWithOtp(page, userA)
   await page.goto("/")
-  await page.waitForLoadState("networkidle")
+  // 鍵の解除は、パスキーを勧めないと決まってから始まる（PostLoginPrompts）。鍵が開いたら、もう勧めない
+  await waitForKeyOpened(page, userId)
   await expect(page.getByTestId("passkey-prompt")).toHaveCount(0)
 })
 
 test("プラットフォームの認証器のない端末では勧めない", async ({ page }) => {
   // 仮想の認証器を足さない（ヘッドレスのブラウザにはプラットフォームの認証器がない）
   const email = uniqueEmail("no-platform")
-  await loginWithOtp(page, email)
+  const userId = await loginWithOtp(page, email)
   await page.goto("/")
   const hasPlatform = await page.evaluate(
     async () =>
@@ -332,6 +333,7 @@ test("プラットフォームの認証器のない端末では勧めない", as
       (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
   ).catch(() => false)
   test.skip(hasPlatform, "このブラウザにはプラットフォームの認証器がある")
-  await page.waitForLoadState("networkidle")
+  // 鍵の解除は、パスキーを勧めないと決まってから始まる（PostLoginPrompts）。鍵が開いたら、もう勧めない
+  await waitForKeyOpened(page, userId)
   await expect(page.getByTestId("passkey-prompt")).toHaveCount(0)
 })

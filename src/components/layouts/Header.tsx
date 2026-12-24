@@ -2,6 +2,7 @@
 
 import { ArrowLeft } from "lucide-react"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
+import { NotificationBell } from "@/components/features/notifications/NotificationBell"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { headerIconButtonClass, headerShellClass } from "./headerStyles"
 import Link from "next/link"
@@ -17,7 +18,7 @@ export interface HeaderProps {
 
 /**
  * 画面の上のヘッダー（#295）。
- * - タブの画面（showBackButton なし）: 見出しを左に大きく
+ * - タブの画面（showBackButton なし）: 見出しを左に大きく、右端にお知らせのベル（ログイン中だけ。#376）
  * - 下の画面（showBackButton あり）: 左に戻る、中央に見出し、右に rightAction（左右は同じ幅の列）
  * - どちらも、バーの下にオフラインの知らせ（ConnectionBanner。#62 O9）と、退会の申し込みの知らせ（AccountDeletionBanner。#360）
  */
@@ -42,7 +43,14 @@ export function Header({
       <header className={headerShellClass}>
         <div className="mx-auto flex h-14 max-w-lg items-center justify-between gap-3 px-4">
           <h1 className="truncate text-xl font-bold text-white">{title}</h1>
-          {rightAction && <div className="flex shrink-0 items-center">{rightAction}</div>}
+          {rightAction ? (
+            <div className="flex shrink-0 items-center">
+              {rightAction}
+              <NotificationBell />
+            </div>
+          ) : (
+            <NotificationBell />
+          )}
         </div>
         <ConnectionBanner />
         <AccountDeletionBanner />

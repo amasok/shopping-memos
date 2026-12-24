@@ -3,11 +3,6 @@ import { TEXT_BYTE_LIMITS, bytes32Schema, expectedUserIdSchema, isWithinEncrypte
 import { groupKeyIdSchema, selfWrapSchema } from "./groupKeys"
 import { TEXT_LIMITS } from "./limits"
 
-// グループ役割
-export const groupRoleSchema = z.enum(["owner", "member"])
-
-export type GroupRole = z.infer<typeof groupRoleSchema>
-
 /**
  * グループの名前。平文は今までどおり文字数、暗号文（`e1.`。#300）は本体のバイト数で上限を見る。
  * 今のグループの鍵の値か・平文を書いてよいかは、グループの状態を読む側（DrizzleGroupRepository.update）で確かめる
@@ -68,8 +63,6 @@ export const deleteGroupSchema = z.object({
   confirmDataLoss: z.boolean().default(false),
 })
 
-export type DeleteGroupInput = z.infer<typeof deleteGroupSchema>
-
 // 招待コード再生成
 export const regenerateInviteCodeSchema = z.object({
   groupId: z.string().uuid(),
@@ -102,18 +95,7 @@ export const removeMemberSchema = z.object({
   userId: z.string().uuid(),
 })
 
-export type RemoveMemberInput = z.infer<typeof removeMemberSchema>
-
-// グループ取得クエリ
-export const getGroupsQuerySchema = z.object({
-  // ユーザーが所属するグループを取得（userIdはctxから取得）
-})
-
-export type GetGroupsQuery = z.infer<typeof getGroupsQuerySchema>
-
 // グループメンバー取得クエリ
 export const getGroupMembersQuerySchema = z.object({
   groupId: z.string().uuid(),
 })
-
-export type GetGroupMembersQuery = z.infer<typeof getGroupMembersQuerySchema>

@@ -1,4 +1,13 @@
+import type { AccountDeletionErrorCode } from "@/shared/schemas/accountDeletion"
 import type { E2eeWriteRejection } from "@/shared/schemas/e2ee"
+
+/** 退会の申し込みの内容の誤り。code だけを画面に返す（#360） */
+export class AccountDeletionRequestError extends Error {
+  constructor(readonly code: AccountDeletionErrorCode) {
+    super(code)
+    this.name = "AccountDeletionRequestError"
+  }
+}
 
 /** グループの状態に合わない値の名前を断る（#300。同期の行と同じ規則）。値は含めない */
 export class GroupNameRejectedError extends Error {

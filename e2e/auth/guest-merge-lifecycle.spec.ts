@@ -56,8 +56,8 @@ async function waitForGuestDb(page: Page) {
 
 /** ログインして画面を開き、merge が終わる（このログインの印が付く）まで待つ */
 async function loginAndMerge(page: Page, options: { reloads: boolean }) {
-  await loginWithOtp(page, EMAIL)
-  await openHomeAndWaitForMerge(page, options)
+  const userId = await loginWithOtp(page, EMAIL)
+  await openHomeAndWaitForMerge(page, userId, options)
 }
 
 /** サーバーにある、この名前のアイテムの件数 */
@@ -72,7 +72,8 @@ async function logout(page: Page) {
   // 確認ダイアログの「ログアウト」。ダイアログは送っていない変更を数えてから開く（#62 O9 の D4）ので、ダイアログの中のボタンを押す
   await page.getByRole("dialog").getByRole("button", { name: "ログアウト", exact: true }).click()
   await page.waitForURL("/")
-  await page.waitForLoadState("networkidle")
+  // ゲストの DB を読み終えて、空の一覧が出るまで待つ（読み込み中に見えないだけ、を通さない）
+  await expect(page.getByTestId("home-empty-state")).toBeVisible()
 }
 
 test("ログイン → merge → ログアウト → ゲストで追加 → 再ログイン で、ゲストのデータが毎回引き継がれ、ログアウト後は空のゲストになる", async ({

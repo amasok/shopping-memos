@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
-import { pullAll, syncMerge, trpcMutationStatus, trpcQuery, type MergeData } from "./fixtures/trpc-helpers"
+import { pullAll, syncMerge, trpcMutationStatus, type MergeData } from "./fixtures/trpc-helpers"
 import { USER_BULK_STORAGE } from "./fixtures/auth-helpers"
 
 // 上限ちょうどの 1000 件を取り込むので、共有のユーザー A ではなく専用のユーザーで流す。
@@ -12,9 +12,10 @@ test.use({ storageState: USER_BULK_STORAGE })
  *
  * クライアント（DataMergeContext）は、参照される側から順に（タグ → アイテム → リスト → リストアイテム → 履歴）
  * 複数のリクエストに分けて送る。そのときのサーバー側の動作を、実 DB で確かめる。
+ * 同期の記録（sync_operations）の件数は、実 DB のテスト（merge-log.db.test.ts）で確かめる。
  */
 test.describe("sync.merge の分割送信 (#116)", () => {
-  // 同期ログ（pendingCount）の増加分を数えるので、このファイルの中は順番に実行する
+  // 1000 件を取り込むテストと重ならないよう、このファイルの中は順番に実行する
   test.describe.configure({ mode: "serial" })
   type MergeResponse = {
     mergeResult: {
@@ -27,8 +28,6 @@ test.describe("sync.merge の分割送信 (#116)", () => {
   const now = new Date().toISOString()
   const empty: MergeData = { tags: [], items: [], lists: [], listItems: [], history: [] }
   const merge = (request: APIRequestContext, data: Partial<MergeData>) => syncMerge<MergeResponse>(request, data)
-  const pendingCount = async (request: APIRequestContext) =>
-    (await trpcQuery<{ pendingCount: number }>(request, "sync.getStatus", undefined)).pendingCount
 
   /** 3 つのリクエストに分けたデータ。2 つ目・3 つ目は、前のリクエストで取り込んだタグ・リストを参照する */
   function chunks() {
@@ -62,9 +61,8 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     }
   }
 
-  test("参照先が前のリクエストにあっても、順に送れば全件取り込まれ、同期ログは取り込んだ分だけ増える", async ({ request }) => {
+  test("参照先が前のリクエストにあっても、順に送れば全件取り込まれる", async ({ request }) => {
     const c = chunks()
-    const pendingBefore = await pendingCount(request)
 
     const r1 = await merge(request, c.first)
     const r2 = await merge(request, c.second)
@@ -83,9 +81,6 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     const listItems = pulled.listItems.filter((i) => i.listId === c.listId && !i.deletedAt)
     expect(listItems.map((i) => i.name).sort()).toEqual(["リストアイテムA", "リストアイテムB"])
     expect(pulled.items.filter((i) => !i.deletedAt).map((i) => i.id)).toContain(c.itemId)
-
-    // 同期ログ: タグ 1 + アイテム 1 + リスト 1 + リストアイテム 2 + 履歴 1
-    expect((await pendingCount(request)) - pendingBefore).toBe(6)
   })
 
   test("途中で失敗した再試行を想定して同じ分割を送り直しても、重複せず、取り込めなかった件数は増えない", async ({ request }) => {
@@ -93,7 +88,6 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     await merge(request, c.first)
     await merge(request, c.second)
     await merge(request, c.third)
-    const pendingAfterFirstRun = await pendingCount(request)
 
     // 最初から送り直す（DataMergeContext の再試行）
     const again = [await merge(request, c.first), await merge(request, c.second), await merge(request, c.third)]
@@ -106,8 +100,6 @@ test.describe("sync.merge の分割送信 (#116)", () => {
     // リストアイテムは重複しない
     const listItems = (await pullAll(request)).listItems.filter((i) => i.listId === c.listId && !i.deletedAt)
     expect(listItems).toHaveLength(2)
-    // 失敗した分の同期ログは残らない。履歴は UPDATE なので、送り直した分だけ増える（1 件）
-    expect((await pendingCount(request)) - pendingAfterFirstRun).toBe(1)
   })
 
   test("件数の上限（items 1000）を超える 1 リクエストは BAD_REQUEST になる（分割して送る必要がある）", async ({ request }) => {

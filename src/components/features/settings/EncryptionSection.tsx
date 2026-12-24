@@ -7,7 +7,12 @@ import { KeyDialog } from "@/components/features/e2ee/KeyDialog"
 import { KeySetupFlow } from "@/components/features/e2ee/KeySetupFlow"
 import { DEVICE_PROTECTION, E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
 import { RecreateRecoveryFlow } from "@/components/features/e2ee/RecreateRecoveryFlow"
-import { ResetPendingNotice, ResetRequest, resetState } from "@/components/features/e2ee/ResetSection"
+import {
+  ResetPendingNotice,
+  ResetRequestDialog,
+  ResetRequestOpener,
+  resetState,
+} from "@/components/features/e2ee/ResetSection"
 import { ResetCopyChoice } from "@/components/features/e2ee/ResetCopyNotice"
 import { UnlockPanel } from "@/components/features/e2ee/UnlockPanel"
 import { useResetCopy, useRetiredData } from "@/components/features/e2ee/useResetCopy"
@@ -29,6 +34,7 @@ type Flow =
   | { kind: "unlock"; keySet: KeySet }
   | { kind: "add-passkey"; keySet: KeySet }
   | { kind: "recreate"; keySet: KeySet }
+  | { kind: "request-reset"; again: boolean }
 
 /** 設定画面の「暗号化」の欄（#299 の段階 2。ログイン中だけ） */
 export function EncryptionSection() {
@@ -193,7 +199,13 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
                     ? E2EE_MESSAGES.copyRestoring
                     : E2EE_MESSAGES.copyWaiting(copy.rowCount)}
           </p>
-          {copyExpired && <ResetRequest userId={userId} api={api} disabled={disabled} again />}
+          {copyExpired && (
+            <ResetRequestOpener
+              disabled={disabled}
+              again
+              onOpen={() => setFlow({ kind: "request-reset", again: true })}
+            />
+          )}
           {(copy.phase === "ask" || copy.phase === "failed") && (
             <div className="mt-3 space-y-2">
               <ResetCopyChoice userId={userId} copy={copy} disabled={busy} />
@@ -305,7 +317,13 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
       </details>
 
       {ready && resetState(ready) === "none" && !copyExpired && (
-        <ResetRequest userId={userId} api={api} disabled={disabled} />
+        <ResetRequestOpener
+          disabled={disabled}
+          onOpen={() => setFlow({ kind: "request-reset", again: false })}
+        />
+      )}
+      {flow?.kind === "request-reset" && (
+        <ResetRequestDialog userId={userId} api={api} again={flow.again} onClose={() => setFlow(null)} />
       )}
 
       {flow?.kind === "setup" && (

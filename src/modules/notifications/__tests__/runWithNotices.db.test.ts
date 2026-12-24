@@ -1,0 +1,144 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { waitUntilBlocked } from "@/test/dbRace"
+import { createE2eeFixture } from "@/test/e2eeDb"
+import { createNotices } from "@/test/noticesDb"
+
+/**
+ * お知らせの書き込み（#376 の 1.2）を実 DB で確かめる
+ *
+ * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
+ */
+const TEST_DB_URL = process.env.DB_TEST_URL
+
+if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hostname)) {
+  throw new Error("DB_TEST_URL は localhost / 127.0.0.1 の DB だけ指定できます")
+}
+
+const BASE = Date.now() - 60 * 60 * 1000
+const at = (seconds: number) => new Date(BASE + seconds * 1000)
+
+describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
+  let client: import("postgres").Sql
+  let db: import("@/infrastructure/db/drizzle/client").DrizzleDB
+  let schema: typeof import("@/infrastructure/db/drizzle/schema")
+  let drizzle: typeof import("drizzle-orm")
+  let runWithNotices: typeof import("../infrastructure/runWithNotices").runWithNotices
+  let fixture: ReturnType<typeof createE2eeFixture>
+  let notices: ReturnType<typeof createNotices>
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = TEST_DB_URL
+    const postgres = (await import("postgres")).default
+    schema = await import("@/infrastructure/db/drizzle/schema")
+    drizzle = await import("drizzle-orm")
+    client = postgres(TEST_DB_URL!, { max: 5, prepare: false, onnotice: () => {} })
+    db = (await import("drizzle-orm/postgres-js")).drizzle(client, { schema })
+    runWithNotices = (await import("../infrastructure/runWithNotices")).runWithNotices
+    fixture = createE2eeFixture(db)
+    notices = createNotices(db)
+  })
+  afterAll(async () => {
+    await fixture?.cleanup()
+    await client?.end()
+  })
+
+  it("受け取る人ごとに 1 行入れ、同じ人を 2 回渡しても 1 行で、いない人は飛ばす", async () => {
+    const [a, b] = [await fixture.user(), await fixture.user()]
+    const groupId = crypto.randomUUID()
+    const result = await runWithNotices(db, async (_tx, writer) => {
+      await writer.add([b, a, a, crypto.randomUUID()], { kind: "group_deleted", groupId }, at(1))
+      return "done"
+    })
+    expect(result).toBe("done")
+    for (const user of [a, b]) {
+      expect(await notices.of(user)).toMatchObject([{ kind: "group_deleted", groupId, createdAt: at(1), readAt: null }])
+    }
+  })
+
+  it("受け取る人がいなければ何もしない", async () => {
+    await expect(
+      runWithNotices(db, (_tx, writer) => writer.add([], { kind: "passkey_added" }, at(1)))
+    ).resolves.toBeUndefined()
+  })
+
+  // Scenario: 申し込みをくり返しても 1 件のまま
+  it("まだ見ていない同じ種類・同じグループの行は、日時だけを新しくする。別のグループと別の種類は別の行になる", async () => {
+    const user = await fixture.user()
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()]
+    const add = (kind: "group_removed" | "group_deleted", groupId: string, seconds: number) =>
+      runWithNotices(db, (_tx, writer) => writer.add([user], { kind, groupId }, at(seconds)))
+    await add("group_removed", first, 1)
+    const [before] = await notices.of(user)
+    await add("group_removed", first, 9)
+    expect(await notices.of(user)).toEqual([{ ...before, createdAt: at(9) }])
+    await add("group_removed", second, 2)
+    await add("group_deleted", first, 3)
+    expect(await notices.of(user)).toHaveLength(3)
+  })
+
+  // Scenario: 見た後の新しい出来事は別の 1 件になる
+  it("見た行は変えず、新しい行を足す", async () => {
+    const user = await fixture.user()
+    const add = (seconds: number) => runWithNotices(db, (_tx, w) => w.add([user], { kind: "passkey_added" }, at(seconds)))
+    await add(1)
+    await notices.markAllRead(user)
+    await add(2)
+    await add(3)
+    const rows = await notices.of(user)
+    expect(rows.map(({ createdAt, readAt }) => [createdAt, readAt !== null])).toEqual([[at(3), false], [at(1), true]])
+  })
+
+  // Scenario: 失敗した出来事のお知らせは残らない
+  it("work が投げたら、行も残らない", async () => {
+    const user = await fixture.user()
+    const failing = runWithNotices(db, async (_tx, writer) => {
+      await writer.add([user], { kind: "passkey_added" }, at(1))
+      throw new Error("failed")
+    })
+    await expect(failing).rejects.toThrow("failed")
+    expect(await notices.of(user)).toEqual([])
+  })
+
+  it("アドレスの HMAC で引くときも、登録済みの人だけに入り、いない人では何も起きない", async () => {
+    const user = await fixture.user()
+    const [{ emailHash }] = await db.select().from(schema.users).where(drizzle.eq(schema.users.id, user))
+    await runWithNotices(db, async (_tx, writer) => {
+      await writer.addByEmailHash(emailHash, { kind: "invite_received" }, at(1))
+      await writer.addByEmailHash("unknown", { kind: "invite_received" }, at(1))
+    })
+    expect(await notices.of(user)).toMatchObject([{ kind: "invite_received", groupId: "" }])
+  })
+
+  it("条件に合わない人には入れない", async () => {
+    const user = await fixture.user()
+    const [{ emailHash }] = await db.select().from(schema.users).where(drizzle.eq(schema.users.id, user))
+    const never = drizzle.sql`false`
+    await runWithNotices(db, (_tx, w) => w.addByEmailHash(emailHash, { kind: "invite_received" }, at(1), never))
+    expect(await notices.of(user)).toEqual([])
+  })
+
+  it.each([false, true])("相手が消える途中なら待ち、消えた後は飛ばす（まだ見ていない行がある: %s）", async (hasUnread) => {
+    const user = await fixture.user()
+    const add = () => runWithNotices(db, (_tx, w) => w.add([user], { kind: "invite_received" }, at(1)))
+    if (hasUnread) await add()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let locked = () => {}
+    const ready = new Promise<void>((resolve) => (locked = resolve))
+    const departing = db.transaction(async (tx) => {
+      await tx.select().from(schema.users).where(drizzle.eq(schema.users.id, user)).for("update")
+      locked()
+      await held
+      await tx.delete(schema.users).where(drizzle.eq(schema.users.id, user))
+    })
+    await ready
+    let settled = false
+    const adding = add().finally(() => (settled = true))
+    await waitUntilBlocked(adding)
+    expect(settled).toBe(false)
+    release()
+    await expect(Promise.all([departing, adding])).resolves.toBeDefined()
+    expect(await notices.of(user)).toEqual([])
+  })
+})

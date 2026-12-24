@@ -67,6 +67,7 @@ export class GroupInviteService {
         throw new E2eeError(E2EE_ERRORS.groupInviteLimit)
       }
       const expiresAt = new Date(now.getTime() + EMAIL_INVITE_TTL_MS)
+      await locked.addInviteNotice(emailHash, now)
       const { id } = await locked.saveInvite({ email, emailHash, createdBy: userId, expiresAt })
       return { id, expiresAt }
     })
@@ -83,6 +84,9 @@ export class GroupInviteService {
   cancel(userId: string, { groupId, inviteId }: { groupId: string; inviteId: string }): Promise<void> {
     return this.withMember(userId, groupId, { group: "update" }, async (locked) => {
       if (!(await locked.isOwner(userId))) throw new E2eeError(E2EE_ERRORS.groupNotOwner)
+      const now = this.now()
+      const requesterId = await locked.findJoinRequesterByInvite(inviteId, now)
+      if (requesterId) await locked.addNotice([requesterId], { kind: "join_declined" }, now)
       await locked.deleteInvite(inviteId)
     })
   }
@@ -101,6 +105,9 @@ export class GroupInviteService {
         throw new E2eeError(E2EE_ERRORS.groupInviteInvalid)
       }
       await requireApplicant(locked, userId, input)
+      const approverIds: string[] = []
+      for (const id of await locked.keyHolderIds()) if (await locked.isOwner(id)) approverIds.push(id)
+      await locked.addNotice(approverIds, { kind: "join_requested", groupId: locked.group.id }, requestedAt)
       await locked.saveRequest({ userId, kind: "join", publicKey: input.publicKey, requestedAt })
     })
   }
@@ -120,7 +127,10 @@ export class GroupInviteService {
     return this.withMember(userId, input.groupId, { keySets: [userId], group: "update" }, async (locked) => {
       if (!locked.group.encryptionStartedAt) throw new E2eeError(E2EE_ERRORS.groupNotStarted)
       await requireApplicant(locked, userId, input)
-      await locked.saveRequest({ userId, kind: "rekey", publicKey: input.publicKey, requestedAt: this.now() })
+      const requestedAt = this.now()
+      const approverIds = (await locked.keyHolderIds()).filter((id) => id !== userId)
+      await locked.addNotice(approverIds, { kind: "rekey_requested", groupId: locked.group.id }, requestedAt)
+      await locked.saveRequest({ userId, kind: "rekey", publicKey: input.publicKey, requestedAt })
     })
   }
 
@@ -145,7 +155,10 @@ export class GroupInviteService {
       if (request.publicKey !== publicKey || identity?.publicKey !== publicKey) {
         throw new E2eeError(E2EE_ERRORS.identityChanged)
       }
-      if (request.kind === "join") await locked.addMember(applicantId, now)
+      if (request.kind === "join") {
+        await locked.addNotice([applicantId], { kind: "join_approved", groupId: locked.group.id }, now)
+        await locked.addMember(applicantId, now)
+      }
       await locked.putWrap(keyId, { userId: applicantId, sealed, selfWrapped: null, memberProof })
       await locked.clearInvitesAndRequests(applicantId)
     })
@@ -154,10 +167,12 @@ export class GroupInviteService {
   /** 断る。参加なら招待も消す。渡し直しは申し込みだけを取り下げる（すぐ申し込み直せる） */
   reject(userId: string, { groupId, userId: applicantId }: { groupId: string; userId: string }): Promise<void> {
     return this.withMember(userId, groupId, { group: "update" }, async (locked) => {
-      const request = await locked.findApprovable(userId, applicantId, this.now())
+      const now = this.now()
+      const request = await locked.findApprovable(userId, applicantId, now)
       if (!request) throw new E2eeError(E2EE_ERRORS.groupRequestNotFound)
-      if (request.kind === "join") await locked.clearInvitesAndRequests(applicantId)
-      else await locked.deleteRequest(applicantId)
+      if (request.kind === "rekey") return locked.deleteRequest(applicantId)
+      await locked.addNotice([applicantId], { kind: "join_declined" }, now)
+      await locked.clearInvitesAndRequests(applicantId)
     })
   }
 

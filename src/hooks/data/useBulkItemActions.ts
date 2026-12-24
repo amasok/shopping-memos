@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback } from "react"
+import { useExclusive } from "@/hooks/useExclusive"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import { submitInOrder } from "@/lib/submitInOrder"
 import { useItemMutations } from "./useItemMutations"
@@ -38,20 +39,7 @@ export interface AddToListResult {
 export function useBulkItemActions() {
   const { updateItem, deleteItem } = useItemMutations()
   const { addItemToList } = useListMutations()
-  const running = useRef(false)
-  const [isRunning, setIsRunning] = useState(false)
-
-  const exclusive = useCallback(async <T,>(task: () => Promise<T>): Promise<T | null> => {
-    if (running.current) return null
-    running.current = true
-    setIsRunning(true)
-    try {
-      return await task()
-    } finally {
-      running.current = false
-      setIsRunning(false)
-    }
-  }, [])
+  const { run: exclusive, isRunning } = useExclusive()
 
   const deleteItems = useCallback(
     (ids: string[]) =>

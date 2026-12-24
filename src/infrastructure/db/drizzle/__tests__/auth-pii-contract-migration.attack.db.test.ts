@@ -10,6 +10,7 @@ import { createAuth, SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "@/infrastructure/au
 import { runBackfill } from "@/infrastructure/crypto/backfill"
 import { isEnvelope } from "@/infrastructure/crypto/fieldCipher"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
+import { waitUntilBlocked } from "@/test/dbRace"
 import * as schema from "../schema"
 
 /**
@@ -100,7 +101,7 @@ describe.skipIf(!TEST_DB_URL)("migration 0013 への攻撃（実 DB）", () => {
     await writer`SELECT count(*) FROM otp_events`
     await writer`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind) VALUES ('during1', 'h', ${ENVELOPE}, 'hash', 'sent')`
     const migration = applyMigration(sql, TARGET_TAG)
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await waitUntilBlocked(migration, { url: url.toString() })
     await writer`INSERT INTO otp_events (id, email_hash, ip, ip_hash, kind) VALUES ('during2', 'h', ${ENVELOPE}, 'hash', 'attempted')`
     await writer`COMMIT`
     writer.release()

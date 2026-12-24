@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/offline-browser"
 import { E2E_OFFLINE_ORIGIN } from "../ports"
 import { loginWithOtp } from "../auth/fixtures/auth-helpers"
+import { waitForFirstSync, waitForKeyOpened } from "../auth/fixtures/db-helpers"
 import { waitForBottomSheet } from "../fixtures/test-helpers"
 
 /**
@@ -64,7 +65,7 @@ test("ローカルファーストでログイン中にオフラインになっ�
   const unsent = `E2E 未送信パン ${suffix}`
 
   await test.step("ログインして merge と SW の制御を待つ", async () => {
-    await loginWithOtp(page, EMAIL, { origin: E2E_OFFLINE_ORIGIN })
+    const userId = await loginWithOtp(page, EMAIL, { origin: E2E_OFFLINE_ORIGIN })
     await page.goto("/")
     await expect
       .poll(
@@ -75,10 +76,11 @@ test("ローカルファーストでログイン中にオフラインになっ�
         { timeout: 30_000, message: "merge が終わらない" }
       )
       .toBe(true)
-    await page.waitForLoadState("networkidle")
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload()
     await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+    await waitForKeyOpened(page, userId)
+    await waitForFirstSync(page, userId)
   })
 
   await test.step("オンラインで追加すると送られて未同期が消える", async () => {
@@ -103,6 +105,14 @@ test("ローカルファーストでログイン中にオフラインになっ�
   await test.step("オフラインではグループの作成が押せない", async () => {
     await page.goto("/groups")
     await expect(page.getByTestId("group-create-button")).toBeDisabled()
+    await page.goto("/")
+    await expect(page.locator("[data-testid='item-list']")).toContainText(offline)
+  })
+
+  await test.step("オフラインで開き直したお知らせの画面は、読めないと出す（#376）", async () => {
+    await page.goto("/notifications")
+    await expect(page).not.toHaveURL(/~offline/)
+    await expect(page.getByText("オフラインでは、お知らせを読めません")).toBeVisible()
     await page.goto("/")
     await expect(page.locator("[data-testid='item-list']")).toContainText(offline)
   })

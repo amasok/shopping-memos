@@ -50,7 +50,12 @@ export interface PasskeyHookDeps {
    * （同時の登録で before の件数の確認をすり抜けた分を取り消す。#250）
    */
   removeIfOverLimit(userId: string, passkeyId: string): Promise<boolean>
-  /** 本人の行だけを、そのパスキーの暗号化の鍵の包み（#299）と一緒に消し、消せた行の名前を返す（なければ null） */
+  /** 追加のお知らせを残す（#376）。登録の行はプラグインが書くので、別のトランザクションになる */
+  recordAdded(userId: string): Promise<void>
+  /**
+   * 本人の行だけを、そのパスキーの暗号化の鍵の包み（#299）と一緒に消し、消せた行の名前を返す（なければ null）。
+   * 消せたときだけ、削除のお知らせも同じトランザクションで残す（#376）
+   */
   deleteOwnPasskey(id: string, userId: string): Promise<{ name: string | null } | null>
   /** credential ID の持ち主のユーザー（なければ null） */
   passkeyOwner(credentialId: string): Promise<string | null>
@@ -177,6 +182,12 @@ export function createPasskeyHooks(deps: PasskeyHookDeps) {
           console.error(`[auth] パスキーの件数の数え直しに失敗しました: ${safeErrorSummary(error)}`)
         }
         if (removed) badRequest("PASSKEY_LIMIT", "Too many passkeys")
+      }
+      // アドレスを読む前に残す（読めなくても、アプリの中では知らせる）。失敗しても、登録とメールは止めない
+      try {
+        await deps.recordAdded(returned.userId)
+      } catch (error) {
+        console.error(`[auth] パスキーの追加のお知らせを残せませんでした: ${safeErrorSummary(error)}`)
       }
       const email = await deps.userEmail(returned.userId)
       if (!email) return

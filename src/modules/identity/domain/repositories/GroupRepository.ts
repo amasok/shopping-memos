@@ -54,9 +54,11 @@ export interface GroupRepository {
 
   /**
    * メンバーを外す（いなければ何もしない）。切り替えの始まったグループでは、その人の包み・申し込み・招待と有効な QR も消し、
-   * 鍵の入れ替えを待つ。鍵を持つ最後の人で、ほかにメンバーがいれば E2eeError（#300）
+   * 鍵の入れ替えを待つ。鍵を持つ最後の人で、ほかにメンバーがいれば E2eeError（#300）。
+   * 実際に外れたときだけ、外された人にお知らせを残す（#376）
+   * @param removedBy 外した人。本人（自分で抜けた）なら、お知らせは残さない
    */
-  removeMember(groupId: string, userId: string): Promise<void>
+  removeMember(groupId: string, userId: string, removedBy: string): Promise<void>
 
   /** グループメンバー一覧を取得（ユーザー情報付き） */
   findMembers(groupId: string): Promise<GroupMemberWithUser[]>

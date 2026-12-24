@@ -1,6 +1,6 @@
 # 列の暗号化の鍵と書き戻し（#297）
 
-サーバーの DB の、個人情報が入りうる列（商品・タグ・リストの名前とメモ、グループの名前、ユーザーの名前とメール、パスキーの名前、同期の操作の記録、認証の記録の IP・ブラウザの情報など（#306。下の 8））は、アプリが AES-256-GCM で暗号化して保存する。この文書は、鍵の置き方・既存の値の書き戻し・鍵の入れ替え・後始末の手順をまとめる。設計は `openspec/changes/297-server-field-encryption/design.md`（archive の後は `openspec/changes/archive/` の下）。
+サーバーの DB の、個人情報が入りうる列（商品・タグ・リストの名前とメモ、グループの名前、ユーザーの名前とメール、パスキーの名前、同期の操作の記録、認証の記録の IP・ブラウザの情報など（#306。下の 8））は、アプリが AES-256-GCM で暗号化して保存する。この文書は、鍵の置き方・既存の値の書き戻し・鍵の入れ替え・後始末の手順をまとめる。設計は `openspec/changes/archive/2026-12-21-297-server-field-encryption/design.md`。
 
 ## 1. 環境変数
 
@@ -21,15 +21,14 @@
 
 Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Preview（develop）がつながる Neon の develop ブランチは本番から作られている。鍵を分けると、本番で暗号化した値が Preview で復号できず、読み出しがエラーになる。そのため **`FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` は Production と Preview で同じ値にする**。Development（`vercel dev` など）とローカルは別の鍵にする。
 
-### 今の状況（2026-12-21）
+### 今の状況（2026-12-24）
 
 | 名前・作業 | Production | Preview |
 |------|-----------|---------|
 | `FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` | 置いた | 置いた（Production と同じ値） |
-| `FIELD_ENCRYPTION_WRITE` | `on`（段階 4 のコードは見ない） | `on`（同じ） |
-| `MAINTENANCE_TOKEN` | 置いた | 置いた |
-| 書き戻し（3 の 3〜5） | 済み（`status` で全部の列の `plaintext`・`undecryptable` が 0、`emailHashMissing` が 0） | 済み（同じ） |
-| 段階 4（リリース B）・7 の後始末 | まだ | まだ |
+| 書き戻し（3 の 3〜5）・段階 4（リリース B） | 済み | 済み |
+| `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
+| Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み |
 
 ## 2. 環境変数の置き方（Vercel の CLI）
 
@@ -204,6 +203,8 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 User-Agent は利用者が決められる文字列なので、暗号文の形の平文が入っていることがありうる。A の後はその行を復号できず、その本人の要求が 500 になるので、A を出す直前に消す（消えた人は、ログインし直しになる）。
 
+> **リリース A は 2026-12-22 に本番へ出た。この節の `DELETE` は、もう流さない**（記録として残してある）。
+>
 > **A が出た後は、絶対に流さない。** A の後は正しい行もすべてこの形になるので、`DELETE` が正しい暗号文の行まで消し、**全員がログアウトになる**。A を出した後で前の版に戻していても、同じ理由で流さない。A のコードは develop に入った時点で Preview で動いているので、Preview（Neon の develop ブランチ）でも流さない。
 
 1. A を一度も出していないのを確かめる。Vercel の画面で Production の今のデプロイがリリース A より前なのを見て、Neon の SQL Editor（本番のブランチ）で次の 2 つがどちらも 0 なのを見る（A のコードだけが書く行。**1 件でもあれば A がもう動いているので、ここで止める**）
@@ -291,9 +292,10 @@ Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
 
 | 名前 | 中身 | Vercel での種類 |
 |------|------|----------------|
-| `E2EE_GROUP_ENCRYPTION` | `on` のときだけ、新しいグループを最初から暗号化し、今あるグループの切り替えを始められる。ほかの値と、ないときは off | 秘密ではない |
+| `E2EE_GROUP_ENCRYPTION` | 小文字の `on` と完全に一致するときだけ、新しいグループを最初から暗号化し、今あるグループの切り替えを始められる。ほかの値と、ないときは off | 秘密ではない |
 
 - サーバーが実行のときに読む。ビルドには入らないが、値を変えたら Redeploy が要る
+- `ON` や前後に空白のある `on` では始まらない（一度始まると平文に戻せないため）。`on`・`off`・空のほかの値なら、サーバーの起動時のログに `[env] スイッチの値が正しくありません` と変数の名前が出る（値は出ない）
 - off にしても、切り替わったグループと、切り替えの途中のグループは止まらない。平文に戻す道もない（`rollback.md` の 1.7）
 - E2E では、`on` にした別のサーバー（`playwright.config.ts` の `group-e2ee`）で確かめる。ほかの E2E のサーバーは off のまま
 

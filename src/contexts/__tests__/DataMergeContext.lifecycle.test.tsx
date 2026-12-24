@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { act, render, screen, waitFor } from "@testing-library/react"
+import { flushPromises } from "@/test/settle"
 
 /**
  * ゲストのデータとログイン・ログアウト（offline-support.md「ゲストのデータとログイン・ログアウト」）
@@ -210,6 +211,24 @@ describe("merge が回数の上限で断られたとき (#239)", () => {
   })
 })
 
+describe("merge がサーバーの符号のエラーで断られたとき (#388)", () => {
+  it.each([
+    ["PRECONDITION_FAILED", "CLIENT_TOO_OLD", "アプリが古いため取り込めませんでした"],
+    ["UNAUTHORIZED", "SESSION_USER_CHANGED", "ログインの状態が変わったため取り込めませんでした"],
+    ["CONFLICT", "E2EE_KEY_OUTDATED", "データを取り込めませんでした"],
+  ])("%s の %s は、符号を出さずに文言にし、ゲストのデータを残す", async (code, message, shown) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    state.items = [guestItem()]
+    state.mutateAsync.mockRejectedValueOnce(Object.assign(new Error(message), { data: { code } }))
+    renderProvider()
+
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(shown))
+    expect(screen.getByTestId("error")).not.toHaveTextContent(message)
+    expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MERGE_KEY)).toBeNull()
+  })
+})
+
 describe("ゲストに戻ったとき（ログアウト・セッション切れ）", () => {
   it("merge 済みの印と選んでいたグループを消す（次のログインで、ゲストのデータがあれば merge する）", async () => {
     state.user = null
@@ -229,7 +248,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     localStorage.setItem(MERGE_KEY, "true")
     localStorage.setItem("selectedGroupId", "group-1")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
     expect(localStorage.getItem("selectedGroupId")).toBe("group-1")
   })
@@ -273,7 +292,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     state.isLoading = true
     state.sessionKnown = false
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(guestData.watchGuestWrites).not.toHaveBeenCalled()
   })
 
@@ -282,7 +301,7 @@ describe("ゲストに戻ったとき（ログアウト・セッション切れ�
     state.isLoading = true
     localStorage.setItem(MERGE_KEY, "true")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
   })
 })
@@ -303,7 +322,7 @@ describe("以前の仕組みからの移行に失敗した読み込み", () => {
     state.user = null
     localStorage.setItem(MERGE_KEY, "true")
     renderProvider()
-    await new Promise((r) => setTimeout(r, 20))
+    await act(flushPromises)
     expect(localStorage.getItem(MERGE_KEY)).toBe("true")
   })
 })

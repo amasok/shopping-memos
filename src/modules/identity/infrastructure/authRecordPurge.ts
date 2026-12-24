@@ -5,6 +5,7 @@ import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { authRecordViews, authSessions, authVerifications, loginEvents } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { purgeExpiredEmailInvites, purgeExpiredQrInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
+import { purgeExpiredNotifications } from "@/modules/notifications/infrastructure/DrizzleNotificationRepository"
 import { accountDeletionEnvironment } from "../domain/services/accountDeletionPolicy"
 import { AUTH_RECORD_VIEW_RETENTION_MS, LOGIN_HISTORY_POLICY } from "../domain/services/loginHistoryPolicy"
 import { executeDueAccountDeletions } from "./accountDeletionPurge"
@@ -15,7 +16,7 @@ type Db = PostgresJsDatabase<typeof schema>
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * 期限を過ぎた認証の記録と、グループの招待（#300）を消し（#306 の design D6）、期限を過ぎた退会を実行する（#360）。
+ * 期限を過ぎた認証の記録（#306 の design D6）・グループの招待（#300）・お知らせ（#376）を消し、期限を過ぎた退会を実行する（#360）。
  * 1 つずつ別の文で流し、1 つが失敗しても残りは続ける。
  * 失敗しても投げない（ログに出すだけ）。
  * now は実際の時刻を渡す（セッションと検証の expires_at は、Better Auth が実際の時刻で書いて確かめるため）
@@ -36,6 +37,7 @@ export async function purgeAuthRecords(db: Db, now: Date): Promise<void> {
     ["検証", () => db.delete(authVerifications).where(lt(authVerifications.expiresAt, now))],
     ["グループの招待", () => purgeExpiredEmailInvites(db, now)],
     ["グループの QR", () => purgeExpiredQrInvites(db, now)],
+    ["お知らせ", () => purgeExpiredNotifications(db, now)],
     // 時間がかかりうるので最後にする
     [
       "退会",
