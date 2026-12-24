@@ -759,6 +759,82 @@ describe.skipIf(!TEST_DB_URL)("パスキー（実 DB）", () => {
     })
   })
 
+  describe("お知らせ（#376）", () => {
+    const noticesOf = async (userId: string) => {
+      const { createNotices } = await import("@/test/noticesDb")
+      return createNotices(db as never).kindsOf(userId)
+    }
+    const remove = (t: ReturnType<typeof setup>, cookie: string, id: string) =>
+      t.call("POST", "/passkey/delete-passkey", { cookie, body: { id } })
+
+    // Scenario: パスキーの追加と削除がお知らせとメールの両方で届く
+    it("追加と削除のお知らせが 1 件ずつでき、同じメールも 1 通ずつ届く", async () => {
+      const t = setup()
+      const { cookie, userId, email } = await t.login()
+      await t.register(cookie, undefined, { name: "iPhone" })
+      expect(await noticesOf(userId)).toEqual(["passkey_added"])
+      expect((await remove(t, cookie, (await t.passkeysOf(userId))[0].id)).status).toBe(200)
+      expect(await noticesOf(userId)).toEqual(["passkey_added", "passkey_removed"])
+      expect(t.notices).toEqual([
+        { to: email, kind: "passkey-added", passkeyName: "iPhone" },
+        { to: email, kind: "passkey-removed", passkeyName: "iPhone" },
+      ])
+    })
+
+    it("メールの送信に失敗しても、お知らせは残る", async () => {
+      const t = setup({ failNotice: true })
+      const { cookie, userId } = await t.login()
+      await t.register(cookie)
+      expect(await noticesOf(userId)).toEqual(["passkey_added"])
+    })
+
+    it("消せなかった削除（ほかの人のもの・ないもの）では、どちらの人にもできない", async () => {
+      const t = setup()
+      const [a, b] = [await t.login(), await t.login()]
+      const id = await insertPasskey(b.userId, "B")
+      expect((await remove(t, a.cookie, id)).status).toBe(404)
+      expect((await remove(t, a.cookie, crypto.randomUUID())).status).toBe(404)
+      expect(await noticesOf(a.userId)).toEqual([])
+      expect(await noticesOf(b.userId)).toEqual([])
+    })
+
+    // Scenario: パスキーの登録が上限で取り消されたら残らない
+    it("同時の登録で上限を超えて取り消された登録では、お知らせはできない", async () => {
+      const t = setup()
+      const { cookie, userId } = await t.login()
+      for (let i = 0; i < 9; i++) await insertPasskey(userId)
+      const options = await t.registerOptions(cookie)
+      const response = createSoftAuthenticator().register({ challenge: options.json.challenge, origin: ORIGIN, rpID: RP_ID })
+      // before の件数の確認（9 件）を通った後に、別の登録が入った状態を作る
+      const guard = t.repo.guardPasskeyRegistration.bind(t.repo)
+      vi.spyOn(t.repo, "guardPasskeyRegistration").mockImplementation(async (...args) => {
+        await insertPasskey(userId)
+        return guard(...args)
+      })
+      const res = await t.call("POST", "/passkey/verify-registration", { cookie: options.cookie, body: { response } })
+      expect((await res.json()).code).toBe("PASSKEY_LIMIT")
+      expect(await t.passkeysOf(userId)).toHaveLength(10)
+      expect(await noticesOf(userId)).toEqual([])
+    })
+
+    it("パスキーの削除と退会の実行が重なっても、デッドロックせず、退会は成功する", async () => {
+      const { createAccountDeletions } = await import("@/test/accountDeletionDb")
+      const deletions = createAccountDeletions(db as never)
+      const t = setup()
+      for (let i = 0; i < 10; i++) {
+        const { cookie, userId } = await t.login(undefined, newIp())
+        // 鍵の組のある人とない人（ない人は、鍵の組のロックで順に並ばない）
+        if (i % 2) await db.insert(schema.e2eeKeySets).values({ userId, authKeyHash: "h" })
+        const id = await insertPasskey(userId)
+        await deletions.request(userId)
+        const [removed, executed] = await Promise.all([remove(t, cookie, id), deletions.execute(userId)])
+        expect(executed.status).toBe("executed")
+        expect(removed.status).toBeLessThan(500)
+        expect(await noticesOf(userId)).toEqual([])
+      }
+    })
+  })
+
   describe("件数と登録の回数の上限（3.4a）", () => {
     it("パスキーが 10 件あると 11 件目は登録できない", async () => {
       const t = setup()

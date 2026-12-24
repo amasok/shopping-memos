@@ -33,6 +33,7 @@ export class KeyResetService {
       }
       if (isInResetCooldown(keySet, now)) throw new E2eeError(E2EE_ERRORS.resetCooldown)
       const executeAfter = new Date(now.getTime() + RESET_GRACE_MS)
+      await locked.addNotice("reset_requested", now)
       await locked.requestReset(now, executeAfter)
       return { executeAfter, expiresAt: resetExpiresAt(executeAfter), created: true }
     })
@@ -46,6 +47,7 @@ export class KeyResetService {
       const state = resetRequestState(keySet, now)
       if (state === "none") throw new E2eeError(E2EE_ERRORS.resetNotRequested)
       if (state === "expired") throw new E2eeError(E2EE_ERRORS.resetExpired)
+      await locked.addNotice("reset_cancelled", now)
       await locked.cancelReset(now)
     })
   }
@@ -59,6 +61,7 @@ export class KeyResetService {
       if (state === "waiting") throw new E2eeError(E2EE_ERRORS.resetTooEarly)
       if (state === "expired") throw new E2eeError(E2EE_ERRORS.resetExpired)
       const generation = locked.keySet.generation + 1
+      await locked.addNotice("reset_executed", now)
       await locked.executeReset(generation, now)
       return { generation }
     })

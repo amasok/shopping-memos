@@ -25,6 +25,7 @@ import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
 import { createUserNotifier } from "./userNotifier"
 import { writeAuthLog } from "./safeLogger"
 import { createPasskeyHooks, PASSKEY_PATHS, type PasskeyHookContext } from "./passkeyHooks"
@@ -198,19 +199,27 @@ export function createAuth(deps: AuthDeps) {
         return true
       })
     },
+    recordAdded: (userId) =>
+      runWithNotices(deps.db, (_tx, notices) => notices.add([userId], { kind: "passkey_added" }, now())),
     async deleteOwnPasskey(id, userId) {
-      return deps.db.transaction(async (tx) => {
+      const notFound = new Error("消すパスキーがありません")
+      return runWithNotices(deps.db, async (tx, notices) => {
         // 鍵の組の行を先に取り、包みの追加（e2ee ルーター）と順に並べる。どちらもロックの順は 鍵の組 → パスキー
         await lockKeySet(tx, userId)
+        // 退会の実行（users → パスキー）と同じ順にするため、消せるかが分かる前に入れ、消せなければ戻す
+        await notices.add([userId], { kind: "passkey_removed" }, now())
         // RETURNING で、同時の二重の削除でも行が返るのは 1 回だけ
         const [row] = await tx
           .delete(schema.passkeys)
           .where(and(eq(schema.passkeys.id, id), eq(schema.passkeys.userId, userId)))
           .returning({ name: schema.passkeys.name, credentialId: schema.passkeys.credentialID })
-        if (!row) return null
+        if (!row) throw notFound
         // そのパスキーで暗号化の鍵を開く包みも、同じトランザクションで論理削除する（#299）
         await softDeleteWraps(tx, userId, passkeySlot(row.credentialId), now())
         return { name: row.name }
+      }).catch((error: unknown) => {
+        if (error === notFound) return null
+        throw error
       })
     },
     async passkeyOwner(credentialId) {
