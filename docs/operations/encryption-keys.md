@@ -27,6 +27,7 @@ Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Pre
 |------|-----------|---------|
 | `FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` | 置いた | 置いた（Production と同じ値） |
 | 書き戻し（3 の 3〜5）・段階 4（リリース B） | 済み | 済み |
+| `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
 | Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み |
 
 ## 2. 環境変数の置き方（Vercel の CLI）

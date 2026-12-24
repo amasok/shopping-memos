@@ -251,7 +251,7 @@ sequenceDiagram
 ### 7.5 コンテキストをまたいで具体実装を直接 import している
 
 - `SyncPushService.ts` が shopping の `shoppingCompletion`・catalog の `ownership`・catalog と shopping の Drizzle のリポジトリ・e2ee の infrastructure を import し、各コンテキストの表に直接書く
-- router も他コンテキストのリポジトリ（Drizzle 実装）を直接使う（`routers/sync.ts`・`routers/notifications.ts`）
+- router も他コンテキストのリポジトリ（Drizzle 実装）を直接使う（`routers/sync.ts`・`routers/notifications.ts`）。`routers/identity.ts` は、自分のコンテキストのリポジトリをサービスを通さずに呼ぶ
 - ADR-002 の腐敗防止層（ACL）・ポートはない
 
 ### 7.6 エンティティが貧血で、不変条件が散らばっている

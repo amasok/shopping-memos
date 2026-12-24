@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD) - 買い物メモアプリ
 
+> **当時の資料。** 今の作りとは違う。今の構成は [design-doc.md](./design-doc.md)、振る舞いは `openspec/specs/` を見る。特に、本文の Google ログイン（Google OAuth）は廃止した。認証は Better Auth（メールのコードとパスキー）で、Google アカウントは要らない。
+
 ## 1. 概要
 
 ### 1.1 プロダクトビジョン

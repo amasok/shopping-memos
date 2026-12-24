@@ -126,7 +126,7 @@ Vercel がデプロイするのは main と develop だけ（`vercel.json`）。
 | `DATABASE_URL` | アプリ用DB接続文字列 | 全環境 | Vercelダッシュボード |
 | `UPSTASH_REDIS_REST_URL`・`UPSTASH_REDIS_REST_TOKEN` | 回数の制限の Redis（なければメモリで数える） | 任意 | Vercelダッシュボード |
 
-ログイン・メールの環境変数は 6.5、列の暗号化の鍵は `docs/operations/encryption-keys.md`、全部の一覧は `.env.example`。
+ログイン・メールの環境変数は 6.5、列の暗号化の鍵は `docs/operations/encryption-keys.md`。ローカルの開発の値は `.env.example` を写して作る。
 
 **設定場所:** Vercel Dashboard > Project > Settings > Environment Variables
 
