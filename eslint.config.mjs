@@ -47,6 +47,25 @@ const eslintConfig = defineConfig([
       "no-restricted-imports": ["error", { paths: zodPaths, patterns: sharedPatterns }],
     },
   },
+  // E2E は、決まった時間や通信が静まるのを待たず、出来事を待つ（#386。書き方は testing-patterns スキルの「E2Eテスト」）
+  {
+    files: ["e2e/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          'Identifier[name="waitForTimeout"]',
+          'Literal[value="networkidle"]',
+          'NewExpression[callee.name="Promise"] Identifier[name="setTimeout"]',
+          'ImportDeclaration[source.value=/^(node:)?timers/]',
+        ].map((selector) => ({
+          selector,
+          message:
+            "時間ではなく出来事（要素・応答・端末の DB の状態）を待ってください。アプリのタイマーは page.clock で進めます（#386）。どうしても要るときは、理由を書いて行ごとに外します",
+        })),
+      ],
+    },
+  },
   // domain は純粋に保つ: Drizzle・Dexie・tRPC・infrastructure を import しない（#179。design-doc 8 の方針 2）。
   // 既存の違反（domain/repositories の DbExecutor。design-doc 7.4）は (4) で直すまで対象から外す。
   // flat config では後のブロックの同じルールが前のものを置き換えるので、共通の制限もここで繰り返す
