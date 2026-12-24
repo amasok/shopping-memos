@@ -1,6 +1,7 @@
 "use client"
 
 import { AppLayout } from "@/components/layouts/AppLayout"
+import { EditableTitle, EditableTitleError, useEditableTitle } from "@/components/layouts/EditableTitle"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
@@ -33,7 +34,6 @@ import {
   KeyRound,
   LogOut,
   MoreVertical,
-  Pencil,
   RefreshCw,
   Share2,
   Trash2,
@@ -42,7 +42,7 @@ import {
   Users,
 } from "lucide-react"
 import { useParams, useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 
 /** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
@@ -64,8 +64,6 @@ export default function GroupDetailPage() {
   const groupId = params.id as string
 
   const [showMenu, setShowMenu] = useState(false)
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editName, setEditName] = useState("")
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   /** 消すと読めなくなるものがあると、サーバーに断られた */
   const [losesData, setLosesData] = useState(false)
@@ -142,19 +140,9 @@ export default function GroupDetailPage() {
     },
   })
 
-  useEffect(() => {
-    if (group) {
-      // group の読み込み後に編集欄の初期値を入れるため。TODO: key か派生 state に置き換える
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setEditName(group.name)
-    }
-  }, [group])
-
-  const handleSaveName = async () => {
-    // 入力の Enter からも呼ばれるので、オフラインのときはここでも止める（#62 O9 の D6）
-    if (!editName.trim() || offlineDisabled) return
+  const handleSaveName = async (name: string) => {
     // 暗号化したグループなら今の鍵で包んで送る（鍵待ちなら送らない。#300）
-    const send = async () => updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(editName.trim()) })
+    const send = async () => updateGroupMutation.mutateAsync({ id: groupId, name: await sealName(name) })
     try {
       try {
         await send()
@@ -164,12 +152,19 @@ export default function GroupDetailPage() {
         await syncNow()
         await send()
       }
-      setIsEditingName(false)
+      return true
     } catch (error) {
       console.error("Failed to update group name:", error)
       showError(error instanceof GroupKeyWaitingError ? error.message : "保存できませんでした")
+      return false
     }
   }
+  const title = useEditableTitle({
+    kind: "groupName",
+    value: group?.name ?? "",
+    onSave: handleSaveName,
+    isDisabled: offlineDisabled,
+  })
 
   const handleRegenerateCode = async () => {
     setIsRegeneratingCode(true)
@@ -356,56 +351,7 @@ export default function GroupDetailPage() {
             </svg>
           </button>
 
-          {isEditingName ? (
-            <div className="flex flex-1 items-center gap-2 px-2">
-              <input
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                autoFocus
-                data-testid="group-name-input"
-                className={cn(
-                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
-                  "text-base font-semibold text-gray-900",
-                  "focus:outline-none"
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleSaveName()
-                  }
-                  if (e.key === "Escape") {
-                    setIsEditingName(false)
-                    setEditName(group.name)
-                  }
-                }}
-              />
-              <Button
-                size="sm"
-                onClick={handleSaveName}
-                disabled={offlineDisabled}
-                aria-describedby={hintRef}
-                data-testid="group-name-save"
-              >
-                保存
-              </Button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => isOwner && setIsEditingName(true)}
-              className={cn(
-                "flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white",
-                isOwner && "active:bg-white/20"
-              )}
-              disabled={!isOwner || offlineDisabled}
-              aria-describedby={isOwner ? hintRef : undefined}
-              data-testid="group-name"
-            >
-              <span className="truncate">{group.name}</span>
-              {isOwner && <Pencil className="h-4 w-4 shrink-0 text-white/80" />}
-            </button>
-          )}
+          <EditableTitle title={title} canEdit={isOwner} disabledHintId={hintRef} testId="group-name" />
 
           <div className="relative">
             <button
@@ -488,6 +434,7 @@ export default function GroupDetailPage() {
             )}
           </div>
         </div>
+        <EditableTitleError title={title} />
         {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
         <AccountDeletionBanner />

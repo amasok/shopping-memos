@@ -12,7 +12,9 @@ import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
 import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
+import { useFieldRule } from "@/hooks/useFieldRule"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
+import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { ChevronRight, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -34,6 +36,7 @@ export default function GroupsPage() {
   const onlineOnly = useOnlineOnly()
   const [isCreateSheetOpen, setIsCreateSheetOpen] = useState(false)
   const [newGroupName, setNewGroupName] = useState("")
+  const nameRule = useFieldRule("groupName")
   const [isCreating, setIsCreating] = useState(false)
   const [isJoinSheetOpen, setIsJoinSheetOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState("")
@@ -51,6 +54,7 @@ export default function GroupsPage() {
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user || !newGroupName.trim()) return
+    if (!nameRule.check(newGroupName.trim())) return
 
     setIsCreating(true)
     try {
@@ -199,7 +203,12 @@ export default function GroupsPage() {
             label="グループ名"
             name="groupName"
             value={newGroupName}
-            onChange={(e) => setNewGroupName(e.target.value)}
+            maxLength={TEXT_LIMITS.groupName}
+            onChange={(e) => {
+              setNewGroupName(e.target.value)
+              nameRule.clear()
+            }}
+            error={nameRule.error ?? undefined}
             placeholder="例: 田中家"
             autoFocus
             data-testid="group-create-name-input"

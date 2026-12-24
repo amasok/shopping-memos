@@ -1,7 +1,7 @@
 "use client"
 
-import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { AppLayout } from "@/components/layouts/AppLayout"
+import { EditableTitle, EditableTitleError, useEditableTitle } from "@/components/layouts/EditableTitle"
 import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
@@ -9,19 +9,17 @@ import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { ItemSelector, type NewItemInput } from "@/components/features/items/ItemSelector"
 import { MemoText } from "@/components/features/items/MemoText"
 import { PartialSubmitError } from "@/components/features/items/partialSubmit"
-import { BottomSheet, Button, Checkbox, ConfirmSheet, FieldError, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
+import { BottomSheet, Button, Checkbox, ConfirmSheet, LoadingPage, PageContainer, SwipeToRemove } from "@/components/ui"
 import { completedHistoryHref, PAGE_QUERY } from "@/lib/routes"
 import { cn } from "@/lib/utils"
 import { withQuantity } from "@/lib/format"
 import { useToast } from "@/contexts/ToastContext"
 import { useList, useItems, useTags, useListMutations } from "@/hooks/data"
-import { useFieldRule } from "@/hooks/useFieldRule"
 import { submitInOrder } from "@/lib/submitInOrder"
 import {
   ArrowLeft,
   CheckCircle,
   MoreVertical,
-  Pencil,
   Plus,
   ShoppingCart,
   Trash2,
@@ -51,10 +49,6 @@ function ShoppingListContent() {
   }, [listId, router])
   const [isCompleting, setIsCompleting] = useState(false)
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false)
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editName, setEditName] = useState("")
-  // 書けないリスト名の理由（#299）
-  const nameRule = useFieldRule("listName")
   const [showMenu, setShowMenu] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
@@ -95,13 +89,6 @@ function ShoppingListContent() {
 
   const isLoading = isListLoading || isItemsLoading || isTagsLoading
 
-  // リスト名編集の初期化（listが変わった時のみ同期）
-  const [prevListName, setPrevListName] = useState<string | undefined>(undefined)
-  if (list && !isEditingName && list.name !== prevListName) {
-    setPrevListName(list.name)
-    setEditName(list.name)
-  }
-
   // 外した商品は、書き込みを待っている間も一覧と件数から除く
   const visibleItems = (listItems ?? []).filter((item) => !hiddenIds.has(item.id))
   const uncheckedItems = visibleItems.filter((item) => !item.checked)
@@ -124,19 +111,21 @@ function ShoppingListContent() {
 
   const handleBack = () => runAfterRemovals(({ goTo }) => goTo("/lists"))
 
-  const handleSaveName = async () => {
-    if (!editName.trim()) return
-    if (!nameRule.check(editName.trim())) return
-    try {
-      await updateList({ id: listId, name: editName.trim() })
-    } catch (error) {
-      // 入力欄は残し、押し直せるようにする
-      console.error("Failed to update list name:", error)
-      showError("保存できませんでした")
-      return
-    }
-    setIsEditingName(false)
-  }
+  const title = useEditableTitle({
+    kind: "listName",
+    value: list?.name ?? "",
+    onSave: async (name) => {
+      try {
+        await updateList({ id: listId, name })
+        return true
+      } catch (error) {
+        // 入力欄は残し、押し直せるようにする
+        console.error("Failed to update list name:", error)
+        showError("保存できませんでした")
+        return false
+      }
+    },
+  })
 
   // 商品の件数を正しく出すため、待っている「外す」を先に書く
   const openDeleteConfirm = () =>
@@ -274,51 +263,7 @@ function ShoppingListContent() {
             <ArrowLeft className="h-5 w-5" strokeWidth={2.5} />
           </button>
 
-          {isEditingName ? (
-            <div className="flex flex-1 items-center gap-2 px-2">
-              <input
-                type="text"
-                value={editName}
-                maxLength={TEXT_LIMITS.listName}
-                onChange={(e) => {
-                  setEditName(e.target.value)
-                  nameRule.clear()
-                }}
-                autoFocus
-                data-testid="list-name-input"
-                {...nameRule.inputProps}
-                className={cn(
-                  "min-w-0 flex-1 rounded-lg border-2 border-blue-500 bg-white px-3 py-1.5",
-                  "text-base font-semibold text-gray-900",
-                  "focus:outline-none aria-invalid:border-red-500"
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    handleSaveName()
-                  }
-                  if (e.key === "Escape") {
-                    setIsEditingName(false)
-                    setEditName(list.name)
-                    nameRule.clear()
-                  }
-                }}
-              />
-              <Button size="sm" onClick={handleSaveName} data-testid="list-name-save">
-                保存
-              </Button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsEditingName(true)}
-              className="flex min-w-0 items-center gap-1 rounded-lg px-1 text-lg font-semibold text-white active:bg-white/20"
-              data-testid="list-name"
-            >
-              <span className="truncate">{list.name || "買い物中"}</span>
-              <Pencil className="h-4 w-4 shrink-0 text-white/80" />
-            </button>
-          )}
+          <EditableTitle title={title} fallback="買い物中" testId="list-name" />
 
           <div className="relative">
             <button
@@ -354,7 +299,7 @@ function ShoppingListContent() {
             )}
           </div>
         </div>
-        <FieldError id={nameRule.errorId} message={nameRule.error} className="mt-0 bg-red-50 px-4 py-2 text-center text-red-700" />
+        <EditableTitleError title={title} />
         {/* バーの下にオフラインの知らせ（#62 O9）と、退会の申し込みの知らせ（#360） */}
         <ConnectionBanner />
         <AccountDeletionBanner />

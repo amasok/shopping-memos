@@ -9,13 +9,14 @@ import { UNREADABLE_TEXT } from "./encryptedColumns"
  * ゲストでもログイン中でもこの関数で確かめる。文字数は今の上限と同じ UTF-16 の単位で数える
  */
 
-export type FieldKind = "itemName" | "listName" | "listItemName" | "tagName" | "memo" | "location"
+export type FieldKind = "itemName" | "listName" | "listItemName" | "tagName" | "groupName" | "memo" | "location"
 
 const LABELS: Record<FieldKind, string> = {
   itemName: "商品名",
   listName: "リスト名",
   listItemName: "商品名",
   tagName: "タグ名",
+  groupName: "グループ名",
   memo: "メモ",
   location: "購入場所",
 }
