@@ -27,6 +27,7 @@ import {
   type SyncPushOutput,
   type SyncPushResult,
 } from "@/shared/schemas/sync"
+import { E2EE_TABLE_OF } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { lockKeySetForWrite, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
@@ -395,7 +396,7 @@ export class SyncPushService {
         if (op.entity !== "list" || !parsed.success) return rejected("invalid_patch")
         if (!row || !usable) return rejected("not_found")
         if (deleted) return this.deletedList(tx, row)
-        const denied = rejectEncryptedColumns(keySet, group, [parsed.data.location])
+        const denied = rejectEncryptedColumns(keySet, group, "shopping_lists", parsed.data)
         if (denied) return rejected(denied)
         return this.finishShopping(tx, row, parsed.data, clampTime(op.clientTime, serverMs))
       }
@@ -503,7 +504,7 @@ export class SyncPushService {
       if (!list || !(await canAccessScope(tx, list, userId))) return rejected("invalid_reference")
       const group = locked.groupOf(list)
       if (list.status !== ListStatus.IN_PROGRESS) return rejected("list_completed")
-      const denied = rejectEncryptedColumns(locked.keySet, group, [p.name, p.memo])
+      const denied = rejectEncryptedColumns(locked.keySet, group, "list_items", p)
       if (denied) return rejected(denied)
       if (!(await areTagsInScope(p.tagIds, list, { executor: tx }))) return rejected("invalid_reference")
       await tx.insert(listItems).values({
@@ -525,8 +526,8 @@ export class SyncPushService {
     const { groupId = null } = patch as { groupId?: string | null }
     const scope = { userId, groupId }
     if (groupId && !(await canAccessScope(tx, scope, userId))) return rejected("forbidden")
-    const { name, memo } = patch as { name?: string; memo?: string | null }
-    const denied = rejectEncryptedColumns(locked.keySet, locked.groupOf(scope), [name, memo])
+    const values = patch as Record<string, unknown>
+    const denied = rejectEncryptedColumns(locked.keySet, locked.groupOf(scope), E2EE_TABLE_OF[op.entity], values)
     if (denied) return rejected(denied)
 
     switch (op.entity) {
@@ -583,7 +584,7 @@ export class SyncPushService {
     const parsed = updatePatchSchemas[op.entity].safeParse(op.patch ?? {})
     if (!parsed.success) return rejected("invalid_patch")
     const patch = parsed.data as Record<string, unknown>
-    const denied = rejectEncryptedColumns(keySet, group, [patch.name, patch.memo])
+    const denied = rejectEncryptedColumns(keySet, group, E2EE_TABLE_OF[op.entity], patch)
     if (denied) return rejected(denied)
 
     if (op.entity === "listItem") {

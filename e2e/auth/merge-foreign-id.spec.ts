@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from "@playwright/test"
 import { testUUID } from "./fixtures/db-helpers"
 import { USER_B_STORAGE } from "./fixtures/auth-helpers"
-import { serverItems, serverTags, syncMerge, trpcQuery, type MergeData } from "./fixtures/trpc-helpers"
+import { serverItems, serverTags, syncMerge, type MergeData } from "./fixtures/trpc-helpers"
 
 /**
  * #116: 他のユーザーが持つ ID と衝突したレコードは、「取り込み済み」として数えない（実 DB）
@@ -9,7 +9,8 @@ import { serverItems, serverTags, syncMerge, trpcQuery, type MergeData } from ".
  * 分割送信の再試行では、同じユーザーが前回取り込んだ同じ ID の INSERT 失敗を失敗に数えない（alreadyMergedCount）。
  * その判定が他人のデータには働かないこと、他人のデータは変わらないことを確かめる。
  * アイテム・リスト・タグのどれも失敗として数える。暗号化した名前は行の ID に結び付いていて、サーバーがタグの ID を
- * 付け替えると解けなくなるので、平文のころのような付け替えはしない（#299。端末に残り、知らせが出る）
+ * 付け替えると解けなくなるので、平文のころのような付け替えはしない（#299。端末に残り、知らせが出る）。
+ * 同期の記録（sync_operations）の件数は、実 DB のテスト（merge-log.db.test.ts）で確かめる
  */
 test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
   type MergeResponse = {
@@ -23,8 +24,6 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
   }
   const now = new Date().toISOString()
   const merge = (request: APIRequestContext, data: Partial<MergeData>) => syncMerge<MergeResponse>(request, data)
-  const pendingCount = async (request: APIRequestContext) =>
-    (await trpcQuery<{ pendingCount: number }>(request, "sync.getStatus", undefined)).pendingCount
 
   test("B が持つ ID のタグ・アイテム・リストを A が merge すると、同じ ID の分は失敗になり、ほかは取り込まれ、B のデータは変わらない", async ({
     request,
@@ -51,7 +50,6 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
       // A が、同じ ID のレコードと、正常なレコードを一緒に送る
       const newTagId = testUUID()
       const newItemId = testUUID()
-      const aPendingBefore = await pendingCount(request)
       const aResult = await merge(request, {
         tags: [
           { id: tagId, name: `Aが送った同じID-${suffix}`, createdAt: now },
@@ -70,8 +68,6 @@ test.describe("sync.merge と他のユーザーの ID の衝突 (#116)", () => {
       expect(aResult.mergeResult.errors).toHaveLength(3)
       expect(aResult.mergeResult.mergedCounts).toMatchObject({ tags: 1, items: 1, lists: 0 })
       expect(aResult.idMappings).toEqual([])
-      // 同期ログは、A が取り込めた分（新規タグ 1 件 + 新規アイテム 1 件）だけ増える
-      expect((await pendingCount(request)) - aPendingBefore).toBe(2)
 
       // B のデータは変わっていない
       const bTags = await serverTags(bRequest)

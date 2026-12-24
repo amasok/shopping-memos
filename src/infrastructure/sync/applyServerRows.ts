@@ -1,4 +1,4 @@
-import type { ShoppingMemosDB } from "@/lib/db"
+import type { ListItem, ShoppingItem, ShoppingList, ShoppingMemosDB, Tag } from "@/lib/db"
 import type { SyncPullEntity, SyncPushEntity } from "@/shared/schemas/sync"
 
 /**
@@ -18,13 +18,54 @@ export const TABLE_OF: Record<SyncPushEntity, SyncPullEntity> = {
   listItem: "listItems",
 }
 
-const FIELDS: Record<SyncPullEntity, readonly string[]> = {
-  tags: ["id", "name", "groupId", "createdAt", "updatedAt"],
-  items: ["id", "name", "quantity", "memo", "tagIds", "groupId", "purchasedAt", "createdAt", "updatedAt"],
-  lists: ["id", "name", "status", "groupId", "createdAt", "completedAt", "purchasedAt", "location", "updatedAt"],
-  listItems: ["id", "listId", "name", "quantity", "memo", "tagIds", "groupId", "checked", "createdAt", "updatedAt"],
+/** 端末の行の型（Dexie のテーブルごと） */
+interface LocalRows {
+  tags: Tag
+  items: ShoppingItem
+  lists: ShoppingList
+  listItems: ListItem
 }
-const DATE_FIELDS = new Set(["createdAt", "updatedAt", "purchasedAt", "completedAt"])
+
+/** 端末の行のすべての列と、その種類（日時は Date に直す）。型に列を足して、ここに書き忘れるとコンパイルエラーになる */
+type FieldKinds<Row> = { readonly [K in keyof Row]-?: NonNullable<Row[K]> extends Date ? "date" : "value" }
+
+const FIELDS: { readonly [T in SyncPullEntity]: FieldKinds<LocalRows[T]> } = {
+  tags: { id: "value", name: "value", groupId: "value", createdAt: "date", updatedAt: "date" },
+  items: {
+    id: "value",
+    name: "value",
+    quantity: "value",
+    memo: "value",
+    tagIds: "value",
+    groupId: "value",
+    purchasedAt: "date",
+    createdAt: "date",
+    updatedAt: "date",
+  },
+  lists: {
+    id: "value",
+    name: "value",
+    status: "value",
+    groupId: "value",
+    createdAt: "date",
+    completedAt: "date",
+    purchasedAt: "date",
+    location: "value",
+    updatedAt: "date",
+  },
+  listItems: {
+    id: "value",
+    listId: "value",
+    name: "value",
+    quantity: "value",
+    memo: "value",
+    tagIds: "value",
+    groupId: "value",
+    checked: "value",
+    createdAt: "date",
+    updatedAt: "date",
+  },
+}
 
 function toDate(value: unknown): Date | undefined {
   if (value instanceof Date) return value
@@ -38,10 +79,10 @@ function toDate(value: unknown): Date | undefined {
 /** サーバーの行をローカルの形にする（null は undefined に、日時は Date に。userId などローカルにない列は捨てる） */
 export function toLocalRow(table: SyncPullEntity, row: ServerRow): ServerRow {
   const local: ServerRow = {}
-  for (const field of FIELDS[table]) {
+  for (const [field, kind] of Object.entries(FIELDS[table])) {
     const value = row[field]
     if (value === null || value === undefined) continue
-    local[field] = DATE_FIELDS.has(field) ? toDate(value) : value
+    local[field] = kind === "date" ? toDate(value) : value
   }
   if (table === "items" || table === "listItems") local.tagIds ??= []
   return local

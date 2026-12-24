@@ -12,14 +12,11 @@ import {
   parseMergeData,
   type NotImportedRecordRef,
 } from "@/shared/schemas/sync"
-import { syncRepository } from "@/modules/sync/infrastructure/repositories/DrizzleSyncRepository"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { DepartedUserError } from "@/infrastructure/db/errors"
 import { purgeAuthRecordsInBackground } from "@/modules/identity/infrastructure/authRecordPurge"
 import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
-import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
-import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import { ClientTooOldError, assertClientVersion } from "@/modules/sync/application/e2eeRules"
+import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { InvalidCursorError, syncPullService } from "@/modules/sync/application/services/SyncPullService"
@@ -96,7 +93,7 @@ export const syncRouter = router({
    * 初回ログイン時のローカルデータマージ
    * - ローカルデータをサーバーにアップロード
    * - IDの重複があればマッピングを返す
-   * - サーバーのデータを返す
+   * - サーバーの行は返さない（端末は取り込みの後の sync.pull で読む）
    * - 対応外の protocolVersion（省略したら版 2）は CLIENT_TOO_OLD
    */
   merge: protectedProcedure
@@ -138,31 +135,9 @@ export const syncRouter = router({
         console.error("Merge errors:", mergeResult.errors)
       }
 
-      // ユーザーのグループを取得
-      const userGroups = await groupRepository.findByUserId(ctx.userId)
-
-      // サーバーデータを取得して返す
-      const serverChanges = await syncRepository.getChangedEntities(
-        userGroups.map((g) => g.id)
-      )
-      // `e1.` を知らない版に、暗号化したグループの行を返さない（#300）。取り込みで版を確かめた後に、所属するグループの
-      // 切り替えが始まることがあるので、行を読んだ後の状態で確かめ直す（取り込んだ分は、更新の後の送り直しで重ならない。
-      // ID を付け替えたタグだけは、対応が端末に届かないので重なりうるが、両方が同時に起きるのはごくまれ）
-      await withSyncErrors(
-        readKeySet(db, ctx.userId).then((keySet) => assertClientVersion(keySet, input.protocolVersion))
-      )
-
       return {
         // ID を付け替えたタグ。クライアントは、後から送る分の tagIds をこれで付け替える
         idMappings: serviceResult.idMappings,
-        serverData: {
-          items: serverChanges.items,
-          tags: serverChanges.tags,
-          lists: serverChanges.lists,
-          listItems: serverChanges.listItems,
-          history: serverChanges.history,
-          syncedAt: new Date(),
-        },
         mergeResult: {
           success: mergeResult.success,
           mergedCounts: mergeResult.mergedCounts,
@@ -173,17 +148,4 @@ export const syncRouter = router({
         },
       }
     }),
-
-  /**
-   * 同期状態を取得
-   * - 未同期操作数など
-   */
-  getStatus: protectedProcedure.query(async ({ ctx }) => {
-    const pendingCount = await syncRepository.countPendingOperations(ctx.userId)
-
-    return {
-      pendingCount,
-      lastSyncAt: null as Date | null, // TODO: 実装
-    }
-  }),
 })

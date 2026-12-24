@@ -25,6 +25,8 @@ const REMOVED = [
   "catalog.updateTag", "catalog.deleteTag",
   // 招待リンク（#300）
   "identity.inviteMember", "identity.acceptInvite",
+  // 同期の状態（どの端末も呼ばない。#388）
+  "sync.getStatus",
 ]
 const GID = "22222222-2222-4222-8222-222222222222"
 const headers = { "content-type": "application/json", "x-real-ip": "198.51.100.9" }

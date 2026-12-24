@@ -180,7 +180,7 @@ Google OAuth によるログイン。
 
 | ファイル | 役割 |
 |---------|------|
-| `src/infrastructure/auth/index.ts` | NextAuth設定（プロバイダー、コールバック） |
+| `src/infrastructure/auth/server.ts` | NextAuth設定（プロバイダー、コールバック） |
 | `src/app/api/auth/[...nextauth]/route.ts` | 認証APIエンドポイント |
 | `src/contexts/AuthContext.tsx` | クライアント側の認証状態管理 |
 | `src/app/login/page.tsx` | ログイン画面 |

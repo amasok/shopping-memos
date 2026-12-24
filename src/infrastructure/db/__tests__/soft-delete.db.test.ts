@@ -156,7 +156,7 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
       expect(row.deletedAt).not.toBeNull()
       expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
       expect(await rawTagLinks(item.id)).toEqual([])
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "item", item.id, owner)).toBe("not_found")
+      expect(await ctx.entityAccess.findEntityScope(ctx.db, "item", item.id)).toBeNull()
     })
 
     it("削除済みのアイテムは再削除できない", async () => {
@@ -224,8 +224,8 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
 
       expect((await rawList(list.id)).deletedAt).not.toBeNull()
       expect((await rawListItem(a.id)).deletedAt).not.toBeNull()
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "list", list.id, owner)).toBe("not_found")
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "listItem", a.id, owner)).toBe("not_found")
+      expect(await ctx.entityAccess.findEntityScope(ctx.db, "list", list.id)).toBeNull()
+      expect(await ctx.entityAccess.findEntityScope(ctx.db, "listItem", a.id)).toBeNull()
     })
 
     it("リストのアイテムを外すと論理削除になり、ほかのアイテムは残る", async () => {
@@ -263,10 +263,10 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
   })
 
   describe("同期のアクセス判定とゲストのデータの取り込み", () => {
-    it("削除済みのエンティティはアクセス判定で not_found。ID の重なりの判定では見つかる", async () => {
+    it("削除済みのエンティティは所有スコープの判定で見つからない。ID の重なりの判定では見つかる", async () => {
       const item = await newItem("access-deleted")
       await ctx.items.delete(item.id, owner)
-      expect(await ctx.entityAccess.checkEntityAccess(ctx.db, "item", item.id, owner)).toBe("not_found")
+      expect(await ctx.entityAccess.findEntityScope(ctx.db, "item", item.id)).toBeNull()
       expect(
         await ctx.entityAccess.findEntityScope(ctx.db, "item", item.id, { includeDeleted: true })
       ).toEqual({ userId: owner, groupId: null })

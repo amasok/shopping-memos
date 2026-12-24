@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { E2EE_COLUMNS, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
+import { updateGroupSchema } from "@/shared/schemas/group"
+import { mergeItemSchema, mergeListItemSchema, mergeListSchema, mergeTagSchema } from "@/shared/schemas/sync"
+import { compoundPatchSchemas, createPatchSchemas } from "../pushPatches"
 import { ClientTooOldError, assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
 
 const body = Buffer.alloc(40, 7).toString("base64url")
@@ -27,12 +31,59 @@ describe("個人の行の値の受け付け", () => {
     ["作り直しの後の利用者", keySet({ generation: 2, authKeyHash: null }), "E2EE_KEY_OUTDATED"],
     ["鍵のない利用者", null, "E2EE_NO_KEYS"],
   ])("%sの個人の行には、グループの鍵の値を書けない（#300）", (_, keys, reason) => {
-    expect(rejectEncryptedColumns(keys, null, [GROUP_VALUE])).toBe(reason)
+    expect(rejectEncryptedColumns(keys, null, "items", { name: GROUP_VALUE })).toBe(reason)
   })
 
   it("今までの値の扱いは変わらない", () => {
-    expect(rejectEncryptedColumns(keySet(), null, [PERSONAL_VALUE, "牛乳", null, undefined])).toBeNull()
-    expect(rejectEncryptedColumns(keySet({ migratedAt: AT }), null, ["牛乳"])).toBe("E2EE_PLAINTEXT_REJECTED")
+    expect(rejectEncryptedColumns(keySet(), null, "items", { name: PERSONAL_VALUE, memo: "牛乳" })).toBeNull()
+    expect(rejectEncryptedColumns(keySet(), null, "items", { name: PERSONAL_VALUE, memo: null })).toBeNull()
+    expect(rejectEncryptedColumns(keySet(), null, "items", {})).toBeNull()
+    expect(rejectEncryptedColumns(keySet({ migratedAt: AT }), null, "items", { name: "牛乳" })).toBe(
+      "E2EE_PLAINTEXT_REJECTED"
+    )
+  })
+})
+
+describe("見る列（#388）", () => {
+  // 実装の一覧からは作らず、ここに書き並べる（一覧から列が消えたら落ちるように）
+  const cells = [
+    ["items", "name"],
+    ["items", "memo"],
+    ["tags", "name"],
+    ["shopping_lists", "name"],
+    ["shopping_lists", "location"],
+    ["list_items", "name"],
+    ["list_items", "memo"],
+    ["groups", "name"],
+  ] as const
+
+  it.each(cells)("%s の %s の平文は、切り替え済みのグループでも移行済みの利用者でも断る", (table, column) => {
+    const row: Record<string, unknown> = { id: "x", [column]: "平文" }
+    expect(rejectEncryptedColumns(null, encrypted, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
+    expect(rejectEncryptedColumns(keySet({ migratedAt: AT }), null, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
+  })
+
+  it("暗号化する列の名前は、同期の入力のキーと同じ（違うと、平文を見落とす）", () => {
+    const { item, tag, list, listItem } = createPatchSchemas
+    const inputs = {
+      items: [Object.keys(item.shape), Object.keys(mergeItemSchema.shape)],
+      tags: [Object.keys(tag.shape), Object.keys(mergeTagSchema.shape)],
+      // 購入場所は、作成ではなく完了の操作で送る
+      shopping_lists: [
+        [...Object.keys(list.shape), ...Object.keys(compoundPatchSchemas.finishShopping.shape)],
+        Object.keys(mergeListSchema.shape),
+      ],
+      list_items: [Object.keys(listItem.shape), Object.keys(mergeListItemSchema.shape)],
+      groups: [Object.keys(updateGroupSchema.shape)],
+    }
+    for (const table of Object.keys(E2EE_COLUMNS) as E2eeTable[]) {
+      for (const keys of inputs[table]) expect(keys).toEqual(expect.arrayContaining([...E2EE_COLUMNS[table]]))
+    }
+  })
+
+  it("暗号化しない列の文字列は見ない", () => {
+    const row: Record<string, unknown> = { id: "x", status: "completed", listId: "y", name: GROUP_VALUE }
+    for (const [table] of cells) expect(rejectEncryptedColumns(null, encrypted, table, row)).toBeNull()
   })
 })
 
@@ -53,19 +104,22 @@ describe("グループの行の値の受け付け（design-migration.md の「�
   ])("%s: %#", (_, group, value, reason) => {
     // 利用者の個人の鍵の状態には左右されない
     for (const keys of [null, keySet(), keySet({ migratedAt: AT })]) {
-      expect(rejectEncryptedColumns(keys, group, [undefined, value, null])).toBe(reason)
+      expect(rejectEncryptedColumns(keys, group, "items", { name: undefined, memo: value })).toBe(reason)
+      expect(rejectEncryptedColumns(keys, group, "items", { name: value, memo: null })).toBe(reason)
     }
   })
 
   it("1 つでも書けない値が混ざれば断る", () => {
-    expect(rejectEncryptedColumns(keySet(), encrypted, [GROUP_VALUE, "メモ"])).toBe("E2EE_PLAINTEXT_REJECTED")
+    expect(rejectEncryptedColumns(keySet(), encrypted, "items", { name: GROUP_VALUE, memo: "メモ" })).toBe(
+      "E2EE_PLAINTEXT_REJECTED"
+    )
   })
 
   it("鍵の入れ替えを待っている間は、今の鍵の値も、値のない書き込みも断る", () => {
     for (const group of [switching, encrypted]) {
       const waiting = { ...group, rotationNeededAt: AT }
-      for (const values of [[GROUP_VALUE], ["牛乳"], []]) {
-        expect(rejectEncryptedColumns(keySet(), waiting, values)).toBe("E2EE_GROUP_KEY_OUTDATED")
+      for (const row of [{ name: GROUP_VALUE }, { name: "牛乳" }, {}]) {
+        expect(rejectEncryptedColumns(keySet(), waiting, "items", row)).toBe("E2EE_GROUP_KEY_OUTDATED")
       }
     }
   })
