@@ -49,6 +49,8 @@ test.describe("セキュリティヘッダ", () => {
 
     for (const path of ["/", "/lists", "/lists/new", "/tags", "/history", "/settings", "/login", "/groups", "/notifications", "/privacy", "/terms", "/~offline"]) {
       await page.goto(path)
+      // CSP の違反は「起きないこと」で、待つ相手の出来事がない。遅れて読むものまで出そろうのを、通信が静まることで見る（#386）
+      // eslint-disable-next-line no-restricted-syntax -- 上の理由
       await page.waitForLoadState("networkidle")
       expect(await getCspViolations(page), `${path} の CSP 違反`).toEqual([])
     }
