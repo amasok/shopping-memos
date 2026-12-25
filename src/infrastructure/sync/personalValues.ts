@@ -5,8 +5,8 @@ import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyrin
 import { hasPlaintext, hideEncrypted, openRecord, sealRecord } from "@/modules/e2ee/application/client/recordCipher"
 import type { GroupValueKey, ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, E2EE_TABLE_OF, UNREADABLE_TEXT, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
-import { E2EE_WRITE_REJECTIONS, parseE1Envelope, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
-import type { SyncPullEntity } from "@/shared/schemas/sync"
+import { parseE1Envelope, parsePersonalEnvelope } from "@/shared/schemas/e2ee"
+import { PUSH_REJECTIONS, pushRejectionOf, type SyncPullEntity } from "@/shared/schemas/sync"
 import { TABLE_OF, isTombstone, type ServerChanges, type ServerRow } from "./applyServerRows"
 
 /**
@@ -64,7 +64,7 @@ export async function needsSealing(db: ShoppingMemosDB, op: SyncQueueItem): Prom
  * そのままではサーバーに断られる
  */
 export function hasOutdatedValues(op: SyncQueueItem, generation: number): boolean {
-  if (op.status === "failed" && !op.lastError?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated)) return false
+  if (op.status === "failed" && pushRejectionOf(op.lastError) !== PUSH_REJECTIONS.keyOutdated) return false
   return E2EE_COLUMNS[E2EE_TABLE_OF[op.entity]].some((column) => {
     const value = op.patch?.[column]
     return typeof value === "string" && (parsePersonalEnvelope(value)?.version ?? generation) < generation
@@ -89,7 +89,7 @@ async function requeueOutdated(db: ShoppingMemosDB, key: ValueKey): Promise<void
         else patch[column] = value ?? null
       }
       if (!readable) {
-        await db.syncQueue.update(op.id, { status: "failed", lastError: E2EE_WRITE_REJECTIONS.keyOutdated })
+        await db.syncQueue.update(op.id, { status: "failed", lastError: PUSH_REJECTIONS.keyOutdated })
         continue
       }
       await db.syncQueue.delete(op.id)

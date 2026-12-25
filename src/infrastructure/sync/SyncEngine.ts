@@ -6,6 +6,8 @@ import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
   CLIENT_TOO_OLD,
   isCompoundOperationType,
+  PUSH_REJECTIONS,
+  pushRejectionOf,
   SYNC_PROTOCOL_VERSION,
   type SyncPullInput,
   type SyncPullOutput,
@@ -17,7 +19,7 @@ import { computeServerTimeOffset, createClock, type Clock } from "@/infrastructu
 import { WritePlan } from "@/infrastructure/local/rowCipher"
 import type { E2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import type { GroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
-import { E1_PREFIX, E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
+import { E1_PREFIX } from "@/shared/schemas/e2ee"
 import { TABLE_OF, UNSENT_STATUSES, applyServerChanges, removeGroupData, type ServerChanges } from "./applyServerRows"
 import { backfillCompoundPatch, needsCompoundBackfill } from "./backfillCompoundPatch"
 import { INVALID_INPUT_ERROR, discardFailedOperation, listFailedOperations, type FailedOperationView } from "./failedOperations"
@@ -601,7 +603,7 @@ export class SyncEngine {
         batch.filter((op) => isGoneGroupRefusal(op, output.results.find((r) => r.opId === op.id)?.reason)).map(({ id }) => id)
       )
       const outdated = output.results.some(
-        (r) => r.reason?.endsWith(E2EE_WRITE_REJECTIONS.keyOutdated) && !goneRefusals.has(r.opId)
+        (r) => pushRejectionOf(r.reason) === PUSH_REJECTIONS.keyOutdated && !goneRefusals.has(r.opId)
       )
       if (!(await this.isKeyUsable(cipher, output.e2eeGeneration, outdated))) {
         // 結果は残すが、解けない行で端末の値を上書きしない。鍵を開き直した後に、最初から取り直す

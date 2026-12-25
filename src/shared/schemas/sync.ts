@@ -5,7 +5,7 @@ import {
   TEXT_LIMITS,
   isWithinRecordBytes,
 } from "./limits"
-import { TEXT_BYTE_LIMITS, encryptedTextSchema, expectedUserIdSchema } from "./e2ee"
+import { E2EE_WRITE_REJECTIONS, TEXT_BYTE_LIMITS, encryptedTextSchema, expectedUserIdSchema } from "./e2ee"
 
 // 既存の import（@/shared/schemas/sync の MERGE_LIMITS）のために再エクスポートする
 export { MERGE_LIMITS }
@@ -128,6 +128,37 @@ export type SyncPushInput = z.infer<typeof syncPushInputSchema>
 export const syncPushStatusSchema = z.enum(["applied", "partial", "duplicate", "conflict", "rejected"])
 
 export type SyncPushStatus = z.infer<typeof syncPushStatusSchema>
+
+/**
+ * sync.push が操作を断る理由（rejected の reason）。端末のキューの lastError にも残るので、値は変えない。
+ * 応答の型は string のまま（端末とサーバーの版が違うと、知らない理由が届く）
+ */
+export const PUSH_REJECTIONS = {
+  forbidden: "forbidden",
+  /** 行がないか、使えない（区別しない。#69） */
+  notFound: "not_found",
+  listCompleted: "list_completed",
+  /** 使えないリスト・タグを指している */
+  invalidReference: "invalid_reference",
+  invalidPatch: "invalid_patch",
+  /** 作る行の ID が、使えない行の ID と同じ */
+  idConflict: "id_conflict",
+  /** 操作の ID が、ほかの利用者の操作と同じ */
+  opConflict: "op_conflict",
+  ...E2EE_WRITE_REJECTIONS,
+} as const
+
+export type PushRejection = (typeof PUSH_REJECTIONS)[keyof typeof PUSH_REJECTIONS]
+
+const REJECTED_PREFIX = "rejected:"
+
+/**
+ * 断りの理由だけを取り出す。処理済みの操作の再送（duplicate）には、最初の結果が「rejected:<理由>」の形で届く。
+ * 知らない文字列は、そのまま返す
+ */
+export function pushRejectionOf(reason: string | undefined): string | undefined {
+  return reason?.startsWith(REJECTED_PREFIX) ? reason.slice(REJECTED_PREFIX.length) : reason
+}
 
 export const syncPushResultSchema = z.object({
   opId: z.string().uuid(),

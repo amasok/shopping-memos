@@ -61,6 +61,8 @@ describe("describeFailureReason", () => {
     expect(describeFailureReason("<img src=x onerror=alert(1)>")).toBe("サーバーが受け付けませんでした")
     expect(describeFailureReason("rejected")).toBe(UNKNOWN_REASON_TEXT)
     expect(describeFailureReason("toString")).toBe(UNKNOWN_REASON_TEXT)
+    expect(describeFailureReason("id_conflict")).toBe(UNKNOWN_REASON_TEXT)
+    expect(describeFailureReason("rejected:op_conflict")).toBe(UNKNOWN_REASON_TEXT)
     expect(describeFailureReason(undefined)).toBe(UNKNOWN_REASON_TEXT)
   })
 })
