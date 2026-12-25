@@ -1,7 +1,7 @@
 import { getIPFromHeader } from "@better-auth/core/utils/ip"
 
 /**
- * クライアントの IP のキー（#61 A3a 1.2。design の D4）
+ * 送信元 IP の取り方と、回数の制限・認証の記録に使うキー（#61 A3a 1.2、#388）。サーバーではここだけで取る
  *
  * - Vercel が設定する `x-real-ip` だけを使う。`x-forwarded-for`・`x-vercel-forwarded-for` は使わない
  *   （0.1 で確かめた。本番の前に Preview で、偽のヘッダが記録に入らないことを確かめる）
