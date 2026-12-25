@@ -1,4 +1,4 @@
-import { openPersonalRows } from "@/infrastructure/local/rowCipher"
+import { entryGroupId, openPersonalRows } from "@/infrastructure/local/rowCipher"
 import type { ListItem, ShoppingItem, ShoppingList, ShoppingMemosDB, Tag } from "@/lib/db"
 import { getMeta } from "@/lib/db/meta"
 import { existingUserDb, withSyncLock } from "@/lib/db/syncLock"
@@ -117,7 +117,7 @@ async function personalRowsOf(db: ShoppingMemosDB): Promise<PersonalRows> {
     tags: tags.filter((tag) => !tag.groupId),
     items: items.filter((item) => !item.groupId),
     lists: allLists.filter((list) => !list.groupId),
-    listItems: allListItems.filter((item) => !(listOf.get(item.listId) ?? item).groupId),
+    listItems: allListItems.filter((item) => !entryGroupId(item, listOf.get(item.listId))),
   }
 }
 

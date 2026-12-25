@@ -8,6 +8,7 @@ import type { SyncPushEntity } from "@/shared/schemas/sync"
 import type { Clock } from "./clock"
 import {
   E2EE_TABLE_OF_ROWS,
+  entryGroupId,
   groupSealingKey,
   rowKeysOf,
   WritePlan,
@@ -104,10 +105,10 @@ export function openIn<T extends { id: string }>(
   return store.queue ? store.plan.open(rowKeysOf(store), name, rows, groupOf) : [...rows]
 }
 
-/** 行のグループ（個人の行なら空）。リストの商品は親のリスト（なければ自分の groupId）で決める */
+/** 行のグループ（個人の行なら空） */
 async function groupIdOf(store: LocalStore, name: LocalTableName, row: Row): Promise<string | undefined> {
-  const list = name === "listItems" && row.listId ? await store.db.lists.get(row.listId) : undefined
-  return (list ?? row).groupId || undefined
+  if (name !== "listItems") return row.groupId || undefined
+  return entryGroupId(row, row.listId ? await store.db.lists.get(row.listId) : undefined)
 }
 
 /** 行（の一部）を、端末の DB とキューに入れる形にする（writeLocal の中で呼ぶ）。row は対象の行 */

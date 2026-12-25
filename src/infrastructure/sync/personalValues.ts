@@ -1,4 +1,4 @@
-import { E2EE_TABLE_OF_ROWS } from "@/infrastructure/local/rowCipher"
+import { E2EE_TABLE_OF_ROWS, entryGroupId } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { getMeta } from "@/lib/db/meta"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
@@ -128,7 +128,8 @@ export async function sealQueue(db: ShoppingMemosDB, key: ValueKey): Promise<voi
   }
 }
 
-const groupIdOf = (row: ServerRow | undefined) => (typeof row?.groupId === "string" ? row.groupId : undefined)
+/** 型を確かめていない行の groupId（文字列でなければ空） */
+const groupOfRow = ({ groupId }: ServerRow) => ({ groupId: typeof groupId === "string" ? groupId : undefined })
 
 /** サーバーの行の、グループの ID（個人の行なら空）。親のリストがまだ届いていない商品は、自分の groupId で決める */
 async function rowGroupsOf(
@@ -139,12 +140,12 @@ async function rowGroupsOf(
   const groups = new Map<ServerRow, string | undefined>()
   for (const table of ROW_TABLES) {
     for (const row of changes[table] ?? []) {
-      let scope: ServerRow = row
+      let list: ServerRow | undefined
       if (table === "listItems") {
         const listId = String(row.listId)
-        scope = lists.get(listId) ?? ((await db.lists.get(listId)) as ServerRow | undefined) ?? row
+        list = lists.get(listId) ?? ((await db.lists.get(listId)) as ServerRow | undefined)
       }
-      groups.set(row, groupIdOf(scope) || undefined)
+      groups.set(row, entryGroupId(groupOfRow(row), list && groupOfRow(list)))
     }
   }
   return groups
@@ -270,12 +271,10 @@ interface PlaintextRow {
 
 /** 端末の、書き換える鍵のあるスコープの行のうち、平文の値があるもの（limit 件まで） */
 async function plaintextRows(db: ShoppingMemosDB, limit: number, keyOf: ScopeKeyOf): Promise<PlaintextRow[]> {
-  const listGroups = new Map<string, string | undefined>()
-  await db.lists.each((list) => void listGroups.set(list.id, list.groupId || undefined))
-  const scopeOf = (table: SyncPullEntity, row: StoredRow) => {
-    const listId = String(row.listId)
-    return table === "listItems" && listGroups.has(listId) ? listGroups.get(listId) : groupIdOf(row) || undefined
-  }
+  const lists = new Map<string, { groupId?: string }>()
+  await db.lists.each(({ id, groupId }) => void lists.set(id, { groupId }))
+  const scopeOf = (table: SyncPullEntity, row: StoredRow) =>
+    entryGroupId(groupOfRow(row), table === "listItems" ? lists.get(String(row.listId)) : undefined)
   const found: PlaintextRow[] = []
   for (const table of ROW_TABLES) {
     const rows = await db
