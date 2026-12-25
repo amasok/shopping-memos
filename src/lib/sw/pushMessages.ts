@@ -1,4 +1,5 @@
 import type { PushCategory } from "@/modules/notifications/domain/notificationKinds"
+import { getAppBranding } from "@/lib/appEnv"
 import { NOTICES_PATH } from "@/lib/routes"
 import { ask, type MessageTarget } from "./ask"
 
@@ -47,7 +48,7 @@ export function notificationFor(body: string | null): { title: string; options: 
   return {
     title: category ? TITLES[category] : UNKNOWN_TITLE,
     options: {
-      icon: "/icons/icon-192x192.png",
+      icon: getAppBranding().icon192,
       // 同じ区分の通知は 1 つに置き換わる。置き換えは鳴らないので、大事なものだけ鳴らし直す
       tag: category ?? UNKNOWN_TAG,
       renotify: category === "safety",
