@@ -1,11 +1,11 @@
 import { isSameOriginRequest, crossOriginResponse } from "@/lib/security/origin"
+import { allowedAuthPaths, SEND_OTP_PATH } from "./authPaths"
 import { writeAuthLog } from "./safeLogger"
-import { SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./server"
 
 /**
  * 認証の route（/api/auth/*）の入口（#61 A3a 3.2。design の D4「使わない API を閉じる」・D6）
  *
- * - 許可リストにあるパスとメソッドだけを Better Auth に渡し、ほかは 404（ライブラリが新しいパスを足しても自動では開かない）
+ * - 許可リスト（authPaths.ts）にあるパスとメソッドだけを Better Auth に渡し、ほかは 404（ライブラリが新しいパスを足しても自動では開かない）
  * - POST は、別のオリジンからなら 403（Cookie の有無にかかわらず。ログインの CSRF を防ぐ）
  * - コードの送信は、種類が sign-in 以外なら 400（hooks でも重ねて断る）
  * - パスキー（#61 A5 の D4）は、有効なときだけ登録・ログイン・一覧・削除を足す。名前の変更（/passkey/update-passkey）は開かない
@@ -13,25 +13,7 @@ import { SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./server"
 
 export const AUTH_BASE_PATH = "/api/auth"
 
-const BASE_AUTH_PATHS = {
-  GET: ["/get-session"],
-  // すべての端末からログアウト（#61 A4。有効なセッションが要る。ユーザーの更新の /update-user は開かない）
-  POST: [SEND_OTP_PATH, SIGN_IN_OTP_PATH, "/sign-out", "/revoke-sessions"],
-} as const
-
-const PASSKEY_AUTH_PATHS = {
-  GET: ["/passkey/generate-register-options", "/passkey/generate-authenticate-options", "/passkey/list-user-passkeys"],
-  POST: ["/passkey/verify-registration", "/passkey/verify-authentication", "/passkey/delete-passkey"],
-} as const
-
-/** 許可リスト（メソッドごとのパス）。パスキーの API は有効なときだけ */
-export function allowedAuthPaths(passkeyEnabled: boolean): Readonly<Record<string, readonly string[]>> {
-  if (!passkeyEnabled) return { GET: [...BASE_AUTH_PATHS.GET], POST: [...BASE_AUTH_PATHS.POST] }
-  return {
-    GET: [...BASE_AUTH_PATHS.GET, ...PASSKEY_AUTH_PATHS.GET],
-    POST: [...BASE_AUTH_PATHS.POST, ...PASSKEY_AUTH_PATHS.POST],
-  }
-}
+export { allowedAuthPaths }
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
