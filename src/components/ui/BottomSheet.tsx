@@ -132,10 +132,12 @@ export function BottomSheet({
     const panel = panelRef.current
     if (!isOpen || !panel) return
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+    // 背景を押すと、シートを囲む main か下のシートにフォーカスが移る。body と同じく、別の所へ移したとはみなさない。
+    // シートごと消えるときは、片づけの前に DOM から外れるので、ここで調べておく
+    const surrounding = panel.parentElement?.closest('[tabindex="-1"]')
     return () => {
       const active = document.activeElement
-      // 背景を押すと、シートを囲む main にフォーカスが移る。body と同じく、別の所へ移したとはみなさない
-      const isLost = !active || active.contains(panel) || panel.contains(active)
+      const isLost = !active || active === document.body || active === surrounding || panel.contains(active)
       if (isLost) returnFocus(opener)
     }
   }, [isOpen, opener])
