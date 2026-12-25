@@ -20,7 +20,8 @@ export function AppServiceWorker({ children }: { children: ReactNode }) {
       swUrl="/serwist/sw.js"
       // 開発環境ではキャッシュしない
       disable={process.env.NODE_ENV === "development"}
-      options={{ scope: "/", updateViaCache: "none" }}
+      // 既定の module だと、ブラウザが Cookie を付けずに読むので、Vercel の保護がある Preview では転送されて登録できない（#376）
+      options={{ scope: "/", updateViaCache: "none", type: "classic" }}
     >
       {children}
       <SWUpdateManager />
