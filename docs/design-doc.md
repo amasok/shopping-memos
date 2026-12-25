@@ -189,7 +189,7 @@ sequenceDiagram
 - 入力: `{ protocolVersion, operations[≤100], expectedUserId }`。1 操作は `{ opId(uuid), entity: item|tag|list|listItem, entityId, type: create|update|delete|finishShopping|revertHistory, patch?, fieldTimes?, clientTime }`。複合操作（finishShopping / revertHistory）は list だけ
 - 完了・取り消しのカタログの商品は、端末が名前で突き合わせて選び、書き換えた商品の ID を patch の `itemIds` で送る（完了は、照合に使ったチェック済みのリストの商品の ID `checkedEntryIds` も）。サーバーは名前を読まず、`itemIds` のうちリストと同じスコープの商品だけを書き換える。`checkedEntryIds` がサーバーのチェック済みと違えば conflict（`stale`）（#298）
 - 出力: `{ serverTime, results[{ opId, status, reason?, serverRow? }], e2eeGeneration }`。status は `applied` / `partial`（一部のフィールドが LWW で負けた）/ `duplicate` / `conflict`（削除済みなど。serverRow を返す）/ `rejected`
-- サーバーの処理（`SyncPushService.ts`）: 1 操作 = 1 トランザクション。先に `sync_operations` に opId を記録して冪等にする（既にあれば duplicate、reason に最初の結果）。フィールド単位の LWW（`field_modified_at`）、削除は常に勝つ、未来の時刻は serverTime に丸める。他人の行への update・delete・複合操作は not_found、他人の行と同じ ID の create は `rejected:id_conflict`、他人の opId は `rejected:op_conflict`。protocolVersion は 2〜4 を受け付け、ほかは `CLIENT_TOO_OLD`。個人のデータの暗号化を始めた利用者は 3 以上（#299）、暗号化したグループに一度でも入った利用者は 4 だけ（#300。`e2eeRules.ts`）
+- サーバーの処理（`SyncPushService.ts`）: 1 操作 = 1 トランザクション。先に `sync_operations` に opId を記録して冪等にする（既にあれば duplicate、reason に最初の結果）。フィールド単位の LWW（`field_modified_at`）、削除は常に勝つ、未来の時刻は serverTime に丸める。他人の行への update・delete・複合操作は not_found、他人の行と同じ ID の create は `rejected:id_conflict`、他人の opId は `rejected:op_conflict`。protocolVersion は 3 と 4 を受け付け、ほかは `CLIENT_TOO_OLD`（#299。sync.merge で省略したら版 2 とみなして断る）。暗号化したグループに一度でも入った利用者は 4 だけ（#300。`e2eeRules.ts`）
 
 ### sync.pull
 
@@ -204,7 +204,18 @@ sequenceDiagram
 - 結果の扱い: applied / partial / conflict は消す（partial・conflict は未送信の操作がなければ serverRow を反映）。rejected は failed。duplicate は reason で分ける
 - pull の反映では、未送信（pending / inflight / waitingForKey）の操作があるエンティティは上書きしない
 - きっかけ: 起動・online・前面に戻ったとき（30 秒以上たっていれば）・手動の `sync()`・書き込み後の `requestSync()`（2 秒のデバウンス）・鍵が開いたとき。タブ間は Web Locks（`shopping-memos-sync-<userId>`）で 1 つだけ動く
-- エラー: 401 は止める（sessionExpired）、CLIENT_TOO_OLD は止める、400 / 413 は半分に分けて送り直す、それ以外は指数バックオフ（2 秒〜5 分）
+- エラー: 401 は止める（sessionExpired）、CLIENT_TOO_OLD は止める（キューは残し、更新した後のアプリが送る）、400 / 413 は半分に分けて送り直す、それ以外は指数バックオフ（2 秒〜5 分）
+
+### 端末での暗号化の鍵（E2EE）
+
+個人とグループのリスト・商品・タグの名前とメモ・購入場所は、端末が暗号化してから送り、サーバーは鍵を持たない（#299・#300）。設計は `openspec/changes/299-personal-e2ee/design.md`・`openspec/changes/300-group-e2ee/design.md`、運用は `docs/operations/encryption-keys.md` の 9 と 12。
+
+- **個人の鍵**: 値はデータの鍵 DK で暗号化し、DK はアカウントの鍵 AK から導いた鍵で包む。AK は、パスキーの PRF の出力から導いた鍵と、復旧キーから導いた鍵で、それぞれ包む。サーバーが持つのは包み（`w1.`。`e2ee_key_wraps`）だけ。復旧キーは端末にもサーバーにも残らない
+- **値の形**: 個人は `e1.p<世代>.…`、グループは `e1.g<鍵の ID>.…`（AES-256-GCM。AAD にテーブル・列・行の ID を入れ、別の行への付け替えを見つける）。サーバーはこの値をさらに `s1.` で包んで保存する（#297）
+- **鍵を持つことの証し**: 包みの変更は、AK から導いた `authKey` を示した要求だけを受け付ける。サーバーはそのハッシュだけを持つ
+- **端末の中**: ユーザー DB にも `e1.` のまま入れる。鍵は `keyStore` に置き、パスキーで開いた端末では、最後に使ってから 24 時間で消す。PRF の使えない端末では期限なしで置く
+- **利用者の状態**: 鍵なし → 鍵あり → 暗号化中 → 移行済み（`e2ee_key_sets`）。移行済みの利用者の個人の行には、平文を書けない
+- **例外**: 外部のエージェントをつないだ人の要求の間だけ、サーバーが DK を開く（#304）
 
 ## 6. データモデル
 

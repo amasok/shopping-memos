@@ -52,10 +52,10 @@
 - [x] 4.3 1000 件の商品で一覧の復号の時間を測り、100ms を超えるならメモリに解いた値を持つ（design-local.md のリスク。測った結果もそこに書いた）
 - [x] 4.4 `npm run lint`・`npm run typecheck`・関係するテスト・`npm run build`・`npm run test:e2e:local`
 
-## 段階 5: contract（リリース E。C が本番に出てから 30 日後、かつ D が本番に出た後）
+## 段階 5: contract（リリース E。D が本番に出た後。30 日の待ちは 2026-12-26 に外した。design-migration.md）
 
-- [ ] 5.1 `SUPPORTED_SYNC_PROTOCOL_VERSIONS = [3]` にし、版 2 のテストを `CLIENT_TOO_OLD` のテストに替える。段階 3 の同期の境界の暗号化のうち、段階 4 で使わなくなった道を消す
-- [ ] 5.2 `docs/design-doc.md`・`docs/operations/` に、鍵の仕組み・`status` の見方・`VACUUM FULL` の手順・Neon の develop ブランチの作り直しを書く
+- [x] 5.1 `SUPPORTED_SYNC_PROTOCOL_VERSIONS = [3, 4]`（4 は #300）にし、版 2 のテストを `CLIENT_TOO_OLD` のテストに替える。段階 3 の同期の境界の暗号化のうち、段階 4 で使わなくなった道を消す
+- [x] 5.2 `docs/design-doc.md`・`docs/operations/` に、鍵の仕組み・`status` の見方・`VACUUM FULL` の手順・Neon の develop ブランチの作り直しを書く
 - [ ] 5.3 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 6: 移行しない利用者の個人のデータを期限で消す（リリース F。E の後、期限の長さをユーザーが決めてから）

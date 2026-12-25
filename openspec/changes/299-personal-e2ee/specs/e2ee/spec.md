@@ -154,7 +154,7 @@
 
 ### Requirement: 利用者ごとの移行の状態と同期の版
 
-サーバーは、利用者の `e2ee_key_sets` の `encryption_started_at` が入った後は、その利用者の版 2 以下の sync.push・sync.pull・sync.merge を `CLIENT_TOO_OLD` で断らなければならない（MUST）。`migrated_at` が入った後は、その利用者の個人の行の暗号化する列に平文を書けない（`E2EE_PLAINTEXT_REJECTED`）。端末は、鍵を開いたら先に `e2ee.startEncryption` を呼び、キューの個人の行の平文を暗号化してから、版 3 で送る。
+サーバーは、`e1.` を知らない版 2 以下の sync.push・sync.pull・sync.merge を、利用者の状態によらず `CLIENT_TOO_OLD` で断らなければならない（MUST。sync「同期のプロトコルの版と古い端末」）。`migrated_at` が入った後は、その利用者の個人の行の暗号化する列に平文を書けない（`E2EE_PLAINTEXT_REJECTED`）。端末は、鍵を開いたら先に `e2ee.startEncryption` を呼び、キューの個人の行の平文を暗号化してから送る。
 
 #### Scenario: 暗号化を始めた利用者の古いアプリは更新に進む
 - **WHEN** `encryption_started_at` のある利用者が、版 2 で sync.pull を呼ぶ
@@ -164,8 +164,8 @@
 - **WHEN** `E2EE_START_ENCRYPTION=off` で、`encryption_started_at` のない利用者と、移行済みの利用者が、それぞれ `e2ee.startEncryption` を呼ぶ
 - **THEN** 始めていない利用者は断られて平文で同期を続け、移行済みの利用者は成功が返って `e1.` で同期を続ける
 
-#### Scenario: 鍵を準備しただけの利用者は版 2 でも同期できる
-- **WHEN** 鍵の組があり `encryption_started_at` のない利用者が、版 2 で sync.push を呼ぶ
+#### Scenario: 鍵を準備しただけの利用者は平文のまま同期できる
+- **WHEN** 鍵の組があり `encryption_started_at` のない利用者が、版 3 で平文の操作を sync.push で送る
 - **THEN** 操作は今までどおり当たる
 
 #### Scenario: 移行済みの利用者の個人の行に平文は書けない

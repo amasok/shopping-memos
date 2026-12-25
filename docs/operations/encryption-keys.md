@@ -91,7 +91,7 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
 - リリース A のコードの `encrypt` は `FIELD_ENCRYPTION_WRITE` が off なら断る（409）。段階 4 のコードはいつも暗号化して書くので断らない
 - 段階 4 の後も `encrypt` は残してある。アプリが平文を書かないので、ふつうは 0 件で何もしない（書き戻す前のバックアップやブランチを戻したときの直しに使う）。`email-hash` は段階 4 で外した（`email_hash` が NOT NULL になり、埋める行がないため）。`email_hash` が NULL の行のある DB は、段階 4 の migration の前に、リリース A のコードで `email-hash` を流す
 - 失敗したら API は中身のない 500 を返し、Vercel のログにはエラーの種類とテーブル・列の名前だけが出る（値は出ない）
-- `status` の `e2ee` は、端末での暗号化（#299）の件数。`columns` は個人の行の `e1.`（`encrypted`）・平文（`plaintext`）・鍵の世代ごと（`versions`）の件数、`users` は鍵なし（`noKeys`）・鍵あり（`ready`）・暗号化中（`encrypting`）・移行済み（`migrated`）の人数
+- `status` の `e2ee` は、端末での暗号化（#299）の件数。`columns` は個人の行の `e1.`（`encrypted`）・平文（`plaintext`）・鍵の世代ごと（`versions`）の件数、`users` は鍵なし（`noKeys`）・鍵あり（`ready`）・暗号化中（`encrypting`）・移行済み（`migrated`）の人数。見方は 12
 - `status` の `undecryptable`（暗号文の形だが復号できない）が 0 でないとき: 鍵の版が `FIELD_ENCRYPTION_KEYS` から消えている、別の鍵の環境の DB につないでいる、のどちらかが多い。どちらでもなければ、暗号化の前から「`s1.<数字>.<base64url の 38 文字以上>`」の形の平文が入っていた行の見込み（書き戻しは暗号文と区別できないので、暗号化しない。アプリでも読めない）。件数を Issue に書いて相談する
 
 ### 問題が出たとき
@@ -496,3 +496,52 @@ RETURNING g.id, g.rotation_needed_at;
 - 作り直した人がグループの鍵を持っていなければ、グループの画面から頼み、ほかのメンバーの承認で受け取り直す（鍵の開いた端末で作り直したときは、端末が包み直すので要らない）
 - 全部済んだら `MCP_SERVER` を `on` に戻してよい。使う人は、トークンを発行し直す
 - **入れ替えても、それまでに書かれた値は、写しを持つ相手に読まれたまま。** 対象の人とグループのメンバーに、そう伝える
+
+## 12. 個人のデータの端末での暗号化（#299）の確かめと後始末
+
+鍵の仕組みは `docs/design-doc.md` の 5 の「端末での暗号化の鍵」。サーバーに置く鍵は増えないので、1〜6 の手順は変わらない。始めるのを止めるスイッチ `E2EE_START_ENCRYPTION` は `rollback.md` の 1.3。
+
+### 12.1 `status` の見方
+
+`bash scripts/encryption-maintenance.sh <url> status`（`MAINTENANCE_TOKEN` の置き方は 2、片付けは 7）の `e2ee` を見る。件数と人数だけで、値も利用者の ID も出ない。
+
+| 場所 | 意味 |
+|------|------|
+| `users.noKeys` | 鍵の準備をしていない人（作り直しの途中の人を含む）。ログインすると準備の画面が出る |
+| `users.ready` | 鍵を準備したが、暗号化を始めていない人。`E2EE_START_ENCRYPTION=off` の間はここで止まる |
+| `users.encrypting` | 移行の途中の人。次にアプリを開いて鍵を開くと続きが進む |
+| `users.migrated` | 移行の済んだ人。この人の個人の行には平文を書けない |
+| `columns[].plaintext` | 個人の行に残る平文の件数。`noKeys`・`ready`・`encrypting` の人の分 |
+| `columns[].encrypted`・`versions` | 個人の鍵の値の件数と、その世代ごとの内訳。2 以上の世代は、作り直した人の分 |
+| `columns[].groupEncrypted` | 消えたグループの鍵の値のまま、個人の行に残っている件数（#300） |
+
+- 移行していない人数は `noKeys` + `ready` + `encrypting`
+- `plaintext` が残っていて `noKeys`・`ready`・`encrypting` がどれも 0 なら、グループを消して平文の行が個人の行になった直後の見込み。その人の端末が次に同期すると暗号化される。続くようなら Issue に件数を書いて調べる
+- 列ごとの `plaintext`（`e2ee` の外）は、サーバーの列の暗号化（`s1.`）の件数で、別のもの
+
+### 12.2 版 2 の同期を断るリリース（段階 5）の手順
+
+1. 出す前に `status` で、移行していない人数を控える。0 でなくても出してよい。古いアプリの端末は、同期が止まるだけで、未送信の変更は端末に残り、アプリを更新すると送られる
+   - 更新は、アプリの「新しいバージョンがあります」の知らせから利用者が行う。同期が断られたこと自体は、画面に出ない。必ず更新させたいときは、`MIN_CLIENT_RELEASE` で強制する（`docs/features/offline-support.md` の「強制更新」）
+2. リリースする。DB の migration はない。戻せる範囲は `rollback.md` の 1.12
+3. もう一度 `status` を見て、`undecryptable` が 0 のままで、`users.migrated` が減っていないのを確かめる（作り直した人の分は減る）
+4. 12.3 の `VACUUM FULL` を流す
+5. Neon の develop ブランチを作り直す（7 の「Neon のブランチの後始末」の 3。本番の `VACUUM FULL` の**後に** Reset from parent する）
+
+### 12.3 `VACUUM FULL`
+
+移行で暗号化し直した行の、前の値（サーバーの鍵だけで守られた値）は、死んだ行として DB に残る。これを物理的に消す。**ユーザーが、7 の「`VACUUM FULL`」と同じやり方（Neon の SQL Editor・1 文ずつ）で流す。** 対象の表だけが違う。
+
+```sql
+VACUUM (FULL, ANALYZE) items;
+VACUUM (FULL, ANALYZE) tags;
+VACUUM (FULL, ANALYZE) shopping_lists;
+VACUUM (FULL, ANALYZE) list_items;
+VACUUM (FULL, ANALYZE) sync_operations;
+```
+
+- 流している間、その表は読み書きのどちらも待たされる（`ACCESS EXCLUSIVE` のロック）。同期が止まって見えるので、利用の少ない時間に流す。表を書き直す間は、その表と同じくらいの空き容量も要る
+- ほかの長い処理がその表を使っていると、`VACUUM FULL` が待ち、後から来た同期もその後ろで待つ。1 分たっても終わらなければ取り消し、時間をおいて流し直す（取り消しても中身は変わらない）
+- 確かめ方は 7 の 4 と同じ（表の名前を上の 5 つにする）
+- 移行していない人の行は生きている行なので、これでは消えない。移行が進んだ後に、もう一度流せばよい。グループの切り替え（9.2 の 4）がこれからなら、そちらと 1 回にまとめてもよい
+- Neon の PITR には、保持の期間が過ぎるまで前の値が残る（7 と同じく待つ）
