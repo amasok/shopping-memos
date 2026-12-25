@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { notifyUserById } from "@/infrastructure/auth/notifyUserById"
 import { canStartPersonalEncryption } from "@/infrastructure/env/switches"
-import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { UNKNOWN_IP } from "@/infrastructure/http/clientIp"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { KeyResetService } from "@/modules/e2ee/application/services/KeyResetService"
 import { KeySetService } from "@/modules/e2ee/application/services/KeySetService"
@@ -36,7 +36,7 @@ function countWrapChange(ctx: { userId: string; clientIp?: string }) {
   return async () => {
     const counted = [
       [policies.e2eeWrapChangePerUser, ctx.userId],
-      [policies.e2eeWrapChangePerIp, toRateLimitKey(ctx.clientIp ?? "unknown")],
+      [policies.e2eeWrapChangePerIp, ctx.clientIp ?? UNKNOWN_IP],
     ] as const
     for (const [limiter, id] of counted) {
       if (!(await limiter.check(id)).ok) {

@@ -39,11 +39,22 @@ describe("createContext", () => {
 
   it("ログイン中ならユーザーと clientIp の両方を入れる", async () => {
     getSession.mockResolvedValue({ user: { id: "user-1", name: "n", email: "e", image: null }, session: { createdAt: new Date() } })
-    const req = new Request("http://localhost/api/trpc/x", { headers: { "x-vercel-forwarded-for": "203.0.113.5, 10.0.0.1" } })
+    const req = new Request("http://localhost/api/trpc/x", { headers: { "x-real-ip": "203.0.113.5" } })
 
     const ctx = await createContext({ req } as never)
 
     expect(ctx).toMatchObject({ userId: "user-1", clientIp: "203.0.113.5" })
+  })
+
+  it("同じ /64 の IPv6 からの要求は同じ clientIp になり、x-real-ip がなければ unknown になる", async () => {
+    getSession.mockResolvedValue(null)
+    const clientIpOf = async (headers: Record<string, string>) =>
+      (await createContext({ req: new Request("http://localhost/api/trpc/x", { headers }) } as never)).clientIp
+
+    const key = await clientIpOf({ "x-real-ip": "2001:db8:1:2::1" })
+    expect(await clientIpOf({ "x-real-ip": "2001:DB8:1:2:ffff::9" })).toBe(key)
+    expect(await clientIpOf({ "x-real-ip": "2001:db8:1:3::1" })).not.toBe(key)
+    expect(await clientIpOf({ "x-vercel-forwarded-for": "203.0.113.5, 10.0.0.1" })).toBe("unknown")
   })
 })
 
@@ -66,13 +77,13 @@ describe("rateLimit ミドルウェア", () => {
     expect(handler).toHaveBeenCalled()
   })
 
-  it("IP 単位なら /64 にそろえた送信元 IP で数える", async () => {
+  it("IP 単位なら context の clientIp で数える", async () => {
     const { limiter, check } = stubLimiter(true)
     const { r } = makeRouter(limiter, "ip")
 
-    await r.createCaller({ userId: "user-1", clientIp: "2001:db8:1:2::1" } as never).run()
+    await r.createCaller({ userId: "user-1", clientIp: "198.51.100.7" } as never).run()
 
-    expect(check).toHaveBeenCalledWith("2001:db8:1:2::/64")
+    expect(check).toHaveBeenCalledWith("198.51.100.7")
   })
 
   it("clientIp が無ければ unknown として数える", async () => {

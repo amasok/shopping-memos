@@ -14,6 +14,7 @@ import { identityRouter } from "../identity"
 import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
 import { GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
 import { INVITE_CODE_MAX_ATTEMPTS } from "@/modules/identity/domain/entities/InviteCode"
+import { clientIpKey } from "@/infrastructure/http/clientIp"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const G = "22222222-2222-4222-8222-222222222222"
@@ -239,8 +240,11 @@ describe("identity.joinByInviteCode", () => {
 })
 
 describe("identity.joinByInviteCode: 送信元 IP の回数の制限 (#239)", () => {
-  const join = (userId: string, clientIp: string) =>
-    identityRouter.createCaller({ userId, clientIp } as never).joinByInviteCode({ inviteCode: "ABCDEFGH" })
+  // createContext と同じく、ヘッダから取ったキーを context に入れる
+  const join = (userId: string, ip: string) =>
+    identityRouter
+      .createCaller({ userId, clientIp: clientIpKey(new Headers({ "x-real-ip": ip })) } as never)
+      .joinByInviteCode({ inviteCode: "ABCDEFGH" })
 
   it("同じ IP から別々のユーザーで 1 時間に 30 回を超えると、コードを調べずユーザーの試行も記録せずに断る", async () => {
     repo.recordInviteCodeAttempt.mockResolvedValue(1)

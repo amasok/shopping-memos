@@ -208,7 +208,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
     })
 
     it("IPv6 は /64 にまとめて残す", async () => {
-      const { clientIpKey } = await import("../ip")
+      const { clientIpKey } = await import("@/infrastructure/http/clientIp")
       const ip = "2001:db8:61:1:aaaa:bbbb:cccc:dddd"
       const { userId } = await setup({ ip }).login()
       const [row] = await historyOf(userId)

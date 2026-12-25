@@ -1,9 +1,9 @@
 import { APIError } from "better-auth/api"
+import { clientIpForTurnstile, clientIpKey } from "@/infrastructure/http/clientIp"
 import { requiresChallenge } from "@/modules/identity/domain/services/otpAbusePolicy"
 import type { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./authPaths"
 import { badRequest, replaceBody } from "./hookRequest"
-import { clientIpForTurnstile, clientIpKey } from "./ip"
 import { readOtpEmail } from "./otpEmail"
 
 /**

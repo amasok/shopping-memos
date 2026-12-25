@@ -1,7 +1,7 @@
 import { sendGroupInviteMail } from "@/infrastructure/auth/groupInviteMail"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { UNKNOWN_IP } from "@/infrastructure/http/clientIp"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { GroupInviteService } from "@/modules/e2ee/application/services/GroupInviteService"
 import { GroupQrService } from "@/modules/e2ee/application/services/GroupQrService"
@@ -51,7 +51,7 @@ export const groupInvitesRouter = router({
     .use(rateLimit(policies.groupInvite, "user"))
     .input(inviteByEmailInputSchema)
     .mutation(({ input, ctx }) => {
-      return inviteService.invite(ctx.userId, input, toRateLimitKey(ctx.clientIp ?? "unknown"))
+      return inviteService.invite(ctx.userId, input, ctx.clientIp ?? UNKNOWN_IP)
     }),
 
   /** 有効な招待の一覧（オーナーだけ） */
