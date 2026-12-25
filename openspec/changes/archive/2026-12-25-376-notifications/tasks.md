@@ -37,5 +37,5 @@
 - [x] 3.5 端末の購読・付け替え・後始末を作る（「ログアウトした端末に届かない」「ログアウトせずに別の人がログインしたら前の人に届かない」「ログインし直しても届き続ける」「購読が消えていたら次の起動で直る」）。後始末と起動時の確かめのどちらが先でも、前の人の登録が消えることも見る
 - [x] 3.6 設定の「通知」とホームの案内を作る（「オンにすると登録される」「開いただけでは許可を求めない」「オフにするとその端末だけに届かなくなる」「断った端末には戻し方が出る」「iPhone のブラウザではホーム画面への追加を案内する」「登録に失敗したらオフに戻る」「案内は 1 度だけ出る」）
 - [x] 3.7 プライバシーポリシーのプッシュの分（「配信のサービスを通ることが書いてある」）。`.env.example`・`rollback.md`・`encryption-keys.md` に、鍵の作り方・止め方・替えたときのことを書く
-- [ ] 3.8 Production と Preview に別々の VAPID の鍵を置き、Preview で、Android と PC の Chrome に届くこと・押して開くこと・ログアウトで止まることを手で確かめる
-- [ ] 3.9 `npm run lint`・`typecheck`・`test:run`・`build`・`spec:validate` と、関係する `test:db`・E2E（settings・login・notifications）・`test:e2e:sw-lifecycle` を通す
+- [x] 3.8 Production と Preview に別々の VAPID の鍵を置き、Preview で、Android と PC の Chrome に届くこと・押して開くこと・ログアウトで止まることを手で確かめる
+- [x] 3.9 `npm run lint`・`typecheck`・`test:run`・`build`・`spec:validate` と、関係する `test:db`・E2E（settings・login・notifications）・`test:e2e:sw-lifecycle` を通す

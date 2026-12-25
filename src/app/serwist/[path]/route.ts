@@ -17,4 +17,9 @@ export const { dynamic, dynamicParams, revalidate, generateStaticParams, GET } =
       ? []
       : APP_SHELL_URLS.map((url) => ({ url, revision })),
     useNativeEsbuild: true,
+    // SW は Next.js とは別に esbuild で組み立てるので、next.config.ts の env は入らない。SW に process はなく、
+    // 埋め込まないと読んだところで止まる。SW で使う環境変数を足したら、ここにも足す
+    esbuildOptions: {
+      define: { "process.env.NEXT_PUBLIC_APP_ENV": JSON.stringify(process.env.NEXT_PUBLIC_APP_ENV ?? "") },
+    },
   })
