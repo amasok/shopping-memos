@@ -3,7 +3,8 @@ import { sealChecked } from "@/modules/e2ee/application/client/groupHandover"
 import type { GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { decryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, E2EE_TABLE_OF, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
-import { E2EE_WRITE_REJECTIONS, parseE1Envelope } from "@/shared/schemas/e2ee"
+import { parseE1Envelope } from "@/shared/schemas/e2ee"
+import { PUSH_REJECTIONS, pushRejectionOf } from "@/shared/schemas/sync"
 import { needsCompoundBackfill } from "./backfillCompoundPatch"
 import { hasOutdatedValues, hasPlainValues, scopeOfOperation, type OperationScope } from "./personalValues"
 
@@ -228,7 +229,7 @@ export async function resealQueue(db: ShoppingMemosDB, keys: QueueKeys): Promise
         }
         if (!next) {
           const isLeft = scope.groupId !== undefined && !keys.groups!.isMember(scope.groupId) && !keys.groups!.isGone(scope.groupId)
-          const lastError = isLeft ? "forbidden" : E2EE_WRITE_REJECTIONS.groupKeyOutdated
+          const lastError = isLeft ? PUSH_REJECTIONS.forbidden : PUSH_REJECTIONS.groupKeyOutdated
           await db.syncQueue.update(op.id, { status: "failed", lastError })
           return
         }
@@ -271,17 +272,14 @@ export async function sealGroupQueue(db: ShoppingMemosDB, keys: QueueKeys): Prom
   }
 }
 
-const TO_WAIT = new Set<string>([E2EE_WRITE_REJECTIONS.groupKeyOutdated, E2EE_WRITE_REJECTIONS.plaintextRejected])
-
-/** 再送への答え（duplicate）は「rejected:<理由>」の形で届く */
-const reasonOf = (reason: string | undefined) => reason?.replace(/^rejected:/, "")
+const TO_WAIT = new Set<string>([PUSH_REJECTIONS.groupKeyOutdated, PUSH_REJECTIONS.plaintextRejected])
 
 /** グループの鍵の値（`e1.g`）を個人の行に書こうとして断られたか（グループが消えた後） */
 export const isGoneGroupRefusal = (op: SyncQueueItem, reason: string | undefined): boolean =>
-  reasonOf(reason) === E2EE_WRITE_REJECTIONS.keyOutdated && groupKeyIdsOf(op).length > 0
+  pushRejectionOf(reason) === PUSH_REJECTIONS.keyOutdated && groupKeyIdsOf(op).length > 0
 
 /** 先の操作が断られたせいかもしれない断り（作るはずのリストがまだない、など） */
-const TO_FOLLOW = new Set(["not_found", "invalid_reference"])
+const TO_FOLLOW = new Set<string>([PUSH_REJECTIONS.notFound, PUSH_REJECTIONS.invalidReference])
 
 /**
  * 1 回の push で断られた操作を、鍵が合わなかったもの（送れなかった変更にせず、鍵を待つ）と、ほかの断りに分ける。
@@ -291,7 +289,7 @@ const TO_FOLLOW = new Set(["not_found", "invalid_reference"])
 export function createRefusalSorter(db: ShoppingMemosDB) {
   const refusedLanes = new Set<string>()
   return async (op: SyncQueueItem, received: string | undefined): Promise<OperationScope | null> => {
-    const reason = reasonOf(received) ?? ""
+    const reason = pushRejectionOf(received) ?? ""
     const isGone = isGoneGroupRefusal(op, received)
     const isFollower = refusedLanes.size > 0 && TO_FOLLOW.has(reason)
     if (!isGone && !isFollower && !TO_WAIT.has(reason)) return null

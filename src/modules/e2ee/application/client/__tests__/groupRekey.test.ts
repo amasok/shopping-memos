@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
+import { serverError } from "@/test/trpcErrors"
 import { generateGroupKey, sealGroupKey, type GroupKey } from "../../../domain/crypto"
 import { JOIN_REQUEST_TTL_MS } from "../../../domain/groupInvite"
 import { IdentityNotReadyError, requestRekey } from "../groupInvites"
@@ -227,7 +228,7 @@ describe("渡し直しの申し込み", () => {
 
   it("サーバーが断ったら、送れていない申し込みの記録を残さない", async () => {
     await waiting()
-    send.mockRejectedValue(new Error(E2EE_ERRORS.groupNotMember))
+    send.mockRejectedValue(serverError(E2EE_ERRORS.groupNotMember, "FORBIDDEN"))
     await expect(ask()).rejects.toThrow(E2EE_ERRORS.groupNotMember)
     expect(requests()).toEqual([])
   })
@@ -245,7 +246,7 @@ describe("渡し直しの申し込み", () => {
   it("申し込み直しが断られても、前に送れた申し込みの記録は残す", async () => {
     await waiting()
     await ask()
-    send.mockRejectedValue(new Error(E2EE_ERRORS.groupNotMember))
+    send.mockRejectedValue(serverError(E2EE_ERRORS.groupNotMember, "FORBIDDEN"))
     await expect(ask()).rejects.toThrow()
     expect(requests()).toHaveLength(1)
   })
@@ -263,6 +264,13 @@ describe("渡し直しの申し込み", () => {
     send.mockRejectedValue(Object.assign(new Error("refused"), { data: { httpStatus } }))
     await expect(ask()).rejects.toThrow("refused")
     expect(requests()).toEqual([])
+  })
+
+  it("tRPC の形でない応答（手前の 403 など）は、サーバーが断ったとは数えず、記録を残す", async () => {
+    await waiting()
+    send.mockRejectedValue(Object.assign(new Error("Unexpected token <"), { meta: { response: { status: 403 } } }))
+    await expect(ask()).rejects.toThrow()
+    expect(requests()).toHaveLength(1)
   })
 
   it("サーバーの中の失敗（500）は、受け付けたか分からないので記録を残す", async () => {

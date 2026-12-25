@@ -4,7 +4,7 @@ import { useCallback, useRef } from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { trpc } from "@/infrastructure/trpc/client"
-import { codeOf } from "@/modules/e2ee/application/client/groupHandover"
+import { serverErrorCode } from "@/lib/trpcError"
 import { createNewGroup, type NewEncryptedGroup } from "@/modules/e2ee/application/client/newGroup"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
@@ -50,7 +50,7 @@ export function useCreateGroup(): (name: string) => Promise<void> {
           await groupKeyring?.refresh([input.encryption.groupId]).catch(() => {})
           return
         } catch (error) {
-          const code = codeOf(error)
+          const code = serverErrorCode(error)
           // サーバーが断ったと分かったものだけを捨てる（通信の失敗では、作れているかもしれない）
           if (code?.startsWith("E2EE_")) uncertain.current = null
           if (!PLAIN_ONLY.has(code)) throw error

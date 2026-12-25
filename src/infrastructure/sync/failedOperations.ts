@@ -3,8 +3,7 @@ import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, setMeta } from "@/lib/db/meta"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_TABLE_OF } from "@/modules/e2ee/domain/encryptedColumns"
-import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
-import type { SyncPushOperationType } from "@/shared/schemas/sync"
+import { PUSH_REJECTIONS, pushRejectionOf, type PushRejection, type SyncPushOperationType } from "@/shared/schemas/sync"
 import { TABLE_OF } from "./applyServerRows"
 import { scopeOfOperation } from "./personalValues"
 
@@ -33,33 +32,39 @@ const ACTION_TEXT: Record<SyncPushOperationType, string> = {
   revertHistory: "の取り消し",
 }
 
-const REASON_TEXT = new Map<string, string>(Object.entries({
-  forbidden: "権限がありません",
-  not_found: "ほかの端末で削除されています",
-  deleted: "ほかの端末で削除されています",
-  list_completed: "買い物が完了したリストです",
-  already_completed: "買い物が完了したリストです",
-  invalid_reference: "関係するデータが見つかりません",
-  invalid_patch: "内容が正しくありません",
-  [INVALID_INPUT_ERROR]: "内容が正しくありません",
-  // 暗号化した値の拒否（#299）
-  [E2EE_WRITE_REJECTIONS.keyOutdated]: "暗号化の鍵が新しくなりました。この変更は送れません",
-  [E2EE_WRITE_REJECTIONS.groupKeyOutdated]: "グループの暗号化の鍵が新しくなりました。この変更は送れません",
-  [E2EE_WRITE_REJECTIONS.notAllowedInGroup]: "グループのデータは暗号化して送れません",
-  [E2EE_WRITE_REJECTIONS.noKeys]: "暗号化の鍵が準備されていません",
-  [E2EE_WRITE_REJECTIONS.plaintextRejected]: "暗号化されていない変更は送れません",
-}))
-
 export const UNKNOWN_REASON_TEXT = "サーバーが受け付けませんでした"
 
+const REJECTION_TEXT: Record<PushRejection, string> = {
+  [PUSH_REJECTIONS.forbidden]: "権限がありません",
+  [PUSH_REJECTIONS.notFound]: "ほかの端末で削除されています",
+  [PUSH_REJECTIONS.listCompleted]: "買い物が完了したリストです",
+  [PUSH_REJECTIONS.invalidReference]: "関係するデータが見つかりません",
+  [PUSH_REJECTIONS.invalidPatch]: "内容が正しくありません",
+  [PUSH_REJECTIONS.idConflict]: UNKNOWN_REASON_TEXT,
+  [PUSH_REJECTIONS.opConflict]: UNKNOWN_REASON_TEXT,
+  // 暗号化した値の拒否（#299）
+  [PUSH_REJECTIONS.keyOutdated]: "暗号化の鍵が新しくなりました。この変更は送れません",
+  [PUSH_REJECTIONS.groupKeyOutdated]: "グループの暗号化の鍵が新しくなりました。この変更は送れません",
+  [PUSH_REJECTIONS.notAllowedInGroup]: "グループのデータは暗号化して送れません",
+  [PUSH_REJECTIONS.noKeys]: "暗号化の鍵が準備されていません",
+  [PUSH_REJECTIONS.plaintextRejected]: "暗号化されていない変更は送れません",
+}
+
+const REASON_TEXT = new Map<string, string>(
+  Object.entries({
+    ...REJECTION_TEXT,
+    [INVALID_INPUT_ERROR]: "内容が正しくありません",
+    // 今のサーバーは断りの理由にしないが、キューに残っているかもしれない
+    deleted: "ほかの端末で削除されています",
+    already_completed: "買い物が完了したリストです",
+  })
+)
+
 /**
- * lastError を固定の表で文言にする。lastError の文字列そのものは出さない。
- * duplicate の再送は「rejected:<理由>」の形で届くので、前の「rejected:」を外して引く
+ * lastError を固定の表で文言にする。lastError の文字列そのものは出さない
  */
 export function describeFailureReason(lastError: string | undefined): string {
-  if (!lastError) return UNKNOWN_REASON_TEXT
-  const key = lastError.startsWith("rejected:") ? lastError.slice("rejected:".length) : lastError
-  return REASON_TEXT.get(key) ?? UNKNOWN_REASON_TEXT
+  return REASON_TEXT.get(pushRejectionOf(lastError) ?? "") ?? UNKNOWN_REASON_TEXT
 }
 
 function nameOf(value: unknown): string | undefined {

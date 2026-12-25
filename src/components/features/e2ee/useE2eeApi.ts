@@ -111,11 +111,3 @@ export function useE2eeApi(userId: string | null) {
 }
 
 export type E2eeApi = ReturnType<typeof useE2eeApi>
-
-/** サーバーが返したエラーの符号（通信の失敗など、サーバーの答えでなければ null） */
-export function serverErrorCode(error: unknown): string | null {
-  const candidate = error as { message?: unknown; data?: { code?: unknown } | null } | null
-  if (!candidate?.data?.code) return null
-  if (candidate.data.code === "TOO_MANY_REQUESTS") return "TOO_MANY_REQUESTS"
-  return typeof candidate.message === "string" ? candidate.message : null
-}

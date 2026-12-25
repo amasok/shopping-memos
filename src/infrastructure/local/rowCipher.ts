@@ -154,14 +154,24 @@ async function openWith<T extends StoredRow>(
 
 const ownGroup = (row: object) => (row as { groupId?: string }).groupId
 
-/** リストの商品のグループを、親のリストで決める（親がなければ自分の groupId）。DB を読むので、解く前に呼ぶ */
+type GroupRow = { groupId?: string | null }
+
+/**
+ * リストの商品のグループの ID（個人の行なら空）。親のリストで決め、自分の groupId は、親が端末にないときだけ見る（サーバーと同じ）。
+ * どの鍵で読み書きするかを決めるので、親が個人のリストなら、自分の groupId があっても空にする
+ */
+export function entryGroupId(entry: GroupRow, list: GroupRow | undefined): string | undefined {
+  return (list ?? entry).groupId || undefined
+}
+
+/** リストの商品のグループを、親のリストで決める（entryGroupId）。DB を読むので、解く前に呼ぶ */
 export async function entryGroups(
   db: ShoppingMemosDB,
   entries: readonly { listId: string }[]
-): Promise<GroupOf<{ listId: string }>> {
+): Promise<GroupOf<{ listId: string } & GroupRow>> {
   const lists = await db.lists.bulkGet([...new Set(entries.map((entry) => entry.listId))])
   const listOf = new Map(lists.flatMap((list) => (list ? [[list.id, list] as const] : [])))
-  return (entry) => ownGroup(listOf.get(entry.listId) ?? entry)
+  return (entry) => entryGroupId(entry, listOf.get(entry.listId))
 }
 
 /**

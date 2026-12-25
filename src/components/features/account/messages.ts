@@ -1,6 +1,6 @@
 import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
-import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
 import { formatJstMonthDay } from "@/lib/format"
+import { serverErrorCode } from "@/lib/trpcError"
 import { ACCOUNT_DELETION_ERRORS } from "@/shared/schemas/accountDeletion"
 
 /** 退会の画面の文言（#360。design-ui.md の承認済みの文） */

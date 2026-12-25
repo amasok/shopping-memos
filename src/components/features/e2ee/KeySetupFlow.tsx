@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { authClient } from "@/infrastructure/auth/client"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { serverErrorCode } from "@/lib/trpcError"
 import { prepareIdentityInBackground } from "@/modules/e2ee/application/client/identityRegistration"
 import { createKeySet, type OpenedKeys, type PasskeyPrf } from "@/modules/e2ee/application/client/keyOperations"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
@@ -17,7 +18,7 @@ import { E2EE_ERRORS, SESSION_USER_CHANGED, type E2eeSetupInput } from "@/shared
 import { ErrorText, KeyDialog, LossWarning, SettingsLink, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "./messages"
 import { RecoveryKeyConfirm, RecoveryKeyDisplay } from "./RecoveryKeySteps"
-import { serverErrorCode, type E2eeApi, type KeySet } from "./useE2eeApi"
+import type { E2eeApi, KeySet } from "./useE2eeApi"
 
 /**
  * intro 説明 → recovery 復旧キー → confirm 控えの確かめ → passkey パスキーで開けるようにする → saving 送信 → done。

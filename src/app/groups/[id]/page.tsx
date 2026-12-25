@@ -23,7 +23,7 @@ import { useToast } from "@/contexts/ToastContext"
 import { type GroupMember } from "@/lib/db"
 import { trpc } from "@/infrastructure/trpc/client"
 import { useGroup } from "@/hooks/data"
-import { codeOf } from "@/modules/e2ee/application/client/groupHandover"
+import { isTrpcCode, serverErrorCode } from "@/lib/trpcError"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import {
@@ -49,8 +49,6 @@ type Handover = "closed" | "open" | "required"
 /** サーバーからの型は user オブジェクトにネストされている */
 const memberNameOf = (member: GroupMember | { user: { name: string } }) =>
   "user" in member ? member.user.name : member.userName
-
-const isConflict = (error: unknown) => (error as { data?: { code?: unknown } | null } | null)?.data?.code === "CONFLICT"
 
 export default function GroupDetailPage() {
   const params = useParams()
@@ -118,7 +116,7 @@ export default function GroupDetailPage() {
       try {
         await send()
       } catch (error) {
-        if (!isConflict(error)) throw error
+        if (!isTrpcCode(error, "CONFLICT")) throw error
         // 切り替えか鍵の入れ替えを、この端末がまだ知らなかった。鍵を受け取ってから 1 回だけ送り直す
         await syncNow()
         await send()
@@ -144,7 +142,7 @@ export default function GroupDetailPage() {
       router.push("/groups")
       return true
     } catch (error) {
-      if (codeOf(error) === E2EE_ERRORS.groupDeleteLosesData) {
+      if (serverErrorCode(error) === E2EE_ERRORS.groupDeleteLosesData) {
         // 鍵待ちのオーナー。失うものを示して、もう一度確かめる（#300）
         setLosesData(true)
         return false
@@ -183,7 +181,7 @@ export default function GroupDetailPage() {
       return true
     } catch (error) {
       console.error("Failed to leave group:", error)
-      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+      if (serverErrorCode(error) === E2EE_ERRORS.groupLastKeyHolder) {
         // 自分が、鍵を持つ最後の人。渡すまで抜けられないので、渡し方の案内を開く
         showToast({ tone: "error", message: "先に、ほかのメンバーに鍵を渡してください" })
         setShowLeaveConfirm(false)
@@ -203,7 +201,7 @@ export default function GroupDetailPage() {
       return true
     } catch (error) {
       console.error("Failed to remove member:", error)
-      if (codeOf(error) === E2EE_ERRORS.groupLastKeyHolder) {
+      if (serverErrorCode(error) === E2EE_ERRORS.groupLastKeyHolder) {
         // 外そうとした人が、鍵を持つ最後の人。自分は鍵待ちなので、先にその人から渡してもらう
         showToast({
           tone: "error",

@@ -3,6 +3,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { getMeta, setMeta } from "@/lib/db/meta"
+import { LocalSyncError } from "@/lib/trpcError"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { applyServerChanges } from "../applyServerRows"
@@ -209,6 +210,17 @@ describe("SyncEngine.push", () => {
     expect((await queue()).map((q) => [q.id, q.status])).toEqual([[uuid(2), "pending"]])
     expect(timers.map((t) => t.ms)).toEqual([2000])
     expect(instance.getState().isOnline).toBe(true)
+  })
+
+  it.each([
+    ["端末の中の失敗（LocalSyncError）", new LocalSyncError("stalled"), true],
+    ["応答のない失敗", new TypeError("Failed to fetch"), false],
+    ["サーバーの中の失敗（500）", trpcError("INTERNAL_SERVER_ERROR", 500), true],
+  ])("%s は再試行し、オフラインと数えるのは応答のないときだけ", async (_name, error, isOnline) => {
+    const { instance } = engine({ transport: { push: vi.fn(applyAll), pull: vi.fn().mockRejectedValue(error) } })
+    await instance.sync()
+    expect(timers.map((t) => t.ms)).toEqual([2000])
+    expect(instance.getState().isOnline).toBe(isOnline)
   })
 
   it("送信中に積まれた変更は、送信中の操作にまとめず別に送る", async () => {
