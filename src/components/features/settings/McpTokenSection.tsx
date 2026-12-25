@@ -13,7 +13,14 @@ import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { MAX_MCP_TOKENS, MCP_SCOPES } from "@/shared/schemas/mcpTokens"
 import { McpIssueDialog } from "./McpIssueDialog"
 import { MCP_MESSAGES, MCP_SCOPE_LABELS } from "./mcpMessages"
-import { useMcpTokens, useMcpTokensApi, type McpTokenItem, type McpTokenList } from "./useMcpTokens"
+import {
+  hadNothingToShow,
+  hasNothingToShow,
+  useMcpTokens,
+  useMcpTokensApi,
+  type McpTokenItem,
+  type McpTokenList,
+} from "./useMcpTokens"
 
 const ONLINE_HINT_ID = "mcp-online-only-hint"
 const ISSUE_HINT_ID = "mcp-issue-hint"
@@ -27,22 +34,53 @@ const scopesOf = ({ scopes }: McpTokenItem) =>
 /**
  * 設定画面の「外部のエージェント」の欄（#304。ログイン中だけ）。
  * サーバーのスイッチが off なら発行は出さず、残っているトークンの一覧と取り消しだけを出す。それもなければ何も出さない。
- * 一度も読めていない間は、off かもしれないので、失敗しても何も出さない（画面に戻ると読み直す）。前に読めた一覧は出し続ける
+ * 最初の読み込みに失敗したら、トークンを取り消したい人が気づけるよう、失敗とやり直しを出す。
+ * スイッチの状態も同じ読み込みで得るので off かは分からないが、前に読めたときに出すものがなかった端末では出さない
+ * （使っていない人に、通信が悪いたびに見せないため）。読めた後の読み直しの失敗では、前に読めた一覧を出し続ける
  */
 export function McpTokenSection() {
   const { user, status } = useAuth()
   const userId = status === "authenticated" ? (user?.id ?? null) : null
-  const { data } = useMcpTokens(userId)
-  if (userId === null || data === undefined) return null
-  if (!data.serverOn && data.tokens.length === 0) return null
+  const { data, errorUpdateCount, isFetching, refetch } = useMcpTokens(userId)
+  if (userId === null) return null
+  // やり直しの間は isError が false に戻るので、失敗した回数で見る
+  const isUnread = data === undefined
+  if (isUnread ? errorUpdateCount === 0 || hadNothingToShow(userId) : hasNothingToShow(data)) return null
   return (
     <div className="rounded-xl bg-card p-4 shadow-sm" data-testid="mcp-section">
       <div className="flex items-center gap-2">
         <Bot className="h-5 w-5" style={{ color: "var(--theme-primary)" }} />
         <h2 className="font-semibold text-gray-900">外部のエージェント</h2>
       </div>
-      <McpTokenContent key={userId} userId={userId} data={data} />
+      {isUnread ? (
+        <LoadFailed isRetrying={isFetching} onRetry={() => void refetch()} />
+      ) : (
+        <McpTokenContent key={userId} userId={userId} data={data} />
+      )}
     </div>
+  )
+}
+
+function LoadFailed({ isRetrying, onRetry }: { isRetrying: boolean; onRetry: () => void }) {
+  const onlineOnly = useOnlineOnly()
+  return (
+    <>
+      <OnlineOnlyHint id={ONLINE_HINT_ID} hint={onlineOnly.hint} className="mt-2" />
+      <p role="alert" className="mt-3 text-sm leading-relaxed text-gray-700" data-testid="mcp-load-error">
+        {MCP_MESSAGES.listFailed}
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="mt-2 min-h-11"
+        disabled={onlineOnly.disabled || isRetrying}
+        aria-describedby={onlineOnly.disabled ? ONLINE_HINT_ID : undefined}
+        onClick={onRetry}
+        data-testid="mcp-load-retry"
+      >
+        {isRetrying ? "読み込んでいます" : "もう一度試す"}
+      </Button>
+    </>
   )
 }
 

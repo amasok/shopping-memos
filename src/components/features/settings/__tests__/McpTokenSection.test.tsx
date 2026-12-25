@@ -142,6 +142,7 @@ async function deviceStorage(): Promise<string> {
 beforeAll(polyfillDialog)
 beforeEach(() => {
   server.reset()
+  localStorage.clear()
   state.disabled = false
   state.keySetFails = false
   state.retireStatus = null
@@ -458,15 +459,65 @@ describe("一覧と取り消し", () => {
 
   const listState = () => queryClient.getQueryCache().getAll()[0]?.state
 
-  it("一度も読めていなければ、失敗しても欄もエラーも出さず、読み直せたら出す", async () => {
-    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
-    rows = [row("Muse")]
+  /** 画面を閉じ、読み込んだものを捨てて開き直す */
+  async function reopen() {
+    cleanup()
+    queryClient.clear()
     await renderSection()
+  }
+
+  it("止めているときの最初の読み込みに失敗しても、失敗を知らせ、やり直すと取り消せる", async () => {
+    serverOn = false
+    rows = [row("Muse")]
+    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await renderSection()
+    expect(await screen.findByTestId("mcp-load-error")).toHaveTextContent("状態を読み込めませんでした")
+    expect(screen.queryByTestId("mcp-issue-open")).toBeNull()
+    await click("mcp-load-retry")
+    await click("mcp-token-revoke")
+    expect(screen.queryByTestId("mcp-load-error")).toBeNull()
+    await click("mcp-revoke-confirm")
+    expect(revoke).toHaveBeenCalledTimes(1)
+  })
+
+  it("やり直しの間は欄を消さずに押せなくし、また失敗したらもう一度押せる", async () => {
+    let fail!: () => void
+    list
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = () => reject(new TypeError("Failed to fetch")))))
+    await renderSection()
+    await click("mcp-load-retry")
+    await waitFor(() => expect(screen.getByTestId("mcp-load-retry")).toBeDisabled())
+    expect(screen.getByTestId("mcp-load-error")).toBeInTheDocument()
+    await act(async () => fail())
+    await waitFor(() => expect(screen.getByTestId("mcp-load-retry")).toBeEnabled())
+  })
+
+  it("オフラインでは、やり直しも押せない", async () => {
+    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    state.disabled = true
+    await renderSection()
+    const retry = await screen.findByTestId("mcp-load-retry")
+    expect(retry).toBeDisabled()
+    expect(retry).toHaveAccessibleDescription("オンラインのときに使えます")
+  })
+
+  it("前に読めたときに出すものがなかった端末では、読み込みに失敗しても何も出さない", async () => {
+    serverOn = false
+    await renderSection()
+    await waitFor(() => expect(listState()?.status).toBe("success"))
+    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await reopen()
     await waitFor(() => expect(listState()?.status).toBe("error"))
-    expect(screen.queryByTestId("mcp-section")).toBeNull()
     expect(document.body).toHaveTextContent(/^$/)
-    await act(() => queryClient.invalidateQueries())
-    expect(await screen.findByTestId("mcp-token-item")).toHaveTextContent("Muse")
+
+    // 機能が始まって一度読めたら、次の失敗からは知らせる
+    serverOn = true
+    await reopen()
+    await screen.findByTestId("mcp-section")
+    list.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    await reopen()
+    expect(await screen.findByTestId("mcp-load-error")).toBeInTheDocument()
   })
 
   it("止めているときに読み直しが失敗しても、前に読めたトークンは取り消せる", async () => {
