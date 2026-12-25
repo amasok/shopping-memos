@@ -30,6 +30,7 @@
   "dependencies": {
     "@better-auth/core": "1.7.25",
     "@better-auth/passkey": "1.7.25",
+    "@modelcontextprotocol/server": "2.6.0",
     "@tanstack/react-query": "^5.108.4",
     "@trpc/client": "^11.36.3",
     "@trpc/react-query": "^11.36.3",
@@ -54,6 +55,7 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.3.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "@playwright/test": "1.65.2",
     "@serwist/turbopack": "^9.6.0",
     "@tailwindcss/postcss": "^4.3.5",

@@ -29,9 +29,9 @@ export function deviceCopyAad(userId: string): Bytes {
 /** 包みの持ち主・包む鍵・中身 */
 export interface WrapContext {
   userId: string
-  /** 包む鍵の種類（passkey・recovery・account） */
+  /** 包む鍵の種類（passkey・recovery・account・mcp） */
   kind: string
-  /** credentialId・`recovery`・`account` */
+  /** credentialId・`recovery`・`account`・外部のエージェントのトークンの ID */
   ref: string
   /** 中身（account = AK、data = DK） */
   target: string

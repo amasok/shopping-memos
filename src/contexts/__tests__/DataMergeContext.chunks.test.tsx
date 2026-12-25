@@ -54,8 +54,8 @@ vi.mock("@/lib/db/guestData", async (importOriginal) => ({
 }))
 
 import { DataMergeProvider, useDataMerge } from "../DataMergeContext"
-import { MERGE_LIMITS, syncMergeStrictInputSchema } from "@/shared/schemas/sync"
-import { REQUEST_LIMITS } from "@/shared/schemas/limits"
+import { MERGE_TIMED_OUT, syncMergeStrictInputSchema } from "@/shared/schemas/sync"
+import { MERGE_SEND_LIMITS, REQUEST_LIMITS } from "@/shared/schemas/limits"
 
 const NOW = new Date("2026-03-01T09:00:00Z")
 const MERGE_KEY = "data-merge-completed-user-1"
@@ -119,7 +119,7 @@ beforeEach(() => {
 describe("DataMergeContext の分割送信 (#116)", () => {
   it("件数の上限を超えるゲストデータを、上限以内に分けて全件送り、最後に完了の印を付ける", async () => {
     state.tags = Array.from({ length: 3 }, (_, i) => tag(i))
-    state.items = Array.from({ length: MERGE_LIMITS.items * 2 + 5 }, (_, i) => item(i))
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items * 2 + 5 }, (_, i) => item(i))
 
     renderProvider()
     await waitFor(() => expect(reload).toHaveBeenCalled())
@@ -138,7 +138,8 @@ describe("DataMergeContext の分割送信 (#116)", () => {
 
   it("1 回のリクエストの大きさがボディの上限を超えない", async () => {
     // 1 件約 6KB × 1000 件 ≒ 6MB（4MB の上限を超える）
-    state.items = Array.from({ length: MERGE_LIMITS.items }, (_, i) => item(i, "あ".repeat(2000)))
+    const count = 1000
+    state.items = Array.from({ length: count }, (_, i) => item(i, "あ".repeat(2000)))
 
     renderProvider()
     await waitFor(() => expect(reload).toHaveBeenCalled())
@@ -148,11 +149,31 @@ describe("DataMergeContext の分割送信 (#116)", () => {
     for (const payload of payloads) {
       expect(new TextEncoder().encode(JSON.stringify(payload)).length).toBeLessThan(REQUEST_LIMITS.mergeBodyBytes)
     }
-    expect(sentIds("items")).toHaveLength(MERGE_LIMITS.items)
+    expect(sentIds("items")).toHaveLength(count)
+  })
+
+  it("サーバーが時間切れで取り消したら、ゲストのデータを消さず、分かる文を出し、再試行で全件を同じ ID で送り直す（#404）", async () => {
+    guestData.applyMergeOutcome.mockClear()
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items + 1 }, (_, i) => item(i))
+    state.mutateAsync
+      .mockResolvedValueOnce(ok())
+      .mockRejectedValueOnce(Object.assign(new Error(MERGE_TIMED_OUT), { data: { code: "SERVICE_UNAVAILABLE" } }))
+
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("error")).toHaveTextContent(/^時間がかかりすぎたため/))
+    expect(screen.getByTestId("error")).not.toHaveTextContent(MERGE_TIMED_OUT)
+    expect(guestData.applyMergeOutcome).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MERGE_KEY)).toBeNull()
+
+    state.mutateAsync.mockClear()
+    fireEvent.click(screen.getByText("retry"))
+    await waitFor(() => expect(reload).toHaveBeenCalled())
+    expect(sentIds("items")).toEqual((state.items as Array<{ id: string }>).map((i) => i.id))
+    expect(guestData.applyMergeOutcome).toHaveBeenCalledTimes(1)
   })
 
   it("取り込めなかった件数は、各リクエストの notImportedCount の合計を保存する", async () => {
-    state.items = Array.from({ length: MERGE_LIMITS.items + 1 }, (_, i) => item(i))
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items + 1 }, (_, i) => item(i))
     state.mutateAsync.mockResolvedValueOnce(ok(2)).mockResolvedValueOnce(ok(1))
 
     renderProvider()
@@ -163,7 +184,7 @@ describe("DataMergeContext の分割送信 (#116)", () => {
   })
 
   it("途中で失敗したら完了の印を付けず、再試行で最後まで送ると完了する（件数は再試行の分だけを数える）", async () => {
-    state.items = Array.from({ length: MERGE_LIMITS.items * 2 + 1 }, (_, i) => item(i))
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items * 2 + 1 }, (_, i) => item(i))
     state.mutateAsync
       .mockResolvedValueOnce(ok(1)) // 1 回目: 1 つ目は成功
       .mockRejectedValueOnce(new Error("network error")) // 1 回目: 2 つ目で失敗
@@ -188,8 +209,8 @@ describe("DataMergeContext の分割送信 (#116)", () => {
   it("前のリクエストで付け替えられたタグの ID を、後から送るアイテムの tagIds に反映する", async () => {
     const guestTag = tag(0)
     state.tags = [guestTag]
-    // 1 つ目のリクエストにタグと 1000 件のアイテム、2 つ目に残りのアイテムが入る
-    state.items = Array.from({ length: MERGE_LIMITS.items + 1 }, (_, i) => ({ ...item(i), tagIds: [guestTag.id] }))
+    // 1 つ目のリクエストにタグと 1 回分のアイテム、2 つ目に残りのアイテムが入る
+    state.items = Array.from({ length: MERGE_SEND_LIMITS.items + 1 }, (_, i) => ({ ...item(i), tagIds: [guestTag.id] }))
     state.mutateAsync
       .mockResolvedValueOnce({
         ...ok(),

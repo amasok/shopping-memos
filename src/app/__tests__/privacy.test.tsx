@@ -59,14 +59,45 @@ describe("プライバシーの説明", () => {
   })
 
   // Scenario: プライバシーポリシーにお知らせの記録が出る（#376）
-  it("お知らせの記録の中身・残す期間・名前を入れないことが書いてあり、まだないプッシュ通知のことは書かない", () => {
+  it("お知らせの記録の中身・残す期間・名前を入れないことが書いてある", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent(
       "お知らせの記録：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時"
     )
     expect(container).toHaveTextContent("お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します")
     expect(container).toHaveTextContent("グループや人の名前は入れません")
-    expect(container).not.toHaveTextContent("プッシュ")
+  })
+
+  // Scenario: 配信のサービスを通ることが書いてある（#376）
+  it("プッシュ通知の宛先の保存と消す時期・配信のサービスを通ること・名前を入れないことが書いてある", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent("プッシュ通知の宛先：通知をオンにした端末の、ブラウザが発行する宛先と鍵")
+    expect(container).toHaveTextContent(
+      "お使いのブラウザの会社（Google・Apple・Mozilla・Microsoft など）の配信のサービスを通ります"
+    )
+    expect(container).toHaveTextContent("中身は暗号化していて、配信の会社には読めません")
+    expect(container).toHaveTextContent("グループ・人・商品の名前は、通知に入れません")
+    expect(container).toHaveTextContent(
+      "通知の宛先は、暗号化して保存し、通知をオフにするか、ログアウトするか、ログインの期限が切れたときに使うのをやめ、削除します"
+    )
+  })
+
+  // Scenario: ポリシーで外部のエージェントの扱いが分かる（#304）
+  it("外部のエージェントをつないだときに、だれが何を読めるかと、止め方が書いてある", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-agents")
+    expect(section).toHaveTextContent("トークンを発行した人だけの機能です。発行しなければ、個人のデータの扱いは変わりません")
+    expect(section).toHaveTextContent("同じグループのほかのメンバーが発行したときも同じで、あなたがグループに書いたものも含みます")
+    expect(section).toHaveTextContent("呼び出すたびに、その間だけ、届いたトークンで暗号化の鍵を開き、個人のデータを読める状態になります")
+    expect(section).toHaveTextContent("エージェントの会社：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります")
+    expect(section).toHaveTextContent("預ける鍵の仕組みではグループのデータも開けるため")
+    expect(section).toHaveTextContent("設定画面の「外部のエージェント」でトークンを取り消してください")
+    expect(section).toHaveTextContent("ログアウトしただけでは止まりません")
+    // 「共有しません」と「サーバーでは読めなくなります」の例外だとわかる
+    expect(container).toHaveTextContent("ユーザーが外部のエージェントをつないだ場合の、エージェントが見た商品")
+    expect(screen.getByTestId("privacy-encryption")).toHaveTextContent(
+      "外部のエージェントをつないだ場合だけは、エージェントが呼び出している間、サーバーが鍵を開きます"
+    )
   })
 
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {

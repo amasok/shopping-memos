@@ -8,6 +8,7 @@ import {
   e2eeKeySets,
   e2eeKeyWraps,
   groupJoinRequests,
+  mcpTokens,
   passkeys,
   syncOperations,
   users,
@@ -261,6 +262,8 @@ class LockedDrizzleKeySet implements LockedKeySet {
     await this.tx.delete(e2eeIdentityKeys).where(eq(e2eeIdentityKeys.userId, this.userId))
     await this.tx.delete(e2eeGroupKeyWraps).where(eq(e2eeGroupKeyWraps.userId, this.userId))
     await this.tx.delete(groupJoinRequests).where(eq(groupJoinRequests.userId, this.userId))
+    // 外部のエージェントのトークンは、前の DK を包んでいる。サーバーでは包み直せないので、どの環境のものも消す（#304）
+    await this.tx.delete(mcpTokens).where(eq(mcpTokens.userId, this.userId))
     await this.updateKeySet({
       generation,
       authKeyHash: null,

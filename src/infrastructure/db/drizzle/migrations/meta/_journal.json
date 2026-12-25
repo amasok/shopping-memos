@@ -134,6 +134,20 @@
       "when": 1798106738755,
       "tag": "0018_376_notifications_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798114548420,
+      "tag": "0019_376_push_subscriptions_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798137259560,
+      "tag": "0020_304_mcp_tokens_expand",
+      "breakpoints": true
     }
   ]
 }

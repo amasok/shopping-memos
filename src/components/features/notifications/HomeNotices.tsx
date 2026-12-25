@@ -6,6 +6,7 @@ import { noticeKey, useNotifications, type NoticeItem } from "@/contexts/Notific
 import { useToast } from "@/contexts/ToastContext"
 import { findGroupName } from "./messages"
 import { NoticeRow } from "./NoticeRow"
+import { PushGuide } from "./PushGuide"
 
 /** ホームに出す件数。残りは一覧で見る */
 const MAX_HOME_NOTICES = 3
@@ -55,6 +56,7 @@ export function HomeNotices({ groups }: { groups: readonly { id: string; name: s
           ほか {restCount} 件を見る
         </Link>
       )}
+      <PushGuide />
     </section>
   )
 }

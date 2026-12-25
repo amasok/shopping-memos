@@ -42,7 +42,7 @@
 - **復旧キー**: 16 バイトの乱数と、打ち間違いを見つける 2 バイト（SHA-256 の先頭）を Crockford の base32 にして、4 文字ずつ区切って見せる。端末にもサーバーにも置かない（包みだけを置く）。作り直すと古い復旧キーの包みを消す
 - **サーバーの表**（expand。`src/infrastructure/db/drizzle/schema.ts`）
   - `e2ee_key_sets`: `user_id`（主キー、users を cascade）・`generation`・`auth_key_hash`（下の「鍵を持つことの証し」）・`created_at`・`encryption_started_at`・`migrated_at`（どちらも NULL 可。design-migration.md）・`reset_requested_at`・`reset_execute_after`・`reset_cancelled_at`（作り直しの申し込み。design-recovery.md）
-  - `e2ee_key_wraps`: `id`・`user_id`・`kind`（`passkey`・`recovery`・`account`。#304 で `mcp`）・`ref`（credentialId・`recovery`・`account`・トークンの ID）・`target`（`account`・`data`）・`target_version`・`wrapped`（`w1.`、512 文字まで）・`created_at`・`deleted_at`（論理削除。30 日残す）。一意は、消していない行の (`user_id`, `kind`, `ref`, `target`, `target_version`)
+  - `e2ee_key_wraps`: `id`・`user_id`・`kind`（`passkey`・`recovery`・`account`）・`ref`（credentialId・`recovery`・`account`）・`target`（`account`・`data`）・`target_version`・`wrapped`（`w1.`、512 文字まで）・`created_at`・`deleted_at`（論理削除。30 日残す）。一意は、消していない行の (`user_id`, `kind`, `ref`, `target`, `target_version`)
   - `account` の種類は「AK から導いた wrapKey で包んだ DK」。サーバーには `w1.` の包みしかなく、どの鍵も読めない。包みは秘密ではないが、自分の分だけを返す
 - **AK から導く鍵**: AK そのものは暗号の処理（AES-GCM の鍵）に直接使わず、HKDF の入力にだけ使う。DK（と、#300 の利用者の秘密鍵）を包む鍵は `wrapKey = HKDF(AK, info = "shopping-memos/e2ee/wrap/v1", salt = 利用者 ID)`。用途ごとに鍵を分け、同じ鍵を 2 つの用途に使わない
 - **鍵を持つことの証し（authKey）**: `authKey = HKDF(AK, info = "shopping-memos/e2ee/auth/v1", salt = 利用者 ID)`。サーバーには `SHA-256(authKey)` だけを置き、比べるときは定数時間で比べる（`crypto.timingSafeEqual`）。`authKey` は要求のログ・エラーの文言・Sentry などに出さない（tRPC の入力のログから外す）。包みの追加・差し替え・削除（パスキーの削除に伴うものを除く）は、要求に `authKey` を入れたときだけ受け付ける。サーバーは包みの中身を確かめられないので、メールを読めるだけの人やバグのある端末が、正しい包みを壊れた値に差し替えたり消したりして、利用者に鍵をなくさせないため（design-recovery.md）
@@ -56,7 +56,8 @@
 - グループを消すと行の `group_id` が NULL になる（`onDelete: set null`）。その行は個人の行として扱い、平文なら移行の対象になる（design-migration.md の「移行の対象」）。#300 の後は、グループの鍵で書いた値を個人の鍵で書き直す手順が要る（#300 で決める）
 
 ### #304 への広げ方
-- MCP のトークン T（32 バイトの乱数）を端末で作り、`KEK(mcp) = HKDF(T, info = ".../mcp/v1", salt = トークンの ID)` で **DK** を包んで `e2ee_key_wraps`（`kind = mcp`、`ref = トークンの ID`、`target = data`）に置く。サーバーは T のハッシュだけを持つ
+- MCP のトークン T（32 バイトの乱数）を端末で作り、`KEK(mcp) = HKDF(T, info = ".../mcp/v1", salt = トークンの ID)` で **DK** を包む（AAD は `kind = mcp`、`ref = トークンの ID`、`target = data`）。サーバーは T から導いた証しの値のハッシュだけを持つ
+- **置き場所は、はじめの案の `e2ee_key_wraps` から、#304 の表 `mcp_tokens` に変わった**。`e2ee_key_wraps` の包みは消しても 30 日残り、本人の全端末に返るが、MCP の包みは取り消したらすぐ消し、端末に返さないため（`openspec/changes/304-mcp-server/design.md` の D2）
 - MCP の要求の間だけ、サーバーが T から KEK を導いて DK を解き、`domain/crypto` の同じ関数（WebCrypto。Node でも動く）で値を読み書きする。AAD の作り方も同じ関数を使う
 - トークンを失効したら、その包みを消す。DK の版を上げたら（世代の更新を含む）、MCP の包みはすべて消し、作り直してもらう（T をどこにも置かないので、包み直せない）
 - MCP を有効にした利用者は、MCP の要求の間だけ、サーバーで DK が解かれ、中身が平文になる。この間は E2EE の約束（サーバーでは読めない）が弱まる。そのことを #304 の設定画面の説明と文書に書く（#304 で扱う。12/20 の決定どおり）

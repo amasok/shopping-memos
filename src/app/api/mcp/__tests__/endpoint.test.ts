@@ -1,0 +1,399 @@
+// @vitest-environment node
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { encryptValue } from "@/modules/e2ee/domain/crypto"
+import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
+import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
+import type { McpItemPage } from "@/modules/mcp/domain/repositories/McpItemReader"
+import type { McpTokenRecord } from "@/modules/mcp/domain/repositories/McpTokenRepository"
+import { callTool, mcpRequest, prepareMcpToken } from "@/test/mcpToken"
+import { createMcpEndpoint, type McpLogEntry } from "../endpoint"
+
+/** `/api/mcp` の入口（#304）。DB は偽物で、SDK・鍵・道具は本物を使う */
+const NOW = new Date("2026-12-25T00:00:00Z")
+const USER = "11111111-1111-4111-8111-111111111111"
+const ITEM_ID = "22222222-2222-4222-8222-222222222222"
+const SECRET_NAME = "ひみつの商品"
+const LIST = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }
+const pass = { check: async () => ({ ok: true, retryAfterSec: 1 }) }
+
+const openWrap = vi.fn((sealed: string) => sealed.replace(/^s1:/, ""))
+const touch = vi.fn(async () => {})
+const find = vi.fn<(id: string) => Promise<McpTokenRecord | null>>()
+const read = vi.fn<() => Promise<McpItemPage>>()
+let logs: McpLogEntry[]
+let consoles: ReturnType<typeof vi.spyOn>[]
+let issued: Awaited<ReturnType<typeof prepareMcpToken>>
+let record: McpTokenRecord
+
+function endpoint(overrides: Partial<Parameters<typeof createMcpEndpoint>[0]> = {}) {
+  return createMcpEndpoint({
+    isOn: () => true,
+    trustedOrigins: () => ["https://app.example.com"],
+    perIp: pass,
+    perToken: pass,
+    authenticator: new McpAuthenticator({
+      repository: { find, touch, openWrap },
+      environment: "production",
+      now: () => NOW,
+    }),
+    tools: [createListItemsTool({ read })],
+    log: (entry) => logs.push(entry),
+    ...overrides,
+  })
+}
+
+beforeEach(async () => {
+  logs = []
+  consoles = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+    vi.spyOn(console, level).mockImplementation(() => {})
+  )
+  issued = await prepareMcpToken(USER)
+  record = {
+    id: issued.id,
+    userId: USER,
+    proofHash: issued.proofHash,
+    sealedWrap: `s1:${issued.wrappedDataKey}`,
+    keyGeneration: 1,
+    scopes: ["read"],
+    environment: "production",
+    expiresAt: new Date(NOW.getTime() + 1000),
+    lastUsedAt: null,
+    keySet: { generation: 1, authKeyHash: "h", encryptionStartedAt: NOW },
+  }
+  find.mockReset().mockImplementation(async (id) => (id === record.id ? record : null))
+  const name = await encryptValue(issued.valueKey, { table: "items", column: "name", rowId: ITEM_ID }, SECRET_NAME)
+  read.mockReset().mockResolvedValue({
+    generation: 1,
+    migrated: true,
+    rows: [{ id: ITEM_ID, at: "1", name, quantity: 2, memo: null, purchased: false }],
+    tags: [],
+    activeEntries: [],
+  })
+  openWrap.mockClear()
+  touch.mockReset().mockResolvedValue(undefined)
+})
+afterEach(() => vi.restoreAllMocks())
+
+/** 応答の本文と、ログ・コンソールに出たものの全部 */
+async function exposed(response: Response): Promise<string> {
+  return [await response.text(), JSON.stringify(logs), ...consoles.map((spy) => JSON.stringify(spy.mock.calls))].join("\n")
+}
+
+describe("入口の確かめ", () => {
+  it.each(["POST", "GET", "DELETE", "OPTIONS"])("止めている間は、正しいトークンの %s でも 404 で、何も読まない", async (method) => {
+    const response = await endpoint({ isOn: () => false })(mcpRequest(issued.token, LIST, { method }))
+    expect(response.status).toBe(404)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(find).not.toHaveBeenCalled()
+    expect(logs).toEqual([])
+  })
+
+  it.each(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"])("%s は 405 で断る", async (method) => {
+    const response = await endpoint()(mcpRequest(issued.token, LIST, { method }))
+    expect(response.status).toBe(405)
+    expect(response.headers.get("allow")).toBe("POST")
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it("送信元の上限を超えたら、トークンを確かめる前に 429 で断る", async () => {
+    const response = await endpoint({ perIp: { check: async () => ({ ok: false, retryAfterSec: 7 }) } })(
+      mcpRequest(issued.token, LIST)
+    )
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("7")
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it.each<Record<string, string>>([
+    { origin: "https://evil.example.com" },
+    { origin: "null" },
+    { "sec-fetch-site": "cross-site" },
+  ])("別のサイトからの要求は、正しいトークンでも断る（%j）", async (headers) => {
+    const response = await endpoint()(mcpRequest(issued.token, callTool("list_items"), { headers }))
+    expect(response.status).toBe(403)
+    expect(read).not.toHaveBeenCalled()
+    expect([...response.headers.keys()].filter((key) => key.startsWith("access-control-"))).toEqual([])
+  })
+
+  it("自分のオリジンからの要求は通す", async () => {
+    const headers = { origin: "https://app.example.com" }
+    expect((await endpoint()(mcpRequest(issued.token, LIST, { headers }))).status).toBe(200)
+  })
+
+  it("取り消した・期限の切れた・でたらめな・環境や鍵の合わないトークンは、どれも同じ 401 になる", async () => {
+    const valid = { ...record }
+    const { keySet } = valid
+    const other = await prepareMcpToken(USER)
+    const answers: string[] = []
+    const collect = async (token: string | null, init?: Parameters<typeof mcpRequest>[2]) => {
+      const response = await endpoint()(mcpRequest(token, LIST, init))
+      answers.push(JSON.stringify([response.status, [...response.headers], await response.text()]))
+    }
+    for (const change of [
+      { id: other.id },
+      { expiresAt: NOW },
+      { environment: "preview" },
+      { proofHash: other.proofHash },
+      { sealedWrap: null },
+      { keyGeneration: 2 },
+      { keySet: null },
+      { keySet: { ...keySet!, generation: 2 } },
+      { keySet: { ...keySet!, authKeyHash: null } },
+      { keySet: { ...keySet!, encryptionStartedAt: null } },
+    ]) {
+      record = { ...valid, ...change }
+      await collect(issued.token)
+    }
+    record = valid
+    await collect(null)
+    await collect("smm1.abc")
+    await collect(`${issued.token}A`)
+    // ログイン中のブラウザの Cookie と、URL のトークンは使わない
+    await collect(null, { headers: { cookie: "better-auth.session_token=x" } })
+    await collect(null, { url: `https://app.example.com/api/mcp?access_token=${issued.token}` })
+    await collect(null, { headers: { authorization: `Basic ${issued.token}` } })
+    expect(new Set(answers).size).toBe(1)
+    expect(answers[0]).toMatch(/^\[401,/)
+    expect(answers[0]).toContain('["www-authenticate","Bearer"]')
+    expect(openWrap).not.toHaveBeenCalled()
+    expect(touch).not.toHaveBeenCalled()
+  })
+
+  it("トークンの上限を超えたら、鍵を開かずに 429 で断る", async () => {
+    const check = vi.fn(async () => ({ ok: false, retryAfterSec: 42 }))
+    const response = await endpoint({ perToken: { check } })(mcpRequest(issued.token, callTool("list_items")))
+    expect(response.status).toBe(429)
+    expect(response.headers.get("retry-after")).toBe("42")
+    expect(check).toHaveBeenCalledExactlyOnceWith(issued.id)
+    expect(openWrap).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it("最後に使った日時は、前から 5 分たっていれば書き、書けなくても要求に答える", async () => {
+    touch.mockRejectedValue(new Error(SECRET_NAME))
+    const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
+    for (const lastUsedAt of [minutesAgo(4), minutesAgo(6)]) {
+      record = { ...record, lastUsedAt }
+      expect((await endpoint()(mcpRequest(issued.token, LIST))).status).toBe(200)
+    }
+    expect(touch).toHaveBeenCalledExactlyOnceWith(issued.id, NOW, minutesAgo(5))
+    expect(JSON.stringify(logs)).not.toContain(SECRET_NAME)
+  })
+})
+
+describe("本文の確かめ", () => {
+  it("256KB を超える本文は、Content-Length がなくても 413 で断る", async () => {
+    const body = JSON.stringify({ ...LIST, params: { pad: "あ".repeat(90_000) } })
+    const response = await endpoint()(mcpRequest(issued.token, body))
+    expect(response.status).toBe(413)
+  })
+
+  it.each([
+    ["壊れた JSON", `{"jsonrpc":"2.0","name":"${SECRET_NAME}`],
+    ["空", ""],
+    ["まとめ送り", JSON.stringify([callTool("list_items"), callTool("list_items")])],
+    ["1 件だけの配列", JSON.stringify([callTool("list_items")])],
+  ])("%s は 400 で断り、道具を動かさない", async (_, body) => {
+    const response = await endpoint()(mcpRequest(issued.token, body))
+    expect(response.status).toBe(400)
+    expect(read).not.toHaveBeenCalled()
+    expect(await exposed(response)).not.toContain(SECRET_NAME)
+  })
+
+  it.each([null, 1, "text", {}, { jsonrpc: "2.0" }, { ...LIST, method: 5 }])(
+    "JSON-RPC の形でない %j は、値を返さずに断る",
+    async (body) => {
+      const response = await endpoint()(mcpRequest(issued.token, JSON.stringify(body)))
+      expect(response.status).toBe(400)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      expect(read).not.toHaveBeenCalled()
+    }
+  )
+})
+
+const ENVELOPE = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+}
+
+/** 2026-07-28 の版の形の要求 */
+function modernRequest(method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+  return mcpRequest(
+    issued.token,
+    { jsonrpc: "2.0", id: 9, method, params: { ...params, _meta: ENVELOPE } },
+    { headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers } }
+  )
+}
+
+describe("MCP の新旧 2 つの版", () => {
+  it.each([
+    ["2025-11-25", { mode: "legacy" as const }],
+    ["2026-07-28", { mode: { pin: "2026-07-28" } }],
+    ["2026-07-28", { mode: "auto" as const }],
+  ])("%s の相手が、道具の一覧と list_items を 1 つの JSON で受け取る（%j）", async (version, versionNegotiation) => {
+    const types: (string | null)[] = []
+    const serve = endpoint()
+    const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("https://app.example.com/api/mcp"), {
+        requestInit: { headers: { authorization: `Bearer ${issued.token}` } },
+        fetch: async (url, init) => {
+          const response = await serve(new Request(url, init as RequestInit))
+          if (response.status === 200) types.push(response.headers.get("content-type"))
+          return response
+        },
+      })
+    )
+    expect(client.getNegotiatedProtocolVersion()).toBe(version)
+
+    const { tools } = await client.listTools()
+    expect(tools.map(({ name }) => name)).toEqual(["list_items"])
+    expect(tools[0].annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
+    // 道具の一覧では鍵を開かない
+    expect(openWrap).not.toHaveBeenCalled()
+
+    const result = await client.callTool({ name: "list_items", arguments: {} })
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toEqual({
+      items: [{ id: ITEM_ID, name: SECRET_NAME, quantity: 2, tags: [], purchased: false, in_active_list: false }],
+      unreadable_count: 0,
+      next_cursor: null,
+    })
+    expect(openWrap).toHaveBeenCalledOnce()
+    expect(new Set(types)).toEqual(new Set(["application/json"]))
+    await client.close()
+  })
+
+  it.each(["subscriptions/listen", "events/stream"])("%s は、ストリームを開かず「ない方法」として断る", async (method) => {
+    const response = await endpoint()(modernRequest(method, { notifications: { toolsListChanged: true } }))
+    const unknown = await endpoint()(modernRequest("no/such"))
+    expect(response.status).toBe(unknown.status)
+    expect(response.headers.get("content-type")).toBe("application/json")
+    expect(await response.json()).toEqual(await unknown.json())
+
+    const legacy = await endpoint()(mcpRequest(issued.token, { jsonrpc: "2.0", id: 9, method, params: {} }))
+    expect(legacy.headers.get("content-type")).toBe("application/json")
+    expect((await legacy.json()).error.code).toBe(-32601)
+  })
+
+  it("知らない版には、使える版を返し、送られた値は日付の形のときだけ返す", async () => {
+    for (const [requested, expected] of [
+      ["2099-01-01", "2099-01-01"],
+      ["himitsu", "unknown"],
+    ]) {
+      const response = await endpoint()(
+        mcpRequest(
+          issued.token,
+          {
+            ...LIST,
+            params: { _meta: { ...ENVELOPE, "io.modelcontextprotocol/protocolVersion": requested } },
+          },
+          { headers: { "mcp-protocol-version": requested, "mcp-method": "tools/list" } }
+        )
+      )
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toEqual({
+        code: -32022,
+        message: "Unsupported protocol version",
+        data: { supported: ["2026-07-28"], requested: expected },
+      })
+    }
+  })
+
+  it.each<[string, Record<string, unknown>, Record<string, string>]>([
+    ["引数の形が違う呼び出し", { name: "list_items", arguments: SECRET_NAME }, { "mcp-name": "list_items" }],
+    ["ない道具", { name: SECRET_NAME }, {}],
+    ["ヘッダと本文の食い違い", { name: "list_items" }, { "mcp-name": "himitsu" }],
+  ])("2026-07-28 の版でも、%s のエラーに入力の値が出ない", async (_, params, headers) => {
+    const text = await exposed(await endpoint()(modernRequest("tools/call", params, headers)))
+    expect(JSON.parse(text.split("\n")[0]).error.message).toMatch(/^(Invalid params|Invalid request|Server error)$/)
+    expect(text).not.toContain(SECRET_NAME)
+    expect(text).not.toContain("himitsu")
+  })
+})
+
+describe("道具の呼び出し", () => {
+  it("許していない道具は一覧に出ず、ない道具と同じ応答になる。名前はログに残さない", async () => {
+    record = { ...record, scopes: [] }
+    const list = await (await endpoint()(mcpRequest(issued.token, LIST))).json()
+    expect(list.result.tools).toEqual([])
+    const hidden = await (await endpoint()(mcpRequest(issued.token, callTool("list_items")))).json()
+    const missing = await endpoint()(mcpRequest(issued.token, callTool(SECRET_NAME)))
+    const text = await exposed(missing)
+    expect(JSON.parse(text.split("\n")[0])).toEqual(hidden)
+    expect(hidden.error).toEqual({ code: -32602, message: "Invalid params" })
+    expect(text).not.toContain(SECRET_NAME)
+    expect(logs.at(-1)).toMatchObject({ tool: "unknown", result: "rpc_error -32602" })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it("成功した呼び出しのログには、名前・ID・トークンを残さない", async () => {
+    const response = await endpoint()(mcpRequest(issued.token, callTool("list_items", { query: "ひみつ" })))
+    expect(await response.text()).toContain(SECRET_NAME)
+    expect(logs).toEqual([{ status: 200, tool: "list_items", result: "ok", ms: expect.any(Number) }])
+    for (const spy of consoles) expect(spy).not.toHaveBeenCalled()
+  })
+
+  it("別のトークンの包みに差し替えると、失敗して名前は返らない", async () => {
+    const other = await prepareMcpToken(USER)
+    record = { ...record, sealedWrap: other.wrappedDataKey }
+    const response = await endpoint()(mcpRequest(issued.token, callTool("list_items")))
+    const text = await exposed(response)
+    expect(JSON.parse(text.split("\n")[0]).result.isError).toBe(true)
+    expect(text).not.toContain(SECRET_NAME)
+    expect(logs.at(-1)).toMatchObject({ result: "internal_error", errorKind: "E2eeCryptoError" })
+  })
+
+  it.each<[string, () => unknown, () => void]>([
+    ["検証に落ちる入力", () => callTool("list_items", { limit: SECRET_NAME }), () => {}],
+    ["知らない項目", () => callTool("list_items", { [SECRET_NAME]: 1 }), () => {}],
+    ["引数の形が違う呼び出し", () => callTool("list_items", SECRET_NAME), () => {}],
+    ["名前のない呼び出し", () => ({ ...LIST, method: "tools/call", params: { x: SECRET_NAME } }), () => {}],
+    ["ない方法", () => ({ ...LIST, method: SECRET_NAME }), () => {}],
+    [
+      "道具の途中の DB のエラー",
+      () => callTool("list_items"),
+      () => read.mockRejectedValue(Object.assign(new Error(`Failed query: params: ${SECRET_NAME}`), { params: [SECRET_NAME] })),
+    ],
+    [
+      "トークンを読むときの DB のエラー",
+      () => callTool("list_items"),
+      () => find.mockImplementation(async (id) => Promise.reject(new Error(`Failed query: ${id} ${issued.token}`))),
+    ],
+    ["包みを開くときのエラー", () => callTool("list_items"), () => openWrap.mockImplementationOnce(() => { throw new Error(issued.token) })],
+  ])("%s でも、応答とログに秘密と入力の値が出ない", async (_, body, arrange) => {
+    arrange()
+    const response = await endpoint()(mcpRequest(issued.token, body()))
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const text = await exposed(response)
+    for (const secret of [SECRET_NAME, issued.token, ...issued.secrets, issued.wrappedDataKey]) {
+      expect(text).not.toContain(secret)
+    }
+    expect(logs).toHaveLength(1)
+    expect(logs[0].result).not.toBe("ok")
+  })
+
+  it("要求が終わったら、トークンの秘密を 0 で消す", async () => {
+    let secret: Uint8Array | undefined
+    const authenticator = new McpAuthenticator({
+      repository: { find, touch, openWrap },
+      environment: "production",
+      now: () => NOW,
+    })
+    const response = await endpoint({
+      authenticator: {
+        recordUse: (session) => authenticator.recordUse(session),
+        async authenticate(header) {
+          const session = await authenticator.authenticate(header)
+          secret = (session as unknown as { secret: Uint8Array }).secret
+          expect(secret.some((byte) => byte !== 0)).toBe(true)
+          return session
+        },
+      },
+    })(mcpRequest(issued.token, callTool("list_items")))
+    expect(response.status).toBe(200)
+    expect(secret!.every((byte) => byte === 0)).toBe(true)
+  })
+})

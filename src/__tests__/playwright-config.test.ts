@@ -61,6 +61,9 @@ describe("playwright.config.ts のポート (#142)", () => {
     expect(group.command).toContain("BETTER_AUTH_URL=http://localhost:43125 E2EE_GROUP_ENCRYPTION=on ")
     expect(group.command).toContain("-p 43125")
     expect(main.command).not.toContain("E2EE_GROUP_ENCRYPTION")
+    // 外部のエージェント（#304）も、このサーバーだけで on にする
+    expect(group.command).toContain(" MCP_SERVER=on ")
+    expect(main.command).not.toContain("MCP_SERVER")
 
     const usual = await loadConfig({})
     expect(usual.projects.map((p) => p.name)).not.toContain("group-e2ee")

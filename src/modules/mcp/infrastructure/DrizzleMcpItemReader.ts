@@ -1,0 +1,112 @@
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm"
+import type { PgColumn } from "drizzle-orm/pg-core"
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
+import type * as schema from "@/infrastructure/db/drizzle/schema"
+import { items, itemTags, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
+import { rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
+import { scopeCondition } from "@/infrastructure/db/ownership"
+import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import type { McpItemPage, McpItemPosition, McpItemQuery, McpItemReader } from "../domain/repositories/McpItemReader"
+
+/** 進行中のリストの商品を読む数。これより多いと、古いものは「進行中のリストにある」と分からない */
+const MAX_ACTIVE_ENTRIES = 5000
+
+const createdAtMicros = sql<string>`(extract(epoch from ${items.createdAt}) * 1000000)::bigint::text`
+
+/** 日と残りに分けて足す（1 つの数を掛けると、2255 年より後と 1684 年より前で丸まり、続きが重なるか抜ける） */
+function afterPosition({ at, id }: McpItemPosition) {
+  const createdAt = sql`timestamp 'epoch' + ${at}::bigint / 86400000000 * interval '1 day' + ${at}::bigint % 86400000000 * interval '1 microsecond'`
+  return sql`(${items.createdAt}, ${items.id}) < (${createdAt}, ${id})`
+}
+
+/** 列の暗号化を解く。1 行が読めなくても一覧の全体を落とさず、空文字にする */
+function openColumn(column: PgColumn, raw: string | null): string {
+  if (raw === null) return ""
+  try {
+    return readEncryptedValue(column, raw)
+  } catch {
+    return ""
+  }
+}
+
+export class DrizzleMcpItemReader implements McpItemReader {
+  constructor(private readonly db: PostgresJsDatabase<typeof schema>) {}
+
+  read(userId: string, query: McpItemQuery): Promise<McpItemPage> {
+    const scope = { userId, groupId: null }
+    // 鍵の世代と値を、同じ時点で読む（間に鍵の作り直しや移行が入っても、食い違わない）
+    return this.db.transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+        const keySet = await readKeySet(tx, userId)
+        const page = { generation: keySet?.generation ?? null, migrated: Boolean(keySet?.migratedAt) }
+        if (!page.migrated) return { ...page, rows: [], tags: [], activeEntries: [] }
+
+        const rows = await tx
+          .select({
+            id: items.id,
+            at: createdAtMicros,
+            name: rawEncryptedValue(items.name),
+            quantity: items.quantity,
+            memo: query.includeMemo ? rawEncryptedValue(items.memo) : sql<null>`NULL`,
+            purchasedAt: items.purchasedAt,
+          })
+          .from(items)
+          .where(
+            and(
+              scopeCondition(items, scope),
+              isNull(items.deletedAt),
+              query.includePurchased ? undefined : isNull(items.purchasedAt),
+              query.after ? afterPosition(query.after) : undefined
+            )
+          )
+          .orderBy(desc(items.createdAt), desc(items.id))
+          .limit(query.limit)
+        if (rows.length === 0) return { ...page, rows: [], tags: [], activeEntries: [] }
+
+        const tagRows = await tx
+          .select({ itemId: itemTags.itemId, id: tags.id, name: rawEncryptedValue(tags.name) })
+          .from(itemTags)
+          .innerJoin(tags, eq(tags.id, itemTags.tagId))
+          .where(
+            and(
+              inArray(
+                itemTags.itemId,
+                rows.map(({ id }) => id)
+              ),
+              scopeCondition(tags, scope),
+              isNull(tags.deletedAt)
+            )
+          )
+          .orderBy(asc(tags.id))
+        const entries = await tx
+          .select({ id: listItems.id, name: rawEncryptedValue(listItems.name) })
+          .from(listItems)
+          .innerJoin(shoppingLists, eq(shoppingLists.id, listItems.listId))
+          .where(
+            and(
+              scopeCondition(shoppingLists, scope),
+              eq(shoppingLists.status, "in_progress"),
+              isNull(shoppingLists.deletedAt),
+              isNull(listItems.deletedAt)
+            )
+          )
+          .orderBy(desc(listItems.createdAt), desc(listItems.id))
+          .limit(MAX_ACTIVE_ENTRIES)
+
+        return {
+          ...page,
+          rows: rows.map(({ purchasedAt, ...row }) => ({
+            ...row,
+            name: openColumn(items.name, row.name),
+            memo: row.memo === null ? null : openColumn(items.memo, row.memo),
+            purchased: purchasedAt !== null,
+          })),
+          tags: tagRows.map((row) => ({ ...row, name: openColumn(tags.name, row.name) })),
+          activeEntries: entries.map((row) => ({ ...row, name: openColumn(listItems.name, row.name) })),
+        }
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" }
+    )
+  }
+}

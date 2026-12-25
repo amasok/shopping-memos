@@ -10,7 +10,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 - アイテム（買いたいもの）とタグの管理、タグでの絞り込み
 - 買い物リストの作成・チェック・完了、購入履歴
 - グループ（家族）の作成・招待（8 文字のコード。暗号化したグループはメールか QR コード）・グループ内でのデータ共有
-- 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせ（#376）、退会（#360）
+- 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）
 - URL の OGP プレビュー（`/api/ogp`）
 - ゲストモード: ログインなしでグループ以外の機能を端末内（IndexedDB）だけで利用でき、ログイン時にサーバーへマージ
 
@@ -95,11 +95,12 @@ src/
 │   ├── lists/, lists/new, lists/detail（lists/[id] は前の URL の転送だけ）, history/, tags/, groups/, groups/[id],
 │   │   notifications/, settings/, settings/delete-account, login/, onboarding/, privacy/, terms/
 │   ├── manifest.ts         # Web App Manifest
-│   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Toast → Sync → Group → DB → AccountDeletion → Notifications の Provider 構成
+│   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Toast → Sync → Group → DB → AccountDeletion → Notifications → Push の Provider 構成
 │   └── api/
 │       ├── auth/[...all]/       # Better Auth
 │       ├── trpc/[trpc]/         # tRPC エンドポイント
 │       ├── ogp/                 # OGP 取得
+│       ├── mcp/                 # 外部のエージェントの入口（#304。MCP_SERVER が on のときだけ）
 │       ├── maintenance/         # 運営者用（暗号化の保守・認証の記録の調査。docs/operations/）
 │       ├── version/             # アプリの版
 │       ├── test/otp/            # E2E 用（route.e2e.ts）
@@ -110,6 +111,7 @@ src/
 │   ├── shopping/           # 買い物リスト・リストアイテム
 │   ├── sync/               # 同期操作
 │   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・暗号化したグループの招待
+│   ├── mcp/                # 外部のエージェントのトークンと道具（#304）
 │   └── notifications/      # お知らせ
 │       # 主な層（モジュールによって一部ない）: domain/{entities,value-objects,repositories,services} /
 │       #   application/services（e2ee は application/client も） / infrastructure（Drizzle 実装）
@@ -119,7 +121,7 @@ src/
 │   ├── crypto/             # サーバーの列の暗号化（#297）
 │   ├── db/drizzle/         # client.ts, schema.ts, migrations/
 │   ├── trpc/               # server.ts（protectedProcedure / freshSessionProcedure など）, client.ts, provider.tsx,
-│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,accountDeletion,notifications}.ts, middleware/
+│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,accountDeletion,notifications,mcpTokens}.ts, middleware/
 │   ├── local/              # 端末の DB のリポジトリ（書き込みと syncQueue への記録）
 │   ├── rate-limit/, redis/ # 回数の制限（Upstash。なければメモリ）
 │   └── sync/               # クライアント側同期エンジン（SyncEngine.ts）
@@ -173,7 +175,8 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 - **groups / groupMembers / inviteLinks / inviteCodeAttempts**: グループ、メンバー、招待コード
 - **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
 - **groupQrInvites / groupEmailInvites / groupJoinRequests**: 暗号化したグループの招待と申し込み
-- **notifications**: お知らせ
+- **notifications / pushSubscriptions**: お知らせ、プッシュ通知の送り先
+- **mcpTokens**: 外部のエージェントのトークンの証しと、個人の鍵の包み（トークンそのものは置かない）
 - **items / tags / itemTags**: アイテム、タグ、その多対多
 - **shoppingLists / listItems**: 買い物リストとリスト内アイテム
 - **syncOperations**: 同期操作の記録

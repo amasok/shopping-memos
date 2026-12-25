@@ -4,6 +4,7 @@ import { DB_OPEN_TIMEOUT_MS } from "@/lib/db/versionEvents"
 import { saveGroupKeyResetCopy } from "@/infrastructure/sync/groupKeyResetCopy"
 import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { defaultLocks, requestLockWithin, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
+import { releaseDevicePush } from "@/lib/push/pushSubscription"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
@@ -170,10 +171,16 @@ async function dropKeys(userId: string, timeoutMs: number): Promise<void> {
 }
 
 /**
- * 送っていない変更を残したままセッションが切れたとき、鍵だけを消す（#299）。変更は `e1.` で積まれているので、
- * ログインし直して鍵を開けば続きから送れる。包みの写しは残す（オフラインの解除と、暗号化が始まった印のため）
+ * 送っていない変更を残したままセッションが切れたとき、鍵を消し（#299）、プッシュの購読を解く（#376）。変更は `e1.` で
+ * 積まれているので、ログインし直して鍵を開けば続きから送れる。包みの写しは残す（オフラインの解除と、暗号化が始まった印のため）
  */
 export async function lockUserDevice(userId: string, timeoutMs: number = USER_DB_DELETE_TIMEOUT_MS): Promise<void> {
+  const releasing = releaseDevicePush(userId, { isSignedIn: false })
+  await removeKeys(userId, timeoutMs)
+  await releasing
+}
+
+async function removeKeys(userId: string, timeoutMs: number): Promise<void> {
   keyVault.revoke(userId)
   if (keyVault.getSnapshot().open?.userId === userId) keyVault.clear()
   await finishedWithin(deviceKeyStore.remove(userId), timeoutMs)
@@ -219,6 +226,8 @@ export interface CleanupOptions {
    * （後始末の途中で、消そうとしている人が入り直したとき。D2）
    */
   abortIf?: () => boolean
+  /** 別の人がログインしているか（違うユーザーへの切り替え）。前の人のプッシュの登録を、サーバーからも消す（#376） */
+  isSignedIn?: boolean
   /**
    * DB を消せずに残ったとき、次の起動でどうするか（#354）。"delete" 以外は、ロックの中でも消す直前に数え直す
    * - "delete"（既定）: そのまま消す（破棄を選んだログアウト・違うユーザーへの切り替え・知らせの「消す」）
@@ -236,9 +245,24 @@ export interface CleanupOptions {
  *    作り直しの写しがある DB は、消してよいと利用者が確かめた（discardResetCopy）とき以外は消さない（#299）
  * 3. ランタイムキャッシュ（pages・rsc・images）を消す
  * 4. lastKnownUser がこの ID なら消す（セッション切れでロックを取れなかったときは残す）
+ *
+ * プッシュの購読（#376）は、ロックを待たずに並行して解き、最後に待つ
  */
 export async function cleanupUserDevice(userId: string, options: CleanupOptions = {}): Promise<void> {
   const isAborted = () => options.abortIf?.() ?? false
+  const releasing = releaseDevicePush(userId, { isSignedIn: options.isSignedIn ?? false, abortIf: isAborted })
+  try {
+    await cleanupUserData(userId, options, isAborted)
+  } finally {
+    await releasing
+  }
+}
+
+async function cleanupUserData(
+  userId: string,
+  options: CleanupOptions,
+  isAborted: () => boolean
+): Promise<void> {
   let outcome: CleanupOutcome = "done"
   if (isValidUserId(userId)) {
     const timeoutMs = options.timeoutMs ?? USER_DB_DELETE_TIMEOUT_MS
@@ -277,7 +301,7 @@ async function deleteLockedUserDb(
 ): Promise<CleanupOutcome> {
   if (isAborted()) return "aborted"
   // セッション切れで残すことになったら、包みの写しは要る（lockUserDevice）。DB を消せば一緒に消える
-  if (ifLeft === "sessionEnded") await lockUserDevice(userId, timeoutMs)
+  if (ifLeft === "sessionEnded") await removeKeys(userId, timeoutMs)
   else await dropKeys(userId, timeoutMs)
   // 鍵を消している間に入り直していたら、送っていない変更は残す（鍵は開き直せる）
   if (isAborted()) return "aborted"
@@ -311,7 +335,7 @@ async function leaveUserDb(
   if (isAborted()) return "aborted"
   if (ifLeft === "sessionEnded") {
     markSessionEnded(userId)
-    await lockUserDevice(userId, timeoutMs)
+    await removeKeys(userId, timeoutMs)
     return isAborted() ? "aborted" : "sessionEnded"
   }
   await dropKeys(userId, timeoutMs)

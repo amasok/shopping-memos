@@ -77,11 +77,12 @@ describe("createContext（#61 A3a 3.3）", () => {
   it("セッションがあれば、そのユーザーの ID と情報を入れる（画像の URL は入れない。#306）", async () => {
     getSession.mockResolvedValue({
       user: { id: "u1", name: "花子", email: "h@example.com", image: "https://lh3.googleusercontent.com/a" },
-      session: { createdAt: CREATED_AT },
+      session: { id: "s1", token: "tok", createdAt: CREATED_AT },
     })
     const req = new Request(`${APP_ORIGIN}/api/trpc/x`, { headers: { cookie: "better-auth.session_token=tok" } })
     await expect(createContext({ req })).resolves.toEqual({
       clientIp: "unknown",
+      sessionId: "s1",
       sessionCreatedAt: CREATED_AT,
       userId: "u1",
       user: { id: "u1", name: "花子", email: "h@example.com" },

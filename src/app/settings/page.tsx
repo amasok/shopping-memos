@@ -6,6 +6,8 @@ import { Header } from "@/components/layouts/Header"
 import { Button, PageContainer } from "@/components/ui"
 import { ACCOUNT_ONLINE_ONLY_HINT_ID, AccountActions } from "@/components/features/settings/AccountActions"
 import { EncryptionSection } from "@/components/features/settings/EncryptionSection"
+import { McpProtectionNote, McpTokenSection } from "@/components/features/settings/McpTokenSection"
+import { NotificationSection } from "@/components/features/settings/NotificationSection"
 import { OgpPreviewSetting } from "@/components/features/settings/OgpPreviewSetting"
 import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { PasskeySection } from "@/components/features/settings/PasskeySection"
@@ -163,7 +165,13 @@ export default function SettingsPage() {
           {!isLoading && user && <PasskeySection />}
 
           {/* 暗号化の鍵（#299。ログイン中だけ） */}
-          {!isLoading && user && <EncryptionSection />}
+          {!isLoading && user && <EncryptionSection protectionNote={<McpProtectionNote />} />}
+
+          {/* 外部のエージェントのトークン（#304。ログイン中で、発行できるか、トークンが残っているときだけ） */}
+          {!isLoading && user && <McpTokenSection />}
+
+          {/* プッシュ通知（#376。ログイン中で、この環境で使えるときだけ） */}
+          {!isLoading && user && <NotificationSection />}
 
           <OgpPreviewSetting />
 

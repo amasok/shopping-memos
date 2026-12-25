@@ -13,6 +13,8 @@ const INFO = {
   kekRecovery: "shopping-memos/e2ee/kek/recovery/v1",
   wrap: "shopping-memos/e2ee/wrap/v1",
   auth: "shopping-memos/e2ee/auth/v1",
+  kekMcp: "shopping-memos/e2ee/kek/mcp/v1",
+  mcpProof: "shopping-memos/mcp/proof/v1",
 } as const
 
 /** 復旧キーの秘密の部分のバイト数（128 ビット） */
@@ -76,6 +78,25 @@ export async function deriveWrapKey(accountKey: Bytes, userId: string): Promise<
 export async function deriveAuthKey(accountKey: Bytes, userId: string): Promise<string> {
   assertKeyBytes(accountKey)
   return toBase64Url(await hkdf(accountKey, utf8(userId), utf8(INFO.auth)))
+}
+
+// ---- 外部のエージェントのトークン（#304。openspec の 304-mcp-server の design-keys.md） ----
+
+/** トークンの秘密（32 バイトの乱数）から、DK を包む鍵。端末が包み、サーバーが要求の間だけ開く */
+export async function deriveMcpKek(secret: Bytes, tokenId: string): Promise<CryptoKey> {
+  assertKeyBytes(secret)
+  const raw = await hkdf(secret, utf8(tokenId), utf8(INFO.kekMcp))
+  try {
+    return await importAesKey(raw)
+  } finally {
+    raw.fill(0)
+  }
+}
+
+/** トークンの秘密から、トークンが本物かを確かめる「証しの値」。base64url。サーバーには SHA-256（hashSecretValue）だけを置く */
+export async function deriveMcpProof(secret: Bytes, tokenId: string): Promise<string> {
+  assertKeyBytes(secret)
+  return toBase64Url(await hkdf(secret, utf8(tokenId), utf8(INFO.mcpProof)))
 }
 
 /** サーバーに置く SHA-256(authKey)。base64url。ハッシュの入力は authKey の 32 バイト（文字列ではない） */

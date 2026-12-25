@@ -1,4 +1,5 @@
 import "server-only"
+import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import { createLimiter, type Limiter } from "./limiter"
 
 /**
@@ -10,8 +11,8 @@ export const policies = {
   ogp: createLimiter({ name: "ogp", limit: 60, windowSec: 60, store: "memory" }),
   /** identity.joinByInviteCode: 送信元 IP ごとに 1 時間 30 回 */
   joinByInviteCode: createLimiter({ name: "joinByInviteCode", limit: 30, windowSec: 3600, store: "redis-or-memory" }),
-  /** sync.merge: ユーザーごとに 1 時間 20 回 */
-  syncMerge: createLimiter({ name: "syncMerge", limit: 20, windowSec: 3600, store: "redis-or-memory" }),
+  /** sync.merge: ユーザーごとに 1 時間 20 回。端末も分け方を決めるのに使うので、値は limits.ts に置く（#404） */
+  syncMerge: createLimiter({ name: "syncMerge", limit: REQUEST_LIMITS.mergeCallsPerHour, windowSec: 3600, store: "redis-or-memory" }),
   /** sync.push: ユーザーごとに 1 分 60 回 */
   syncPush: createLimiter({ name: "syncPush", limit: 60, windowSec: 60, store: "redis-or-memory" }),
   /** e2ee.setup: ユーザーごとに 1 時間 20 回（#299） */
@@ -49,6 +50,28 @@ export const policies = {
    */
   groupKeyLossPerGroup: createLimiter({ name: "groupKeyLossGroup", limit: 1, windowSec: 86400, store: "redis-or-memory" }),
   groupKeyLossPerRequester: createLimiter({ name: "groupKeyLossUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /**
+   * /api/mcp（#304）: トークンを確かめる前に、送信元 IP ごとに 1 分 300 回。いつもメモリ（トークンなしで呼べるので Redis を使わない）。
+   * クラウドのエージェントでは多くの人が同じ IP から来るので、緩くする
+   */
+  mcpPerIp: createLimiter({ name: "mcpIp", limit: 300, windowSec: 60, store: "memory" }),
+  /** /api/mcp（#304）: トークンごとに 1 分 60 回 */
+  mcpPerToken: createLimiter({ name: "mcpToken", limit: 60, windowSec: 60, store: "redis-or-memory" }),
+  /**
+   * mcpTokens.issue: ユーザーごとに 24 時間 10 回（#304）。authKey が合った要求だけを数える。発行のたびにメールを送るため。
+   * 取り消しは数えない（止める側を止めない）
+   */
+  mcpTokenIssue: createLimiter({ name: "mcpTokenIssue", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
+  /** notifications.registerPush: ユーザーごとに 1 時間 60 回（#376）。起動のたびに 1 回呼ぶ */
+  pushRegister: createLimiter({ name: "pushRegister", limit: 60, windowSec: 3600, store: "redis-or-memory" }),
+  /**
+   * グループのお知らせのプッシュ（#376 の design D7）: 相手・種類・グループごとに 6 時間に 1 回、相手ごとに 24 時間 20 回。
+   * 申し込みや招待のくり返しで、相手の端末を鳴らし続けさせない。超えた分は、アプリの中のお知らせにだけ残る
+   */
+  pushGroupPerKind: createLimiter({ name: "pushGroupKind", limit: 1, windowSec: 21600, store: "redis-or-memory" }),
+  pushGroupPerUser: createLimiter({ name: "pushGroupUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /** 安全のお知らせのプッシュ: 相手ごとに 24 時間 20 回。他人の出来事で使い切られないよう、グループの枠とは別に数える */
+  pushSafetyPerUser: createLimiter({ name: "pushSafetyUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

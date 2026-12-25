@@ -25,6 +25,8 @@ export function createFakeTx(options: FakeTxOptions = {}) {
   const writes: Recorded[] = []
 
   const tx = {
+    // 時間の上限の設定と、始まってからの時間（#404）
+    execute: async () => [{ elapsedMs: 0 }],
     select: () => ({
       from: (table: unknown) => {
         const name = getTableName(table as Parameters<typeof getTableName>[0])

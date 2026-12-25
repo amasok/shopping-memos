@@ -129,6 +129,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
   - コードの送信と照合の回数・ロック・パスキーの登録の回数は、数え直しになる（24 時間ぶん）
   - 送ったばかりで、まだ入れていないコードは使えなくなる（送り直してもらう）。途中のパスキーの登録やログインもやり直しになる
   - `email_hash` も変わるので、入れ替えの前の `otp_events` は調査用の API（`docs/operations/auth-investigation.md`）で引けなくなる。調査の途中なら、先に見ておく
+  - プッシュの登録（#376）の照合の値が合わなくなり、同じ端末が 2 件になって、オフにしても古い登録が残る。Redeploy の直後に `DELETE FROM push_subscriptions;` を流す（オンにした端末は、次にアプリを開いたときに登録し直される）
 - `EMAIL_LOOKUP_KEY` は入れ替えを予定しない（入れ替えるには、新旧の鍵で引くコードと `email_hash` の計算し直しが別に要る）。退会した人のログイン履歴（90 日）とその閲覧の記録（365 日）は、アドレスを持たずにこの HMAC だけで残しているので計算し直せず、入れ替えの前に退会した人の分は調査用の API で引けなくなる（#360）
 
 ## 7. 後始末
@@ -320,3 +321,178 @@ Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
 ### 9.3 切り方
 
 `off` にして Redeploy する。効き目と、戻せるデプロイの範囲は `rollback.md` の 1.7。
+
+## 10. プッシュ通知の鍵（VAPID。#376）
+
+`VAPID_PUBLIC_KEY`（65 バイト）と `VAPID_PRIVATE_KEY`（32 バイト）は、配信元に「このアプリが送った」と示す鍵の組で、どちらも base64url。公開鍵はブラウザに渡すので秘密ではない。秘密鍵は Sensitive にする。
+
+- **Production と Preview は、必ず別の組にする。** 列の暗号化の鍵（1）とは逆。Preview の DB は本番から作るので、同じ鍵だと、設定を誤ったときに Preview から本番の端末へ送れてしまう
+- 2 つともないか、片方だけ・形が違う・組が合わないときは、プッシュだけが使えない。サイトは止まらず、設定に「通知」が出ない。2 つともないときのほかは、ログに鍵が正しくないと出る（値は出ない）
+
+### 10.1 作り方と置き方
+
+値を画面・シェルの履歴・リポジトリに残さないよう、一時のフォルダのファイルに書き、そこから渡す。**Production と Preview で 1 回ずつ、始めから流す。**
+
+1. リポジトリのフォルダ（`npx vercel link` 済み）で、鍵の組を作る。出力は「組を作りました」だけ
+
+   ```bash
+   umask 077 && VAPID_DIR=$(mktemp -d) && node -e '
+   const { createECDH } = require("node:crypto"), { writeFileSync } = require("node:fs")
+   const pair = createECDH("prime256v1")
+   do pair.generateKeys(); while (pair.getPrivateKey().length !== 32)
+   writeFileSync(process.argv[1] + "/public", pair.getPublicKey("base64url"))
+   writeFileSync(process.argv[1] + "/private", pair.getPrivateKey("base64url"))
+   console.log("組を作りました")
+   ' "$VAPID_DIR"
+   ```
+
+2. 置く。Production は、ファイルから渡す
+
+   ```bash
+   npx vercel env add VAPID_PUBLIC_KEY production < "$VAPID_DIR/public"
+   npx vercel env add VAPID_PRIVATE_KEY production --sensitive < "$VAPID_DIR/private"
+   ```
+
+   Preview は、ファイルから渡すと「Git branch?」の問いで止まる（2）ので、クリップボードから貼り付ける。1 行ずつ流し、「Git branch?」は空のまま Enter
+
+   ```bash
+   pbcopy < "$VAPID_DIR/public" && npx vercel env add VAPID_PUBLIC_KEY preview
+   pbcopy < "$VAPID_DIR/private" && npx vercel env add VAPID_PRIVATE_KEY preview --sensitive
+   ```
+
+3. 名前だけを確かめ、一時のファイルとクリップボードを消す
+
+   ```bash
+   npx vercel env ls | grep VAPID
+   rm "$VAPID_DIR/public" "$VAPID_DIR/private" && rmdir "$VAPID_DIR" && pbcopy < /dev/null
+   ```
+
+4. その環境の最新のデプロイを Redeploy する。ログインして設定に「通知」が出れば、組は合っている
+
+控えは要らない。なくしたら、新しい組に替える。
+
+### 10.2 替えるとき・止めるとき
+
+- 替える（秘密鍵が漏れたときも）: 2 つを `npx vercel env rm` で消し、10.1 を流し直す。前の鍵で購読した端末には届かなくなり、それぞれの端末が次にアプリを開いたときに、自動で購読し直して届くようになる。前の購読の登録が残るのが気になるなら `DELETE FROM push_subscriptions;` を流す
+- 止める: `rollback.md` の 1.10
+
+## 11. 外部のエージェント（MCP。#304）のスイッチと、乗っ取りの後の手順
+
+設定で発行したトークンを持つエージェントが、`/api/mcp` から個人の商品を見られる。サーバーには、トークンの証しの値の SHA-256 と、トークンから導いた鍵で包んだ個人のデータの鍵だけを置く（`mcp_tokens`）。トークンが届いた要求の間だけ、サーバーが鍵を開く。設計は `openspec/changes/304-mcp-server/`。
+
+| 名前 | 中身 | Vercel での種類 |
+|------|------|----------------|
+| `MCP_SERVER` | 小文字の `on` と完全に一致するときだけ、発行と `/api/mcp` が動く。ほかの値と、ないときは off | 秘密ではない |
+
+- 置き方は 2。値を変えたら Redeploy が要る。`on`・`off`・空のほかの値なら、9 と同じログが出る
+- トークンは発行した環境だけで使える。本番のトークンは Preview では使えない
+- 止め方と、off の間にできることは `rollback.md` の 1.11
+- E2E では、9 と同じ別のサーバー（`group-e2ee`）で `on` にする
+
+### 11.1 サーバーが乗っ取られた・トークンと DB と鍵がそろって漏れたとき
+
+動いているサーバーを乗っ取られると、その間に MCP を使った人の個人のデータの鍵を盗まれる。**トークンを取り消すだけでは足りない。** その鍵で、本人のグループの鍵も開けるため、本人の鍵を作り直してから、グループの鍵を入れ替える。**順番を変えない。** 先にグループの鍵を入れ替えると、新しい鍵が、盗まれた公開鍵の組あてに包まれて、また読まれる。
+
+SQL は Neon の SQL Editor で、本番のブランチを選んで流す。時刻の列は UTC。
+
+**1. 道をふさぐ**
+
+`MCP_SERVER` を `off` にして Redeploy し（`rollback.md` の 1.11）、入られた道をふさぐ。**4 が終わるまで off のままにする。**
+
+**2. 対象の人を控える**
+
+作り直しや取り消しで `mcp_tokens` の行が消えるので、**ほかのことをする前に**控える。`'2026-01-01 00:00'` は、乗っ取りが始まった時刻（UTC）に替える。
+
+```sql
+SELECT k.user_id, k.generation,
+       (SELECT max(t.last_used_at) FROM mcp_tokens t
+        WHERE t.user_id = k.user_id AND t.environment = 'production') AS last_used_at,
+       (SELECT max(n.created_at) FROM notifications n
+        WHERE n.user_id = k.user_id AND n.kind = 'reset_executed') AS last_reset_at
+FROM e2ee_key_sets k
+WHERE EXISTS (
+        SELECT 1 FROM mcp_tokens t
+        WHERE t.user_id = k.user_id AND t.environment = 'production'
+          -- 最後に使った日時は、間を空けて書くので、1 時間早くから見る
+          AND t.last_used_at >= timestamp '2026-01-01 00:00' - interval '1 hour')
+   OR EXISTS (
+        -- 取り消して行が消えたトークンは、お知らせ（90 日残る）から拾う
+        SELECT 1 FROM notifications n
+        WHERE n.user_id = k.user_id AND n.kind IN ('mcp_token_created', 'mcp_token_revoked'))
+ORDER BY k.user_id;
+```
+
+- 2 つ目の条件は広めに拾う。`last_used_at` が空の人は、使ったか分からない。使っていないと言い切れなければ、対象に入れる
+- `last_reset_at` が、入られた道をふさいだ後（1 が済んだ後）の人は、もう作り直しが済んでいる。4 の `VALUES` には、1 つ小さい `generation` を書く
+- お知らせは 90 日で消える。90 日より前に発行し、これを流す前に自分で作り直した人は出てこないので、乗っ取りに気づくまでが長かったときは、`e2ee_key_sets.generation` が 2 以上の人にも確かめる
+- 出た `user_id` と `generation`（今の鍵の世代）を控える。個人の情報なので、Issue やリポジトリに書かない
+
+**3. 対象の人に、鍵の作り直しを頼む**
+
+設定の「暗号化」の「個人のデータを消して作り直す」を頼む。個人のデータの鍵を替える道は、今はこれしかない。公開鍵の組もここで替わり、残っているトークンも全部消える。
+
+- **申し込んだだけでは作り直されない。** 申し込みの 7 日後から 14 日後までの間に、本人が設定をもう一度開いて実行する。過ぎると申し込みは無効になり、申し込み直しになる。頼むときにそう伝え、**7 日後にもう一度知らせる**
+- 作り直すまでは盗まれた鍵が使えるので、対象の人とそのグループのメンバーに、大事なことを新しく書かないよう伝える
+- 急ぐときと、作り直さない人がいるときは、その人をグループから外してもらう。外すと、残りのメンバーで鍵の入れ替えが始まる（外した人は、作り直した後に招待し直す）。ただし、残りのメンバーにほかの対象の人がいれば、その人の作り直しの後に 4 も要る
+
+**4. グループの鍵の入れ替えの印を付ける**
+
+対象の人が入っている暗号化したグループに、入れ替えの印（`rotation_needed_at`）を付ける。残りのメンバーの端末が、次の同期で新しい鍵に替える。
+
+- **同じグループの対象の人が、全員作り直してから**付ける。下の SQL は、1 人でも済んでいないグループと、鍵を持つメンバーが 1 人もいないグループ（印を付けると戻せない）を飛ばす
+- 平文のグループには付けない（書き込みが断られたまま戻らなくなる）。これも下の SQL が除く
+- 印を付けてから、鍵を持つメンバーの端末が入れ替えるまで、そのグループへの書き込みは断られる。先にメンバーに知らせ、鍵を持つ人にアプリを開いてもらう
+
+先に確かめる。`VALUES` に、2 で控えた人を全員書く（3 で作り直す前の `generation`）。
+
+```sql
+WITH affected(user_id, generation) AS (
+  VALUES ('利用者の ID 1', 1), ('利用者の ID 2', 1)
+)
+SELECT g.id, g.rotation_needed_at,
+       count(*) FILTER (WHERE k.generation IS NULL OR k.generation <= a.generation) AS not_reset_yet,
+       (SELECT count(*) FROM e2ee_group_key_wraps w
+        JOIN group_members h ON h.group_id = g.id AND h.user_id = w.user_id
+        WHERE w.key_id = g.current_key_id AND w.self_wrapped IS NOT NULL) AS key_holders
+FROM groups g
+JOIN group_members m ON m.group_id = g.id
+JOIN affected a ON a.user_id = m.user_id
+LEFT JOIN e2ee_key_sets k ON k.user_id = a.user_id
+WHERE g.encryption_started_at IS NOT NULL AND g.current_key_id IS NOT NULL
+GROUP BY g.id
+ORDER BY g.id;
+```
+
+`not_reset_yet` が 0 で、`key_holders` が 1 以上のグループが、付けてよいグループ。`rotation_needed_at` が入っているグループは、もう入れ替えを待っている。`not_reset_yet` が 0 にならないときは、3 の実行を忘れているか、申し込みが期限切れになっていないかを本人に確かめる。`VALUES` を同じにして流す。
+
+```sql
+WITH affected(user_id, generation) AS (
+  VALUES ('利用者の ID 1', 1), ('利用者の ID 2', 1)
+)
+UPDATE groups g
+SET rotation_needed_at = now() AT TIME ZONE 'UTC'
+WHERE g.encryption_started_at IS NOT NULL
+  AND g.current_key_id IS NOT NULL
+  AND g.rotation_needed_at IS NULL
+  AND EXISTS (
+    SELECT 1 FROM group_members m JOIN affected a ON a.user_id = m.user_id
+    WHERE m.group_id = g.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM group_members m JOIN affected a ON a.user_id = m.user_id
+    LEFT JOIN e2ee_key_sets k ON k.user_id = a.user_id
+    WHERE m.group_id = g.id AND (k.generation IS NULL OR k.generation <= a.generation))
+  AND EXISTS (
+    SELECT 1 FROM e2ee_group_key_wraps w
+    JOIN group_members h ON h.group_id = g.id AND h.user_id = w.user_id
+    WHERE w.key_id = g.current_key_id AND w.self_wrapped IS NOT NULL)
+RETURNING g.id, g.rotation_needed_at;
+```
+
+- 返った ID を控える。**同じグループに 2 回流さない**（入れ替えが済むと印が消えるので、もう一度流すと、もう一度入れ替わる）。まだ作り直していない人がいて飛ばしたグループは、済んだ後に、そのグループの人だけを `VALUES` に書いて流す
+- 全部の対象のグループで、確かめの SELECT の `rotation_needed_at` が空に戻れば、入れ替えは済んでいる
+
+**5. 後始末**
+
+- 作り直した人がグループの鍵を持っていなければ、グループの画面から頼み、ほかのメンバーの承認で受け取り直す（鍵の開いた端末で作り直したときは、端末が包み直すので要らない）
+- 全部済んだら `MCP_SERVER` を `on` に戻してよい。使う人は、トークンを発行し直す
+- **入れ替えても、それまでに書かれた値は、写しを持つ相手に読まれたまま。** 対象の人とグループのメンバーに、そう伝える

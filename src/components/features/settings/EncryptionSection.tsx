@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useSyncExternalStore } from "react"
+import { useState, useSyncExternalStore, type ReactNode } from "react"
 import { Lock } from "lucide-react"
 import { Button } from "@/components/ui"
 import { KeyDialog } from "@/components/features/e2ee/KeyDialog"
@@ -36,8 +36,11 @@ type Flow =
   | { kind: "recreate"; keySet: KeySet }
   | { kind: "request-reset"; again: boolean }
 
-/** 設定画面の「暗号化」の欄（#299 の段階 2。ログイン中だけ） */
-export function EncryptionSection() {
+/**
+ * 設定画面の「暗号化」の欄（#299 の段階 2。ログイン中だけ）
+ * @param protectionNote 「守られるもの」の後に出す例外
+ */
+export function EncryptionSection({ protectionNote }: { protectionNote?: ReactNode } = {}) {
   const { user, status } = useAuth()
   const { data: keySet, isError } = useKeySet(status === "authenticated" ? (user?.id ?? null) : null)
   if (!user || status !== "authenticated") return null
@@ -48,7 +51,9 @@ export function EncryptionSection() {
         <h2 className="font-semibold text-gray-900">暗号化</h2>
       </div>
       {/* 読み直しに失敗しても、前に読めた値で出し続ける（送り直しの途中の画面と、送る内容を捨てないため） */}
-      {keySet !== undefined && <EncryptionContent key={user.id} userId={user.id} keySet={keySet} />}
+      {keySet !== undefined && (
+        <EncryptionContent key={user.id} userId={user.id} keySet={keySet} protectionNote={protectionNote} />
+      )}
       {keySet === undefined && isError && (
         <p className="mt-3 text-sm text-gray-500">暗号化の状態を読み込めませんでした</p>
       )}
@@ -56,7 +61,15 @@ export function EncryptionSection() {
   )
 }
 
-function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet | null }) {
+function EncryptionContent({
+  userId,
+  keySet,
+  protectionNote,
+}: {
+  userId: string
+  keySet: KeySet | null
+  protectionNote: ReactNode
+}) {
   const api = useE2eeApi(userId)
   const { data: passkeyData } = authClient.useListPasskeys()
   const vault = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot)
@@ -308,6 +321,7 @@ function EncryptionContent({ userId, keySet }: { userId: string; keySet: KeySet 
             <li key={text}>{text}</li>
           ))}
         </ul>
+        {protectionNote}
         <h3 className="mt-3 text-sm font-bold text-gray-900">守られないもの</h3>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed text-gray-700">
           {NOT_PROTECTED.map((text) => (

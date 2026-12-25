@@ -1,3 +1,4 @@
+import { ask } from "./ask"
 import { USER_DB_VERSION_MESSAGE, SKIP_WAITING_MESSAGE, USER_DB_VERSION } from "./version"
 
 /**
@@ -13,18 +14,8 @@ const ANSWER_TIMEOUT_MS = 3_000
 const RETRY_MS = 1_000
 
 /** この SW が、今のユーザー DB の形を知っているか（前の版の SW は答えない） */
-function knowsUserDb(worker: ServiceWorker): Promise<boolean> {
-  return new Promise((resolve) => {
-    const { port1, port2 } = new MessageChannel()
-    const finish = (known: boolean) => {
-      clearTimeout(timer)
-      port1.close()
-      resolve(known)
-    }
-    const timer = setTimeout(() => finish(false), ANSWER_TIMEOUT_MS)
-    port1.onmessage = (event) => finish(Number(event.data) >= USER_DB_VERSION)
-    worker.postMessage({ type: USER_DB_VERSION_MESSAGE }, [port2])
-  })
+async function knowsUserDb(worker: ServiceWorker): Promise<boolean> {
+  return Number(await ask(worker, { type: USER_DB_VERSION_MESSAGE }, ANSWER_TIMEOUT_MS)) >= USER_DB_VERSION
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

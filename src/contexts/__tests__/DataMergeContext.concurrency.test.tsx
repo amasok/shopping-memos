@@ -51,7 +51,7 @@ vi.mock("@/lib/db/guestData", async (importOriginal) => ({
 }))
 
 import { DataMergeProvider, useDataMerge } from "../DataMergeContext"
-import { MERGE_LIMITS } from "@/shared/schemas/sync"
+import { MERGE_SEND_LIMITS } from "@/shared/schemas/limits"
 
 const NOW = new Date("2026-03-01T09:00:00Z")
 const MERGE_KEY = "data-merge-completed-user-1"
@@ -81,7 +81,7 @@ let reload: ReturnType<typeof vi.fn>
 beforeEach(() => {
   localStorage.clear()
   // 2 回に分けて送られる件数
-  state.items = Array.from({ length: MERGE_LIMITS.items + 1 }, (_, i) => item(i))
+  state.items = Array.from({ length: MERGE_SEND_LIMITS.items + 1 }, (_, i) => item(i))
   state.mutateAsync.mockReset()
   reload = vi.fn()
   Object.defineProperty(window, "location", {

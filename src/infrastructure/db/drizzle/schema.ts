@@ -90,6 +90,34 @@ export const authSessions = pgTable(
   (table) => [index("auth_sessions_user_idx").on(table.userId)]
 )
 
+/**
+ * プッシュ通知の送り先（#376 の D6）。端末ごとに 1 行
+ * - sessionId: 登録した端末のセッション。ログアウト・退会・期限切れでセッションが消えると、一緒に消える。
+ *   利用者は、食い違わないように、ここには持たずにセッションから引く
+ * - endpoint・p256dh・auth: ブラウザが発行した送り先の URL と鍵
+ * - endpointHash: 送り先の HMAC（keyedHash.ts の pushEndpoint）。同じ端末を 1 行にする
+ * - environment: 登録を受けた環境。本番の写しの DB から本番の端末に送らないように、今の環境と同じ行にだけ送る
+ */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => authSessions.id, { onDelete: "cascade" }),
+    endpoint: encryptedText("push_subscriptions", "endpoint").notNull(),
+    p256dh: encryptedText("push_subscriptions", "p256dh").notNull(),
+    auth: encryptedText("push_subscriptions", "auth").notNull(),
+    endpointHash: text("endpoint_hash").notNull(),
+    environment: text("environment").notNull(),
+    registeredAt: timestamp("registered_at").notNull(),
+  },
+  (table) => [
+    index("push_subscriptions_session_idx").on(table.sessionId),
+    uniqueIndex("push_subscriptions_endpoint_hash_idx").on(table.endpointHash),
+  ]
+)
+
 /** Better Auth のアカウント（ログイン方法ごとの行） */
 export const authAccounts = pgTable(
   "auth_accounts",
@@ -570,7 +598,7 @@ export const e2eeKeySets = pgTable("e2ee_key_sets", {
 
 /**
  * 鍵の包み（`w1.`）。サーバーは中身を読めない
- * - kind: 包む鍵の種類（passkey・recovery・account。#304 で mcp）
+ * - kind: 包む鍵の種類（passkey・recovery・account。外部のエージェントの包みは mcp_tokens に置く）
  * - ref: credentialId・`recovery`・`account`
  * - target: 中身（account = アカウントの鍵、data = 個人のデータの鍵）
  * 上書きせず、消すときは deletedAt を入れる（30 日残す）
@@ -595,6 +623,40 @@ export const e2eeKeyWraps = pgTable(
     uniqueIndex("e2ee_key_wraps_active_idx")
       .on(table.userId, table.kind, table.ref, table.target, table.targetVersion)
       .where(sql`${table.deletedAt} is null`),
+  ]
+)
+
+/**
+ * 外部のエージェントのトークン（#304。openspec の 304-mcp-server の design.md の D2）。トークンの秘密は置かない
+ * - id: トークンの ID（端末が作る UUID）
+ * - proofHash: 秘密から導いた「証しの値」の SHA-256
+ * - wrappedDataKey: 秘密から導いた鍵で包んだ、個人のデータの鍵（`w1.`）。期限が切れたら NULL にする
+ * - keyGeneration: 包んだときの個人の鍵の世代
+ * - scopes: 許す操作（read・write・delete）
+ * - environment: 発行した環境（VERCEL_ENV。なければ local）。本番の写しの DB を使う Preview で、本番のトークンを使わせないため
+ * 取り消しと鍵の作り直しでは、行ごとすぐ消す
+ */
+export const mcpTokens = pgTable(
+  "mcp_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: encryptedText("mcp_tokens", "name").notNull(),
+    proofHash: text("proof_hash").notNull(),
+    wrappedDataKey: encryptedText("mcp_tokens", "wrapped_data_key"),
+    keyGeneration: integer("key_generation").notNull(),
+    scopes: text("scopes").array().notNull(),
+    environment: text("environment").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    lastUsedAt: timestamp("last_used_at"),
+  },
+  (table) => [
+    index("mcp_tokens_user_idx").on(table.userId),
+    // 期限の掃除に使う
+    index("mcp_tokens_expires_idx").on(table.expiresAt),
   ]
 )
 

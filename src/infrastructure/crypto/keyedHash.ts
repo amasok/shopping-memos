@@ -17,6 +17,8 @@ export const KEYED_HASH_LABELS = {
   authVerificationIdentifier: "shopping-memos:auth-verification-identifier",
   /** rate_limits.key */
   rateLimitKey: "shopping-memos:rate-limit-key",
+  /** push_subscriptions.endpoint_hash（プッシュ通知の送り先の URL。#376） */
+  pushEndpoint: "shopping-memos:push-endpoint",
 } as const
 
 export type KeyedHashPurpose = keyof typeof KEYED_HASH_LABELS
