@@ -74,11 +74,3 @@ export const NOT_PROTECTED = [
   "鍵が開いている端末を、ほかの人にそのまま使われたとき",
   "端末の中のデータを直接写し取られたとき",
 ] as const
-
-const pad = (n: number) => String(n).padStart(2, "0")
-
-/** 2026年12月9日 10:05 の形 */
-export function formatDateTime(value: Date | string): string {
-  const d = new Date(value)
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}

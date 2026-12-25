@@ -2,9 +2,10 @@
 
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { E2EE_MESSAGES, formatDateTime } from "@/components/features/e2ee/messages"
+import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button, ConfirmDialog, Input } from "@/components/ui"
+import { formatJstDateTime } from "@/lib/format"
 import { normalizeEmail } from "@/shared/schemas/email"
 import type { GroupInviteMailResult } from "@/shared/schemas/groupInvites"
 import { inviteErrorMessage, MAIL_RESULT } from "./inviteMessages"
@@ -131,7 +132,7 @@ export function EmailInvites({
             {invites.map((invite) => (
               <li key={invite.id} className="p-3" data-testid="email-invite-item">
                 <p className="break-all font-medium text-gray-900">{invite.email}</p>
-                <p className="text-sm text-gray-500">{formatDateTime(invite.expiresAt)}まで有効</p>
+                <p className="text-sm text-gray-500">{formatJstDateTime(invite.expiresAt)}まで有効</p>
                 <div className="mt-1 flex justify-end gap-2">
                   <Button
                     variant="ghost"

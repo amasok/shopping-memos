@@ -15,6 +15,7 @@ import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deriveMcpProof, hashSecretValue } from "@/modules/e2ee/domain/crypto"
 import { parseMcpToken } from "@/modules/mcp/domain/token"
 import { issueMcpTokenInputSchema, type IssueMcpTokenInput } from "@/shared/schemas/mcpTokens"
+import { setDeviceTimeZone } from "@/test/timeZone"
 
 /** 設定画面の「外部のエージェント」の欄（#304 の 1.7） */
 const USER_ID = "11111111-1111-4111-8111-111111111111"
@@ -82,7 +83,7 @@ const row = (name: string | null, extra: Partial<Row> = {}): Row => ({
   id: crypto.randomUUID(),
   name,
   scopes: ["read"],
-  createdAt: new Date(2026, 11, 1, 9, 0),
+  createdAt: new Date("2026-12-01T09:00:00+09:00"),
   expiresAt: new Date(Date.now() + 90 * DAY),
   lastUsedAt: null,
   ...extra,
@@ -367,11 +368,12 @@ describe("発行", () => {
 describe("一覧と取り消し", () => {
   // Scenario: 最後に使った日時が分かる・期限が切れた包みは消える（設定には「期限切れ」と出る）
   it("名前・できること・作った日・最後に使った日時・期限が出て、期限切れがわかる", async () => {
+    setDeviceTimeZone()
     rows = [
-      row("Muse", { lastUsedAt: new Date(2026, 11, 24, 8, 5) }),
-      row(null, { expiresAt: new Date(2026, 11, 2, 9, 0) }),
+      row("Muse", { lastUsedAt: new Date("2026-12-24T08:05:00+09:00") }),
+      row(null, { expiresAt: new Date("2026-12-02T09:00:00+09:00") }),
     ]
-    vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 11, 25).getTime())
+    vi.spyOn(Date, "now").mockReturnValue(new Date("2026-12-25T00:00:00+09:00").getTime())
     await renderSection()
     const [used, expired] = await screen.findAllByTestId("mcp-token-item")
     expect(used).toHaveTextContent("Muse")
@@ -381,6 +383,7 @@ describe("一覧と取り消し", () => {
     expect(used).not.toHaveTextContent("期限切れ")
     expect(expired).toHaveTextContent("名前を読めないトークン")
     expect(expired).toHaveTextContent("期限切れ")
+    expect(expired).toHaveTextContent("期限: 2026年12月2日 09:00")
     expect(expired).toHaveTextContent("まだ使われていません")
   })
 

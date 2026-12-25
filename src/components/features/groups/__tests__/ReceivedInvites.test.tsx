@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { click, polyfillDialog, server } from "@/components/features/e2ee/__tests__/fakeE2ee"
 import { confirmationNumber } from "@/modules/e2ee/domain/crypto"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
+import { setDeviceTimeZone } from "@/test/timeZone"
 import { renderWithQuery, serverError } from "./inviteTestkit"
 
 /** 届いた招待の一覧・申し込み・承認待ち（#300 の 2.6） */
@@ -67,6 +68,13 @@ describe("ReceivedInvites", () => {
     const { container } = show()
     await waitFor(() => expect(listReceivedInvites).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it("期限は、端末の時刻帯によらず日本時間で出す", async () => {
+    setDeviceTimeZone()
+    received(invite())
+    show()
+    expect(await screen.findByText("2026年12月30日 10:05まで有効")).toBeInTheDocument()
   })
 
   it("オフラインの間は読まない", () => {
