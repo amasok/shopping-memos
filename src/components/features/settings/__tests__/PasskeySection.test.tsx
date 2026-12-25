@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import { render, screen, act, fireEvent } from "@testing-library/react"
+import { setDeviceTimeZone } from "@/test/timeZone"
 
 /**
  * 設定画面のパスキーの欄（#61 A5 4.2。design の D6）
@@ -85,6 +86,18 @@ describe("設定画面のパスキーの欄", () => {
     expect(items[0]).toHaveTextContent("2026/12/01")
     expect(items[1]).toHaveTextContent("Mac")
     expect(items[1]).toHaveTextContent("2026/12/05")
+  })
+
+  it("登録日は、端末の時刻帯によらず日本時間の日付で出す", () => {
+    setDeviceTimeZone()
+    state.list.data = [
+      { id: "p1", name: "iPhone", createdAt: "2026-12-01T14:59:59.000Z" },
+      { id: "p2", name: "Mac", createdAt: new Date("2026-12-01T15:00:00.000Z") },
+    ]
+    render(<PasskeySection />)
+    const [before, after] = screen.getAllByTestId("passkey-item")
+    expect(before).toHaveTextContent("2026/12/01")
+    expect(after).toHaveTextContent("2026/12/02")
   })
 
   it("名前は HTML として解釈しない", () => {

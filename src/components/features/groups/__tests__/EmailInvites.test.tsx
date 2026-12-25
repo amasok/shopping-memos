@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { click, polyfillDialog, server, type } from "@/components/features/e2ee/__tests__/fakeE2ee"
+import { setDeviceTimeZone } from "@/test/timeZone"
 import { renderWithQuery, serverError } from "./inviteTestkit"
 
 /** メールの招待の入力と一覧（#300 の 2.6） */
@@ -29,6 +30,13 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("EmailInvites", () => {
+  it("期限は、端末の時刻帯によらず日本時間で出す", async () => {
+    setDeviceTimeZone()
+    list.mockResolvedValue([row("i1", "jiro@example.com")])
+    show()
+    expect(await screen.findByText("2026年12月30日 10:05まで有効")).toBeInTheDocument()
+  })
+
   it("正規化したアドレスで招待し、一覧に出して欄を空にする", async () => {
     show()
     type("email-invite-input", " Jiro@Example.com ")

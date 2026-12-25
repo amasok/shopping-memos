@@ -5,6 +5,7 @@ import { readResetCopyView, saveResetCopy, settleResetCopy } from "@/infrastruct
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import { setDeviceTimeZone } from "@/test/timeZone"
 import { newValueKey } from "@/test/valueKey"
 import { click, confirmRecoveryKey, openByRecoveryKey, polyfillDialog, server, serverError, type, USER } from "./fakeE2ee"
 
@@ -78,6 +79,7 @@ afterEach(async () => {
 
 describe("鍵を開いた端末への申し込みの知らせ", () => {
   it("消える日付と「取り消す」を全画面で出し、鍵を開いて取り消せる", async () => {
+    setDeviceTimeZone()
     const key = await server.prepare()
     const at = Date.now() + 3 * DAY
     server.patch(requested(at))
@@ -86,9 +88,12 @@ describe("鍵を開いた端末への申し込みの知らせ", () => {
     expect(screen.queryByTestId("reset-alert")).toBeNull()
     await openByRecoveryKey(key)
     const alert = await screen.findByTestId("reset-alert")
-    const date = new Date(at)
+    // 端末の時刻帯によらず、メールと同じ日本時間
+    const jst = new Date(at + 9 * 60 * 60 * 1000)
     expect(alert).toHaveTextContent("個人のデータを消す申し込みがあります")
-    expect(alert).toHaveTextContent(`${date.getMonth() + 1}月${date.getDate()}日`)
+    expect(alert).toHaveTextContent(
+      `${jst.getUTCMonth() + 1}月${jst.getUTCDate()}日 ${jst.toISOString().slice(11, 16)} に消えます`
+    )
     expect(alert).toHaveTextContent("心当たりがなければ取り消してください")
     await click("reset-alert-cancel")
     await click("unlock-stored")

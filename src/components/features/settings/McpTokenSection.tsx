@@ -3,12 +3,12 @@
 import { useState } from "react"
 import { Bot } from "lucide-react"
 import { Button, ConfirmSheet } from "@/components/ui"
-import { formatDateTime } from "@/components/features/e2ee/messages"
 import { useE2eeApi, useKeySet, type KeySet } from "@/components/features/e2ee/useE2eeApi"
 import { useRetiredData } from "@/components/features/e2ee/useResetCopy"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
+import { formatJstDateTime } from "@/lib/format"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { MAX_MCP_TOKENS, MCP_SCOPES } from "@/shared/schemas/mcpTokens"
 import { McpIssueDialog } from "./McpIssueDialog"
@@ -109,11 +109,11 @@ function McpTokenContent({ userId, data: { serverOn, tokens } }: { userId: strin
                 </p>
                 <dl className="mt-1 space-y-0.5 text-xs leading-relaxed text-gray-600">
                   <Detail label="できること">{scopesOf(token)}</Detail>
-                  <Detail label="作った日">{formatDateTime(token.createdAt)}</Detail>
+                  <Detail label="作った日">{formatJstDateTime(token.createdAt)}</Detail>
                   <Detail label="最後に使った日時">
-                    {token.lastUsedAt ? `${formatDateTime(token.lastUsedAt)} ごろ` : "まだ使われていません"}
+                    {token.lastUsedAt ? `${formatJstDateTime(token.lastUsedAt)} ごろ` : "まだ使われていません"}
                   </Detail>
-                  <Detail label="期限">{formatDateTime(token.expiresAt)}</Detail>
+                  <Detail label="期限">{formatJstDateTime(token.expiresAt)}</Detail>
                 </dl>
               </div>
               <Button

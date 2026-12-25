@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setDeviceTimeZone } from "@/test/timeZone"
 
 /** 8 文字のコードでの招待（#388 でグループの詳細から移した） */
 const h = vi.hoisted(() => ({ regenerate: vi.fn(), setEnabled: vi.fn() }))
@@ -57,6 +58,17 @@ describe("PlainInviteSection", () => {
     expect(screen.getByTestId("group-invite-regenerate")).toBeDisabled()
     expect(screen.getByTestId("group-invite-toggle")).toBeDisabled()
   })
+})
+
+it("期限は、端末の時刻帯によらず日本時間で出す", async () => {
+  setDeviceTimeZone()
+  render(<PlainInviteSection group={group} disabled={false} onChanged={onChanged} />)
+  expect(screen.getByTestId("group-invite-expiry")).toHaveTextContent(/^1\/1 09:00まで有効$/)
+  cleanup()
+  render(<PlainInviteSheetContent group={group} />)
+  expect(screen.getByText("1/1 09:00まで有効")).toBeInTheDocument()
+  await click(screen.getByRole("button", { name: "共有" }))
+  expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("ABCDEFGH（1/1 09:00まで有効）"))
 })
 
 describe("PlainInviteSheetContent", () => {

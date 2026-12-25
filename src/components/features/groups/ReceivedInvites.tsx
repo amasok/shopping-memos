@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react"
 import { Mail } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
-import { formatDateTime } from "@/components/features/e2ee/messages"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button, ConfirmDialog } from "@/components/ui"
 import { useSync } from "@/contexts/SyncContext"
+import { formatJstDateTime } from "@/lib/format"
 import { requestJoin, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { inviterDisplayName } from "@/modules/e2ee/domain/groupInvite"
@@ -134,7 +134,7 @@ export function ReceivedInvites({
                     ? `${inviterDisplayName(inviterName)}さんからグループに招待されています`
                     : "グループに招待されています"}
                 </p>
-                <p className="mt-0.5 text-sm text-gray-500">{formatDateTime(expiresAt)}まで有効</p>
+                <p className="mt-0.5 text-sm text-gray-500">{formatJstDateTime(expiresAt)}まで有効</p>
                 <div aria-live="polite">
                   {requested && (
                     <div data-testid="received-invite-waiting">

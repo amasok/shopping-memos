@@ -1,5 +1,6 @@
 import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
 import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
+import { formatJstMonthDay } from "@/lib/format"
 import { ACCOUNT_DELETION_ERRORS } from "@/shared/schemas/accountDeletion"
 
 /** 退会の画面の文言（#360。design-ui.md の承認済みの文） */
@@ -36,12 +37,8 @@ export const groupNoticeText = (kind: "deletion" | "key-loss", executeAfter: Dat
     ? `オーナーが退会を申し込んだため、このグループは ${formatDeletionDate(executeAfter)} 以降に消えます。`
     : `鍵を持つ最後のメンバーが退会を申し込んでいます。${formatDeletionDate(executeAfter)} 以降に、このグループのデータを読めなくなることがあります。今、商品の名前が読めない人は、それまでに「鍵を渡してもらう」を押し、承認してもらってください。`
 
-const jstDate = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "long", day: "numeric" })
-
 /** 日本時間の日付（例: 1月7日） */
-export function formatDeletionDate(date: Date): string {
-  return jstDate.format(date)
-}
+export const formatDeletionDate = formatJstMonthDay
 
 /** 申し込みを断られたときの文。どのグループのことかは、読み直した一覧のほうに出す */
 export function requestErrorMessage(error: unknown): string {

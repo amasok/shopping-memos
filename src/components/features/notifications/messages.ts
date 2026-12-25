@@ -1,3 +1,4 @@
+import { formatJstMonthDayTime } from "@/lib/format"
 import { UNREADABLE_TEXT } from "@/modules/e2ee/domain/encryptedColumns"
 import type { NotificationKind } from "@/modules/notifications/domain/notificationKinds"
 
@@ -140,18 +141,8 @@ export function noticeHref(kind: NotificationKind, groupId: string | null): stri
   return groupId ? `/groups/${encodeURIComponent(groupId)}` : null
 }
 
-const jstDateTime = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  month: "long",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-})
-
 /** 日本時間の日時（例: 1月7日 9:05） */
-export function formatNoticeDate(date: Date): string {
-  return jstDateTime.format(date)
-}
+export const formatNoticeDate = formatJstMonthDayTime
 
 export const NOTICE_LIST_MESSAGES = {
   done: "対応は終わっています",

@@ -1,3 +1,4 @@
+import { formatJstDateTime } from "@/lib/format"
 import type { EmailNotice } from "../EmailSender"
 import { buildContent, type EmailContent } from "./layout"
 
@@ -20,20 +21,6 @@ const LOGOUT_ADVICE =
 
 const E2EE_ADVICE =
   "心当たりがない場合は、設定画面の［すべての端末からログアウト］を押してから、復旧キーを作り直してください。"
-
-const jstFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-})
-
-/** 日本時間の日時（例: 2026年12月29日 10:05） */
-function formatJst(date: Date): string {
-  return jstFormat.format(date)
-}
 
 /** パスキーの追加・削除、暗号化の鍵の包みの変更、退会、ロック、管理者のアラートの通知（設計書「パスキー経由の乗っ取り対策」「ロック時の通知と解除」） */
 export function renderNoticeEmail(notice: EmailNotice): EmailContent {
@@ -73,7 +60,7 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       ])
     case "e2ee-reset-requested":
       return buildContent("個人のデータを消す申し込みがありました", [
-        `個人のデータを消して暗号化の鍵を作り直す申し込みがありました。${formatJst(notice.executeAfter)} 以降に実行できます。`,
+        `個人のデータを消して暗号化の鍵を作り直す申し込みがありました。${formatJstDateTime(notice.executeAfter)} 以降に実行できます。`,
         "心当たりがなければ、鍵を開ける端末でアプリを開いて取り消してください。",
       ])
     case "e2ee-reset-cancelled":
@@ -88,7 +75,7 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       ])
     case "account-deletion-requested":
       return buildContent("退会の申し込みがありました", [
-        `退会の申し込みがありました。${formatJst(notice.executeAfter)} 以降に、アカウントとデータが消えます。それまでは、アプリにログインして「取り消す」を押すと取り消せます。`,
+        `退会の申し込みがありました。${formatJstDateTime(notice.executeAfter)} 以降に、アカウントとデータが消えます。それまでは、アプリにログインして「取り消す」を押すと取り消せます。`,
         "心当たりがなければ、すぐに取り消し、設定画面の［すべての端末からログアウト］を押してください。",
       ])
     case "account-deletion-cancelled":
@@ -98,7 +85,7 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       ])
     case "account-deletion-postponed":
       return buildContent("退会の日を延ばしました", [
-        `暗号化したグループの鍵を持つのがあなただけになったため、退会を ${formatJst(notice.executeAfter)} 以降に延ばしました。ほかのメンバーがデータを読めなくならないように、ほかのメンバーにアプリでグループの画面を開いてもらうか、鍵を渡してください。渡さなくても、この日を過ぎると退会します。`,
+        `暗号化したグループの鍵を持つのがあなただけになったため、退会を ${formatJstDateTime(notice.executeAfter)} 以降に延ばしました。ほかのメンバーがデータを読めなくならないように、ほかのメンバーにアプリでグループの画面を開いてもらうか、鍵を渡してください。渡さなくても、この日を過ぎると退会します。`,
       ])
     case "account-deletion-executed":
       return buildContent("退会が完了しました", [
@@ -113,7 +100,7 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
       ])
     case "group-key-loss":
       return buildContent("グループのデータを読めなくなることがあります", [
-        `参加しているグループの 1 つで、鍵を持つ最後のメンバーが退会を申し込みました。${formatJst(notice.executeAfter)} 以降に、そのグループのデータを読めなくなることがあります。`,
+        `参加しているグループの 1 つで、鍵を持つ最後のメンバーが退会を申し込みました。${formatJstDateTime(notice.executeAfter)} 以降に、そのグループのデータを読めなくなることがあります。`,
         "それまでに、アプリでグループの画面を開いてください。商品の名前が読めないときは「鍵を渡してもらう」を押し、承認してもらってください。",
       ])
     case "group-invite":

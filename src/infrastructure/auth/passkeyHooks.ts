@@ -4,7 +4,9 @@ import { isSessionFresh } from "@/lib/auth/passkey"
 import { hasReachedPasskeyLimit, type PasskeyRegistrationDecision } from "@/modules/identity/domain/services/passkeyPolicy"
 import { normalizeEmail } from "@/shared/schemas/email"
 import { passkeyNameSchema } from "@/shared/schemas/passkey"
+import { PASSKEY_PATHS } from "./authPaths"
 import type { EmailNotice } from "./email"
+import { badRequest, replaceBody } from "./hookRequest"
 
 /**
  * パスキーの API の hooks（#61 A5。change 61-a5-passkey の design の D4）
@@ -13,15 +15,7 @@ import type { EmailNotice } from "./email"
  * プラグインの処理を打ち切ってその値を応答にする（Better Auth の hooks.before の決まり）
  */
 
-/** パスキーの API（route の許可リストの GET・POST と同じ） */
-export const PASSKEY_PATHS = {
-  generateRegisterOptions: "/passkey/generate-register-options",
-  verifyRegistration: "/passkey/verify-registration",
-  generateAuthenticateOptions: "/passkey/generate-authenticate-options",
-  verifyAuthentication: "/passkey/verify-authentication",
-  listPasskeys: "/passkey/list-user-passkeys",
-  deletePasskey: "/passkey/delete-passkey",
-} as const
+export { PASSKEY_PATHS }
 
 /** hooks が読む Better Auth の ctx の一部 */
 export interface PasskeyHookContext {
@@ -68,19 +62,8 @@ export interface PasskeyHookDeps {
   notify(email: string, notice: EmailNotice): Promise<void>
 }
 
-function badRequest(code: string, message: string): never {
-  throw new APIError("BAD_REQUEST", { code, message })
-}
-
 function changeLimited(): never {
   throw new APIError("TOO_MANY_REQUESTS", { code: "PASSKEY_CHANGE_LIMIT", message: "Too many passkey registrations" })
-}
-
-/** 本文を、許したキーだけにして書き換える（hooks.before から context.body を返すと元の本文と混ざるため） */
-function replaceBody(ctx: { body?: unknown }, next: Record<string, unknown>): void {
-  const body = ctx.body as Record<string, unknown>
-  for (const key of Object.keys(body)) delete body[key]
-  Object.assign(body, next)
 }
 
 /**
