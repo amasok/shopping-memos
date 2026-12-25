@@ -134,7 +134,8 @@ export function BottomSheet({
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
     return () => {
       const active = document.activeElement
-      const isLost = !active || active === document.body || panel.contains(active)
+      // 背景を押すと、シートを囲む main にフォーカスが移る。body と同じく、別の所へ移したとはみなさない
+      const isLost = !active || active.contains(panel) || panel.contains(active)
       if (isLost) returnFocus(opener)
     }
   }, [isOpen, opener])

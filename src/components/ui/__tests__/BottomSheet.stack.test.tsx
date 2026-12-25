@@ -179,6 +179,17 @@ describe("シートの役割とフォーカス", () => {
     expect(screen.getByText("次")).toHaveFocus()
   })
 
+  it("背景を押して閉じても、開いたボタンに戻す", () => {
+    render(<main tabIndex={-1}><Page /></main>)
+    const opener = open()
+    // ブラウザは、背景を押したときに、シートを囲む main にフォーカスを移す
+    screen.getByRole("main").focus()
+    expect(screen.getByRole("main")).toHaveFocus()
+    fireEvent.click(screen.getByTestId("bottom-sheet"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(opener).toHaveFocus()
+  })
+
   describe("開いたボタンに戻せないとき", () => {
     /** 開いた後に、開いたボタンを消すか、押せなくできる */
     function Vanishing({ isGone = false, isDisabled = false }: { isGone?: boolean; isDisabled?: boolean }) {
