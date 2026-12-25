@@ -39,7 +39,11 @@ export function AppLayout({
   return (
     <div className="min-h-dvh bg-surface">
       {/* 中身だけを短くフェードインさせる（#295。下のナビは動かさない） */}
-      <main className={cn("animate-app-fade-in", mainPaddingClass(showBottomNav, hasFab, hasBottomBar))}>
+      {/* tabIndex は、シートを閉じたときに開いたボタンが消えていたら、フォーカスを移すため（BottomSheet） */}
+      <main
+        tabIndex={-1}
+        className={cn("animate-app-fade-in focus:outline-none", mainPaddingClass(showBottomNav, hasFab, hasBottomBar))}
+      >
         {children}
       </main>
       {showBottomNav && <BottomNav />}

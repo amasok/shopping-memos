@@ -179,6 +179,50 @@ describe("シートの役割とフォーカス", () => {
     expect(screen.getByText("次")).toHaveFocus()
   })
 
+  describe("開いたボタンに戻せないとき", () => {
+    /** 開いた後に、開いたボタンを消すか、押せなくできる */
+    function Vanishing({ isGone = false, isDisabled = false }: { isGone?: boolean; isDisabled?: boolean }) {
+      const [isOpen, setIsOpen] = useState(false)
+      return (
+        <main tabIndex={-1}>
+          <ul>{!isGone && <li><button disabled={isDisabled} onClick={() => setIsOpen(true)}>開く</button></li>}</ul>
+          <BottomSheet isOpen={isOpen} onClose={() => setIsOpen(false)}>中身</BottomSheet>
+        </main>
+      )
+    }
+
+    it.each([
+      ["消えて", { isGone: true }],
+      ["押せなくなって", { isDisabled: true }],
+    ])("%sいたら、画面の本文に移す", (_label, props) => {
+      const { rerender } = render(<Vanishing />)
+      open()
+      rerender(<Vanishing {...props} />)
+      escape()
+      expect(screen.getByRole("main")).toHaveFocus()
+    })
+
+    it("下のシートの中のボタンが消えていたら、下のシートに移す", () => {
+      function Stacked({ isGone = false }: { isGone?: boolean }) {
+        const [isOpen, setIsOpen] = useState(false)
+        return (
+          <main tabIndex={-1}>
+            <BottomSheet isOpen onClose={() => {}} title="下">
+              {!isGone && <button onClick={() => setIsOpen(true)}>開く</button>}
+            </BottomSheet>
+            <BottomSheet isOpen={isOpen} onClose={() => setIsOpen(false)} title="上">中身</BottomSheet>
+          </main>
+        )
+      }
+      const { rerender } = render(<Stacked />)
+      open()
+      expect(screen.getByRole("dialog", { name: "上" })).toHaveFocus()
+      rerender(<Stacked isGone />)
+      escape()
+      expect(screen.getByRole("dialog", { name: "下" })).toHaveFocus()
+    })
+  })
+
   it("Tab はシートの中で回り、外に出ない", () => {
     render(<Page />)
     const opener = open()

@@ -20,6 +20,32 @@ import {
  */
 const STICKY_FOOTER_HEIGHT = 96
 
+/** シートを開いたときにフォーカスのあった要素と、その外側の要素（内側から順） */
+type OpenerPath = readonly HTMLElement[]
+
+function openerPath(): OpenerPath {
+  const path: HTMLElement[] = []
+  let element = typeof document === "undefined" ? null : document.activeElement
+  for (; element && element !== document.body; element = element.parentElement) {
+    if (element instanceof HTMLElement) path.push(element)
+  }
+  return path
+}
+
+/**
+ * 開いた要素に戻す。もう消えている・押せなくなっているときは、読み上げやキーの操作が画面の先頭からにならないよう、
+ * それがあった所を囲む、下のシートか画面の本文（main）に移す。画面ごと替わっていれば何もしない
+ */
+function returnFocus(path: OpenerPath): void {
+  const [opener] = path
+  if (opener?.isConnected) opener.focus({ preventScroll: true })
+  if (!opener || document.activeElement === opener) return
+  path
+    .find((element) => element.isConnected)
+    ?.closest<HTMLElement>('[role="dialog"], main')
+    ?.focus({ preventScroll: true })
+}
+
 export interface BottomSheetProps {
   isOpen: boolean
   onClose: () => void
@@ -35,7 +61,7 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const [isVisible, setIsVisible] = useState(false)
   const [isAnimating, setIsAnimating] = useState(false)
-  const [opener, setOpener] = useState<Element | null>(null)
+  const [opener, setOpener] = useState<OpenerPath>([])
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -64,7 +90,7 @@ export function BottomSheet({
     if (isOpen) {
       setIsVisible(true)
       // 中身の autoFocus が移す前に覚える
-      setOpener(typeof document === "undefined" ? null : document.activeElement)
+      setOpener(openerPath())
     } else {
       setIsAnimating(false)
     }
@@ -109,7 +135,7 @@ export function BottomSheet({
     return () => {
       const active = document.activeElement
       const isLost = !active || active === document.body || panel.contains(active)
-      if (isLost && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+      if (isLost) returnFocus(opener)
     }
   }, [isOpen, opener])
 
