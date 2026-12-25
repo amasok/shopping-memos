@@ -15,23 +15,24 @@ export { MERGE_LIMITS }
  * 版を上げるとき、サーバーは現在と 1 つ前のバージョンを、少なくとも 30 日間受け付ける（docs/features/offline-support.md）
  *
  * 版 2（#298）: 買い物の完了・履歴の取り消しの patch に、端末が書き換えた商品の ID（itemIds）を入れ、
- * サーバーは名前で照合せずに ID で当てる。版 1（名前で照合）は、全員がログインし直して版 2 の端末になったことを
- * 確かめ、30 日を待たずに外した（2026-12-22）
+ * サーバーは名前で照合せずに ID で当てる。版 1（名前で照合）は 2026-12-22 に外した
+ * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。
+ * `e1.` を知らない版 2 は、30 日を待たずに外した（2026-12-26。design-migration.md の「DB の変更とリリース」）
  */
 export const SYNC_PROTOCOL_VERSION = 4
-export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [2, 3, 4]
-/**
- * 版 3（#299）: 個人の行の名前・メモ・購入場所を `e1.` で送れる端末。操作の形は版 2 と同じ。
- * 暗号化を始めた利用者には、この版より前の同期を CLIENT_TOO_OLD で断る
- */
-export const E2EE_SYNC_PROTOCOL_VERSION = 3
+export const SUPPORTED_SYNC_PROTOCOL_VERSIONS: readonly number[] = [3, 4]
 /**
  * 版 4（#300）: グループの行の値を `e1.g` で読み書きできる端末。操作の形は版 2 と同じ。
  * 暗号化したグループに一度でも入った利用者には、この版より前の同期を CLIENT_TOO_OLD で断る
  */
 export const GROUP_E2EE_SYNC_PROTOCOL_VERSION = 4
-/** 受け付ける一番古い版。sync.merge で版を省略したとき（#299 の段階 2 までの端末）は、この版とみなす */
-export const OLDEST_SYNC_PROTOCOL_VERSION = 2
+/** 受け付ける一番古い版 */
+export const OLDEST_SYNC_PROTOCOL_VERSION = 3
+/**
+ * sync.merge で版を省略したときにみなす版。省略するのは `e1.` を知らない #299 の段階 2 までの端末なので、
+ * 受け付ける版が変わっても 2 のままにし、CLIENT_TOO_OLD で断る（必須にすると、更新が要ると伝わらない）
+ */
+const UNVERSIONED_MERGE_PROTOCOL_VERSION = 2
 /** 対応外の protocolVersion のときの、エラーのメッセージ（クライアントはこれで強制更新に進む） */
 export const CLIENT_TOO_OLD = "CLIENT_TOO_OLD"
 /** sync.merge が時間の上限を超え、何も取り込まずに取り消したときの、エラーのメッセージ（#404） */
@@ -325,7 +326,7 @@ export type CompleteMergeInput = {
  * 形式が不正な 1 件（UUID でないなど）のために、ほかの正しいデータまで取り込めなくならないようにする
  */
 export const syncMergeInputSchema = z.object({
-  protocolVersion: z.number().int().default(OLDEST_SYNC_PROTOCOL_VERSION),
+  protocolVersion: z.number().int().default(UNVERSIONED_MERGE_PROTOCOL_VERSION),
   expectedUserId: expectedUserIdSchema,
   data: z.object({
     items: z.array(z.unknown()).max(MERGE_LIMITS.items),

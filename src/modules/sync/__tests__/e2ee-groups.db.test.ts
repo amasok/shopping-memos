@@ -183,13 +183,13 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
       await expect(pushService.push(user, [], 4)).resolves.toBeDefined()
     })
 
-    it("平文のグループだけの人は、今の版のまま読み書きできる", async () => {
+    it("平文のグループだけの人は、版 3 のまま読み書きできる", async () => {
       const user = await fixture.user()
       const groupId = await fixture.group(user)
       const create = op({ entity: "item", type: "create", patch: { name: PLAIN, groupId } })
-      expect(await push1(user, create, 2)).toMatchObject({ status: "applied" })
+      expect(await push1(user, create, 3)).toMatchObject({ status: "applied" })
       expect(await logOf(create.opId)).toContain(PLAIN)
-      const page = await pullService.pull(user, undefined, 2)
+      const page = await pullService.pull(user, undefined, 3)
       expect(page.changes.items.map((item) => item.id)).toEqual([create.entityId])
       expect(page.groupStates).toEqual([
         { id: groupId, state: "plain", currentKeyId: null, rotationNeeded: false, approvableRequests: 0 },

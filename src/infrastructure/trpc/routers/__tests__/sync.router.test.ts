@@ -40,14 +40,14 @@ describe("sync.push", () => {
       operations: [{ opId: OP, entity: "item", entityId: ENT, type: "update", patch: { name: "x" }, clientTime: "2026-03-01T00:00:00.000Z" }],
     })
 
-  it("版 2 なら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4・#298）", async () => {
+  it("版 3 なら、ユーザーと操作をそのまま SyncPushService に渡す（#62 O4・#299）", async () => {
     pushService.mockResolvedValue({ serverTime: "t", results: [] })
-    expect(await push(2)).toEqual({ serverTime: "t", results: [] })
-    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })], 2)
+    expect(await push(3)).toEqual({ serverTime: "t", results: [] })
+    expect(pushService).toHaveBeenCalledWith("user-1", [expect.objectContaining({ opId: OP, entityId: ENT })], 3)
   })
 
-  it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.push は何も適用しない。#298）", async () => {
-    await expect(push(1)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+  it.each([1, 2])("版 %i の同期は CLIENT_TOO_OLD で断る（sync.push は何も適用しない。#298・#299）", async (version) => {
+    await expect(push(version)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pushService).not.toHaveBeenCalled()
   })
 
@@ -64,17 +64,17 @@ describe("sync.push", () => {
     expect(SYNC_PROTOCOL_VERSION).toBe(4)
   })
 
-  it("暗号化を始めた利用者の古い版（ClientTooOldError）は CLIENT_TOO_OLD にする（#299）", async () => {
+  it("暗号化したグループに入った利用者の版 3（ClientTooOldError）は CLIENT_TOO_OLD にする（#300）", async () => {
     const { ClientTooOldError } = await import("@/modules/sync/application/e2eeRules")
     const tooOld = { code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" }
     pushService.mockRejectedValue(new ClientTooOldError())
     pullService.mockRejectedValue(new ClientTooOldError())
     merge.mockRejectedValue(new ClientTooOldError())
-    await expect(push(2)).rejects.toMatchObject(tooOld)
-    await expect(caller().pull({ protocolVersion: 2 })).rejects.toMatchObject(tooOld)
+    await expect(push(3)).rejects.toMatchObject(tooOld)
+    await expect(caller().pull({ protocolVersion: 3 })).rejects.toMatchObject(tooOld)
     const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
-    await expect(caller().merge({ data })).rejects.toMatchObject(tooOld)
-    expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 2)
+    await expect(caller().merge({ protocolVersion: 3, data })).rejects.toMatchObject(tooOld)
+    expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 3)
   })
 
   it("退会の実行と重なった push・merge（DepartedUserError）は UNAUTHORIZED にする（#360）", async () => {
@@ -104,7 +104,7 @@ describe("sync.push", () => {
     const operations = Array.from({ length: 101 }, () => ({
       opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z",
     }))
-    await expect(caller().push({ protocolVersion: 2, operations })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(caller().push({ protocolVersion: 4, operations })).rejects.toMatchObject({ code: "BAD_REQUEST" })
     expect(pushService).not.toHaveBeenCalled()
   })
 })
@@ -113,13 +113,13 @@ describe("sync.pull（#62 O5）", () => {
   it("ユーザーとカーソルを SyncPullService に渡し、結果をそのまま返す", async () => {
     const out = { serverTime: "t", changes: { tags: [], items: [], lists: [], listItems: [] }, memberships: { groupIds: [] }, nextCursor: "c", hasMore: false }
     pullService.mockResolvedValue(out)
-    expect(await caller().pull({ protocolVersion: 2, cursor: "abc" })).toEqual(out)
-    expect(pullService).toHaveBeenCalledWith("user-1", "abc", 2)
+    expect(await caller().pull({ protocolVersion: 3, cursor: "abc" })).toEqual(out)
+    expect(pullService).toHaveBeenCalledWith("user-1", "abc", 3)
   })
 
   it("最後に使った日時を、1 日に 1 回までの指定で記録する（#299）", async () => {
     pullService.mockResolvedValue({})
-    await caller().pull({ protocolVersion: 2 })
+    await caller().pull({ protocolVersion: 4 })
     expect(recordUserSeen).toHaveBeenCalledWith(expect.anything(), "user-1", expect.any(Date), {
       minIntervalMs: 24 * 60 * 60 * 1000,
     })
@@ -127,14 +127,15 @@ describe("sync.pull（#62 O5）", () => {
 
   it("期限を過ぎた認証の記録の掃除を、応答と切り離して流す（#306）", async () => {
     pullService.mockResolvedValue({})
-    await caller().pull({ protocolVersion: 2 })
+    await caller().pull({ protocolVersion: 4 })
     expect(purgeAuthRecordsInBackground).toHaveBeenCalledTimes(1)
     expect(purgeAuthRecordsInBackground).toHaveBeenCalledWith(expect.anything(), expect.any(Date))
   })
 
-  it("版 1 の同期は CLIENT_TOO_OLD で断る（sync.pull は何も読まない。#298）", async () => {
-    await expect(caller().pull({ protocolVersion: 1 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+  it.each([1, 2])("版 %i の同期は CLIENT_TOO_OLD で断る（sync.pull は何も読まない。#298・#299）", async (protocolVersion) => {
+    await expect(caller().pull({ protocolVersion })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
     expect(pullService).not.toHaveBeenCalled()
+    expect(recordUserSeen).not.toHaveBeenCalled()
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {
@@ -144,12 +145,12 @@ describe("sync.pull（#62 O5）", () => {
 
   it("カーソルが不正なら BAD_REQUEST", async () => {
     pullService.mockRejectedValue(new InvalidCursorError())
-    await expect(caller().pull({ protocolVersion: 2, cursor: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
+    await expect(caller().pull({ protocolVersion: 4, cursor: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" })
   })
 
   it("ほかのエラーはそのまま投げる", async () => {
     pullService.mockRejectedValue(new Error("db"))
-    await expect(caller().pull({ protocolVersion: 2 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(caller().pull({ protocolVersion: 4 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
   })
 })
 
@@ -160,17 +161,25 @@ describe("sync.merge", () => {
     mergedCounts: { items: 0 }, alreadyMergedCount: 0, fatal: false,
   }
 
-  it("版 1 の取り込みは CLIENT_TOO_OLD で断り、何も取り込まない（#299）", async () => {
-    await expect(caller().merge({ protocolVersion: 1, data: empty })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
+  // 版を付けないのは #299 の段階 2 までの端末。受け付ける一番古い版（3）と取り違えない
+  it.each([
+    ["版 1", { protocolVersion: 1 }],
+    ["版 2", { protocolVersion: 2 }],
+    ["版のない", {}],
+  ])("%s の取り込みは CLIENT_TOO_OLD で断り、何も取り込まない（#299）", async (_, version) => {
+    await expect(caller().merge({ ...version, data: empty })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "CLIENT_TOO_OLD",
+    })
     expect(merge).not.toHaveBeenCalled()
   })
 
   it("全体が失敗したら INTERNAL_SERVER_ERROR にして、完了扱いにしない", async () => {
     merge.mockResolvedValue({ ...okResult, success: false, fatal: true, errors: ["tx"] })
-    await expect(caller().merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(caller().merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
   })
 
-  it.each([2, 3, 4])("版 %i に、結果とマッピングだけを返す（サーバーの行は返さない。#300・#388）", async (protocolVersion) => {
+  it.each([3, 4])("版 %i に、結果とマッピングだけを返す（サーバーの行は返さない。#300・#388）", async (protocolVersion) => {
     merge.mockResolvedValue(okResult)
     const res = await caller().merge({ protocolVersion, data: empty })
     expect(res).toEqual({
@@ -183,7 +192,7 @@ describe("sync.merge", () => {
 
   it("形式が不正な要素は取り込めなかった件数に数え、成功扱いにしない", async () => {
     merge.mockResolvedValue(okResult)
-    const res = await caller().merge({ data: { ...empty, items: [{ bogus: true }] } })
+    const res = await caller().merge({ protocolVersion: 4, data:{ ...empty, items: [{ bogus: true }] } })
     expect(res.mergeResult.success).toBe(false)
     expect(res.mergeResult.notImportedCount).toBe(1)
     expect(res.mergeResult.notImported).toEqual([{ entity: "items", requestIndex: 0 }])
@@ -193,7 +202,7 @@ describe("sync.merge", () => {
     merge.mockResolvedValue({ ...okResult, success: false, failedCount: 1, errors: ["e"], failedRecords: [{ entity: "tags", index: 0 }] })
     // 1 件目は形式不正でスキップされ、2 件目（有効）がサービスに渡って失敗する → リクエスト内の位置は 1
     const valid = { id: "44444444-4444-4444-8444-444444444444", name: "食品", createdAt: "2026-03-01T00:00:00Z" }
-    const res = await caller().merge({ data: { ...empty, tags: [{ bogus: true }, valid] } })
+    const res = await caller().merge({ protocolVersion: 4, data:{ ...empty, tags: [{ bogus: true }, valid] } })
     expect(res.mergeResult.notImportedCount).toBe(2)
     expect(res.mergeResult.notImported).toEqual([
       { entity: "tags", requestIndex: 0 },
@@ -205,7 +214,7 @@ describe("sync.merge", () => {
 describe("sync: 回数の制限 (#239)", () => {
   const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
   const pushInput = {
-    protocolVersion: 2,
+    protocolVersion: 4,
     operations: [{ opId: OP, entity: "item" as const, entityId: ENT, type: "delete" as const, clientTime: "2026-03-01T00:00:00.000Z" }],
   }
   const as = (userId: string) => syncRouter.createCaller({ userId } as never)
@@ -213,16 +222,16 @@ describe("sync: 回数の制限 (#239)", () => {
   it("merge はユーザーごとに 1 時間 20 回を超えると、DB に書かずに断る", async () => {
     merge.mockResolvedValue({ success: false, fatal: true, errors: ["tx"] })
     for (let i = 0; i < 20; i++) {
-      await expect(as("user-1").merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+      await expect(as("user-1").merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
     }
     expect(merge).toHaveBeenCalledTimes(20)
 
-    const error = await as("user-1").merge({ data: empty }).catch((e: unknown) => e)
+    const error = await as("user-1").merge({ protocolVersion: 4, data:empty }).catch((e: unknown) => e)
 
     expect(error).toMatchObject({ code: "TOO_MANY_REQUESTS", message: "リクエストが多すぎます。しばらくしてからお試しください" })
     expect(merge).toHaveBeenCalledTimes(20)
     // ほかのユーザーは断られない
-    await expect(as("user-2").merge({ data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(as("user-2").merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
     expect(merge).toHaveBeenCalledTimes(21)
   })
 

@@ -136,9 +136,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
     expect(JSON.stringify(logs)).not.toContain(PLAIN)
   })
 
-  it("平文のグループは、版 2・3 の push・merge・pull が今までどおりで、e1. の値は断る", async () => {
+  it("平文のグループは、版 3・4 の push・merge・pull が今までどおりで、e1. の値は断る", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    for (const version of [2, 3]) {
+    for (const version of [3, 4]) {
       const user = await fixture.user()
       const groupId = await fixture.group(user)
       const rows = await fixture.rows(user, groupId, PLAIN)

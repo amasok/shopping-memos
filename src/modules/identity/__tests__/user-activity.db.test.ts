@@ -40,12 +40,12 @@ describe.skipIf(!TEST_DB_URL)("最後に使った日時（実 DB）", () => {
   it("sync.pull は 1 日に 1 回だけ書く", async () => {
     const hourAgo = new Date(Date.now() - HOUR)
     await setSeen(hourAgo)
-    await caller.pull({ protocolVersion: 2 })
+    await caller.pull({ protocolVersion: 4 })
     expect((await rowOf(user)).lastSeenAt).toEqual(hourAgo)
 
     const dayAgo = new Date(Date.now() - 25 * HOUR)
     await setSeen(dayAgo)
-    await caller.pull({ protocolVersion: 2 })
+    await caller.pull({ protocolVersion: 4 })
     expect(Date.now() - (await rowOf(user)).lastSeenAt.getTime()).toBeLessThan(HOUR)
     expect((await rowOf(user)).updatedAt).toEqual(dayAgo)
     expect((await rowOf(other)).lastSeenAt).toEqual(dayAgo)

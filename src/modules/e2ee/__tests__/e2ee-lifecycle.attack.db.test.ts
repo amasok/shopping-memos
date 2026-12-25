@@ -438,14 +438,14 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
   })
 
   describe("鍵のない利用者と e1 に似た平文", () => {
-    it("版 2 の同期は前と同じく通り、記録に patch が残り、世代は null", async () => {
+    it("版 3 の同期は平文のまま通り、記録に patch が残り、世代は null", async () => {
       const user = await fixture.user()
       const id = crypto.randomUUID()
       const names = ["E1.p1.x", " e1.メモ", "e1", "e10.5倍"]
       const out = await pushService.push(user, [
         op("item", "create", id, { name: PLAIN }),
         ...names.map((name) => op("item", "update", id, { name })),
-      ], 2)
+      ], 3)
       expect(out.results.map((r) => r.status)).toEqual(["applied", "applied", "applied", "applied", "applied"])
       expect(out.e2eeGeneration).toBeNull()
       const logged = await db.select().from(schema.syncOperations).where(q.eq(schema.syncOperations.userId, user))

@@ -191,7 +191,7 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
     await deletions.request(stuck, [], { executeAfter: new Date(Date.now() - 2 * DAY) })
     await deletions.request(departing)
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    const pull = () => syncRouter.createCaller({ userId: other }).pull({ protocolVersion: 2 })
+    const pull = () => syncRouter.createCaller({ userId: other }).pull({ protocolVersion: 4 })
     await deletions.failingDelete(stuck, async () => {
       expect(JSON.stringify(await pull())).toContain(item)
       // 実行の順は毎回違うので、成功と失敗の両方を待つ
