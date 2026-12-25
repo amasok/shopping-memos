@@ -1,5 +1,6 @@
 import { vi } from "vitest"
 import type { TestDevice } from "@/test/groupKeyDevice"
+import { serverError } from "@/test/trpcErrors"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import type { SyncGroupState } from "@/shared/schemas/sync"
 import { sealGroupKey, wrapForSelf, wrapPreviousKey, type GroupKey } from "../../../domain/crypto"
@@ -38,7 +39,7 @@ export function createFakeGroupServer(device: Pick<TestDevice, "userId" | "dataK
   const api = {
     getState: vi.fn<GroupKeyApi["getState"]>(async ({ groupId }) => {
       const group = groups.get(groupId)
-      if (!group?.isMember) throw new Error(E2EE_ERRORS.groupNotMember)
+      if (!group?.isMember) throw serverError(E2EE_ERRORS.groupNotMember, "FORBIDDEN")
       return { ...group, chain: copyChain(group.chain) }
     }),
     listMyWraps: vi.fn<GroupKeyApi["listMyWraps"]>(async () => ({
@@ -47,12 +48,12 @@ export function createFakeGroupServer(device: Pick<TestDevice, "userId" | "dataK
     })),
     saveSelfWrap: vi.fn<GroupKeyApi["saveSelfWrap"]>(async ({ groupId, keyId, selfWrapped }) => {
       const link = groups.get(groupId)?.chain.find((own) => own.keyId === keyId)
-      if (!link) throw new Error(E2EE_ERRORS.groupKeyOutdated)
+      if (!link) throw serverError(E2EE_ERRORS.groupKeyOutdated)
       Object.assign(link, { selfWrapped, sealed: null })
     }),
     listReceivedInvites: vi.fn<GroupKeyApi["listReceivedInvites"]>(async () => state.invites.map((id) => ({ id }))),
     registerIdentity: vi.fn<IdentityApi["registerIdentity"]>(async (input) => {
-      if ((state.identity?.publicKey ?? null) !== input.previousPublicKey) throw new Error(E2EE_ERRORS.identityChanged)
+      if ((state.identity?.publicKey ?? null) !== input.previousPublicKey) throw serverError(E2EE_ERRORS.identityChanged)
       const { generation, publicKey, wrappedPrivateKey } = input
       state.identity = { generation, publicKey, wrappedPrivateKey }
     }),

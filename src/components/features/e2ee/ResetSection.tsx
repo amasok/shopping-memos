@@ -7,6 +7,7 @@ import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
 import { requestResetWithCopy, ResetCopySaveError, ResetCopyUnresolvedError } from "@/infrastructure/sync/resetCopy"
 import { resetUserDbAfter } from "@/lib/auth/deviceCleanup"
 import { formatJstDateTime } from "@/lib/format"
+import { serverErrorCode } from "@/lib/trpcError"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deriveAuthKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
@@ -15,7 +16,7 @@ import { E2EE_ERRORS, E2EE_RESET_CONFIRMATION } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES } from "./messages"
 import { UnlockPanel } from "./UnlockPanel"
-import { serverErrorCode, type E2eeApi, type KeySet } from "./useE2eeApi"
+import type { E2eeApi, KeySet } from "./useE2eeApi"
 
 const REAUTH_URL = `/login?${new URLSearchParams({ reauth: "1", callbackUrl: "/settings" }).toString()}`
 

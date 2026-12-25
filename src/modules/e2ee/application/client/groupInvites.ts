@@ -1,6 +1,7 @@
+import { serverErrorCode, trpcStatusOf } from "@/lib/trpcError"
 import type { ApproveRequestInput, RequestJoinInput, RequestRekeyInput } from "@/shared/schemas/groupInvites"
 import { confirmationNumber, deriveGroupAccessValue } from "../../domain/crypto"
-import { codeOf, isUsablePublicKey, sealForOthers, type Recipient } from "./groupHandover"
+import { isUsablePublicKey, sealForOthers, type Recipient } from "./groupHandover"
 import { GroupKeyWaitingError, type GroupKeyring } from "./groupKeyring"
 
 /** 暗号化したグループの、メールの招待と承認の、端末の側（#300。design-invite.md の「メールと承認」） */
@@ -27,8 +28,9 @@ export async function requestJoin(
 
 /** サーバーが受け付けずに断ったとわかる失敗か（回数の制限・ログイン切れなども含む） */
 function isRefusal(error: unknown): boolean {
-  if (codeOf(error)?.startsWith("E2EE_")) return true
-  const status = (error as { data?: { httpStatus?: number } | null } | null)?.data?.httpStatus
+  if (serverErrorCode(error)?.startsWith("E2EE_")) return true
+  // tRPC の形でない応答は、手前で止まったのか分からないので、断りとは数えない
+  const status = trpcStatusOf(error)
   return status !== undefined && status >= 400 && status < 500
 }
 

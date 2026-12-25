@@ -12,6 +12,7 @@ import {
 } from "@/modules/e2ee/domain/crypto"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys } from "@/test/groupKeyDevice"
+import { serverError } from "@/test/trpcErrors"
 import { createGroupMigration, MAX_FINISH_ROUNDS, START_RECHECK_MS, type GroupMigrationApi } from "../groupMigration"
 import { createGroupRotation, type GroupRotationApi } from "../groupRotation"
 
@@ -94,7 +95,7 @@ describe("切り替えを始める", () => {
 
   it("負けたら、先に入った鍵を受け取る", async () => {
     const t = await setup("plain")
-    t.api.start.mockRejectedValue(new Error(E2EE_ERRORS.groupAlreadyStarted))
+    t.api.start.mockRejectedValue(serverError(E2EE_ERRORS.groupAlreadyStarted))
     await t.migration.startGroups(go)
     expect(t.keyring.refresh).toHaveBeenCalledWith([GROUP])
   })
@@ -103,7 +104,7 @@ describe("切り替えを始める", () => {
     "%s で断られても失敗にせず、鍵も受け取らない",
     async (code) => {
       const t = await setup("plain")
-      t.api.start.mockRejectedValue(new Error(code))
+      t.api.start.mockRejectedValue(serverError(code))
       await t.migration.startGroups(go)
       expect(t.keyring.refresh).not.toHaveBeenCalled()
     }
@@ -164,7 +165,7 @@ describe("サーバーに残った平文を暗号化し直す", () => {
   it("鍵が替わったと断られたら、状態を取り直して次の同期に任せる", async () => {
     const t = await setup("switching")
     t.api.pendingRows.mockResolvedValue({ rows: [row("卵")] })
-    t.api.reencrypt.mockRejectedValue(new Error(E2EE_ERRORS.groupKeyOutdated))
+    t.api.reencrypt.mockRejectedValue(serverError(E2EE_ERRORS.groupKeyOutdated))
     await t.migration.finishGroups(go, async () => {})
     expect(t.keyring.refresh).toHaveBeenCalledWith([GROUP])
     expect(t.api.complete).not.toHaveBeenCalled()
@@ -212,7 +213,7 @@ describe("鍵の入れ替え", () => {
 
   it("メンバーが替わったと断られたら、読み直してやり直し、続くなら次の同期に任せる", async () => {
     const t = await rotating()
-    t.api.rotate.mockRejectedValue(new Error(E2EE_ERRORS.groupMembersChanged))
+    t.api.rotate.mockRejectedValue(serverError(E2EE_ERRORS.groupMembersChanged))
     await t.rotate(go)
     expect(t.api.getState).toHaveBeenCalledTimes(3)
   })

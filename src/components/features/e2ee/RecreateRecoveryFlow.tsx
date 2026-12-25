@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/Button"
+import { serverErrorCode } from "@/lib/trpcError"
 import { createRecoveryWrap, type OpenedKeys } from "@/modules/e2ee/application/client/keyOperations"
 import { deriveAuthKey, generateRecoveryKey } from "@/modules/e2ee/domain/crypto"
 import { ErrorText, KeyDialog, StepActions, StepHeading } from "./KeyDialog"
 import { E2EE_MESSAGES } from "./messages"
 import { RecoveryKeyConfirm, RecoveryKeyDisplay } from "./RecoveryKeySteps"
 import { UnlockPanel } from "./UnlockPanel"
-import { serverErrorCode, type E2eeApi, type KeySet } from "./useE2eeApi"
+import type { E2eeApi, KeySet } from "./useE2eeApi"
 
 type Step = "unlock" | "recovery" | "confirm" | "saving" | "retry" | "done"
 

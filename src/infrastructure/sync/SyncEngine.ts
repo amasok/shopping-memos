@@ -1,6 +1,7 @@
 import type { ShoppingMemosDB, SyncQueueItem } from "@/lib/db"
 import { deleteMeta, getMeta, setMeta } from "@/lib/db/meta"
 import { defaultLocks, requestLockWithin, SyncLockTimeoutError, type LockManagerLike } from "@/lib/db/syncLock"
+import { httpStatusOf, isTrpcCode, LocalSyncError } from "@/lib/trpcError"
 import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import {
@@ -147,20 +148,18 @@ export const STUCK_RETRY_MS = 30_000
  */
 type ErrorKind = "retry" | "auth" | "tooOld" | "invalid"
 
-function httpStatusOf(error: unknown): number | undefined {
-  const e = error as { data?: { httpStatus?: number }; meta?: { response?: { status?: number } } } | null
-  // tRPC の形でないエラーのレスポンス（request-limits.ts の 413 / 400 など）は data がないので、HTTP の状態を見る
-  return e?.data?.httpStatus ?? e?.meta?.response?.status
-}
-
 export function classifySyncError(error: unknown): ErrorKind {
-  const code = (error as { data?: { code?: string } } | null)?.data?.code
+  if (error instanceof LocalSyncError) return "retry"
   const status = httpStatusOf(error)
-  if (code === "UNAUTHORIZED" || status === 401) return "auth"
-  if (code === "PRECONDITION_FAILED" && error instanceof Error && error.message.includes(CLIENT_TOO_OLD)) return "tooOld"
-  if (code === "BAD_REQUEST" || code === "PAYLOAD_TOO_LARGE" || status === 400 || status === 413) return "invalid"
+  if (isTrpcCode(error, "UNAUTHORIZED") || status === 401) return "auth"
+  if (isTrpcCode(error, "PRECONDITION_FAILED") && error instanceof Error && error.message.includes(CLIENT_TOO_OLD)) return "tooOld"
+  const isInvalid = isTrpcCode(error, "BAD_REQUEST") || isTrpcCode(error, "PAYLOAD_TOO_LARGE")
+  if (isInvalid || status === 400 || status === 413) return "invalid"
   return "retry"
 }
+
+/** レスポンスが届かなかった（HTTP の状態がない）か。端末の中の失敗だと分かっているものは除く */
+const isUnreachable = (error: unknown) => !(error instanceof LocalSyncError) && httpStatusOf(error) === undefined
 
 class SyncStop extends Error {
   constructor(readonly kind: ErrorKind, readonly original: unknown) {
@@ -409,8 +408,8 @@ export class SyncEngine {
     if (kind === "retry") {
       // 止めた後に失敗した（DB が閉じられたなど）ときは、再試行を予約しない（#232）
       if (this.stopped) return
-      // レスポンスが届かなかった（HTTP の状態がない）ときだけ、オフラインとみなす
-      if (!reached && httpStatusOf(error) === undefined) this.setState({ isOnline: false })
+      // レスポンスが届かなかったときだけ、オフラインとみなす
+      if (!reached && isUnreachable(error)) this.setState({ isOnline: false })
       const delay = Math.min(BACKOFF_MIN_MS * 2 ** this.attempt, BACKOFF_MAX_MS)
       this.attempt += 1
       this.retryTimer = this.timer(() => this.background(this.sync()), delay)
@@ -615,7 +614,7 @@ export class SyncEngine {
       await this.refreshCounts()
       if (processed === 0) {
         // 1 件も結果が返らなかった。同じ操作を送り続けないよう、バックオフして再試行する
-        throw new SyncStop("retry", Object.assign(new Error("push の結果が返りませんでした"), { data: { httpStatus: 500 } }))
+        throw new SyncStop("retry", new LocalSyncError("push の結果が返りませんでした"))
       }
     }
   }

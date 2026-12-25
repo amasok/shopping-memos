@@ -19,6 +19,7 @@ import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import { rotation, startInput, type TestDevice } from "@/test/groupKeyDevice"
 import { openRow } from "@/test/openRow"
+import { asClient } from "@/test/trpcErrors"
 import { SyncEngine } from "../SyncEngine"
 
 /**
@@ -68,7 +69,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
   /** アプリを開いた端末 */
   async function openApp(device: TestDevice) {
     const local = new ShoppingMemosDB(`group-sync-${crypto.randomUUID()}`)
-    const caller = routers.createCaller({ userId: device.userId })
+    const caller = asClient(routers.createCaller({ userId: device.userId }))
     const fake = await createFakeKeys()
     fake.state.key = { version: 1, key: device.dataKey }
     fake.state.started = true

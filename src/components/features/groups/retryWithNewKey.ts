@@ -1,4 +1,4 @@
-import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
+import { serverErrorCode } from "@/lib/trpcError"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 

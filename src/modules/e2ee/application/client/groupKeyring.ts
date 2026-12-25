@@ -1,3 +1,4 @@
+import { serverErrorCode } from "@/lib/trpcError"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import type { GroupEncryptionState, SyncGroupState } from "@/shared/schemas/sync"
 import {
@@ -152,8 +153,6 @@ const joinRequestFor = (copy: GroupKeyCopy, copies: GroupKeyCopies) =>
 const NO_REQUESTS: ReadonlyMap<string, number> = new Map()
 
 const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-
-const codeOf = (error: unknown) => (error instanceof Error ? error.message : null)
 
 function replaceCopy(copies: GroupKeyCopies, next: GroupKeyCopy): GroupKeyCopies {
   const others = copies.groups.filter(({ groupId }) => groupId !== next.groupId)
@@ -390,7 +389,7 @@ export function createGroupKeyring(params: {
       })
     } catch (error) {
       // 鍵が入れ替わった・公開鍵の登録がまだなどで断られた。印を残し、次の同期で状態を取り直してから送る
-      if (codeOf(error)?.startsWith("E2EE_")) return
+      if (serverErrorCode(error)?.startsWith("E2EE_")) return
       throw error
     } finally {
       wipe(held)
@@ -412,7 +411,7 @@ export function createGroupKeyring(params: {
     try {
       server = await api.getState({ groupId })
     } catch (error) {
-      if (codeOf(error) !== E2EE_ERRORS.groupNotMember) throw error
+      if (serverErrorCode(error) !== E2EE_ERRORS.groupNotMember) throw error
       // 抜けたか、消えた。知っているグループは、次の pull の所属グループの一覧で片づける。知らないグループは一覧の差に
       // 出ないので、ここで覚えて、どちらなのかを本人の包みで確かめる
       await store.update((copies) => {

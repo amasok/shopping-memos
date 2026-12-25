@@ -1,5 +1,6 @@
 import { ask } from "@/lib/sw/ask"
 import { PUSH_SUPPORT_MESSAGE } from "@/lib/sw/pushMessages"
+import { isTrpcCode } from "@/lib/trpcError"
 import { pushApi } from "./pushApi"
 
 /**
@@ -82,7 +83,7 @@ async function releaseFromServer(subscription: PushSubscription): Promise<void> 
   try {
     await pushApi.release(subscription.endpoint)
   } catch (error) {
-    if ((error as { data?: { code?: string } | null }).data?.code !== "UNAUTHORIZED") throw error
+    if (!isTrpcCode(error, "UNAUTHORIZED")) throw error
   }
 }
 

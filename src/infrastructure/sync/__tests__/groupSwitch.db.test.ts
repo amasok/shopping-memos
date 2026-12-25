@@ -155,7 +155,7 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
     a.recheck()
     b.recheck()
     // B が始める直前に、A が切り替えを終える
-    const { groupKeys } = routers.createCaller({ userId: devices[1].userId })
+    const { groupKeys } = b.caller
     vi.mocked(b.api.start).mockImplementation(async (input) => {
       await a.engine.sync()
       return groupKeys.start(input)

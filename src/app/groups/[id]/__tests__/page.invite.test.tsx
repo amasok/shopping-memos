@@ -62,6 +62,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
 
 import GroupDetailPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { serverError } from "@/test/trpcErrors"
 
 beforeEach(() => {
   h.isAlone = false
@@ -138,7 +139,7 @@ describe("鍵の渡し直しの入口（2.7）", () => {
   it("鍵待ちのオーナーが鍵を持つ最後の人を外そうとしたら、その人から渡してもらうよう案内する", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     h.keyStatus = "waiting"
-    h.removeMember.mockRejectedValue(new Error("E2EE_GROUP_LAST_KEY_HOLDER"))
+    h.removeMember.mockRejectedValue(serverError("E2EE_GROUP_LAST_KEY_HOLDER"))
     render(<ToastProvider><GroupDetailPage /></ToastProvider>)
     fireEvent.click(screen.getByLabelText("メンバーを削除"))
     fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
@@ -160,7 +161,7 @@ describe("鍵の渡し直しの入口（2.7）", () => {
   it("鍵待ちのオーナーは、失うものの確認から「鍵を渡してもらう」に進める", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     h.keyStatus = "waiting"
-    h.deleteGroup.mockRejectedValue(new Error("E2EE_GROUP_DELETE_LOSES_DATA"))
+    h.deleteGroup.mockRejectedValue(serverError("E2EE_GROUP_DELETE_LOSES_DATA"))
     render(<GroupDetailPage />)
     fireEvent.click(screen.getByTestId("group-menu-button"))
     fireEvent.click(screen.getByTestId("group-menu-delete"))
