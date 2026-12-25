@@ -54,7 +54,7 @@
 
 ## 段階 5: contract（リリース E。D が本番に出た後。30 日の待ちは 2026-12-26 に外した。design-migration.md）
 
-- [x] 5.1 `SUPPORTED_SYNC_PROTOCOL_VERSIONS = [3, 4]`（4 は #300）にし、版 2 のテストを `CLIENT_TOO_OLD` のテストに替える。段階 3 の同期の境界の暗号化のうち、段階 4 で使わなくなった道を消す
+- [x] 5.1 `SUPPORTED_SYNC_PROTOCOL_VERSIONS = [3, 4]`（4 は #300）にし、版 2 のテストを `CLIENT_TOO_OLD` のテストに替える。段階 3 の同期の境界の暗号化のうち、段階 4 で使わなくなった道を消す（端末の側に、使われなくなった道は残っていなかった。消したのは、サーバーの利用者ごとの版 2 の判定）
 - [x] 5.2 `docs/design-doc.md`・`docs/operations/` に、鍵の仕組み・`status` の見方・`VACUUM FULL` の手順・Neon の develop ブランチの作り直しを書く
 - [ ] 5.3 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 

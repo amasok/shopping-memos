@@ -516,7 +516,8 @@ RETURNING g.id, g.rotation_needed_at;
 | `columns[].groupEncrypted` | 消えたグループの鍵の値のまま、個人の行に残っている件数（#300） |
 
 - 移行していない人数は `noKeys` + `ready` + `encrypting`
-- `plaintext` が残っていて `noKeys`・`ready`・`encrypting` がどれも 0 なら、グループを消して平文の行が個人の行になった直後の見込み。その人の端末が次に同期すると暗号化される。続くようなら Issue に件数を書いて調べる
+- 平文のグループを消すと、その行が個人の行になり、持ち主は `migrated` から `encrypting` に戻って `plaintext` が増える。その人の端末が次に同期すると減る
+- `noKeys`・`ready`・`encrypting` がどれも 0 なのに `plaintext` が残り続けるなら異常。Issue に件数を書いて調べる
 - 列ごとの `plaintext`（`e2ee` の外）は、サーバーの列の暗号化（`s1.`）の件数で、別のもの
 
 ### 12.2 版 2 の同期を断るリリース（段階 5）の手順
@@ -524,7 +525,7 @@ RETURNING g.id, g.rotation_needed_at;
 1. 出す前に `status` で、移行していない人数を控える。0 でなくても出してよい。古いアプリの端末は、同期が止まるだけで、未送信の変更は端末に残り、アプリを更新すると送られる
    - 更新は、アプリの「新しいバージョンがあります」の知らせから利用者が行う。同期が断られたこと自体は、画面に出ない。必ず更新させたいときは、`MIN_CLIENT_RELEASE` で強制する（`docs/features/offline-support.md` の「強制更新」）
 2. リリースする。DB の migration はない。戻せる範囲は `rollback.md` の 1.12
-3. もう一度 `status` を見て、`undecryptable` が 0 のままで、`users.migrated` が減っていないのを確かめる（作り直した人の分は減る）
+3. もう一度 `status` を見て、`undecryptable` が 0 のままで、`users.migrated` が減っていないのを確かめる（作り直した人・退会した人・グループを消した人の分は減る）
 4. 12.3 の `VACUUM FULL` を流す
 5. Neon の develop ブランチを作り直す（7 の「Neon のブランチの後始末」の 3。本番の `VACUUM FULL` の**後に** Reset from parent する）
 

@@ -176,7 +176,7 @@ describe("sync.merge", () => {
 
   it("全体が失敗したら INTERNAL_SERVER_ERROR にして、完了扱いにしない", async () => {
     merge.mockResolvedValue({ ...okResult, success: false, fatal: true, errors: ["tx"] })
-    await expect(caller().merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(caller().merge({ protocolVersion: 4, data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
   })
 
   it.each([3, 4])("版 %i に、結果とマッピングだけを返す（サーバーの行は返さない。#300・#388）", async (protocolVersion) => {
@@ -192,7 +192,7 @@ describe("sync.merge", () => {
 
   it("形式が不正な要素は取り込めなかった件数に数え、成功扱いにしない", async () => {
     merge.mockResolvedValue(okResult)
-    const res = await caller().merge({ protocolVersion: 4, data:{ ...empty, items: [{ bogus: true }] } })
+    const res = await caller().merge({ protocolVersion: 4, data: { ...empty, items: [{ bogus: true }] } })
     expect(res.mergeResult.success).toBe(false)
     expect(res.mergeResult.notImportedCount).toBe(1)
     expect(res.mergeResult.notImported).toEqual([{ entity: "items", requestIndex: 0 }])
@@ -202,7 +202,7 @@ describe("sync.merge", () => {
     merge.mockResolvedValue({ ...okResult, success: false, failedCount: 1, errors: ["e"], failedRecords: [{ entity: "tags", index: 0 }] })
     // 1 件目は形式不正でスキップされ、2 件目（有効）がサービスに渡って失敗する → リクエスト内の位置は 1
     const valid = { id: "44444444-4444-4444-8444-444444444444", name: "食品", createdAt: "2026-03-01T00:00:00Z" }
-    const res = await caller().merge({ protocolVersion: 4, data:{ ...empty, tags: [{ bogus: true }, valid] } })
+    const res = await caller().merge({ protocolVersion: 4, data: { ...empty, tags: [{ bogus: true }, valid] } })
     expect(res.mergeResult.notImportedCount).toBe(2)
     expect(res.mergeResult.notImported).toEqual([
       { entity: "tags", requestIndex: 0 },
@@ -222,16 +222,16 @@ describe("sync: 回数の制限 (#239)", () => {
   it("merge はユーザーごとに 1 時間 20 回を超えると、DB に書かずに断る", async () => {
     merge.mockResolvedValue({ success: false, fatal: true, errors: ["tx"] })
     for (let i = 0; i < 20; i++) {
-      await expect(as("user-1").merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+      await expect(as("user-1").merge({ protocolVersion: 4, data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
     }
     expect(merge).toHaveBeenCalledTimes(20)
 
-    const error = await as("user-1").merge({ protocolVersion: 4, data:empty }).catch((e: unknown) => e)
+    const error = await as("user-1").merge({ protocolVersion: 4, data: empty }).catch((e: unknown) => e)
 
     expect(error).toMatchObject({ code: "TOO_MANY_REQUESTS", message: "リクエストが多すぎます。しばらくしてからお試しください" })
     expect(merge).toHaveBeenCalledTimes(20)
     // ほかのユーザーは断られない
-    await expect(as("user-2").merge({ protocolVersion: 4, data:empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
+    await expect(as("user-2").merge({ protocolVersion: 4, data: empty })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" })
     expect(merge).toHaveBeenCalledTimes(21)
   })
 
