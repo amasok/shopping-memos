@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { createPortal } from "react-dom"
 import { BottomSheet } from "@/components/ui/BottomSheet"
 import { useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
@@ -52,7 +53,8 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
     }
   }
 
-  return (
+  // 開くボタンはヘッダー（z-10）の中にあり、そこに描くと下のナビや知らせがシートの上に出るので、body の直下に描く
+  return createPortal(
     <BottomSheet isOpen={isOpen} onClose={onClose} title={`送信できなかった変更 ${operations.length || failedCount} 件`}>
       <p className="mb-3 text-sm text-gray-600">
         サーバーが受け付けなかった変更です。破棄すると、この端末の内容をサーバーの内容に戻します。
@@ -75,6 +77,7 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
           </li>
         ))}
       </ul>
-    </BottomSheet>
+    </BottomSheet>,
+    document.body
   )
 }

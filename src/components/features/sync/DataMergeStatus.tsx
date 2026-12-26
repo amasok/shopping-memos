@@ -32,7 +32,7 @@ export function DataMergeStatus() {
         <div
           role="status"
           data-testid="merge-skipped-notice"
-          className="fixed inset-x-4 bottom-[calc(var(--bottom-nav-h)+1rem)] z-50 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg ring-1 ring-amber-200"
+          className="fixed inset-x-4 bottom-[calc(var(--bottom-nav-h)+1rem)] z-40 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg ring-1 ring-amber-200"
         >
           <span>{skippedCount}件のデータは取り込めませんでした（次のログインでもう一度送ります）</span>
           <div className="flex shrink-0 gap-1">
@@ -79,7 +79,11 @@ export function DataMergeStatus() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    // 失敗の画面は閉じられないので、アプリの更新の知らせ（z-40）を上に出して押せるようにする
+    <div
+      className={cn("fixed inset-0 flex items-center justify-center bg-black/50", error ? "z-[35]" : "z-50")}
+      data-testid="merge-overlay"
+    >
       <div className="mx-4 max-w-sm rounded-xl bg-white p-6 shadow-xl">
         {isMerging && (
           <div className="text-center">
