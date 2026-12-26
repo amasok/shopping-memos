@@ -3,6 +3,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { encryptValue } from "@/modules/e2ee/domain/crypto"
 import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
+import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import type { McpItemPage } from "@/modules/mcp/domain/repositories/McpItemReader"
 import type { McpTokenRecord } from "@/modules/mcp/domain/repositories/McpTokenRepository"
@@ -32,6 +33,7 @@ function endpoint(overrides: Partial<Parameters<typeof createMcpEndpoint>[0]> = 
     trustedOrigins: () => ["https://app.example.com"],
     perIp: pass,
     perToken: pass,
+    writeLimits: [pass, pass],
     authenticator: new McpAuthenticator({
       repository: { find, touch, openWrap },
       environment: "production",
@@ -373,6 +375,102 @@ describe("道具の呼び出し", () => {
     }
     expect(logs).toHaveLength(1)
     expect(logs[0].result).not.toBe("ok")
+  })
+
+  describe("書く道具", () => {
+    const readTargets = vi.fn()
+    const push = vi.fn()
+    const writer = { push, recordedResults: async () => new Map<string, string>() }
+    const tools = [createListItemsTool({ read }), createAddItemsTool({ reader: { readTargets }, writer })]
+    const ADD = callTool("add_items", { request_id: "request-1", items: [{ name: SECRET_NAME }] })
+
+    beforeEach(() => {
+      readTargets.mockReset().mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [], tagIds: [] })
+      push.mockReset().mockImplementation(async (_userId: string, ops: { opId: string }[]) => ({
+        results: ops.map(({ opId }) => ({ opId, status: "applied" })),
+      }))
+    })
+
+    // Scenario: 見るだけのトークンでは書けない
+    it("見るだけのトークンには、一覧に出さず、ない道具と同じ応答で断り、回数も数えない", async () => {
+      const check = vi.fn(pass.check)
+      const serve = endpoint({ tools, writeLimits: [{ check }] })
+      const list = await (await serve(mcpRequest(issued.token, LIST))).json()
+      expect(list.result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_items"])
+      const hidden = await (await serve(mcpRequest(issued.token, ADD))).json()
+      const missing = await (await serve(mcpRequest(issued.token, callTool("no_such_tool")))).json()
+      expect(hidden).toEqual(missing)
+      expect(check).not.toHaveBeenCalled()
+      expect(readTargets).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it("許していれば一覧に出て、書ける。書いた名前は、応答にもログにも出ない", async () => {
+      record = { ...record, scopes: ["read", "write"] }
+      const serve = endpoint({ tools })
+      const list = await (await serve(mcpRequest(issued.token, LIST))).json()
+      expect(list.result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_items", "add_items"])
+      const text = await exposed(await serve(mcpRequest(issued.token, ADD)))
+      expect(JSON.parse(text.split("\n")[0]).result.structuredContent).toEqual({
+        items: [{ id: expect.any(String), status: "done" }],
+      })
+      expect(text).not.toContain(SECRET_NAME)
+      expect(logs.at(-1)).toMatchObject({ tool: "add_items", result: "ok" })
+    })
+
+    it("回数の上限は利用者ごとに数え、超えたら鍵を開かずに、待つ秒数を返して断る", async () => {
+      record = { ...record, scopes: ["read", "write"] }
+      const minute = { check: vi.fn(async () => ({ ok: false, retryAfterSec: 42 })) }
+      const day = { check: vi.fn(pass.check) }
+      const serve = endpoint({ tools, writeLimits: [minute, day] })
+      const { result } = await (await serve(mcpRequest(issued.token, ADD))).json()
+      expect(result.isError).toBe(true)
+      expect(result.structuredContent).toEqual({
+        retry_after_seconds: 42,
+        error: { code: "rate_limited", message: expect.stringContaining("42 秒") },
+      })
+      expect(minute.check).toHaveBeenCalledExactlyOnceWith(USER)
+      // 1 分の上限で断った呼び出しは、1 日の分を減らさない
+      expect(day.check).not.toHaveBeenCalled()
+      expect(openWrap).not.toHaveBeenCalled()
+      expect(readTargets).not.toHaveBeenCalled()
+      expect(logs.at(-1)).toMatchObject({ result: "rate_limited" })
+
+      // 読む道具は数えない
+      await serve(mcpRequest(issued.token, callTool("list_items")))
+      expect(minute.check).toHaveBeenCalledTimes(1)
+    })
+
+    it("1 日の上限でも断る", async () => {
+      record = { ...record, scopes: ["read", "write"] }
+      const serve = endpoint({ tools, writeLimits: [pass, { check: async () => ({ ok: false, retryAfterSec: 3600 }) }] })
+      const { result } = await (await serve(mcpRequest(issued.token, ADD))).json()
+      expect(result.structuredContent).toMatchObject({ retry_after_seconds: 3600 })
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it("書く途中のエラーは、種類だけをログに残し、値を応答にもログにも出さない", async () => {
+      record = { ...record, scopes: ["read", "write"] }
+      push.mockRejectedValue(new TypeError(`Failed query: params: ${SECRET_NAME}`))
+      const text = await exposed(await endpoint({ tools })(mcpRequest(issued.token, ADD)))
+      expect(JSON.parse(text.split("\n")[0]).result).toMatchObject({
+        isError: true,
+        structuredContent: { items: [{ status: "pending" }], error: { code: "interrupted" } },
+      })
+      expect(logs).toMatchObject([{ tool: "add_items", result: "interrupted", errorKind: "TypeError" }])
+      for (const secret of [SECRET_NAME, "Failed query", "cause", issued.token, ...issued.secrets]) {
+        expect(text).not.toContain(secret)
+      }
+    })
+
+    it("規則に合わない入力のエラーに、入力の値が出ない", async () => {
+      record = { ...record, scopes: ["read", "write"] }
+      const body = callTool("add_items", { request_id: "request-1", items: [{ name: SECRET_NAME.repeat(20) }] })
+      const text = await exposed(await endpoint({ tools })(mcpRequest(issued.token, body)))
+      expect(JSON.parse(text.split("\n")[0]).result.structuredContent.error.message).toContain("items の 1 番目: name")
+      expect(text).not.toContain(SECRET_NAME)
+      expect(push).not.toHaveBeenCalled()
+    })
   })
 
   it("要求が終わったら、トークンの秘密を 0 で消す", async () => {

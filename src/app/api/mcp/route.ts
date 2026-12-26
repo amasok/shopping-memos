@@ -3,10 +3,14 @@ import { db } from "@/infrastructure/db/drizzle/client"
 import { isMcpServerOn } from "@/infrastructure/env/switches"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
+import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
+import { createShoppingListTool } from "@/modules/mcp/application/services/createShoppingListTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
+import { createUpdateItemTool } from "@/modules/mcp/application/services/updateItemTool"
 import { mcpTokenEnvironment } from "@/modules/mcp/domain/token"
 import { DrizzleMcpItemReader } from "@/modules/mcp/infrastructure/DrizzleMcpItemReader"
 import { DrizzleMcpTokenRepository } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
+import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { createMcpEndpoint } from "./endpoint"
 
 export const runtime = "nodejs"
@@ -14,6 +18,8 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 60
 
 const environment = mcpTokenEnvironment(process.env.VERCEL_ENV)
+const reader = new DrizzleMcpItemReader(db)
+const writeDeps = { reader, writer: syncPushService }
 
 /** 外部のエージェントの入口（MCP。#304）。MCP_SERVER が on のときだけ開く */
 const handler = createMcpEndpoint({
@@ -21,8 +27,14 @@ const handler = createMcpEndpoint({
   trustedOrigins: () => resolveAuthEnv(process.env).trustedOrigins,
   perIp: policies.mcpPerIp,
   perToken: policies.mcpPerToken,
+  writeLimits: [policies.mcpWritePerMinute, policies.mcpWritePerDay],
   authenticator: new McpAuthenticator({ repository: new DrizzleMcpTokenRepository(db, environment), environment }),
-  tools: [createListItemsTool(new DrizzleMcpItemReader(db))],
+  tools: [
+    createListItemsTool(reader),
+    createAddItemsTool(writeDeps),
+    createUpdateItemTool(writeDeps),
+    createShoppingListTool(writeDeps),
+  ],
   log: (entry) => console.info(`[mcp] ${JSON.stringify(entry)}`),
 })
 

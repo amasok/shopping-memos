@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest"
 import {
   deriveMcpKek,
   deriveMcpProof,
+  deriveMcpRequestKey,
   hashSecretValue,
   unwrapKeyBytes,
   wrapKeyBytes,
   type Bytes,
 } from "@/modules/e2ee/domain/crypto"
 import { createNameMatcher } from "../itemSearch"
+import { createRequestIds } from "../requestIds"
 import { formatMcpToken, mcpTokenEnvironment, mcpTokenExpiresAt, mcpWrapContext, parseMcpToken } from "../token"
 
 const USER = "11111111-1111-4111-8111-111111111111"
@@ -76,6 +78,37 @@ export function tokenSuite(environment: string) {
       ["部品が多い", `${TOKEN}.x`],
     ])("形の違うトークンは読まない（%s）", (_, value) => {
       expect(parseMcpToken(value)).toBeNull()
+    })
+
+    // 期待値は、この実装とは別に node:crypto（hkdfSync・createHmac）で作った
+    it("要求の ID は、決まった値の UUID の版 8 になる。入力のキーの順は問わない", async () => {
+      const key = await deriveMcpRequestKey(DK, ID)
+      const idFor = (item: Record<string, unknown>) =>
+        createRequestIds(key, { tool: "add_items", requestId: "request-1", input: { items: [item] } })("item", 2)
+      expect(await idFor({ name: "牛乳", quantity: 1 })).toBe("c076f845-68b3-8b8b-bacd-e0965e02bcfe")
+      expect(await idFor({ quantity: 1, name: "牛乳" })).toBe("c076f845-68b3-8b8b-bacd-e0965e02bcfe")
+    })
+
+    it("要求の ID は、鍵・トークン・道具・request_id・入力・番号・用途のどれが違っても別になる", async () => {
+      const base = { tool: "add_items", requestId: "request-1", input: { a: ["b"] } as unknown }
+      const key = await deriveMcpRequestKey(DK, ID)
+      const ids = await Promise.all([
+        createRequestIds(key, base)("item", 1),
+        createRequestIds(await deriveMcpRequestKey(SECRET, ID), base)("item", 1),
+        createRequestIds(await deriveMcpRequestKey(DK, OTHER_ID), base)("item", 1),
+        createRequestIds(key, { ...base, tool: "update_item" })("item", 1),
+        createRequestIds(key, { ...base, requestId: "request-2" })("item", 1),
+        createRequestIds(key, { ...base, input: { a: "b" } })("item", 1),
+        createRequestIds(key, { ...base, input: { a: null } })("item", 1),
+        createRequestIds(key, base)("item", 2),
+        createRequestIds(key, base)("operation", 1),
+      ])
+      expect(new Set(ids).size).toBe(ids.length)
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    })
+
+    it("要求の ID を作る鍵は取り出せない", async () => {
+      expect((await deriveMcpRequestKey(DK, ID)).extractable).toBe(false)
     })
 
     it("読み戻せない部品からは作らず、エラーに値を入れない", () => {

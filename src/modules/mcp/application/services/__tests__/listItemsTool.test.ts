@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { e1g } from "@/test/e2eeDb"
-import { newValueKey } from "@/test/valueKey"
+import { newRequestKey, newValueKey } from "@/test/valueKey"
 import type { McpItemPage, McpItemQuery, McpItemRow } from "../../../domain/repositories/McpItemReader"
 import { SEARCH_SCAN_ROWS, createListItemsTool } from "../listItemsTool"
 
@@ -11,9 +11,9 @@ let key: ValueKey
 let page: McpItemPage
 const read = vi.fn(async (_userId: string, query: McpItemQuery) => ({ ...page, rows: page.rows.slice(0, query.limit) }))
 const opened = vi.fn()
-const withDataKey = <T>(work: (key: ValueKey) => Promise<T>) => {
+const withDataKey = async <T>(work: (key: ValueKey, requestKey: CryptoKey) => Promise<T>) => {
   opened()
-  return work(key)
+  return work(key, await newRequestKey())
 }
 const tool = createListItemsTool({ read })
 

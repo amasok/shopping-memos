@@ -181,6 +181,7 @@ describe("発行", () => {
     for (const text of [
       "エージェントを動かす会社に渡ります",
       "その間だけサーバーが暗号化の鍵を開き、個人のデータを読める状態になります",
+      "頼んでいない変更をすることもあります",
       "グループの商品は、アプリが断るのでエージェントには渡りません",
       "預ける鍵の仕組みでは、グループのデータも、ほかのメンバーが書いたものも含めて開けてしまいます",
       "トークンをチャットに貼らないでください",
@@ -209,7 +210,7 @@ describe("発行", () => {
 
     expect(issue).toHaveBeenCalledTimes(1)
     const [input] = issue.mock.calls[0]
-    expect(input).toMatchObject({ id, days: 90, scopes: ["read"], expectedUserId: USER_ID })
+    expect(input).toMatchObject({ id, days: 90, scopes: ["read", "write"], expectedUserId: USER_ID })
     expect(input.proofHash).toBe(await hashSecretValue(await deriveMcpProof(secret, id)))
     expect(rows[0].name).toBe("Muse")
 
@@ -237,6 +238,24 @@ describe("発行", () => {
     expect(await traces()).not.toContain(secretText)
     // 一覧には、値のないトークンが出る
     expect(await screen.findByTestId("mcp-token-item")).toHaveTextContent("Muse")
+    expect(screen.getByTestId("mcp-token-item")).toHaveTextContent("できること: 見る・追加と変更")
+  })
+
+  it("「追加と変更」は最初はオンで、外すと見るだけのトークンになる", async () => {
+    const key = await preparedUser()
+    await renderSection()
+    await openIssue()
+    await click("mcp-issue-next")
+    const write = screen.getByRole("checkbox", { name: "追加と変更" })
+    expect(write).toBeChecked()
+    expect(write).toHaveAccessibleDescription(expect.stringContaining("買い物リストの作成を許します"))
+    await click("mcp-scope-write")
+    expect(write).not.toBeChecked()
+    type("mcp-token-name", "Muse")
+    await click("mcp-issue-to-unlock")
+    await openByRecoveryKey(key)
+    await screen.findByTestId("mcp-token")
+    expect(issue.mock.calls[0][0].scopes).toEqual(["read"])
   })
 
   it("期限を選べ、トークンを出した画面は Esc と右上では閉じない", async () => {

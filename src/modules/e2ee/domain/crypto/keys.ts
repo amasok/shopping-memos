@@ -15,6 +15,7 @@ const INFO = {
   auth: "shopping-memos/e2ee/auth/v1",
   kekMcp: "shopping-memos/e2ee/kek/mcp/v1",
   mcpProof: "shopping-memos/mcp/proof/v1",
+  mcpRequest: "shopping-memos/mcp/request/v1",
 } as const
 
 /** 復旧キーの秘密の部分のバイト数（128 ビット） */
@@ -97,6 +98,20 @@ export async function deriveMcpKek(secret: Bytes, tokenId: string): Promise<Cryp
 export async function deriveMcpProof(secret: Bytes, tokenId: string): Promise<string> {
   assertKeyBytes(secret)
   return toBase64Url(await hkdf(secret, utf8(tokenId), utf8(INFO.mcpProof)))
+}
+
+/**
+ * データの鍵（DK）から、エージェントの要求の行と操作の ID を作る HMAC の鍵。トークンごとに違う。
+ * ID は DB に残るので、鍵のないハッシュにすると、短い商品の名前を総当たりで当てられる
+ */
+export async function deriveMcpRequestKey(dataKey: Bytes, tokenId: string): Promise<CryptoKey> {
+  assertKeyBytes(dataKey)
+  const raw = await hkdf(dataKey, utf8(tokenId), utf8(INFO.mcpRequest))
+  try {
+    return await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  } finally {
+    raw.fill(0)
+  }
 }
 
 /** サーバーに置く SHA-256(authKey)。base64url。ハッシュの入力は authKey の 32 バイト（文字列ではない） */
