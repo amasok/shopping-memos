@@ -30,6 +30,7 @@ Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Pre
 | `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
 | グループの暗号化のスイッチ `E2EE_GROUP_ENCRYPTION`（9） | 2026-12-26 に `on` | `on` |
 | 端末での暗号化の後の `VACUUM FULL`（9.2 の 4・12.3） | 2026-12-26 に済み（平文のグループは 0） | — |
+| `status`（3・12.1） | 2026-12-26 に確かめた。平文のグループ・切り替えの途中・`undecryptable`・`purgeable` は 0。鍵の準備がまだの人の個人のデータは平文のまま残る（13 の対象） | — |
 | Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み。12.3 の後の分はまだ |
 
 ## 2. 環境変数の置き方（Vercel の CLI）

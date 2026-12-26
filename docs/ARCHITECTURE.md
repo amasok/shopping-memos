@@ -848,7 +848,7 @@ async processOperation(op: SyncOperation, userId: string) {
 
 ### 9.4 招待のセキュリティ
 
-暗号化したグループ（#300。本番のグループは全部こちら）は、次の 2 つだけで招待する。8 文字のコードは使えない。詳しくは `openspec/changes/300-group-e2ee/design-invite.md`。
+暗号化したグループ（#300。2026-12-26 に、本番の今あるグループは全部こちらに切り替わった）は、次の 2 つだけで招待する。8 文字のコードは使えない。詳しくは `openspec/changes/300-group-e2ee/design-invite.md`。
 
 | 方法 | 期限 | 参加のしかた |
 |------|------|------|

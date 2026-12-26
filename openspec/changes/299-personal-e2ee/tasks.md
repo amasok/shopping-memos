@@ -68,4 +68,4 @@
 - [x] 6.6 手元で `npm run lint`・`npm run typecheck`・`npm run spec:validate`・関係する単体テスト・`scripts/encryption-maintenance_test.sh`
 - [x] 6.7 PR の CI で `npm run test:run`・`npm run test:db`（`dormant-purge.db.test.ts`・`user-activity.db.test.ts`・`login-history.db.test.ts`・`session.db.test.ts` を含む）・`npm run build`・E2E が通る
 - [x] 6.8 #306 に、知らせのメールが `users.email` の復号に頼ることを書く。長くオフラインだった端末に平文の写しが残ることを、後の課題として Issue にする
-- [ ] 6.9 リリース F の作業（migration を先に当てる・環境変数を置く・`status` を見る。`docs/operations/encryption-keys.md` の 13）
+- [x] 6.9 リリース F の作業（migration を先に当てる・環境変数を置く・`status` を見る。`docs/operations/encryption-keys.md` の 13）
