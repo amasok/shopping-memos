@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { hasNoticeMessage } from "@/components/features/notifications/messages"
+import { useDeletedNames } from "@/components/features/notifications/useDeletedNames"
 import { useAuth } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { useConnectivity } from "@/hooks/useConnectivity"
@@ -16,6 +17,10 @@ const LIST_STALE_MS = 30_000
 
 const QUERY_SCOPE = "notifications"
 
+/** お知らせに出す人の名前を引く、グループのメンバーの一覧のキー（useNoticeActors）。利用者が替わると、お知らせと一緒に消える */
+export const noticeMembersKey = (userId: string | null, checkedAt: number, groupIds: readonly string[]) =>
+  [QUERY_SCOPE, userId, "members", checkedAt, groupIds] as const
+
 const isUserChanged = (error: unknown) => serverErrorCode(error) === SESSION_USER_CHANGED
 
 export interface NoticeItem {
@@ -24,6 +29,8 @@ export interface NoticeItem {
   groupId: string | null
   /** 外部のエージェントの操作の件数。なければ、数のない文を出す */
   itemCount: number | null
+  /** グループの商品への操作の、人ごとの内訳。ほかの種類と、内訳のない行では null */
+  activities: { userId: string; itemCount: number; deletedNames: string[] }[] | null
   createdAt: Date
   isRead: boolean
   /** 対応が要る種類で、もう対応が済んでいる */
@@ -85,6 +92,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     refetchOnReconnect: false,
   })
 
+  const deletedNames = useDeletedNames(data?.notices)
+
   // 読み込み直さずに利用者が替わっても、前の人のお知らせをメモリに残さない
   useEffect(() => {
     queryClient.removeQueries({ queryKey: [QUERY_SCOPE], predicate: ({ queryKey }) => queryKey[1] !== userId })
@@ -140,6 +149,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           kind: notice.kind,
           groupId: notice.groupId,
           itemCount: notice.itemCount,
+          // 前の版のサーバーの応答には、ない
+          activities:
+            notice.activities?.map(({ userId, itemCount, deleted }) => ({
+              userId,
+              itemCount,
+              deletedNames: deleted.flatMap(({ value }) => deletedNames.get(value) ?? []),
+            })) ?? null,
           createdAt: notice.createdAt,
           isRead: notice.readAt !== null || seenKeys.has(noticeKey(notice)),
           isDone: notice.isDone,
@@ -151,7 +167,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       refetch,
       markRead,
     }
-  }, [userId, data, seenKeys, dataUpdatedAt, canAsk, isLoadingError, refetch, markRead])
+  }, [userId, data, deletedNames, seenKeys, dataUpdatedAt, canAsk, isLoadingError, refetch, markRead])
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>
 }

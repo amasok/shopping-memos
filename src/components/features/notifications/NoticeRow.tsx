@@ -4,12 +4,22 @@ import { ChevronRight, X } from "lucide-react"
 import Link from "next/link"
 import type { NoticeItem } from "@/contexts/NotificationsContext"
 import { cn } from "@/lib/utils"
-import { formatNoticeDate, NOTICE_LIST_MESSAGES, noticeDetail, noticeHref, noticeText } from "./messages"
+import {
+  formatNoticeDate,
+  NOTICE_LIST_MESSAGES,
+  noticeBreakdown,
+  noticeDetail,
+  noticeHref,
+  noticeText,
+  type NoticeActor,
+} from "./messages"
 
 interface NoticeRowProps {
   notice: NoticeItem
   /** 端末が持つグループの名前。引けなければ null */
   groupName: string | null
+  /** グループの商品を操作したエージェント。決められなければ null */
+  actors: readonly NoticeActor[] | null
   /** まだ見ていない印を付ける */
   isMarked?: boolean
   /** 開く先へ移るとき */
@@ -19,9 +29,10 @@ interface NoticeRowProps {
 }
 
 /** お知らせの 1 件（#376）。ホームと一覧で使う。対応が済んだものは薄くして、押せなくする */
-export function NoticeRow({ notice, groupName, isMarked = false, onOpen, onClose }: NoticeRowProps) {
+export function NoticeRow({ notice, groupName, actors, isMarked = false, onOpen, onClose }: NoticeRowProps) {
   const { id, kind, groupId, itemCount, createdAt, isDone } = notice
-  const text = noticeText(kind, { groupName, itemCount })
+  const text = noticeText(kind, { groupName, itemCount, actors })
+  const breakdown = noticeBreakdown(kind, { groupName, itemCount, actors })
   // 済んだものに、これからすることの案内は出さない
   const detail = isDone ? null : noticeDetail(kind)
   const href = isDone ? null : noticeHref(kind, groupId)
@@ -38,6 +49,11 @@ export function NoticeRow({ notice, groupName, isMarked = false, onOpen, onClose
         <span id={textId} className={cn("block font-semibold", isDone ? "text-gray-500" : "text-gray-900")}>
           {text}
         </span>
+        {breakdown.map((line, i) => (
+          <span key={i} className="mt-1 block text-sm leading-relaxed text-gray-900" data-testid="notice-breakdown">
+            {line}
+          </span>
+        ))}
         {detail && <span className="mt-1 block text-sm leading-relaxed text-gray-600">{detail}</span>}
         <span className="mt-1 block text-xs text-gray-500">
           <time dateTime={createdAt.toISOString()}>{formatNoticeDate(createdAt)}</time>
