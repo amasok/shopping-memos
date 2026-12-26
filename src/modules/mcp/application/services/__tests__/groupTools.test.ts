@@ -29,7 +29,7 @@ vi.mock("@/modules/e2ee/domain/crypto", async (importOriginal) => {
   }
 })
 
-/** グループを選ぶ道具（#428 の段階 2）。使えるかの判断と DB の範囲は mcp.db.test.ts で確かめる */
+/** グループを選ぶ道具（#428 の段階 2）。使えるかの判断と DB の範囲は mcp-groups.db.test.ts で確かめる */
 const ME = "me"
 const GROUP = "33333333-3333-4333-8333-333333333333"
 const OTHER_GROUP = "44444444-4444-4444-8444-444444444444"

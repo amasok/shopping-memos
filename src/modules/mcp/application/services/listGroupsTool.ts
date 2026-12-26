@@ -20,6 +20,7 @@ export function createListGroupsTool(reader: McpGroupReader): McpTool {
     scope: "groups",
     description:
       "利用者が入っている買い物メモのグループのうち、今使えるものの ID と名前を返す。ほかの道具の group_id には、この ID を入れる。" +
+      "name が null のグループは、名前を読めないだけで、使える。" +
       "unavailable は、入っているのに使えないグループの数を、理由の符号ごとに返す" +
       `（${GROUP_UNAVAILABLE.code} は、グループの設定か、メンバーの許可がそろっていない。` +
       `${GROUP_KEY_WAITING.code} は、利用者が買い物メモのアプリを開くと使えるようになることがある）。` +

@@ -16,7 +16,12 @@ const OPENER = path.join("modules/mcp", "application/services/openGroup.ts")
 const OPENER_NAMES = ["importGroupValueKey", "openChain", "wipe"]
 /** 名前の一覧をすり抜ける読み込み方と、端末のためのグループの鍵の部品 */
 const FORBIDDEN_IMPORTS =
-  /crypto\/(?!index)\w+"|import\(|\* as \w+ from "@\/modules\/e2ee|e2ee\/application\/client\/group|[gG]roupKey(Wrap|s)\b/
+  /crypto\/(?!index)[\w.]+"|import\(|\*( as \w+)? from "@\/modules\/e2ee|e2ee\/application\/client\/group|[gG]roupKey(Wraps?|s)\b/
+/** 使えるかを確かめてから呼ぶ部品と、使ってよいファイル（定義しているファイルも含む） */
+const GUARDED: Record<string, string[]> = {
+  readOwnChains: ["infrastructure/DrizzleMcpItemReader.ts"],
+  openGroup: ["application/services/listGroupsTool.ts", "application/services/listItemsTool.ts", "application/services/openGroup.ts"],
+}
 
 const read = (file: string) => readFileSync(path.join(SRC, file), "utf8")
 const sources = ROOTS.flatMap((root) =>
@@ -54,6 +59,11 @@ describe("外部のエージェントの道は、決めた所の外でグルー�
   it("例外は 1 つのファイルの 3 つの名前だけで、余っていない", () => {
     expect(sources.filter((file) => usedIn(file).length > 0)).toEqual([OPENER])
     expect(usedIn(OPENER)).toEqual(OPENER_NAMES)
+  })
+
+  it.each(Object.entries(GUARDED))("%s を使うのは、決めたファイルだけ", (name, files) => {
+    const users = sources.filter((file) => new RegExp(`\\b${name}\\b`).test(read(file)))
+    expect(users.sort()).toEqual(files.map((file) => path.join("modules/mcp", file)))
   })
 
   it.each(sources)("%s", (file) => {
