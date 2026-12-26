@@ -22,7 +22,7 @@ import type { McpTokensApi } from "./useMcpTokens"
 type Step = "explain" | "form" | "unlock" | "sending" | "retry" | "refused" | "done"
 
 /**
- * 外部のエージェントのトークンの発行（#304）。説明 → 名前と期限 → 鍵を開き直す → トークンを 1 回だけ見せる。
+ * 外部のエージェントのトークンの発行（#304）。説明 → 名前・できること・期限 → 鍵を開き直す → トークンを 1 回だけ見せる。
  * トークンと、送る内容（authKey が入る）は、この画面のメモリにだけ置き、閉じたら捨てる
  */
 export function McpIssueDialog({
@@ -40,6 +40,7 @@ export function McpIssueDialog({
 }) {
   const [step, setStep] = useState<Step>("explain")
   const [name, setName] = useState("")
+  const [canWrite, setCanWrite] = useState(true)
   const [days, setDays] = useState<McpTokenDays>(DEFAULT_MCP_TOKEN_DAYS)
   const [error, setError] = useState<string | null>(null)
   /** 発行できたときだけ入れる、見せる値 */
@@ -68,7 +69,7 @@ export function McpIssueDialog({
     setStep("sending")
     setError(null)
     try {
-      await api.issue({ ...current.input, name, days, scopes: ["read"] })
+      await api.issue({ ...current.input, name, days, scopes: canWrite ? ["read", "write"] : ["read"] })
     } catch (cause) {
       const refusal = issueRefusalMessage(serverErrorCode(cause))
       // 応答だけが届かなかったか、前に送った分がもう届いているかもしれない。上限で断られたときも、数えられたのは自分の分かもしれない
@@ -119,8 +120,10 @@ export function McpIssueDialog({
         {step === "form" && (
           <TokenForm
             name={name}
+            canWrite={canWrite}
             days={days}
             onName={setName}
+            onCanWrite={setCanWrite}
             onDays={setDays}
             onBack={() => setStep("explain")}
             onSubmit={() => setStep("unlock")}
@@ -200,15 +203,19 @@ function Explanation({ onNext }: { onNext: () => void }) {
 
 function TokenForm({
   name,
+  canWrite,
   days,
   onName,
+  onCanWrite,
   onDays,
   onBack,
   onSubmit,
 }: {
   name: string
+  canWrite: boolean
   days: McpTokenDays
   onName: (name: string) => void
+  onCanWrite: (canWrite: boolean) => void
   onDays: (days: McpTokenDays) => void
   onBack: () => void
   onSubmit: () => void
@@ -219,7 +226,7 @@ function TokenForm({
   }
   return (
     <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
-      <StepHeading>トークンの名前と期限を決めます</StepHeading>
+      <StepHeading>トークンの名前・できること・期限を決めます</StepHeading>
       <div className="mt-4">
         <Input
           id="mcp-token-name"
@@ -236,10 +243,26 @@ function TokenForm({
           どのエージェントのものか、後で見分けるための名前です
         </p>
       </div>
-      <h3 className="mt-5 text-base font-semibold text-gray-900">できること</h3>
-      <p className="mt-1 text-sm leading-relaxed text-gray-700">
-        {MCP_SCOPE_LABELS.read}だけ。個人の商品を一覧にして見せます。商品の追加・変更・削除はできません。
-      </p>
+      <fieldset className="mt-5">
+        <legend className="text-base font-semibold text-gray-900">できること</legend>
+        <p className="mt-1 text-sm leading-relaxed text-gray-700">
+          「{MCP_SCOPE_LABELS.read}」はいつも付きます。個人の商品を一覧にして見せます。商品の削除はできません。
+        </p>
+        <label className="mt-1 flex min-h-11 cursor-pointer items-center gap-3 py-1.5 text-gray-900">
+          <input
+            type="checkbox"
+            className="h-5 w-5 shrink-0 accent-[var(--theme-primary)]"
+            checked={canWrite}
+            onChange={(event) => onCanWrite(event.target.checked)}
+            aria-describedby="mcp-scope-write-hint"
+            data-testid="mcp-scope-write"
+          />
+          <span className="text-base">{MCP_SCOPE_LABELS.write}</span>
+        </label>
+        <p id="mcp-scope-write-hint" className="text-sm leading-relaxed text-gray-600">
+          個人の商品の追加と変更、買い物リストの作成を許します。後から変えるときは、トークンを発行し直します
+        </p>
+      </fieldset>
       <fieldset className="mt-5">
         <legend className="text-base font-semibold text-gray-900">期限</legend>
         <div className="mt-1">

@@ -57,6 +57,9 @@ export const policies = {
   mcpPerIp: createLimiter({ name: "mcpIp", limit: 300, windowSec: 60, store: "memory" }),
   /** /api/mcp（#304）: トークンごとに 1 分 60 回 */
   mcpPerToken: createLimiter({ name: "mcpToken", limit: 60, windowSec: 60, store: "redis-or-memory" }),
+  /** /api/mcp の書く道具（#304）: ユーザーごとに 1 分 20 回と、24 時間 200 回。トークンを替えても合わせて数える */
+  mcpWritePerMinute: createLimiter({ name: "mcpWriteMinute", limit: 20, windowSec: 60, store: "redis-or-memory" }),
+  mcpWritePerDay: createLimiter({ name: "mcpWriteDay", limit: 200, windowSec: 86400, store: "redis-or-memory" }),
   /**
    * mcpTokens.issue: ユーザーごとに 24 時間 10 回（#304）。authKey が合った要求だけを数える。発行のたびにメールを送るため。
    * 取り消しは数えない（止める側を止めない）

@@ -2,6 +2,7 @@ import { matchesHash } from "@/modules/e2ee/application/services/keySetGuards"
 import {
   deriveMcpKek,
   deriveMcpProof,
+  deriveMcpRequestKey,
   importAesKey,
   unwrapKeyBytes,
   type Bytes,
@@ -46,19 +47,22 @@ export class McpSession {
 
   /**
    * 個人のデータの鍵を開き、work の間だけ渡す（#304 の design-keys.md）。鍵は CryptoKey（取り出せない）にして渡し、
-   * 生のバイト列はすぐ 0 で埋める。work は、鍵を外の変数やキャッシュに残さない
+   * 生のバイト列はすぐ 0 で埋める。work は、鍵を外の変数やキャッシュに残さない。
+   * requestKey は、書く道具が request_id から ID を作る鍵
    */
-  async withDataKey<T>(work: (key: ValueKey) => Promise<T>): Promise<T> {
+  async withDataKey<T>(work: (key: ValueKey, requestKey: CryptoKey) => Promise<T>): Promise<T> {
     const { id, userId, keyGeneration, sealedWrap } = this.record
     const kek = await deriveMcpKek(this.secret, id)
     const raw = await unwrapKeyBytes(kek, mcpWrapContext(userId, id, keyGeneration), this.openWrap(sealedWrap))
     let key: CryptoKey
+    let requestKey: CryptoKey
     try {
       key = await importAesKey(raw)
+      requestKey = await deriveMcpRequestKey(raw, id)
     } finally {
       raw.fill(0)
     }
-    return work({ version: keyGeneration, key })
+    return work({ version: keyGeneration, key }, requestKey)
   }
 
   close(): void {

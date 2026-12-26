@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import {
   items,
@@ -245,6 +245,19 @@ export class SyncPushService {
       results,
       e2eeGeneration: keySet?.generation ?? null,
     }
+  }
+
+  /**
+   * 処理済みの操作の、最初の結果（"status" か "status:reason"。記録から読めなければ undefined）。
+   * 記録のない操作と、ほかの人の操作は入れない
+   */
+  async recordedResults(userId: string, opIds: readonly string[]): Promise<Map<string, string | undefined>> {
+    if (opIds.length === 0) return new Map()
+    const rows = await db
+      .select({ id: syncOperations.id, payload: syncOperations.payload })
+      .from(syncOperations)
+      .where(and(eq(syncOperations.userId, userId), inArray(syncOperations.id, [...opIds])))
+    return new Map(rows.map(({ id, payload }) => [id, originalResult(payload)]))
   }
 
   private async applyOne(

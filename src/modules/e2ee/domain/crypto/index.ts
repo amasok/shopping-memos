@@ -7,6 +7,7 @@ export {
   deriveAuthKey,
   deriveMcpKek,
   deriveMcpProof,
+  deriveMcpRequestKey,
   derivePasskeyKek,
   deriveRecoveryKek,
   deriveWrapKey,
