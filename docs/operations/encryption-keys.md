@@ -21,14 +21,17 @@
 
 Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Preview（develop）がつながる Neon の develop ブランチは本番から作られている。鍵を分けると、本番で暗号化した値が Preview で復号できず、読み出しがエラーになる。そのため **`FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` は Production と Preview で同じ値にする**。Development（`vercel dev` など）とローカルは別の鍵にする。
 
-### 今の状況（2026-12-24）
+### 今の状況（2026-12-26）
 
 | 名前・作業 | Production | Preview |
 |------|-----------|---------|
 | `FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` | 置いた | 置いた（Production と同じ値） |
 | 書き戻し（3 の 3〜5）・段階 4（リリース B） | 済み | 済み |
 | `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
-| Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み |
+| グループの暗号化のスイッチ `E2EE_GROUP_ENCRYPTION`（9） | 2026-12-26 に `on` | `on` |
+| 端末での暗号化の後の `VACUUM FULL`（9.2 の 4・12.3） | 2026-12-26 に済み（平文のグループは 0） | — |
+| `status`（3・12.1） | 2026-12-26 に確かめた。平文のグループ・切り替えの途中・`undecryptable`・`purgeable` は 0。鍵の準備がまだの人の個人のデータは、サーバーの鍵だけで守られたまま残る（180 日使わないと 13 の対象になる） | — |
+| Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み。12.3 の後の分はまだ |
 
 ## 2. 環境変数の置き方（Vercel の CLI）
 
@@ -302,6 +305,8 @@ Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
 
 ### 9.1 本番で on にする前に満たす条件
 
+本番は 2026-12-26 に `on` にし、グループの切り替えも済んだ。この節は、別の環境で入れるときのために残す。
+
 **1 つでも切り替わると、リリース B より前には戻せない。** 次を全部確かめ、ユーザーの確認を取ってから入れる。
 
 1. #300 のリリース A の migration が本番に当たり、リリース B のデプロイが本番で動いている（スイッチは off のまま出す）
@@ -549,7 +554,7 @@ VACUUM (FULL, ANALYZE) sync_operations;
 
 ## 13. 来なくなった利用者の、暗号化されていない個人のデータを消す（#299 の段階 6）
 
-E2EE に移らないまま使われなくなった利用者の、平文の個人のリスト・商品・タグを、2 回メールで知らせてから消す。決まりは `openspec/changes/299-personal-e2ee/design-dormant.md`。**消したデータは戻せない**（Neon の PITR の保持の期間の中だけ、`rollback.md` の 1.13 で拾える。**Free プランでは 6 時間**）。
+E2EE に移らないまま使われなくなった利用者の、平文の個人のリスト・商品・タグを、2 回メールで知らせてから消す。決まりは `openspec/changes/archive/2026-12-26-299-personal-e2ee/design-dormant.md`。**消したデータは戻せない**（Neon の PITR の保持の期間の中だけ、`rollback.md` の 1.13 で拾える。**Free プランでは 6 時間**）。
 
 自動では動かない。ユーザーが人数を確かめて、手で流したときだけ動く。
 

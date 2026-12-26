@@ -1,6 +1,6 @@
 # Design: MCP サーバー（#304）
 
-認証の方式の比べ方は `design-auth.md`、鍵の預け方・漏れたときの表・グループの扱いは `design-keys.md`。土台は #299 の設計（`openspec/changes/299-personal-e2ee/design.md`）と、今の `sync.push`。
+認証の方式の比べ方は `design-auth.md`、鍵の預け方・漏れたときの表・グループの扱いは `design-keys.md`。土台は #299 の設計（`openspec/changes/archive/2026-12-26-299-personal-e2ee/design.md`）と、今の `sync.push`。
 
 ## D1: 置き場所と依存の向き
 
