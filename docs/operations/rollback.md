@@ -207,14 +207,19 @@ DB の migration はなく、値の形も変わらないので、**直前の本�
 
 止めるだけなら、コードを戻さず `DORMANT_PERSONAL_DATA_DAYS` を空にして再デプロイする (`encryption-keys.md` の 13)。知らせも削除も、手で流したときしか動かない。
 
-コードも直前の本番デプロイに戻せる。migration は expand なので、`dormant_purge_notices` の表は残す。ただし、戻した先は、断る古い版の同期を使った日に数えない。長く戻していたら、もう一度出した後に `DELETE FROM dormant_purge_notices;` を流し、30 日前から知らせ直す。
+コードも直前の本番デプロイに戻せる。migration は expand なので、`dormant_purge_notices` の表は残す。ただし、戻した先は、断る古い版の同期・セッションの延長・外部のエージェントの利用を、使った日に数えない。長く戻していたら、もう一度出した後に `DELETE FROM dormant_purge_notices;` を流し、30 日前から知らせ直す。
 
 `dormant-purge` で消したデータは、コードを戻しても戻らない。間違えて消したら、PITR の期間の中 (2.1。**Free プランでは 6 時間**) に、消した行だけを拾う。DB 全体を戻すと、ほかの人がその後に書いたデータも消えるので、先にこちらを試す。
 
 1. `DORMANT_PERSONAL_DATA_DAYS` を空にして再デプロイし、続けて消えないようにする
 2. Neon の Branches のページで、流す直前の時刻から、production の新しいブランチを作る (アプリはつながない。まずこれだけを急ぐ。ブランチがあれば、期間を過ぎても拾える)
-3. ブランチと production を比べ、消えた個人の行 (`shopping_lists`・`tags`・`items`・`list_items`・`item_tags` の順) を production に写す。値は暗号文のまま写せる。`updated_at` は今の時刻にする (次の pull で端末に届く)
-4. 拾い終えたら、ブランチを消す
+3. ブランチと production を比べ、消えた個人の行 (`shopping_lists`・`tags`・`items`・`list_items`・`item_tags` の順) を production に写す。値は暗号文のまま写せる。`updated_at` は今の時刻にする (次の pull で端末に届く)。**写すのと同じトランザクションの最初に、次を流す。** 消えた後にログインして鍵の準備をした人は移行済みになっていて、そのまま平文の行を写すと「（読めない値）」と出るため。移行の途中に戻せば、本人の端末が暗号化し直す
+
+   ```sql
+   UPDATE e2ee_key_sets SET migrated_at = NULL WHERE user_id IN ('<写す人の ID>') AND migrated_at IS NOT NULL;
+   ```
+
+4. 本人の画面で読めるのを確かめてから、ブランチを消す
 
 これで戻せないときだけ、2 に進む。
 
