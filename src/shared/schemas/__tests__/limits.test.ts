@@ -142,7 +142,7 @@ describe("入力の上限（#72）", () => {
       const ids = uuids(2 * REQUEST_LIMITS.compoundItemIds)
       const patch = { itemIds: ids.slice(0, 1000), checkedEntryIds: ids.slice(1000) }
       const finish = { ...pushOperation(patch), entity: "list", type: "finishShopping" }
-      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations: [finish] }).success).toBe(true)
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 4, operations: [finish] }).success).toBe(true)
     })
 
     it("複合操作でも 96KB を超えるパッチを拒否する", () => {
@@ -151,12 +151,12 @@ describe("入力の上限（#72）", () => {
         entity: "list",
         type: "revertHistory",
       }
-      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations: [revert] }).success).toBe(false)
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 4, operations: [revert] }).success).toBe(false)
     })
 
     it("複合操作でない操作は、今までどおり 16KB を超えると拒否する", () => {
       const operations = [pushOperation({ memo: "a".repeat(REQUEST_LIMITS.recordBytes + 100) })]
-      expect(syncPushInputSchema.safeParse({ protocolVersion: 2, operations }).success).toBe(false)
+      expect(syncPushInputSchema.safeParse({ protocolVersion: 4, operations }).success).toBe(false)
     })
   })
 

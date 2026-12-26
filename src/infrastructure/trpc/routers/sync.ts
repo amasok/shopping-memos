@@ -32,7 +32,7 @@ export const syncRouter = router({
    * ローカルの操作をサーバーの実データに反映する（#62 O4）
    * - 操作ごとに認可・検証し、フィールド単位の LWW と削除優先で適用する
    * - opId で冪等（再送は duplicate）
-   * - 対応外の protocolVersion と、暗号化を始めた利用者の版 2 以下は CLIENT_TOO_OLD（クライアントは強制更新に進む）
+   * - 対応外の protocolVersion と、暗号化したグループに入った利用者の版 3 は CLIENT_TOO_OLD（端末は同期を止め、キューを残す）
    */
   push: protectedProcedure
     .use(rateLimit(policies.syncPush, "user")) // #239
@@ -63,7 +63,7 @@ export const syncRouter = router({
    * - ローカルデータをサーバーにアップロード
    * - IDの重複があればマッピングを返す
    * - サーバーの行は返さない（端末は取り込みの後の sync.pull で読む）
-   * - 対応外の protocolVersion（省略したら版 2）は CLIENT_TOO_OLD
+   * - 対応外の protocolVersion（省略は版 2 とみなす）は CLIENT_TOO_OLD
    */
   merge: protectedProcedure
     .use(rateLimit(policies.syncMerge, "user")) // #239

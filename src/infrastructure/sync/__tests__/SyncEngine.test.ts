@@ -379,6 +379,35 @@ describe("SyncEngine.push", () => {
     expect(await queue()).toHaveLength(1)
   })
 
+  it.each(["push", "pull"] as const)(
+    "%s が CLIENT_TOO_OLD で断られた端末は、キューをそのまま残して送るのをやめ、更新した後に全部送る（#299）",
+    async (refused) => {
+      if (refused === "push") await database.syncQueue.bulkAdd([op(1), op(2)])
+      const tooOld = trpcError("PRECONDITION_FAILED", 412, "CLIENT_TOO_OLD")
+      const old = engine()
+      old.transport[refused].mockRejectedValue(tooOld)
+      await old.instance.sync()
+      expect(old.instance.getState().clientTooOld).toBe(true)
+
+      // 断られた後の書き込みも積み続ける。同期し直しても、送らず、消さず、再試行も予約しない
+      await database.syncQueue.add(op(3))
+      const before = await queue()
+      const calls = old.transport.push.mock.calls.length
+      await old.instance.sync()
+      expect(old.transport.push).toHaveBeenCalledTimes(calls)
+      expect(await queue()).toEqual(before)
+      expect(before.every((queued) => queued.status === "pending")).toBe(true)
+      expect(timers).toEqual([])
+
+      const updated = engine()
+      await updated.instance.sync()
+      expect(updated.transport.push.mock.calls.flatMap(([input]) => input.operations.map((sent) => sent.opId))).toEqual(
+        refused === "push" ? [uuid(1), uuid(2), uuid(3)] : [uuid(3)]
+      )
+      expect(await queue()).toEqual([])
+    }
+  )
+
   it("入力ごと拒否された（BAD_REQUEST）操作は failed にして、キューを止めない", async () => {
     await database.syncQueue.add(op(1))
     const push = vi.fn().mockRejectedValue(trpcError("BAD_REQUEST", 400, "invalid"))

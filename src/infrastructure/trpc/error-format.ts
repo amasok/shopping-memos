@@ -118,7 +118,7 @@ const CLIENT_ERRORS: readonly Rule[] = [
   rule(GroupOwnerRemovalError, "BAD_REQUEST"),
   // 退会の申し込みの内容の誤り（#360）
   rule(AccountDeletionRequestError, "PRECONDITION_FAILED"),
-  // 対応外の版と、暗号化を始めた利用者・暗号化したグループに入った利用者の古い版（#299・#300）。端末は強制更新に進む
+  // 対応外の版と、暗号化したグループに入った利用者の版 3（#299・#300）。端末は同期を止め、キューを残す
   rule(ClientTooOldError, "PRECONDITION_FAILED", CLIENT_TOO_OLD),
   // 退会の実行と重なった同期の書き込み（#360）。端末ではセッション切れと同じ扱いになる
   rule(DepartedUserError, "UNAUTHORIZED", LOGIN_REQUIRED_MESSAGE),

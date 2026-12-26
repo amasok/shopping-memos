@@ -145,7 +145,7 @@ export class DataMergeService {
    * @param userId ログインユーザーID
    * @param data ローカルデータ
    * @param targetGroupId マージ先のグループID（省略時は個人のデータ）
-   * @param protocolVersion 端末の同期の版。暗号化を始めた利用者の古い版なら ClientTooOldError（#299）
+   * @param protocolVersion 端末の同期の版。暗号化したグループに入った利用者の版 3 なら ClientTooOldError（#300）
    */
   async merge(
     userId: string,

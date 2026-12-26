@@ -10,7 +10,7 @@ import { POST } from "../route"
 import { policies, resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 
 const pushInput = {
-  protocolVersion: 2,
+  protocolVersion: 4,
   operations: [
     {
       opId: "11111111-1111-4111-8111-111111111111",
