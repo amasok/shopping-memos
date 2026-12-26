@@ -79,6 +79,14 @@ describe("設定画面のアカウント欄（#306）", () => {
   })
 })
 
+it("タグとグループを一番上に、テーマをその下に、アカウントの操作を下に置く", () => {
+  render(<SettingsPage />)
+  const order = ["settings-tags-link", "settings-groups-link", "theme-orange", "account-name", "logout-button", "settings-privacy-link"]
+  const page = screen.getByTestId("settings-page")
+  const shown = [...page.querySelectorAll("[data-testid]")].map((element) => element.getAttribute("data-testid"))
+  expect(shown.filter((id) => id !== null && order.includes(id))).toEqual(order)
+})
+
 it("グループ管理のリンクに、承認待ちの件数を出す（#300）", () => {
   render(<SettingsPage />)
   expect(screen.getByTestId("settings-groups-link")).toHaveTextContent("承認待ち 2 件")
