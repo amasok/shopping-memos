@@ -385,7 +385,8 @@ describe("道具の呼び出し", () => {
     const push = vi.fn()
     const writer = { push, recordedResults: async () => new Map<string, string>() }
     const noteWrite = vi.fn(async () => {})
-    const deps = { reader: { readTargets }, writer, noteWrite }
+    const guardGroup = (_userId: string, groupId: string) => ({ groupId, refuse: async () => null })
+    const deps = { reader: { readTargets }, writer, guardGroup, noteWrite }
     const tools = [createListItemsTool({ read }), createAddItemsTool(deps)]
     const ADD = callTool("add_items", { request_id: "request-1", items: [{ name: SECRET_NAME }] })
 
@@ -393,7 +394,7 @@ describe("道具の呼び出し", () => {
       noteWrite.mockClear()
       readTargets
         .mockReset()
-        .mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [], tagIds: [], activeEntries: [] })
+        .mockResolvedValue({ generation: 1, migrated: true, now: NOW, group: null, items: [], tagIds: [], activeEntries: [] })
       push.mockReset().mockImplementation(async (_userId: string, ops: { opId: string }[]) => ({
         results: ops.map(({ opId }) => ({ opId, status: "applied" })),
       }))
@@ -437,6 +438,7 @@ describe("道具の呼び出し", () => {
           generation: 1,
           migrated: true,
           now: NOW,
+          group: null,
           items: [target],
           tagIds: [],
           activeEntries: [],

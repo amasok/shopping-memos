@@ -1,14 +1,18 @@
-import { encryptValue, type PlainText, type SealedValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import type { PlainText, SealedValue } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { fieldError, type FieldKind } from "@/modules/e2ee/domain/fieldRules"
-import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
-import type { SyncPushService } from "@/modules/sync/application/services/SyncPushService"
+import type { CountedNotificationKind } from "@/modules/notifications/domain/notificationKinds"
+import type { GroupWriteGuard, SyncPushService } from "@/modules/sync/application/services/SyncPushService"
+import { idSchema } from "@/shared/schemas/common"
 import { REQUEST_LIMITS, TEXT_LIMITS } from "@/shared/schemas/limits"
-import { SYNC_PROTOCOL_VERSION, type SyncPushOperation } from "@/shared/schemas/sync"
+import { PUSH_REJECTIONS, SYNC_PROTOCOL_VERSION, type SyncPushOperation } from "@/shared/schemas/sync"
 import { z } from "@/shared/schemas/z"
+import { GROUP_REASONS } from "../../domain/groupReasons"
 import type { McpTargetItem, McpTargetQuery, McpTargetReader, McpTargets } from "../../domain/repositories/McpTargetReader"
 import { createRequestIds, type RequestIds } from "../../domain/requestIds"
-import { decryptOrNull, refuseKeyState } from "./personalData"
+import { GROUP_ID_ERROR, GROUP_KEY_WAITING, groupRefusalOf } from "./groupRefusals"
+import { openGroup, refuseGroup } from "./openGroup"
+import { personalCipher, refuseKeyState, type ScopeCipher } from "./personalData"
 import type { McpToolContext, McpToolRefusal, McpToolResult } from "./tool"
 
 /**
@@ -18,12 +22,23 @@ import type { McpToolContext, McpToolRefusal, McpToolResult } from "./tool"
  * - 呼び直しは、中身を確かめる前に、操作の記録で見分ける
  * - 知らせずに書くことがないよう、書く前に、新しく書く操作の数をお知らせに残す（#433）。残せなければ書かない。
  *   途中で止まった要求の続きや断られた操作があると、お知らせの件数は実際より多くなりうる
+ * - グループに書く（#428）ときも同じ道を通す。使えるか・削除の許し・鍵の版は、書くのと同じトランザクションで確かめ直す
  */
 export interface McpWriteDeps {
   reader: McpTargetReader
   writer: Pick<SyncPushService, "push" | "recordedResults">
-  /** 本人のお知らせに、操作の種類と件数を残す。名前は渡さない */
-  noteWrite(userId: string, notice: CountedNotice): Promise<void>
+  /** グループに書く操作ごとの確かめ（usableGroup.ts） */
+  guardGroup(userId: string, groupId: string): GroupWriteGuard
+  /** 書くことを、お知らせに残す。userId はトークンの持ち主 */
+  noteWrite(userId: string, note: McpWriteNote): Promise<void>
+}
+
+/** これから書く操作の種類と件数。名前は渡さない */
+export interface McpWriteNote {
+  kind: CountedNotificationKind
+  itemCount: number
+  /** 書く先のグループ。個人なら、ない */
+  groupId?: string
 }
 
 // ---- 入力の部品 ----
@@ -46,9 +61,14 @@ export const memoSchema = z
   .refine(follows("memo"))
   .nullable()
   .transform((memo) => memo || null)
+/** グループを選べる形の schema にだけ足す。省いた入力では、この欄は「ない」まま（ID の材料に入れないため） */
+export const groupIdSchema = idSchema
+  .optional()
+  .describe("グループの商品を扱うとき、list_groups が返した ID を入れる。省くと個人の商品")
 
 export const WRITE_FIELD_ERRORS = {
   request_id: "request_id は 8〜64 文字の文字列にしてください。",
+  group_id: GROUP_ID_ERROR,
   name: `name は、空でない ${TEXT_LIMITS.itemName} 文字までの文字列にしてください。改行などの制御文字や、暗号文の形の値は使えません。`,
   quantity: `quantity は 1〜${TEXT_LIMITS.quantityMax} の整数にしてください。`,
   memo: `memo は ${TEXT_LIMITS.memo} 文字までの文字列にしてください。改行とタブのほかの制御文字や、暗号文の形の値は使えません。`,
@@ -58,6 +78,9 @@ export const WRITE_FIELD_ERRORS = {
 /** 道具の説明に付ける、呼び直しの決まり */
 export const RETRY_GUIDE =
   "応答が届かなかったときや、error.code が interrupted のときは、同じ request_id と同じ入力で呼び直すと、二重にせずに続きから書く。"
+/** グループを選べる形の道具の説明に付ける、範囲の決まり */
+export const GROUP_GUIDE =
+  "group_id を省くと利用者の個人の商品だけ、付けるとそのグループの商品だけを扱う（1 回の呼び出しでは混ぜられない）。グループの商品は、メンバーの全員のもの。"
 
 export const TAG_NOT_FOUND = "見つからないタグがあります。list_items が返したタグの ID を使ってください。"
 
@@ -77,7 +100,8 @@ function outcomeOf(result: string | undefined): WriteOutcome {
   if (result === "applied") return { status: "done" }
   if (result === "partial") return { status: "partial" }
   // 記録を読めないときも、済みとは言わない
-  return { status: "failed", reason: result?.slice(result.indexOf(":") + 1) ?? "unknown" }
+  const reason = result?.slice(result.indexOf(":") + 1) ?? "unknown"
+  return { status: "failed", reason: reason === PUSH_REJECTIONS.groupKeyOutdated ? GROUP_REASONS.keyChanging : reason }
 }
 
 export const isWritten = ({ status }: WriteOutcome): boolean => status === "done" || status === "partial"
@@ -89,7 +113,10 @@ const REJECTED =
 const RETRY_REJECTED = "書けなかったものだけを、新しい request_id で呼んでください。"
 const PARTIAL = "アプリでの新しい変更があり、書かなかった欄があります。list_items で今の値を確かめてください。"
 
-/** 書いた結果をまとめる。1 つでも途中か失敗があれば、エラーにする */
+/**
+ * 書いた結果をまとめる。1 つでも途中か失敗があれば、エラーにする。
+ * 1 件も書けておらず、グループの側の理由で断られていれば、その理由だけを返す
+ */
 export function summarize(
   request: WriteRequest,
   outcomes: readonly WriteOutcome[],
@@ -101,11 +128,15 @@ export function summarize(
   if (has("pending")) {
     return { ok: false, code: "interrupted", message: INTERRUPTED, data, cause: request.cause }
   }
-  if (has("failed")) return { ok: false, code: "rejected", message: REJECTED + retryRejected, data }
+  if (has("failed")) {
+    // 途中で理由が替わったら、最後のもの（今の状態に近い）を返す
+    const refusal = outcomes.some(isWritten) ? undefined : groupRefusalOf(outcomes.at(-1)?.reason)
+    return refusal ?? { ok: false, code: "rejected", message: REJECTED + retryRejected, data }
+  }
   return { ok: true, data: has("partial") ? { ...data, note: PARTIAL } : data }
 }
 
-/** 使えない商品の ID。グループのもの・ほかの人のもの・ないもの・読めないものを区別しない */
+/** 使えない商品の ID。選んだ範囲の外のもの・ほかの人のもの・ないもの・読めないものを区別しない */
 export function itemsNotFound(ids: readonly string[]): McpToolRefusal {
   return {
     ok: false,
@@ -123,7 +154,13 @@ export interface OpenedItem extends McpTargetItem {
   memo: string | null
 }
 
-export type WriteOperation = Pick<SyncPushOperation, "opId" | "entity" | "entityId" | "type" | "patch">
+/** 書く道具の入力に共通の欄。group_id は、グループを選べる形の道具だけが受け取る */
+interface WriteInput {
+  request_id: string
+  group_id?: string
+}
+
+export type WriteOperation =Pick<SyncPushOperation, "opId" | "entity" | "entityId" | "type" | "patch">
 
 /** 鍵を開いている間の、1 つの書く要求。外の変数に残さない */
 export class WriteRequest {
@@ -131,42 +168,59 @@ export class WriteRequest {
   cause: unknown
 
   constructor(
-    private readonly writer: McpWriteDeps["writer"],
+    private readonly deps: Omit<McpWriteDeps, "reader">,
     private readonly userId: string,
-    private readonly key: ValueKey,
+    private readonly cipher: ScopeCipher,
     private readonly targets: McpTargets,
     /** この要求の、用途と番号ごとの ID */
     readonly idFor: RequestIds
   ) {}
 
-  /** 個人の、消えていないタグだけか */
+  /** 書く先のグループ。個人なら null */
+  get groupId(): string | null {
+    return this.targets.group?.groupId ?? null
+  }
+
+  /** 作る行とお知らせに付ける、グループの欄。個人なら付けない */
+  get groupField(): { groupId?: string } {
+    return this.groupId === null ? {} : { groupId: this.groupId }
+  }
+
+  /** 選んだ範囲の、消えていないタグだけか */
   hasTags(tagIds: readonly string[]): boolean {
     return tagIds.every((id) => this.targets.tagIds.includes(id))
   }
 
-  /** 商品を解く。使えないもの（個人のものでない・ない・消した・読めない）は null */
+  /** 商品を解く。使えないもの（選んだ範囲にない・消した・読めない）は null */
   async openItem(id: string): Promise<OpenedItem | null> {
     const item = this.targets.items.find((candidate) => candidate.id === id)
     if (!item) return null
-    const name = await decryptOrNull(this.key, { table: "items", column: "name", rowId: id }, item.name)
+    const name = await this.cipher.open({ table: "items", column: "name", rowId: id }, item.name)
     if (name === null) return null
     if (item.memo === null) return { ...item, name, memo: null }
-    const memo = await decryptOrNull(this.key, { table: "items", column: "memo", rowId: id }, item.memo)
+    const memo = await this.cipher.open({ table: "items", column: "memo", rowId: id }, item.memo)
     return memo === null ? null : { ...item, name, memo }
   }
 
-  /** 個人の進行中のリストにある商品の名前。読めないものは除く。多すぎて全部を確かめられなければ null */
-  async activeEntryNames(): Promise<string[] | null> {
+  /** 選んだ範囲の進行中のリストにある商品の名前。読めないものは null。多すぎて全部を確かめられなければ、全体が null */
+  async activeEntryNames(): Promise<(string | null)[] | null> {
     const { activeEntries } = this.targets
     if (activeEntries === null) return null
-    const names = await Promise.all(
-      activeEntries.map(({ id, name }) => decryptOrNull(this.key, { table: "list_items", column: "name", rowId: id }, name))
+    return Promise.all(
+      activeEntries.map(({ id, name }) => this.cipher.open({ table: "list_items", column: "name", rowId: id }, name))
     )
-    return names.filter((name) => name !== null)
   }
 
   seal(cell: E2eeCell, value: PlainText): Promise<SealedValue> {
-    return encryptValue(this.key, cell, value)
+    return this.cipher.seal(cell, value)
+  }
+
+  /** 読んだ時点でもう、この種類の操作を書けないと分かっている理由。書けそうなら null */
+  blockedReason(type: WriteOperation["type"]): string | null {
+    const { group } = this.targets
+    if (!group) return null
+    if (type === "delete" && !group.deleteAllowed) return GROUP_REASONS.deleteOff
+    return group.rotationNeeded ? GROUP_REASONS.keyChanging : null
   }
 
   sealOrNull(cell: E2eeCell, value: PlainText | null): Promise<SealedValue> | null {
@@ -175,26 +229,30 @@ export class WriteRequest {
 
   /** 前の呼び出しで処理した操作の結果。記録があるだけで済みとはしない（断った操作も記録に残る） */
   async recorded(opIds: readonly string[]): Promise<Map<string, WriteOutcome>> {
-    const results = await this.writer.recordedResults(this.userId, opIds)
+    const results = await this.deps.writer.recordedResults(this.userId, opIds)
     return new Map([...results].map(([opId, result]) => [opId, outcomeOf(result)]))
   }
 
   /**
-   * 操作を順に書く。途中でエラーになったら、記録にある分を結果にし、残りは pending にする
-   * @param before 書くものがあるときだけ、書く前にすること。失敗したら何も書かない
+   * 操作を順に書く。途中でエラーになったら、記録にある分を結果にし、残りは pending にする。
+   * 書けないと分かっていれば、お知らせも操作の記録も残さずに、全部を failed にする
+   * @param note 書くものがあるときだけ、書く前に残すお知らせ。残せなければ何も書かない
    */
   async push(
     operations: readonly WriteOperation[],
-    before?: () => Promise<void>
+    note?: Pick<McpWriteNote, "kind" | "itemCount">
   ): Promise<Map<string, WriteOutcome>> {
+    const blocked = operations.map(({ type }) => this.blockedReason(type)).find((reason) => reason !== null)
+    if (blocked) return new Map(operations.map(({ opId }) => [opId, { status: "failed", reason: blocked }]))
     if (operations.length === 0) return new Map()
     const clientTime = this.targets.now.toISOString()
     try {
-      await before?.()
-      const { results } = await this.writer.push(
+      if (note) await this.deps.noteWrite(this.userId, { ...note, ...this.groupField })
+      const { results } = await this.deps.writer.push(
         this.userId,
         operations.map((operation) => ({ ...operation, clientTime })),
-        SYNC_PROTOCOL_VERSION
+        SYNC_PROTOCOL_VERSION,
+        this.groupId === null ? undefined : this.deps.guardGroup(this.userId, this.groupId)
       )
       return new Map(
         results.map(({ opId, status, reason }) => [
@@ -213,11 +271,12 @@ export class WriteRequest {
 }
 
 /**
- * 書く要求の準備をして work を呼ぶ。平文が混じっている間と、鍵が作り直された後は、鍵を開かずに断る。
+ * 書く要求の準備をして work を呼ぶ。平文が混じっている間・鍵が作り直された後・選んだグループを使えないときは、鍵を開かずに断る。
  * 行を読んだ後に操作の記録を見るので、同時に来た同じ要求が行を変えていても、記録で見分けられる
+ * @param query.input 検証を通した入力の全部。request_id のほかは、グループの ID も含めて、操作と行の ID の材料になる
  */
 export async function withWriteRequest(
-  { reader, writer }: McpWriteDeps,
+  { reader, ...deps }: McpWriteDeps,
   context: McpToolContext,
   {
     tool,
@@ -225,13 +284,18 @@ export async function withWriteRequest(
     itemIds = [],
     tagIds = [],
     includeActiveEntries = false,
-  }: { tool: string; input: { request_id: string } } & Partial<McpTargetQuery>,
+  }: { tool: string; input: WriteInput } & Partial<Omit<McpTargetQuery, "groupId">>,
   work: (request: WriteRequest) => Promise<McpToolResult>
 ): Promise<McpToolResult> {
-  const targets = await reader.readTargets(context.userId, { itemIds, tagIds, includeActiveEntries })
-  const refusal = refuseKeyState(targets, context)
+  const { userId } = context
+  const groupId = input.group_id ?? null
+  const targets = await reader.readTargets(userId, { groupId, itemIds, tagIds, includeActiveEntries })
+  const { group } = targets
+  const refusal = refuseKeyState(targets, context) ?? refuseGroup(group, groupId)
   if (refusal) return refusal
-  return context.withDataKey((key, requestKey) =>
-    work(new WriteRequest(writer, context.userId, key, targets, createRequestIds(requestKey, { tool, requestId, input })))
-  )
+  return context.withDataKey(async (own, requestKey) => {
+    const cipher = group ? await openGroup(own, userId, group) : personalCipher(own)
+    if (!cipher) return GROUP_KEY_WAITING
+    return work(new WriteRequest(deps, userId, cipher, targets, createRequestIds(requestKey, { tool, requestId, input })))
+  })
 }

@@ -36,6 +36,7 @@ const readTargets = vi.fn(
     generation,
     migrated,
     now: NOW,
+    group: null,
     items: items.filter((item) => query.itemIds.includes(item.id)),
     tagIds: tagIds.filter((tagId) => query.tagIds.includes(tagId)),
     activeEntries: query.includeActiveEntries ? activeEntries : [],
@@ -60,7 +61,11 @@ const recordedResults = vi.fn(
   async (_userId: string, opIds: readonly string[]) => new Map([...records].filter(([opId]) => opIds.includes(opId)))
 )
 const noteWrite = vi.fn<(userId: string, notice: CountedNotice) => Promise<void>>(async () => {})
-const deps = { reader: { readTargets }, writer: { push, recordedResults }, noteWrite }
+/** 個人の商品に書くときは使わない。グループに書くときは groupWriteTools.test.ts */
+const guardGroup = () => {
+  throw new Error("個人の商品には要らない")
+}
+const deps = { reader: { readTargets }, writer: { push, recordedResults }, guardGroup, noteWrite }
 const addItems = createAddItemsTool(deps)
 const updateItem = createUpdateItemTool(deps)
 const createList = createShoppingListTool(deps)

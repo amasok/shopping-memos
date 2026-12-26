@@ -1,4 +1,5 @@
 import {
+  encryptValue,
   importGroupValueKey,
   openChain,
   wipe,
@@ -8,7 +9,9 @@ import {
 } from "@/modules/e2ee/domain/crypto"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
 import type { McpGroupChain } from "../../domain/repositories/McpGroupReader"
-import { decryptOrNull, type OpenValue } from "./personalData"
+import { GROUP_KEY_WAITING, GROUP_UNAVAILABLE } from "./groupRefusals"
+import { decryptOrNull, type ScopeCipher } from "./personalData"
+import type { McpToolRefusal } from "./tool"
 
 /**
  * グループの鍵を開く（#428 の design の D5）。外部のエージェントの道で、グループの鍵の部品を使ってよいのは、
@@ -21,6 +24,15 @@ export function holdsCurrentKey({ currentKeyId, chain }: McpGroupChain): boolean
   return chain.some(({ keyId, selfWrapped }) => keyId === currentKeyId && selfWrapped !== null)
 }
 
+/**
+ * 選んだ範囲で、鍵を開いてよいか。group は reader が使えると確かめて返したもので、なければ使えない。
+ * 個人を選んだとき（groupId が null）は、group も null のときだけ通す
+ */
+export function refuseGroup(group: McpGroupChain | null, groupId: string | null): McpToolRefusal | null {
+  if ((group?.groupId ?? null) !== groupId) return GROUP_UNAVAILABLE
+  return group && !holdsCurrentKey(group) ? GROUP_KEY_WAITING : null
+}
+
 /** value を解くのに要る段だけにする（今の鍵から、value の鍵の版まで） */
 function chainDownTo({ currentKeyId, chain }: McpGroupChain, value: SealedText): McpGroupChain["chain"] {
   const envelope = parseE1Envelope(value)
@@ -30,7 +42,7 @@ function chainDownTo({ currentKeyId, chain }: McpGroupChain, value: SealedText):
 }
 
 /**
- * 本人の包みから今の鍵を、鎖から前の版の鍵を開き、グループの値を解く関数を返す。今の鍵を開けなければ null。
+ * 本人の包みから今の鍵を、鎖から前の版の鍵を開き、グループの値を解く・今の鍵で暗号化する関数を返す。今の鍵を開けなければ null。
  * 生の鍵は、返す前に 0 で埋める
  * @param own 本人のデータの鍵（withDataKey の中だけで使える）
  * @param only 解く値が 1 つに決まっていれば渡す。それに要る版だけを開く
@@ -40,7 +52,7 @@ export async function openGroup(
   userId: string,
   group: McpGroupChain,
   only?: SealedText
-): Promise<OpenValue | null> {
+): Promise<ScopeCipher | null> {
   if (!holdsCurrentKey(group)) return null
   const chain = only === undefined ? group.chain : chainDownTo(group, only)
   const opened = await openChain(own.key, userId, group.groupId, chain)
@@ -50,10 +62,14 @@ export async function openGroup(
   } finally {
     wipe(opened)
   }
-  if (group.currentKeyId === null || !keys.has(group.currentKeyId)) return null
-  return async (cell, value) => {
-    const envelope = parseE1Envelope(value)
-    const key = envelope?.scope === "group" ? keys.get(envelope.keyId) : undefined
-    return key ? decryptOrNull(key, cell, value) : null
+  const current = group.currentKeyId === null ? undefined : keys.get(group.currentKeyId)
+  if (!current) return null
+  return {
+    async open(cell, value) {
+      const envelope = parseE1Envelope(value)
+      const key = envelope?.scope === "group" ? keys.get(envelope.keyId) : undefined
+      return key ? decryptOrNull(key, cell, value) : null
+    },
+    seal: (cell, value) => encryptValue(current, cell, value),
   }
 }

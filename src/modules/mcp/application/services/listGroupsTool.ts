@@ -8,9 +8,9 @@ import { defineTool, type McpTool } from "./tool"
 
 /** 名前を解く。鍵を開けなければ null、名前だけが読めなければ name を null にする */
 async function describeGroup(own: ValueKey, userId: string, group: McpUsableGroup) {
-  const open = await openGroup(own, userId, group, group.name)
-  if (!open) return null
-  return { id: group.groupId, name: await open({ table: "groups", column: "name", rowId: group.groupId }, group.name) }
+  const cipher = await openGroup(own, userId, group, group.name)
+  if (!cipher) return null
+  return { id: group.groupId, name: await cipher.open({ table: "groups", column: "name", rowId: group.groupId }, group.name) }
 }
 
 /** `list_groups`: 使えるグループの一覧（#428 の design の D7） */
