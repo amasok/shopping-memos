@@ -268,7 +268,8 @@ export default function GroupsPage() {
                 type="button"
                 className="flex min-h-11 w-full items-center justify-between text-sm font-medium text-gray-700"
                 aria-expanded={isCodeOpen}
-                aria-controls={JOIN_CODE_FORM_ID}
+                aria-controls={isCodeOpen ? JOIN_CODE_FORM_ID : undefined}
+                disabled={isJoining}
                 onClick={() => setIsCodeOpen((open) => !open)}
                 data-testid="group-join-code-toggle"
               >
@@ -278,41 +279,39 @@ export default function GroupsPage() {
                   aria-hidden="true"
                 />
               </button>
-              <form
-                id={JOIN_CODE_FORM_ID}
-                hidden={!isCodeOpen}
-                onSubmit={handleJoinGroup}
-                className="mt-2 space-y-6"
-              >
-                <div>
-                  <Input
-                    label="招待コード"
-                    name="inviteCode"
-                    value={inviteCode}
-                    onChange={(e) => {
-                      setInviteCode(e.target.value.toUpperCase())
-                      setJoinError(null)
-                    }}
-                    placeholder="例: ABCD2345"
-                    maxLength={8}
-                    data-testid="group-join-code-input"
-                  />
-                  <p className="mt-2 text-sm text-gray-500">
-                    グループの管理者から共有されたコード（8文字）を入力してください
-                  </p>
-                  {joinError && (
-                    <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
-                  )}
-                </div>
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
-                  data-testid="group-join-submit"
-                >
-                  {isJoining ? "参加中..." : "参加"}
-                </Button>
-              </form>
+              {/* hidden で隠すと、シートの Tab の閉じ込めが見えない欄を端とみなすので、畳んでいる間は描かない */}
+              {isCodeOpen && (
+                <form id={JOIN_CODE_FORM_ID} onSubmit={handleJoinGroup} className="mt-2 space-y-6">
+                  <div>
+                    <Input
+                      label="招待コード"
+                      name="inviteCode"
+                      value={inviteCode}
+                      onChange={(e) => {
+                        setInviteCode(e.target.value.toUpperCase())
+                        setJoinError(null)
+                      }}
+                      placeholder="例: ABCD2345"
+                      maxLength={8}
+                      data-testid="group-join-code-input"
+                    />
+                    <p className="mt-2 text-sm text-gray-500">
+                      グループの管理者から共有されたコード（8文字）を入力してください
+                    </p>
+                    {joinError && (
+                      <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
+                    )}
+                  </div>
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
+                    data-testid="group-join-submit"
+                  >
+                    {isJoining ? "参加中..." : "参加"}
+                  </Button>
+                </form>
+              )}
             </div>
           </>
         )}

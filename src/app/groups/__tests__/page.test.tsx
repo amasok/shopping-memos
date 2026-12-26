@@ -125,7 +125,7 @@ describe("参加のシートの招待コード", () => {
     fireEvent.click(screen.getByTestId("group-join-button"))
     const toggle = await screen.findByRole("button", { name: "招待コードをお持ちの方" })
     expect(toggle).toHaveAttribute("aria-expanded", "false")
-    expect(screen.getByTestId("group-join-code-input")).not.toBeVisible()
+    expect(screen.queryByTestId("group-join-code-input")).toBeNull()
     expect(screen.getByRole("button", { name: "QR コードを読み取る" })).toBeVisible()
 
     fireEvent.click(toggle)
@@ -134,7 +134,35 @@ describe("参加のシートの招待コード", () => {
 
     fireEvent.click(screen.getByTestId("bottom-sheet-close"))
     fireEvent.click(screen.getByTestId("group-join-button"))
-    expect(await screen.findByTestId("group-join-code-input")).not.toBeVisible()
+    expect(await screen.findByTestId("group-join-code-toggle")).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId("group-join-code-input")).toBeNull()
+  })
+
+  it("畳んであるときも、Tab はシートの中で回る", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-join-button"))
+    const toggle = await screen.findByTestId("group-join-code-toggle")
+    const close = screen.getByTestId("bottom-sheet-close")
+    toggle.focus()
+    fireEvent.keyDown(toggle, { key: "Tab" })
+    expect(close).toHaveFocus()
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true })
+    expect(toggle).toHaveFocus()
+  })
+
+  it("参加を送っている間は畳めない（失敗の文が隠れない）", async () => {
+    let fail: (error: Error) => void = () => {}
+    h.joinByInviteCode.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-join-button"))
+    const toggle = await screen.findByTestId("group-join-code-toggle")
+    fireEvent.click(toggle)
+    fireEvent.change(screen.getByTestId("group-join-code-input"), { target: { value: "ABCDEF" } })
+    fireEvent.click(screen.getByTestId("group-join-submit"))
+    expect(toggle).toBeDisabled()
+    fail(new Error("招待コードが無効です"))
+    expect(await screen.findByTestId("group-join-error")).toHaveTextContent("招待コードが無効です")
+    expect(toggle).toBeEnabled()
   })
 })
 
