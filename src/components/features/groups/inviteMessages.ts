@@ -22,6 +22,9 @@ const BY_CODE: Record<string, string> = {
   [E2EE_ERRORS.identityMissing]: new IdentityNotReadyError().message,
   [E2EE_ERRORS.identityProofInvalid]: new IdentityNotReadyError().message,
   [E2EE_ERRORS.identityChanged]: "相手の確認番号が変わりました。もう一度確かめてください",
+  [E2EE_ERRORS.groupNotMigrated]: "グループの暗号化が終わってから、もう一度お試しください",
+  [E2EE_ERRORS.groupAgentsOff]: "この設定はオフになっています",
+  [E2EE_ERRORS.agentsServerOff]: "今は、外部のエージェントを使えません",
 }
 
 /** 画面に出す文。知らないエラーの中身は出さない */

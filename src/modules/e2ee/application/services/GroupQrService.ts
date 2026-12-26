@@ -8,6 +8,7 @@ import type {
   LockedInviteGroup,
   QrInvite,
 } from "../../domain/repositories/GroupInviteRepository"
+import { admitMember } from "./GroupAgentsService"
 import { requireGroupAccess, requireIdentityProof } from "./groupKeyGuards"
 import { E2eeError } from "./keySetGuards"
 
@@ -20,6 +21,8 @@ export interface OpenedQr {
   wrapped: string
   /** 今の鍵から前の版の鍵をたどる鎖 */
   chain: ChainKey[]
+  /** 外部のエージェントを使うグループか（#428）。参加の前に、渡るものを見せる */
+  agentsOn: boolean
 }
 
 /** 照合の値の SHA-256。サーバーにはこれだけを置く */
@@ -73,6 +76,7 @@ export class GroupQrService {
       keyId: qr.keyId,
       wrapped: qr.wrapped,
       chain: await locked.chainKeys(),
+      agentsOn: (await locked.agents()).requestedAt !== null,
     }))
   }
 
@@ -83,7 +87,11 @@ export class GroupQrService {
     return this.withUsableQr(userId, lookupValue, lock, async (locked, qr) => {
       const identity = requireIdentityProof((await locked.identities([userId])).get(userId), identityProof)
       if (identity.publicKey !== publicKey) throw new E2eeError(E2EE_ERRORS.identityChanged)
-      if (!locked.memberIds.includes(userId)) await locked.addMember(userId, this.now())
+      // すでにメンバーの人の読み直しでは、外部のエージェントの許可を変えない（#428）
+      if (!locked.memberIds.includes(userId)) {
+        const acknowledged = input.agentsAcknowledged === true
+        await admitMember(locked, userId, { acknowledged, actorId: userId, now: this.now() })
+      }
       await locked.putWrap(qr.keyId, { userId, sealed: null, selfWrapped, memberProof })
       await locked.clearInvitesAndRequests(userId)
       return { groupId: locked.group.id }

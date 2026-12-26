@@ -4,6 +4,7 @@ import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { DrizzleGroupInviteRepository } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
+import { findUnansweredAgentGroupIds } from "@/modules/e2ee/infrastructure/groupAgents"
 import { accountDeletionEnvironment } from "@/modules/identity/domain/services/accountDeletionPolicy"
 import { DrizzleAccountDeletionRepository } from "@/modules/identity/infrastructure/repositories/DrizzleAccountDeletionRepository"
 import { NotificationListService } from "@/modules/notifications/application/services/NotificationListService"
@@ -36,6 +37,7 @@ const listService = new NotificationListService({
     hasInvite: async (userId, now) =>
       (await invites.listReceivedInvites(userId, now)).some(({ requested }) => !requested),
     keyLossGroupIds: (userId, groupIds) => deletions.findKeyLossGroupIds(userId, groupIds),
+    unansweredAgentGroupIds: (userId, groupIds) => findUnansweredAgentGroupIds(db, userId, groupIds),
   },
 })
 

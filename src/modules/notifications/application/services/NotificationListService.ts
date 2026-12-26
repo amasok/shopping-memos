@@ -25,6 +25,8 @@ export interface PendingActions {
   hasInvite(userId: string, now: Date): Promise<boolean>
   /** ほかの人の退会で、今も読めなくなりうるグループ */
   keyLossGroupIds(userId: string, groupIds: readonly string[]): Promise<ReadonlySet<string>>
+  /** 外部のエージェントの設定がオンで、自分がまだ許可していないグループ（#428） */
+  unansweredAgentGroupIds(userId: string, groupIds: readonly string[]): Promise<ReadonlySet<string>>
 }
 
 export class NotificationListService {
@@ -52,10 +54,11 @@ export class NotificationListService {
       ...new Set(subjects.filter(({ kind }) => kinds.some((each) => each === kind)).map(({ groupId }) => groupId)),
     ]
     const hasInviteNotice = groupsOf("invite_received").length > 0
-    const [requests, hasInvite, keyLossGroupIds] = await Promise.all([
+    const [requests, hasInvite, keyLossGroupIds, unansweredAgentGroupIds] = await Promise.all([
       pending.requests(userId, groupsOf("join_requested", "rekey_requested"), now),
       hasInviteNotice ? pending.hasInvite(userId, now) : false,
       pending.keyLossGroupIds(userId, groupsOf("group_key_loss")),
+      pending.unansweredAgentGroupIds(userId, groupsOf("group_agents_requested")),
     ])
     const hasRequest = (groupId: string, kind: "join" | "rekey") =>
       requests.some((request) => request.groupId === groupId && request.kind === kind)
@@ -69,6 +72,8 @@ export class NotificationListService {
           return hasInvite
         case "group_key_loss":
           return keyLossGroupIds.has(groupId)
+        case "group_agents_requested":
+          return unansweredAgentGroupIds.has(groupId)
       }
     }
   }

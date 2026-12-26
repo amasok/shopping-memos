@@ -28,6 +28,11 @@ const KIND_SPECS = {
   group_deleted: { hasGroup: true, needsAction: false, push: "group" },
   /** 鍵を持つ最後の人の退会で、グループのデータを読めなくなりうる */
   group_key_loss: { hasGroup: true, needsAction: true, push: "group" },
+  /** グループの商品を外部のエージェントに使わせる設定（#428）。requested は、まだ許可していない人への求め */
+  group_agents_requested: { hasGroup: true, needsAction: true, push: "group" },
+  group_agents_enabled: { hasGroup: true, needsAction: false, push: "group" },
+  group_agents_delete_enabled: { hasGroup: true, needsAction: false, push: "group" },
+  group_agents_disabled: { hasGroup: true, needsAction: false, push: "group" },
   passkey_added: { hasGroup: false, needsAction: false, push: "safety" },
   passkey_removed: { hasGroup: false, needsAction: false, push: "safety" },
   /** 暗号化の鍵を開けるパスキー */

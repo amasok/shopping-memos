@@ -84,6 +84,9 @@ const E2EE_CODES: Record<E2eeErrorCode, Code> = {
   [E2EE_ERRORS.groupQrInvalid]: "BAD_REQUEST",
   [E2EE_ERRORS.groupLastKeyHolder]: "PRECONDITION_FAILED",
   [E2EE_ERRORS.groupDeleteLosesData]: "PRECONDITION_FAILED",
+  [E2EE_ERRORS.groupNotMigrated]: "PRECONDITION_FAILED",
+  [E2EE_ERRORS.groupAgentsOff]: "PRECONDITION_FAILED",
+  [E2EE_ERRORS.agentsServerOff]: "PRECONDITION_FAILED",
 }
 
 type ClientError = { code: Code; message: string }

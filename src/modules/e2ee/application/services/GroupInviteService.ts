@@ -14,6 +14,7 @@ import type {
   LockedInviteGroup,
   ReceivedInviteView,
 } from "../../domain/repositories/GroupInviteRepository"
+import { admitMember } from "./GroupAgentsService"
 import { requireGroupAccess, requireIdentityProof } from "./groupKeyGuards"
 import { E2eeError } from "./keySetGuards"
 
@@ -108,7 +109,14 @@ export class GroupInviteService {
       const approverIds: string[] = []
       for (const id of await locked.keyHolderIds()) if (await locked.isOwner(id)) approverIds.push(id)
       await locked.addNotice(approverIds, { kind: "join_requested", groupId: locked.group.id }, requestedAt)
-      await locked.saveRequest({ userId, kind: "join", publicKey: input.publicKey, requestedAt })
+      await locked.saveRequest({
+        userId,
+        kind: "join",
+        publicKey: input.publicKey,
+        requestedAt,
+        // オフのときに付いた印は、後でオンになっても許可にしない
+        agentsAcknowledged: input.agentsAcknowledged === true && (await locked.agents()).requestedAt !== null,
+      })
     })
   }
 
@@ -130,7 +138,13 @@ export class GroupInviteService {
       const requestedAt = this.now()
       const approverIds = (await locked.keyHolderIds()).filter((id) => id !== userId)
       await locked.addNotice(approverIds, { kind: "rekey_requested", groupId: locked.group.id }, requestedAt)
-      await locked.saveRequest({ userId, kind: "rekey", publicKey: input.publicKey, requestedAt })
+      await locked.saveRequest({
+        userId,
+        kind: "rekey",
+        publicKey: input.publicKey,
+        requestedAt,
+        agentsAcknowledged: false,
+      })
     })
   }
 
@@ -157,7 +171,7 @@ export class GroupInviteService {
       }
       if (request.kind === "join") {
         await locked.addNotice([applicantId], { kind: "join_approved", groupId: locked.group.id }, now)
-        await locked.addMember(applicantId, now)
+        await admitMember(locked, applicantId, { acknowledged: request.agentsAcknowledged, actorId: userId, now })
       }
       await locked.putWrap(keyId, { userId: applicantId, sealed, selfWrapped: null, memberProof })
       await locked.clearInvitesAndRequests(applicantId)

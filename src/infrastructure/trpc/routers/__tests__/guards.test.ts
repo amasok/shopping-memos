@@ -24,6 +24,7 @@ import { z } from "@/shared/schemas/z"
  * - e2ee.addWrap・replaceRecovery（authKey を確かめた後）: e2ee.router.db.test.ts
  * - accountDeletion.request（内容を確かめた後）: accountDeletion.router.db.test.ts
  * - mcpTokens.issue（authKey を確かめた後）: mcpTokens.router.db.test.ts
+ * - groupAgents.setDelete（許すときだけ）: groupAgents.router.db.test.ts
  * - identity.joinByInviteCode の利用者ごとの試行: identity.router.test.ts
  */
 type Guards = [access: "public" | "login" | "fresh", expectedUser: string | null, limit: string | null]
@@ -85,6 +86,13 @@ const GUARDS: Record<string, Guards> = {
   "groupInvites.closeQr": ["login", "optional", "e2eeGroupKeys/user"],
   "groupInvites.openQr": ["login", "optional", "groupQr/ip"],
   "groupInvites.joinByQr": ["login", "optional", "groupQr/ip"],
+
+  "groupAgents.get": ["login", "optional", null],
+  "groupAgents.enable": ["login", "optional", "e2eeGroupKeys/user"],
+  "groupAgents.allow": ["login", "optional", "e2eeGroupKeys/user"],
+  // 止める側（オフと、削除の許しを消す）は、いつでもできるように、回数で止めない
+  "groupAgents.disable": ["login", "optional", null],
+  "groupAgents.setDelete": ["login", "optional, optional", null],
 
   "accountDeletion.preview": ["login", null, null],
   "accountDeletion.status": ["login", null, null],
