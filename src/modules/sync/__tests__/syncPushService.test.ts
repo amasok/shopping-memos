@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   deleted: [] as Array<[string, string]>,
   throwRowNotFound: false,
   scoped: [] as unknown[][],
+  /** DB の時計で見た、トランザクションが始まってからの時間 */
+  elapsedMs: 0,
 }))
 const recordDelete = vi.hoisted(() => (entity: string) => async (id: string) => {
   if (state.throwRowNotFound) {
@@ -88,7 +90,7 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
     insert,
     update,
     delete: () => ({ where: async () => undefined }),
-    execute: async () => [{ now: new Date("2026-06-01T00:00:00.000Z") }],
+    execute: async () => [{ now: new Date("2026-06-01T00:00:00.000Z"), elapsedMs: state.elapsedMs }],
   }
   return { db: { ...tx, transaction: async (cb: (t: unknown) => unknown) => cb(tx) } }
 })
@@ -127,6 +129,7 @@ vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepos
   shoppingListRepository: { delete: recordDelete("list"), removeItem: recordDelete("listItem") },
 }))
 
+import { SyncWriteTimedOutError } from "../application/errors"
 import { syncPushService } from "../application/services/SyncPushService"
 
 const SERVER = "2026-06-01T00:00:00.000Z"
@@ -161,6 +164,19 @@ beforeEach(() => {
   state.deleted = []
   state.throwRowNotFound = false
   state.scoped = []
+  state.elapsedMs = 0
+})
+
+describe("SyncPushService: 時間の上限（pull がさかのぼる 60 秒の前提。#388）", () => {
+  it("始まってから 45 秒を超えた操作は、確定せずに要求ごと失敗させ、残りの操作も当てない", async () => {
+    const [slow, next] = ["食品", "日用品"].map((name) => op({ entity: "tag", type: "create", patch: { name } }))
+    state.elapsedMs = 45_001
+    await expect(syncPushService.push(ME, [slow, next])).rejects.toBeInstanceOf(SyncWriteTimedOutError)
+    expect(rows("tags").has(next.entityId)).toBe(false)
+
+    state.elapsedMs = 45_000
+    expect(await push1(next)).toMatchObject({ status: "applied" })
+  })
 })
 
 describe("SyncPushService: 冪等化と結果の記録", () => {

@@ -36,6 +36,7 @@ import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastruct
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { idSchema } from "@/shared/schemas/common"
 import { assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
+import { withinSyncWriteWindow } from "../../infrastructure/syncWriteWindow"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
@@ -281,10 +282,7 @@ export class SyncPushService {
     serverMs: number,
     protocolVersion: number
   ): Promise<Outcome> {
-    return db.transaction(async (tx) => {
-      // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。設計書）
-      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
-
+    return db.transaction((tx) => withinSyncWriteWindow(tx, async () => {
       const keySet = await lockKeySetForWrite(tx, userId)
       // 途中で暗号化が始まったら、残りの操作は当てずに要求ごと断る（当てた分は、更新の後の再送で duplicate になる）
       assertClientVersion(keySet, protocolVersion)
@@ -352,7 +350,7 @@ export class SyncPushService {
         })
         .where(eq(syncOperations.id, op.opId))
       return outcome
-    })
+    }))
   }
 
   private async apply(

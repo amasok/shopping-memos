@@ -59,20 +59,17 @@ describe("DataMergeService.merge のタグ関連付け (#68)", () => {
     expect(res.success).toBe(true)
   })
 
-  it("マージ先グループと同じグループの既存タグは関連付けられる", async () => {
-    setup({ "tag-g": { id: "tag-g", userId: "other-member", groupId: GROUP } })
+  it("グループのタグは、自分が作ったものでも関連付けない（取り込みはいつも個人のデータ）", async () => {
+    setup({
+      "tag-g": { id: "tag-g", userId: "other-member", groupId: GROUP },
+      "tag-x": { id: "tag-x", userId: ME, groupId: "other-group" },
+    })
 
-    await new DataMergeService().merge(ME, data({ items: [item(["tag-g"])] }), GROUP)
-
-    expect(itemTagInserts()).toEqual(["tag-g"])
-  })
-
-  it("マージ先グループと異なるグループのタグは関連付けない", async () => {
-    setup({ "tag-x": { id: "tag-x", userId: ME, groupId: "other-group" } })
-
-    await new DataMergeService().merge(ME, data({ items: [item(["tag-x"])] }), GROUP)
+    const res = await new DataMergeService().merge(ME, data({ items: [item(["tag-g", "tag-x"])] }))
 
     expect(itemTagInserts()).toEqual([])
+    expect(res.mergedCounts.items).toBe(1)
+    expect(res.errors).toHaveLength(2)
   })
 
   it("今回のマージで作成したタグは、DBを検索せず関連付けられる", async () => {
