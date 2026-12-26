@@ -27,13 +27,14 @@
 | 個人のデータの移行がまだ（`E2EE_GROUP_NOT_READY`） | 1 回だけ同期（移行もここで進む）してからやり直す。まだなら「個人のデータの暗号化が終わると作れます。少し待ってから、もう一度お試しください」 |
 | 端末の鍵束の用意がまだ・鍵が閉じている | 「鍵を確かめています。少し待ってから、もう一度お試しください」。鍵が閉じていれば `EncryptionGate` が解除を求める |
 
+- 公開鍵の登録がまだのときは、部品とは別に「先に、グループの暗号化の準備をしてください」をいつも出す。`GroupEncryptionSetup` は、端末で鍵を開けるときと、調べる通信に失敗したときに何も出さず、押しても反応がないように見えるため。部品は作成の `<form>` の外に置く（中のボタンと form で、作成が送られるため）
 - 通信の失敗は、今と同じトースト（ui-feedback）。送れたか分からない入力を取っておき、同じグループを 2 つ作らない仕組み（`uncertain`）は残す
 - 参加は変えない。`GroupQrScanner` と `ReceivedInvites` は、公開鍵の登録がまだなら `GroupEncryptionSetup` を出し、サーバーも `requestJoin`・`joinByQr` で本人の値を確かめている
 - 残った平文のグループ（ふつうは 0）には、招待を出さない。`GroupReadiness` は残し、準備がまだの人の名前を出す
 
 ## D3: DB
 
-**リリース A（expand）**: `ALTER TABLE groups ALTER COLUMN invite_code DROP NOT NULL` だけを当てる。A は `invite_code` を書かないので、外さないと作成が全部失敗する。ほかの 2 列には既定値がある。
+**リリース A（expand）**: `ALTER TABLE groups ALTER COLUMN invite_code DROP NOT NULL` だけを、`SET LOCAL lock_timeout = '5s'` を頭に置いて当てる。A は `invite_code` を書かないので、外さないと作成が全部失敗する。ほかの 2 列には既定値がある。
 
 - Drizzle の insert は、値を渡さない列も `default` として SQL に並べる。**A の `schema.ts` から列 3 つと表 2 つを外さないと、列を消したとたんに A の作成が失敗する**
 - `schema.ts` から外して `npm run db:generate` を流すと、DROP の migration ができる。A の SQL は手で `DROP NOT NULL` だけに直し、snapshot は生成したまま（列・表のない形）にする。SQL の頭に、DB にはまだ残っていて B で消すことを書く
@@ -56,7 +57,7 @@
 | リリース | 消すもの |
 |---|---|
 | A | `PlainInviteSection.tsx`、`groups/page.tsx` のコードの欄、`InviteCode.ts`、`identity` の `regenerateInviteCode`・`setInviteEnabled`、`GroupRepository` のコードと `addMemberToPlainGroup`・`createWithOwner`、`withInviteCodeRetry`、`policies.joinByInviteCode`、応答と `Group` の招待の 3 項目、`canStartGroupEncryption` と `E2EE_GROUP_ENCRYPTION_OFF`、`accountDeletionExecution.ts` の `inviteLinks` |
-| B | `joinByInviteCode` の断り、`groupKeys.start`・`pendingRows`・`reencrypt`・`complete` と `GroupMigrationService`・`groupMigration.ts` の `startGroups`・`finishGroups`、`startAllowed`、`GroupReadiness.tsx`、`releasePlainRows` と、`releaseGroupRows`・`accountDeletionExecution.ts`・`removeMember` の平文と切り替え中の分岐、`e2eeRules.ts` で平文を通す分岐 |
+| B | `joinByInviteCode` の断り、`groupKeys.start`・`pendingRows`・`reencrypt`・`complete` と `GroupMigrationService`・`groupMigration.ts` の `startGroups`・`finishGroups`、`startAllowed`、`GroupReadiness.tsx`、`releasePlainRows` と、`releaseGroupRows`・`accountDeletionExecution.ts`・`removeMember` の平文と切り替え中の分岐、`e2eeRules.ts` で平文を通す分岐、`SyncPushService.ts`・`DataMergeService.ts` でグループの状態を見て記録を隠すかを決める分岐 |
 
 **消さないもの**（名前や場所が近く、一緒に消しやすい）:
 
@@ -68,7 +69,7 @@
 - **退会の、`users` の行の `FOR UPDATE`**。コメントには平文のグループとコードでの参加のためとあるが、鍵の準備との競合も止めている。コメントだけを直す
 - **`status` の `plain`・`switching` の件数**。B を出す前と、出した後の確かめに使う
 
-`e2eeRules.ts` は、B の後、グループの状態を見ずに**安全な側に倒す**。グループの行の平文はいつも `E2EE_PLAINTEXT_REJECTED`、今の鍵でない値は `E2EE_GROUP_KEY_OUTDATED`、版 3 以下は `CLIENT_TOO_OLD` にする。万一、平文のグループが残っていても、平文が増えることはない。`groupEncryptionState` は、サーバーの列のとおりの状態を返し続ける。
+`e2eeRules.ts` は、B の後、グループの状態を見ずに**安全な側に倒す**。グループの行の平文はいつも `E2EE_PLAINTEXT_REJECTED`、今の鍵でない値は `E2EE_GROUP_KEY_OUTDATED`、版 3 以下は `CLIENT_TOO_OLD` にする。グループの行への操作は、グループや利用者の状態によらず、`sync_operations` に中身を残さない（`SyncPushService`・`DataMergeService` は、今は状態を見て決めている）。万一、平文のグループが残っていても、平文が増えることはない。`groupEncryptionState` は、サーバーの列のとおりの状態を返し続ける。
 
 ## D5: B を始める条件と順番
 
@@ -83,10 +84,10 @@
 
 | 今の本番 | 戻せる先 | 注意 |
 |---|---|---|
-| A | 直前のデプロイ | 戻すと、平文のグループがまた作れるようになる。もう一度 A を出した後に、D5 の 2 を数え直す。A で作ったグループはコードが NULL だが、暗号化したグループではコードを使わないので、そのまま使える |
+| A | 直前のデプロイ。A の後に別のリリースを出したら、A 以降だけになる（戻せるのは直前だけなので）。それより前の動きに戻すには、直して出す | A の前に戻すと、平文のグループがまた作れるようになる。もう一度 A を出した後に、D5 の 2 を数え直す。A で作ったグループはコードが NULL だが、暗号化したグループではコードを使わないので、そのまま使える |
 | B | A 以降だけ | A より前のコードは、ない列を読んで、グループの読み書きと同期が失敗する。誤って戻したら、すぐ A 以降を Promote し直す |
 
-- **`E2EE_GROUP_ENCRYPTION` = `on` は、B が落ち着くまで Vercel に残す。** A を revert して新しくビルドしたときに変数がないと、平文のグループが作られるため
+- **`E2EE_GROUP_ENCRYPTION` = `on` は、B が落ち着くまで Vercel に残す。** A の前のデプロイに戻してから Redeploy すると、今の環境変数が使われ、変数がないと平文のグループが作られるため
 - 暗号化に問題が出たときに、新しいグループだけを止める手はなくなる。直前のデプロイに戻すか、直して出す（proposal の「決めてほしいこと」2）
 - 1.2 の revert の手順は今のまま（`schema.ts` と `migrations/` は戻さない）。A を revert するときは、列のない `schema.ts` と古いコードが合わず、ビルドが通らない。A は revert ではなく、Instant Rollback で戻してから、直して出す。このことを 1.7 に書く
 
