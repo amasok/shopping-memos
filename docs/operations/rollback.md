@@ -238,6 +238,9 @@ UPDATE groups SET agents_requested_at = NULL, agents_delete_allowed_at = NULL
 WHERE agents_requested_at IS NOT NULL OR agents_delete_allowed_at IS NOT NULL;
 UPDATE group_members SET agents_allowed_at = NULL WHERE agents_allowed_at IS NOT NULL;
 COMMIT;
+-- どちらも 0 になる
+SELECT (SELECT count(*) FROM groups WHERE agents_requested_at IS NOT NULL OR agents_delete_allowed_at IS NOT NULL) AS groups_on,
+       (SELECT count(*) FROM group_members WHERE agents_allowed_at IS NOT NULL) AS members_allowed;
 ```
 
 コードも、直前の本番デプロイに戻せる。migration 0023 (設定と許可の列) と 0024 (お知らせの内訳の列 `notifications.details`) は expand なので、当てたままでよい。**列も行も消さない。** 列がないと、もう一度出したときに、グループやお知らせの読み書きが失敗する。

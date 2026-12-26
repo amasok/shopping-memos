@@ -142,9 +142,12 @@ describe("プライバシーの説明", () => {
     expect(section).toHaveTextContent("オフにすると、次の呼び出しから、だれのエージェントからも使えなくなります。すでに渡ったものは戻りません")
     expect(section).toHaveTextContent("グループを抜けても、書いた商品はグループに残り")
     expect(section).toHaveTextContent(
-      "だれのエージェントか・件数・消した商品の名前を、メンバー全員のアプリの中のお知らせに残し、通知をオンにした端末にも知らせます"
+      "だれのエージェントか・件数・消した商品の名前を、メンバー全員のアプリの中のお知らせに残します。通知をオンにした端末には、エージェントが書き込んだことだけを知らせます"
     )
     expect(section).toHaveTextContent("預ける鍵の仕組みではそのグループのデータも開けるため、止めているのは暗号ではなく")
+    expect(section).toHaveTextContent(
+      "同じグループのほかのメンバーがトークンを発行したときも同じで、あなたがグループに書いたものも含みます"
+    )
     expect(container).toHaveTextContent(
       "商品の名前は、外部のエージェントがグループから消したものだけを、グループの鍵で暗号化して入れます"
     )
