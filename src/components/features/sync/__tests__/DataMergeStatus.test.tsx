@@ -116,6 +116,9 @@ describe("DataMergeStatus の位置（#295）", () => {
     render(<DataMergeStatus />)
     const notice = screen.getByTestId("merge-skipped-notice")
     expect(notice).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    // シート（z-50）の文を隠さない
+    expect(notice).toHaveClass("z-40")
+    expect(notice).not.toHaveClass("z-50")
     expect(notice).not.toHaveClass("bottom-20")
   })
 })
