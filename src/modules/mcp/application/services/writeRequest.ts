@@ -43,6 +43,8 @@ export interface McpWriteNote {
   itemCount: number
   /** 書く先のグループ。個人なら、ない */
   groupId?: string
+  /** 書く値を包んだ、グループの鍵の ID。残すときに今の鍵と違えば断る。グループに書くなら必ず渡す */
+  groupKeyId?: string | null
   /** グループから消す商品の名前を、グループの鍵で暗号化したもの */
   deletedNames?: AgentAction["deleted"]
 }
@@ -187,7 +189,7 @@ export class WriteRequest {
     return this.targets.group?.groupId ?? null
   }
 
-  /** 作る行とお知らせに付ける、グループの欄。個人なら付けない */
+  /** 作る行に付ける、グループの欄。個人なら付けない */
   get groupField(): { groupId?: string } {
     return this.groupId === null ? {} : { groupId: this.groupId }
   }
@@ -246,7 +248,7 @@ export class WriteRequest {
    */
   async push(
     operations: readonly WriteOperation[],
-    note?: Omit<McpWriteNote, "groupId">
+    note?: Omit<McpWriteNote, "groupId" | "groupKeyId">
   ): Promise<Map<string, WriteOutcome>> {
     const refuseAll = (reason: string) =>
       new Map<string, WriteOutcome>(operations.map(({ opId }) => [opId, { status: "failed", reason }]))
@@ -254,8 +256,10 @@ export class WriteRequest {
     if (blocked) return refuseAll(blocked)
     if (operations.length === 0) return new Map()
     const clientTime = this.targets.now.toISOString()
+    const { group } = this.targets
+    const target = group ? { groupId: group.groupId, groupKeyId: group.currentKeyId } : {}
     try {
-      const refused = note ? await this.deps.noteWrite(this.by, { ...note, ...this.groupField }) : null
+      const refused = note ? await this.deps.noteWrite(this.by, { ...note, ...target }) : null
       if (refused) return refuseAll(refused)
       const { results } = await this.deps.writer.push(
         this.by.userId,

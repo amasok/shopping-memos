@@ -13,6 +13,7 @@ const DAY = 24 * 60 * 60 * 1000
 export interface McpMember {
   userId: string
   valueKey: ValueKey
+  tokenId: string
   token: string
 }
 
@@ -60,7 +61,7 @@ export function createMcpGroups(db: DrizzleDB, fixture: ReturnType<typeof create
         createdAt: new Date(),
         expiresAt: new Date(Date.now() + DAY),
       })
-      return { userId, valueKey, token }
+      return { userId, valueKey, tokenId: id, token }
     },
 
     /** 全員が許可した、使えるグループ。1 人目がオーナー。「削除も許す」はオフ */

@@ -22,7 +22,7 @@ let tokens: { id: string }[]
 const tx = { select: () => ({ from: () => ({ where: async () => tokens }) }) }
 const by = { userId: "me", tokenId: "token" }
 const note = (over: Partial<Parameters<typeof noteMcpWrite>[2]> = {}) =>
-  noteMcpWrite({} as DrizzleDB, by, { kind: "mcp_items_added", itemCount: 2, groupId: "group", ...over })
+  noteMcpWrite({} as DrizzleDB, by, { kind: "mcp_items_added", itemCount: 2, groupId: "group", groupKeyId: KEY, ...over })
 
 let agents: GroupAgents
 let group: GroupEncryption
@@ -93,8 +93,20 @@ describe("noteMcpWrite", () => {
     expect(m.add).not.toHaveBeenCalled()
   })
 
-  it("グループの鍵の暗号文でない名前は、残さない", async () => {
-    for (const value of ["卵", `e1.p1.${"A".repeat(64)}`]) {
+  it.each(["mcp_items_added", "mcp_items_updated", "mcp_list_created"] as const)(
+    "%s: 値を包んだ鍵が今の鍵でないか、鍵の ID がなければ、だれにも残さずに断る",
+    async (kind) => {
+      for (const groupKeyId of ["BBBBBBBBBBBBBBBB", null, undefined]) {
+        expect(await note({ kind, groupKeyId })).toBe("group_key_changing")
+      }
+      group.currentKeyId = null
+      expect(await note({ kind, groupKeyId: null })).toBe("group_key_changing")
+      expect(m.add).not.toHaveBeenCalled()
+    }
+  )
+
+  it("今のグループの鍵の暗号文でない名前は、残さない", async () => {
+    for (const value of ["卵", `e1.p1.${"A".repeat(64)}`, sealedBy("BBBBBBBBBBBBBBBB").value]) {
       const deletedNames = { id: "id-1", value: value as SealedValue, count: 1 }
       expect(await note({ kind: "mcp_items_deleted", deletedNames })).toBe("group_key_changing")
     }

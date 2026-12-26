@@ -158,12 +158,13 @@ describe("書く道具の group_id の、共通の決まり", () => {
     expect(readTargets).toHaveBeenCalledExactlyOnceWith(ME, expect.objectContaining({ groupId: GROUP }))
     expect(guardGroup).toHaveBeenCalledWith({ userId: ME, tokenId: "token" }, GROUP)
     for (const [, , , passed] of push.mock.calls) expect(passed).toBe(guard)
-    // お知らせを残す所に、グループが渡る
+    // お知らせを残す所に、グループと、値を包んだ鍵の ID が渡る
     const deleted = { id: expect.any(String), value: expect.any(String), count: 1 }
     expect(noteWrite).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: ME, tokenId: "token" }), {
       kind,
       itemCount: 1,
       groupId: GROUP,
+      groupKeyId: keys[1].keyId,
       ...(kind === "mcp_items_deleted" && { deletedNames: deleted }),
     })
   })

@@ -36,7 +36,10 @@ const GROUP_KEY_CHANGING = {
     "このグループは暗号化の鍵を入れ替えているので、今は書けません（見ることはできます）。グループのメンバーが買い物メモのアプリを開くと、書けるようになります。その後に、新しい request_id で呼んでください。",
 } as const satisfies McpToolRefusal
 
-/** 書く直前に使えなくなった。断った結果が記録に残るので、同じ request_id では、使えるようになった後も断られる */
+/**
+ * 書く直前に使えなくなった。お知らせを残す段で断れば操作の記録は残らず、使えるようになった後に同じ request_id でも書ける。
+ * その後の書く段で断ると、結果が記録に残り、同じ request_id では断られ続ける。どちらでも通るよう、新しい request_id を案内する
+ */
 const GROUP_UNAVAILABLE_ON_WRITE = {
   ...GROUP_UNAVAILABLE,
   message: `${GROUP_UNAVAILABLE.message}使えるようになったら、新しい request_id で呼んでください。`,
