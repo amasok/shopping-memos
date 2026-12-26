@@ -31,6 +31,8 @@ export type EmailNotice =
   | { kind: "account-deletion-executed" }
   /** 鍵を持つ最後のメンバーの退会で、グループのデータを読めなくなりうる（#360）。残るメンバーに送るので、だれの・どのグループかは入れない */
   | { kind: "group-key-loss"; executeAfter: Date }
+  /** 来なくなった人の、暗号化されていない個人のデータを期限で消す（#299 の段階 6）。30 日前と 7 日前で同じ文 */
+  | { kind: "dormant-purge"; purgeAfter: Date }
   /** 外部のエージェントのトークンが発行された（#304）。利用者が付けた名前は入れない */
   | { kind: "mcp-token-created" }
   /** グループに招待された（#300）。登録していない人にも送る。inviterName は inviterDisplayName を通したもの */
