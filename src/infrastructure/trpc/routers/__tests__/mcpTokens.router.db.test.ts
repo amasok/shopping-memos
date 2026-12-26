@@ -115,8 +115,13 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
       for (const secret of prepared.secrets) expect(JSON.stringify([rows, raw, result])).not.toContain(secret)
     })
 
-    it.each<[McpScope[]]>([[["read", "write"]], [["read", "delete"]], [["read", "write", "delete"]]])(
-      "「追加と変更」「削除」を付けたトークンも発行できる（%j）",
+    it.each<[McpScope[]]>([
+      [["read", "write"]],
+      [["read", "delete"]],
+      [["read", "groups"]],
+      [["read", "write", "delete", "groups"]],
+    ])(
+      "「追加と変更」「削除」「グループの商品も」を付けたトークンも発行できる（%j）",
       async (scopes) => {
         const userId = await newUser()
         const { input } = await inputFor(userId)
