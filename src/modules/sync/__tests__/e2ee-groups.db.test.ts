@@ -165,12 +165,12 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
   describe("古いアプリ", () => {
     it("切り替えの始まったグループのメンバーの、版 3 の同期は CLIENT_TOO_OLD で断る", async () => {
       for (const state of ["switching", "encrypted"] as const) {
-        const { user, groupId, rows } = await encryptedGroup(state)
+        const { user, rows } = await encryptedGroup(state)
         await expect(pullService.pull(user, undefined, 3)).rejects.toThrow(ClientTooOldError)
         const update = op({ entity: "item", type: "update", entityId: rows.item, patch: { name: PLAIN } })
         await expect(pushService.push(user, [update], 3)).rejects.toThrow(ClientTooOldError)
-        const data = { ...EMPTY, items: [{ id: crypto.randomUUID(), name: PLAIN, quantity: 1, tagIds: [], createdAt: new Date() }] }
-        await expect(mergeService.merge(user, data, groupId, 3)).rejects.toThrow(ClientTooOldError)
+        const entry = { id: crypto.randomUUID(), listId: rows.list, name: PLAIN, quantity: 1, tagIds: [], checked: false, createdAt: new Date() }
+        await expect(mergeService.merge(user, { ...EMPTY, listItems: [entry] }, undefined, 3)).rejects.toThrow(ClientTooOldError)
         await expect(pullService.pull(user, undefined, 4)).resolves.toBeDefined()
       }
     })
