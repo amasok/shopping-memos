@@ -43,7 +43,16 @@ export const E2EE_ROW_TABLES = [
  */
 export const UNREADABLE_TEXT = "（読めない値）"
 
-/** 値の置き場所（テーブル・列・行の ID） */
-export type E2eeCell = {
-  [T in E2eeTable]: { table: T; column: (typeof E2EE_COLUMNS)[T][number]; rowId: string }
-}[E2eeTable]
+/**
+ * 値の置き場所（テーブル・列・行の ID）。
+ * お知らせの details（#428）は、列の全体ではなく、JSON の中の一部の値だけを暗号化し、同期もしないので、E2EE_COLUMNS には入れない。
+ * rowId は、行の ID ではなく、値ごとに作った ID
+ */
+export type E2eeCell =
+  | {
+      [T in E2eeTable]: { table: T; column: (typeof E2EE_COLUMNS)[T][number]; rowId: string }
+    }[E2eeTable]
+  | { table: "notifications"; column: "details"; rowId: string }
+
+/** お知らせに入れる、エージェントが 1 回に消した商品の名前の置き場所（#428） */
+export const deletedNamesCell = (id: string): E2eeCell => ({ table: "notifications", column: "details", rowId: id })

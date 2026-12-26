@@ -35,5 +35,9 @@ it("どの種類も、決まった区分で送る", () => {
     mcp_items_updated: "agent",
     mcp_list_created: "agent",
     mcp_items_deleted: "safety",
+    group_agent_items_added: "agent",
+    group_agent_items_updated: "agent",
+    // ほかの人のエージェントの削除で、端末の本物の安全の通知を置き換えない
+    group_agent_items_deleted: "agent",
   })
 })

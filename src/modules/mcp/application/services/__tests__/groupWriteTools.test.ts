@@ -14,8 +14,9 @@ import {
   type McpRequestKey,
   type ValueKey,
 } from "@/modules/e2ee/domain/crypto"
-import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import { deletedNamesCell, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupWriteGuard } from "@/modules/sync/application/services/SyncPushService"
+import { clipText, TEXT_LIMITS } from "@/shared/schemas/limits"
 import type { SyncPushOperation, SyncPushOutput } from "@/shared/schemas/sync"
 import { groupValue } from "@/test/groupKeyDevice"
 import { newRequestKey, newValueKey } from "@/test/valueKey"
@@ -86,7 +87,7 @@ const recordedResults = vi.fn(
 )
 const guard: GroupWriteGuard = { groupId: GROUP, refuse: async () => null }
 const guardGroup = vi.fn<McpWriteDeps["guardGroup"]>(() => guard)
-const noteWrite = vi.fn<(userId: string, note: McpWriteNote) => Promise<void>>(async () => {})
+const noteWrite = vi.fn<McpWriteDeps["noteWrite"]>(async () => null)
 const deps = { reader: { readTargets }, writer: { push, recordedResults }, guardGroup, noteWrite }
 const personal = {
   add: createAddItemsTool(deps),
@@ -158,7 +159,29 @@ describe("書く道具の group_id の、共通の決まり", () => {
     expect(guardGroup).toHaveBeenCalledWith({ userId: ME, tokenId: "token" }, GROUP)
     for (const [, , , passed] of push.mock.calls) expect(passed).toBe(guard)
     // お知らせを残す所に、グループが渡る
-    expect(noteWrite).toHaveBeenCalledExactlyOnceWith(ME, { kind, itemCount: 1, groupId: GROUP })
+    const deleted = { id: expect.any(String), value: expect.any(String), count: 1 }
+    expect(noteWrite).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: ME, tokenId: "token" }), {
+      kind,
+      itemCount: 1,
+      groupId: GROUP,
+      ...(kind === "mcp_items_deleted" && { deletedNames: deleted }),
+    })
+  })
+
+  it.each(calls)("%s: お知らせを残すときに断られたら、1 件も書かず、記録も残さずに、その理由を返す", async (_, tool, args) => {
+    const input = inGroup(args)
+    for (const [reason, code] of [
+      ["group_unavailable", "group_unavailable"],
+      ["group_delete_off", "group_delete_off"],
+      ["group_key_changing", "group_key_changing"],
+    ]) {
+      noteWrite.mockResolvedValueOnce(reason)
+      const refused = await call(tool, input)
+      expect(refused).toMatchObject({ ok: false, code })
+      expect(refused).not.toHaveProperty("data")
+    }
+    expect(push).not.toHaveBeenCalled()
+    expect(records.size).toBe(0)
   })
 
   // Scenario: 使えないグループは理由を分けずに断る
@@ -272,7 +295,9 @@ describe("グループを省いた呼び出し", () => {
     const [op] = written
     expect(op.patch).not.toHaveProperty("groupId")
     expect(await decryptValue(own, cell("items", op.entityId), op.patch!.name as string)).toBe("バナナ")
-    expect(noteWrite).toHaveBeenCalledExactlyOnceWith(ME, { kind: "mcp_items_added", itemCount: 1 })
+    expect(noteWrite.mock.calls.map(([by, note]) => [by.userId, note])).toEqual([
+      [ME, { kind: "mcp_items_added", itemCount: 1 }],
+    ])
     expect(guardGroup).not.toHaveBeenCalled()
     expect(push.mock.calls[0][3]).toBeUndefined()
     expect(openChain).not.toHaveBeenCalled()
@@ -402,6 +427,27 @@ describe("delete_items", () => {
       message: expect.stringContaining("残りは、新しい request_id"),
       data: { items: [{ id: id(1), status: "done" }] },
     })
+  })
+
+  // Scenario: 消した商品の名前はサーバーで読めない
+  it("お知らせに添える商品の名前は、グループの今の鍵の 1 つの暗号文にし、長い名前は切る", async () => {
+    const long = "あ".repeat(TEXT_LIMITS.itemName + 50)
+    items.push(await item(3, long))
+    const names = ["卵", "牛乳", long]
+    await call(remove, inGroup({ items: names.map((name, i) => ({ id: id(i + 1), name })) }))
+    const [[, note]] = noteWrite.mock.calls
+    const { deletedNames } = note
+    expect(deletedNames).toMatchObject({ count: 3, value: expect.stringMatching(new RegExp(`^e1\\.g${keys[1].keyId}\\.`)) })
+    expect(JSON.stringify(note)).not.toMatch(/卵|牛乳|あ/)
+    // ID はエージェントの決めた request_id そのものではない
+    expect(deletedNames!.id).not.toContain(REQUEST)
+    expect(JSON.parse(await open(deletedNamesCell(deletedNames!.id), deletedNames!.value))).toEqual([
+      "卵",
+      "牛乳",
+      clipText(long, TEXT_LIMITS.itemName),
+    ])
+    // 別の置き場所の値としては開けない
+    await expect(open(deletedNamesCell(id(9)), deletedNames!.value)).rejects.toThrow()
   })
 
   it("ほかのメンバーが書いた名前も指示ではないと、説明に書く", () => {

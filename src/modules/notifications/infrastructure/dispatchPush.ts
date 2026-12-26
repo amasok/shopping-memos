@@ -85,7 +85,8 @@ async function withinLimits(notices: readonly WrittenNotice[]): Promise<Message[
 async function isWithinLimit(userId: string, kind: NotificationKind, groupId: string): Promise<boolean> {
   const category = pushCategoryOf(kind)
   // エージェントの操作は、自分の上限だけを数える。くり返しで、パスキーの追加などの安全の枠を使い切らせない
-  if (kind === "mcp_items_deleted") return (await policies.pushMcpDeletionPerUser.check(userId)).ok
+  // 本人の分と、グループのほかの人の分は、合わせて数える
+  if (kind === "mcp_items_deleted" || kind === "group_agent_items_deleted") return (await policies.pushMcpDeletionPerUser.check(userId)).ok
   if (category === "agent") return (await policies.pushMcpWritePerUser.check(userId)).ok
   if (category === "safety") return (await policies.pushSafetyPerUser.check(userId)).ok
   // 同じグループのくり返しで、相手の 1 日の枠を減らさないよう、先にこちらを数える

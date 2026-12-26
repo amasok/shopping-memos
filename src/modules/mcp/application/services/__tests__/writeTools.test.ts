@@ -2,7 +2,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { decryptValue, encryptValue, type McpRequestKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
-import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
 import type { SyncPushOperation, SyncPushOutput } from "@/shared/schemas/sync"
 import { newRequestKey, newValueKey } from "@/test/valueKey"
 import type { McpTargetItem, McpTargetQuery, McpTargets } from "../../../domain/repositories/McpTargetReader"
@@ -11,6 +10,7 @@ import { createShoppingListTool } from "../createShoppingListTool"
 import { createDeleteItemsTool } from "../deleteItemsTool"
 import type { McpTool } from "../tool"
 import { createUpdateItemTool } from "../updateItemTool"
+import type { McpWriteDeps, McpWriteNote } from "../writeRequest"
 
 /** 書く道具（#304 の段階 2）の、確かめ・呼び直し・結果のまとめ。DB まで通すのは mcp-write.db.test.ts */
 const NOW = new Date("2026-12-26T00:00:00.123Z")
@@ -60,7 +60,9 @@ const push = vi.fn<(userId: string, ops: SyncPushOperation[], version?: number) 
 const recordedResults = vi.fn(
   async (_userId: string, opIds: readonly string[]) => new Map([...records].filter(([opId]) => opIds.includes(opId)))
 )
-const noteWrite = vi.fn<(userId: string, notice: CountedNotice) => Promise<void>>(async () => {})
+const noteWrite = vi.fn<McpWriteDeps["noteWrite"]>(async () => null)
+/** 残したお知らせと、だれの分か */
+const noted = () => noteWrite.mock.calls.map(([by, note]) => [by.userId, note])
 /** 個人の商品に書くときは使わない。グループに書くときは groupWriteTools.test.ts */
 const guardGroup = () => {
   throw new Error("個人の商品には要らない")
@@ -218,7 +220,7 @@ describe("書く道具の共通の決まり", () => {
   })
 
   describe("お知らせ（#433）", () => {
-    const kinds = new Map<McpTool, CountedNotice["kind"]>([
+    const kinds = new Map<McpTool, McpWriteNote["kind"]>([
       [addItems, "mcp_items_added"],
       [updateItem, "mcp_items_updated"],
       [createList, "mcp_list_created"],
@@ -233,7 +235,7 @@ describe("書く道具の共通の決まり", () => {
       })
       await data(tool, input)
       await data(tool, input)
-      expect(noteWrite.mock.calls).toEqual([["me", { kind: kinds.get(tool), itemCount: 1 }]])
+      expect(noted()).toEqual([["me", { kind: kinds.get(tool), itemCount: 1 }]])
     })
 
     // Scenario: 残せなければ書かない
@@ -443,7 +445,8 @@ describe("delete_items", () => {
 
   it("ID と名前の合う商品だけを、お知らせを残してから消し、名前は返さない", async () => {
     push.mockImplementationOnce(async (...args) => {
-      expect(noteWrite).toHaveBeenCalledExactlyOnceWith("me", { kind: "mcp_items_deleted", itemCount: 2 })
+      // 個人の商品では、消した商品の名前を残さない
+      expect(noted()).toEqual([["me", { kind: "mcp_items_deleted", itemCount: 2 }]])
       return push.getMockImplementation()!(...args)
     })
     const result = await remove([milk, egg])
@@ -716,7 +719,7 @@ describe("create_shopping_list", () => {
     expect(written.filter(({ entity }) => entity === "list")).toHaveLength(1)
     expect(listItems()).toHaveLength(2)
     // 商品だけを書く続きでは、リストを数え直さない
-    expect(noteWrite.mock.calls).toEqual([["me", { kind: "mcp_list_created", itemCount: 1 }]])
+    expect(noted()).toEqual([["me", { kind: "mcp_list_created", itemCount: 1 }]])
   })
 
   it("リストを書くときに止まったら、商品は書かず、続きから全部を書く", async () => {

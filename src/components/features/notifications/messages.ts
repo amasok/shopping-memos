@@ -10,6 +10,11 @@ interface NoticeMessage {
   named?: (name: string) => string
   /** 件数があるときの文 */
   counted?: (count: number) => string
+  /** グループの商品への、だれかのエージェントの操作（#428） */
+  agentWork?: {
+    sentence: (group: string, agent: string, count: number | null) => string
+    unit: string
+  }
   /** 2 行目。今のメールの案内と中身をそろえる */
   detail?: string
   /** 押した先。group は、そのグループの画面 */
@@ -21,6 +26,21 @@ const RECREATE_RECOVERY = "心当たりがなければ、すべての端末か�
 
 const REVOKE_WRITE_TOKEN =
   "心当たりがなければ、設定の「外部のエージェント」で、「追加と変更」を許したトークンを取り消してください。"
+
+const ANY_AGENT = "外部のエージェント"
+
+function agentWorkMessage(verb: string, unit: string): NoticeMessage {
+  const sentence = (group: string, agent: string, count: number | null) =>
+    `${group}の商品を、${agent}が${count ? ` ${count} ${unit}` : ""}${verb}`
+  return {
+    text: sentence("グループ", ANY_AGENT, null),
+    agentWork: { sentence, unit },
+    // トークンのないメンバーにも届くので、個人の分の「トークンを取り消してください」とは変える
+    detail:
+      "止めたいときは、オーナーがグループの画面でオフにできます。自分のエージェントなら、設定でトークンを取り消せます。",
+    opens: "group",
+  }
+}
 
 const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
   join_requested: {
@@ -162,6 +182,9 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
     detail: "心当たりがなければ、設定の「外部のエージェント」で、「削除」を許したトークンを取り消してください。",
     opens: "/settings",
   },
+  group_agent_items_added: agentWorkMessage("追加しました", "件"),
+  group_agent_items_updated: agentWorkMessage("変更しました", "回"),
+  group_agent_items_deleted: agentWorkMessage("消しました", "件"),
 }
 
 /** この版の画面が文を持つ種類か。新しいサーバーが足した種類は、前の版の画面では出せない */
@@ -175,15 +198,57 @@ export function findGroupName(groups: readonly { id: string; name: string }[], g
   return name && name !== UNREADABLE_TEXT ? name : null
 }
 
+/** グループの商品を操作したエージェント（useNoticeActors） */
+export interface NoticeActor {
+  /** 「花子さんのエージェント」など */
+  label: string
+  itemCount: number
+  /** 消した商品の名前。新しい順で、読めないものと、上限を超えた古いものは入らない */
+  deletedNames: readonly string[]
+}
+
+interface NoticeFacts {
+  groupName: string | null
+  itemCount: number | null
+  /** だれの操作かを決められなければ null */
+  actors?: readonly NoticeActor[] | null
+}
+
+/** 全部が 1 人の分なら、その人。前の版が足した分があると、だれのものか分からないので、1 人の分とはしない */
+function soleActor({ itemCount, actors }: NoticeFacts): NoticeActor | null {
+  return actors?.length === 1 && actors[0].itemCount === itemCount ? actors[0] : null
+}
+
+/** 「卵、牛乳 ほか 1 件」。読める名前がなければ null */
+function deletedText({ itemCount, deletedNames }: NoticeActor): string | null {
+  if (deletedNames.length === 0) return null
+  const rest = itemCount - deletedNames.length
+  return deletedNames.join("、") + (rest > 0 ? ` ほか ${rest} 件` : "")
+}
+
 /** グループの名前や件数が分かれば入れた文、なければ入れない文 */
-export function noticeText(
-  kind: NotificationKind,
-  { groupName, itemCount }: { groupName: string | null; itemCount: number | null }
-): string {
-  const { text, named, counted } = NOTICE_MESSAGES[kind]
+export function noticeText(kind: NotificationKind, facts: NoticeFacts): string {
+  const { text, named, counted, agentWork } = NOTICE_MESSAGES[kind]
+  const { groupName, itemCount } = facts
+  if (agentWork) {
+    const group = groupName ? `「${groupName}」` : "グループ"
+    return agentWork.sentence(group, soleActor(facts)?.label ?? ANY_AGENT, itemCount)
+  }
   if (named && groupName) return named(`「${groupName}」`)
   if (counted && itemCount) return counted(itemCount)
   return text
+}
+
+/** 文の下に並べる内訳。1 人の分なら消した商品の名前だけ、2 人以上なら人ごとの件数と名前 */
+export function noticeBreakdown(kind: NotificationKind, facts: NoticeFacts): string[] {
+  const { agentWork } = NOTICE_MESSAGES[kind]
+  if (!agentWork || !facts.actors) return []
+  const sole = soleActor(facts)
+  if (sole) return [deletedText(sole) ?? []].flat()
+  return facts.actors.map((actor) => {
+    const names = deletedText(actor)
+    return `${actor.label}が ${actor.itemCount} ${agentWork.unit}${names ? `（${names}）` : ""}`
+  })
 }
 
 export function noticeDetail(kind: NotificationKind): string | null {
