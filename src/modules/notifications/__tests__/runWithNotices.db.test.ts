@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createNotices } from "@/test/noticesDb"
+import type { CountedNotice } from "../domain/notificationKinds"
 
 /**
  * お知らせの書き込み（#376 の 1.2）を実 DB で確かめる
@@ -87,6 +88,51 @@ describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
     await add(3)
     const rows = await notices.of(user)
     expect(rows.map(({ createdAt, readAt }) => [createdAt, readAt !== null])).toEqual([[at(3), false], [at(1), true]])
+  })
+
+  describe("外部のエージェントの操作の件数（#433）", () => {
+    const add = (user: string, kind: CountedNotice["kind"], itemCount: number, seconds: number) =>
+      runWithNotices(db, (_tx, writer) => writer.add([user], { kind, itemCount }, at(seconds)))
+
+    // Scenario: 追加の件数がまとまる
+    it("まだ見ていない間は、同じ種類の 1 行に件数を足し、日時を新しくする。別の種類には足さない", async () => {
+      const user = await fixture.user()
+      await add(user, "mcp_items_added", 10, 1)
+      await add(user, "mcp_items_added", 2, 3)
+      await add(user, "mcp_items_updated", 1, 2)
+      expect(await notices.of(user)).toMatchObject([
+        { kind: "mcp_items_added", itemCount: 12, createdAt: at(3), readAt: null },
+        { kind: "mcp_items_updated", itemCount: 1, createdAt: at(2), readAt: null },
+      ])
+    })
+
+    // Scenario: 見た後の操作は新しく数える
+    it("見た行の件数は変えず、新しい行で数え直す", async () => {
+      const user = await fixture.user()
+      await add(user, "mcp_items_added", 5, 1)
+      await notices.markAllRead(user)
+      await add(user, "mcp_items_added", 2, 2)
+      expect((await notices.of(user)).map(({ itemCount, readAt }) => [itemCount, readAt !== null])).toEqual([
+        [2, false],
+        [5, true],
+      ])
+    })
+
+    // Scenario: 件数のない前のお知らせと重なったら数を出さない
+    it("件数を持たない前の行と重なったら、件数は空のままで、日時だけを新しくする", async () => {
+      const user = await fixture.user()
+      await db
+        .insert(schema.notifications)
+        .values({ id: crypto.randomUUID(), userId: user, kind: "mcp_items_deleted", createdAt: at(1) })
+      await add(user, "mcp_items_deleted", 2, 2)
+      expect(await notices.of(user)).toMatchObject([{ kind: "mcp_items_deleted", itemCount: null, createdAt: at(2) }])
+    })
+
+    it("同時に足しても、件数を取りこぼさない", async () => {
+      const user = await fixture.user()
+      await Promise.all([1, 2, 3, 4].map((count) => add(user, "mcp_items_added", count, count)))
+      expect(await notices.of(user)).toMatchObject([{ itemCount: 10 }])
+    })
   })
 
   // Scenario: 失敗した出来事のお知らせは残らない

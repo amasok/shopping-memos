@@ -12,7 +12,10 @@ import { dispatchPush, type WrittenNotice } from "./dispatchPush"
  * 順に取るので、招待などの行を先に取ると、向き合って待つ
  */
 export interface NoticeWriter {
-  /** もういない人は飛ばす。まだ見ていない同じお知らせがあれば、日時だけを新しくする */
+  /**
+   * もういない人は飛ばす。まだ見ていない同じお知らせがあれば、日時を新しくし、件数を足す。
+   * 件数を持たない前の行（#433 の前）と重なったら、足りない数を出さないよう、件数は空のままにする
+   */
   add(userIds: readonly string[], notice: Notice, now: Date): Promise<void>
   /**
    * そのアドレスの利用者に入れる。いなくても、流す文も結果も同じ（登録済みかを、呼び出し側に分からせない）
@@ -67,17 +70,20 @@ function pushInBackground(db: Parameters<typeof dispatchPush>[0], notices: reado
 async function insertNotices(
   tx: DbTransaction,
   recipients: SQL | undefined,
-  { kind, groupId = "" }: Notice,
+  { kind, groupId = "", itemCount }: Notice,
   now: Date
 ): Promise<string[]> {
   const rows = await tx.execute<{ user_id: string }>(sql`
-    INSERT INTO ${notifications} (id, user_id, kind, group_id, created_at)
-    SELECT gen_random_uuid()::text, ${users.id}, ${kind}::text, ${groupId}::text, ${now.toISOString()}::timestamp(3)
+    INSERT INTO ${notifications} (id, user_id, kind, group_id, item_count, created_at)
+    SELECT gen_random_uuid()::text, ${users.id}, ${kind}::text, ${groupId}::text, ${itemCount ?? null}::integer,
+      ${now.toISOString()}::timestamp(3)
     FROM ${users}
     WHERE ${recipients}
     ORDER BY ${users.id}
     FOR KEY SHARE
-    ON CONFLICT (user_id, kind, group_id) WHERE read_at IS NULL DO UPDATE SET created_at = excluded.created_at
+    ON CONFLICT (user_id, kind, group_id) WHERE read_at IS NULL DO UPDATE SET
+      created_at = excluded.created_at,
+      item_count = notifications.item_count + excluded.item_count
     RETURNING user_id`)
   return rows.map((row) => row.user_id)
 }

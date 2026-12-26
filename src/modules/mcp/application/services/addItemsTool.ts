@@ -86,7 +86,10 @@ export function createAddItemsTool(deps: McpWriteDeps): McpTool {
               })
             )
         )
-        const outcomes = new Map([...recorded, ...(await request.push(operations))])
+        const written = await request.push(operations, () =>
+          deps.noteWrite(context.userId, { kind: "mcp_items_added", itemCount: operations.length })
+        )
+        const outcomes = new Map([...recorded, ...written])
         const items = rows.map(({ opId, id }) => ({ id, ...outcomes.get(opId)! }))
         return summarize(request, items, { items })
       })

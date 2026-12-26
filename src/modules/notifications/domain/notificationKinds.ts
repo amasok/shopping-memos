@@ -2,9 +2,10 @@
 
 /**
  * プッシュで送る区分。端末は、これだけで通知の文を決める（src/lib/sw/pushMessages.ts）。
- * safety は本人のアカウントのこと。ほかの人の出来事で止まらないよう、送る量をほかの区分と別に数える
+ * safety は本人のアカウントのこと。ほかの人の出来事で止まらないよう、送る量をほかの区分と別に数える。
+ * agent は、外部のエージェントが本人のデータに書いたこと
  */
-export type PushCategory = "join_request" | "rekey_request" | "invite" | "group" | "safety"
+export type PushCategory = "join_request" | "rekey_request" | "invite" | "group" | "safety" | "agent"
 
 interface KindSpec {
   /** グループの ID を持つか。相手がまだ ID を知らない招待と断りには、持たせない */
@@ -12,6 +13,8 @@ interface KindSpec {
   /** 本人の対応が要るか。済んだかは、読むときに調べる */
   needsAction: boolean
   push: PushCategory
+  /** 外部のエージェントの操作で、件数を持つか */
+  hasCount?: true
 }
 
 const KIND_SPECS = {
@@ -42,8 +45,12 @@ const KIND_SPECS = {
   /** 外部のエージェントのトークン（#304） */
   mcp_token_created: { hasGroup: false, needsAction: false, push: "safety" },
   mcp_token_revoked: { hasGroup: false, needsAction: false, push: "safety" },
-  /** 外部のエージェントが個人の商品を消した（#304）。元に戻せないので知らせる */
-  mcp_items_deleted: { hasGroup: false, needsAction: false, push: "safety" },
+  /** 外部のエージェントの操作（#433） */
+  mcp_items_added: { hasGroup: false, needsAction: false, push: "agent", hasCount: true },
+  mcp_items_updated: { hasGroup: false, needsAction: false, push: "agent", hasCount: true },
+  mcp_list_created: { hasGroup: false, needsAction: false, push: "agent", hasCount: true },
+  /** 元に戻せないので、追加などの通知に置き換えられないよう、区分を分ける */
+  mcp_items_deleted: { hasGroup: false, needsAction: false, push: "safety", hasCount: true },
 } as const satisfies Record<string, KindSpec>
 
 export type NotificationKind = keyof typeof KIND_SPECS
@@ -54,11 +61,24 @@ type KindWhere<Spec extends Partial<KindSpec>> = {
 
 export type GroupNotificationKind = KindWhere<{ hasGroup: true }>
 export type ActionNotificationKind = KindWhere<{ needsAction: true }>
+export type CountedNotificationKind = KindWhere<{ hasCount: true }>
 
-/** 書くお知らせ。グループの ID を持たない種類には、ID を渡せない */
+/** 外部のエージェントの操作のお知らせ。件数は、まだ見ていない同じ種類の行に足される */
+export interface CountedNotice {
+  kind: CountedNotificationKind
+  itemCount: number
+  groupId?: undefined
+}
+
+/** 書くお知らせ。グループの ID や件数を持たない種類には、渡せない */
 export type Notice =
-  | { kind: GroupNotificationKind; groupId: string }
-  | { kind: Exclude<NotificationKind, GroupNotificationKind>; groupId?: undefined }
+  | { kind: GroupNotificationKind; groupId: string; itemCount?: undefined }
+  | CountedNotice
+  | {
+      kind: Exclude<NotificationKind, GroupNotificationKind | CountedNotificationKind>
+      groupId?: undefined
+      itemCount?: undefined
+    }
 
 export const NOTIFICATION_KINDS = Object.keys(KIND_SPECS) as NotificationKind[]
 

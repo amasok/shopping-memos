@@ -35,7 +35,7 @@ describe("プッシュの本文の暗号化", () => {
   // Scenario: 送る中身に名前が入らない
   it("中身は版と区分だけで、どの区分でも同じ長さになる", () => {
     const device = createPushDevice()
-    const categories = ["join_request", "rekey_request", "invite", "group", "safety"] as const
+    const categories = ["join_request", "rekey_request", "invite", "group", "safety", "agent"] as const
     const bodies = categories.map((category) => encryptPushCategory(category, device))
     expect(bodies.map((body) => JSON.parse(device.read(body)))).toEqual(categories.map((c) => ({ v: 1, c })))
     expect(new Set(bodies.map((body) => body.length)).size).toBe(1)

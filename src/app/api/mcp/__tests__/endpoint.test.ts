@@ -382,11 +382,16 @@ describe("道具の呼び出し", () => {
     const readTargets = vi.fn()
     const push = vi.fn()
     const writer = { push, recordedResults: async () => new Map<string, string>() }
-    const tools = [createListItemsTool({ read }), createAddItemsTool({ reader: { readTargets }, writer })]
+    const noteWrite = vi.fn(async () => {})
+    const deps = { reader: { readTargets }, writer, noteWrite }
+    const tools = [createListItemsTool({ read }), createAddItemsTool(deps)]
     const ADD = callTool("add_items", { request_id: "request-1", items: [{ name: SECRET_NAME }] })
 
     beforeEach(() => {
-      readTargets.mockReset().mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [], tagIds: [] })
+      noteWrite.mockClear()
+      readTargets
+        .mockReset()
+        .mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [], tagIds: [], activeEntries: [] })
       push.mockReset().mockImplementation(async (_userId: string, ops: { opId: string }[]) => ({
         results: ops.map(({ opId }) => ({ opId, status: "applied" })),
       }))
@@ -420,15 +425,20 @@ describe("道具の呼び出し", () => {
     })
 
     describe("削除", () => {
-      const noteDeletion = vi.fn(async () => {})
-      const withDelete = [...tools, createDeleteItemsTool({ reader: { readTargets }, writer, noteDeletion })]
+      const withDelete = [...tools, createDeleteItemsTool(deps)]
       const DELETE = callTool("delete_items", { request_id: "request-1", items: [{ id: ITEM_ID, name: SECRET_NAME }] })
 
       beforeEach(async () => {
-        noteDeletion.mockClear()
         const name = await encryptValue(issued.valueKey, { table: "items", column: "name", rowId: ITEM_ID }, SECRET_NAME)
         const target = { id: ITEM_ID, name, quantity: 1, memo: null, tagIds: [] }
-        readTargets.mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [target], tagIds: [] })
+        readTargets.mockResolvedValue({
+          generation: 1,
+          migrated: true,
+          now: NOW,
+          items: [target],
+          tagIds: [],
+          activeEntries: [],
+        })
       })
 
       it.each([[["read"]], [["read", "write"]]])("%j のトークンでは一覧に出ず、呼んでも消えない", async (scopes) => {
@@ -439,7 +449,7 @@ describe("道具の呼び出し", () => {
         const hidden = await (await serve(mcpRequest(issued.token, DELETE))).json()
         expect(hidden).toEqual(await (await serve(mcpRequest(issued.token, callTool("no_such_tool")))).json())
         expect(push).not.toHaveBeenCalled()
-        expect(noteDeletion).not.toHaveBeenCalled()
+        expect(noteWrite).not.toHaveBeenCalled()
       })
 
       it("「削除」を許していれば消せて、書く道具の回数に数える。名前は応答にもログにも出ない", async () => {
@@ -463,7 +473,7 @@ describe("道具の呼び出し", () => {
       it("お知らせを残せないエラーと、名前の違いの応答にも、名前は出ない", async () => {
         record = { ...record, scopes: ["read", "delete"] }
         const serve = endpoint({ tools: withDelete })
-        noteDeletion.mockRejectedValueOnce(new TypeError(`Failed query: params: ${SECRET_NAME}`))
+        noteWrite.mockRejectedValueOnce(new TypeError(`Failed query: params: ${SECRET_NAME}`))
         const failed = await exposed(await serve(mcpRequest(issued.token, DELETE)))
         const wrong = callTool("delete_items", { request_id: "request-2", items: [{ id: ITEM_ID, name: "違う名前" }] })
         const refused = await exposed(await serve(mcpRequest(issued.token, wrong)))

@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useAccountDeletion } from "@/contexts/AccountDeletionContext"
 import { noticeKey, useNotifications, type NoticeItem } from "@/contexts/NotificationsContext"
 import { useToast } from "@/contexts/ToastContext"
+import { pushCategoryOf } from "@/modules/notifications/domain/notificationKinds"
 import { findGroupName } from "./messages"
 import { NoticeRow } from "./NoticeRow"
 import { PushGuide } from "./PushGuide"
@@ -27,7 +28,10 @@ export function HomeNotices({ groups }: { groups: readonly { id: string; name: s
   const candidates = waiting.filter(({ kind }) => !(kind === "deletion_requested" && isDeletionHidden))
   if (candidates.length === 0) return null
 
-  const shown = candidates.slice(0, MAX_HOME_NOTICES)
+  // エージェントの追加や変更で、参加の申し込みや安全のお知らせを押し出さない（それぞれの中は新しい順のまま）
+  const isAgentWrite = ({ kind }: NoticeItem) => pushCategoryOf(kind) === "agent"
+  const ordered = [...candidates.filter((notice) => !isAgentWrite(notice)), ...candidates.filter(isAgentWrite)]
+  const shown = ordered.slice(0, MAX_HOME_NOTICES)
   const restCount = notifications.unreadCount - (waiting.length - candidates.length) - shown.length
 
   const handleClose = async (notice: NoticeItem) => {

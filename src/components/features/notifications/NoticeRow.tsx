@@ -20,8 +20,8 @@ interface NoticeRowProps {
 
 /** お知らせの 1 件（#376）。ホームと一覧で使う。対応が済んだものは薄くして、押せなくする */
 export function NoticeRow({ notice, groupName, isMarked = false, onOpen, onClose }: NoticeRowProps) {
-  const { id, kind, groupId, createdAt, isDone } = notice
-  const text = noticeText(kind, groupName)
+  const { id, kind, groupId, itemCount, createdAt, isDone } = notice
+  const text = noticeText(kind, { groupName, itemCount })
   // 済んだものに、これからすることの案内は出さない
   const detail = isDone ? null : noticeDetail(kind)
   const href = isDone ? null : noticeHref(kind, groupId)

@@ -17,13 +17,14 @@ export const OPEN_NOTICES_MESSAGE = "OPEN_NOTICES"
 
 const OPEN_ANSWER_TIMEOUT_MS = 1_000
 
-/** ロック画面でほかの人が見ることもあるので、安全のお知らせと立場の変化は、中身を書かない */
+/** ロック画面でほかの人が見ることもあるので、安全のお知らせ・立場の変化・エージェントの操作は、中身を書かない */
 const TITLES: Record<PushCategory, string> = {
   join_request: "グループへの参加の申し込みが届いています",
   rekey_request: "グループの鍵の渡し直しを頼まれています",
   invite: "グループへの招待が届いています",
   group: "グループについてのお知らせがあります",
   safety: "アカウントについての大事なお知らせがあります",
+  agent: "外部のエージェントが買い物メモに書き込みました",
 }
 const UNKNOWN_TITLE = "新しいお知らせがあります"
 const UNKNOWN_TAG = "notice"
@@ -49,9 +50,10 @@ export function notificationFor(body: string | null): { title: string; options: 
     title: category ? TITLES[category] : UNKNOWN_TITLE,
     options: {
       icon: getAppBranding().icon192,
-      // 同じ区分の通知は 1 つに置き換わる。置き換えは鳴らないので、大事なものだけ鳴らし直す
+      // 同じ区分の通知は 1 つに置き換わる。置き換えは鳴らないので、大事なものと、
+      // 送る側で 1 時間に 1 回までにしているエージェントの操作だけ鳴らし直す
       tag: category ?? UNKNOWN_TAG,
-      renotify: category === "safety",
+      renotify: category === "safety" || category === "agent",
     },
   }
 }
