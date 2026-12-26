@@ -42,8 +42,13 @@ describe("AppLayout の下の余白", () => {
 
   it("下のナビも FAB も無い画面では、下の余白を付けない", () => {
     const main = mainOf(<AppLayout showBottomNav={false}>本文</AppLayout>)
-    // フェードインのクラス（#295）のほかに class を付けない
-    expect([...main.classList]).toEqual(["animate-app-fade-in"])
+    // フェードイン（#295）とフォーカスの枠のクラスのほかに class を付けない
+    expect([...main.classList]).toEqual(["animate-app-fade-in", "focus:outline-none"])
+  })
+
+  it("本文は、Tab では止まらず、シートを閉じたときにフォーカスを受けられる", () => {
+    const main = mainOf(<AppLayout>本文</AppLayout>)
+    expect(main).toHaveAttribute("tabindex", "-1")
   })
 
   it("下に固定したバーと FAB がある画面では、FAB の上端 (112px + 56px + safe area) より広い余白を付ける（#262）", () => {
