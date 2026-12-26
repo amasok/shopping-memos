@@ -13,6 +13,7 @@ import { approveRequest, withConfirmationNumbers } from "@/modules/e2ee/applicat
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { AGENT_APPROVE_NOTICE } from "./agentMessages"
 import { ConfirmationNumber } from "./ConfirmationNumber"
+import { joinRequestsKey } from "./groupQueryKeys"
 import { inviteErrorMessage } from "./inviteMessages"
 import { retryWithNewKey } from "./retryWithNewKey"
 
@@ -40,7 +41,7 @@ export function JoinRequests({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const queryKey = ["groupInvites", "requests", userId, groupId]
+  const queryKey = joinRequestsKey(userId, groupId)
   const { data, isError, refetch } = useQuery({
     queryKey,
     queryFn: async () => {

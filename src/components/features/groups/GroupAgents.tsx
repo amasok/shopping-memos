@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bot } from "lucide-react"
 import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import { Button, ConfirmSheet } from "@/components/ui"
@@ -9,6 +9,7 @@ import { useSync } from "@/contexts/SyncContext"
 import { sendWithGroupAccess } from "@/modules/e2ee/application/client/groupAgents"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { AGENT_CONSENT, AGENT_CONSENT_FORMER_MEMBERS, AGENT_LEAVE_NOTICE } from "./agentMessages"
+import { joinRequestsKey } from "./groupQueryKeys"
 import { inviteErrorMessage } from "./inviteMessages"
 import { retryWithNewKey } from "./retryWithNewKey"
 
@@ -73,6 +74,7 @@ export function GroupAgents({
   disabled = false,
 }: GroupAgentsTarget & { members: readonly { userId: string; name: string }[] }) {
   const api = useE2eeApi(userId)
+  const queryClient = useQueryClient()
   const { sync, groupKeyring } = useSync()
   const { data: view, refetch } = useGroupAgents({ groupId, userId, disabled })
   // 閉じる動きの間も文を出すので、閉じても残す
@@ -106,8 +108,8 @@ export function GroupAgents({
       setError(inviteErrorMessage(failure))
       return false
     } finally {
-      // 応答が届かなかったときも、今の状態を出す
-      await refetch()
+      // 応答が届かなかったときも、今の状態を出す。承認すると止まるかの知らせも変わるので、申し込みも読み直す
+      await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: joinRequestsKey(userId, groupId) })])
     }
   }
 
