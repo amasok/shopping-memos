@@ -455,7 +455,8 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
         },
       })) as never)
       const next = await caller.pull({ protocolVersion: 4 })
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(8), { timeout: 10_000 })
+      // 1 日たって最後に使った日時が進むので、期限で消す前の知らせの記録の削除（#299）が 1 つ加わる
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(9), { timeout: 10_000 })
       expect(next.changes).toEqual(page.changes)
       expect(next.memberships).toEqual(page.memberships)
       expect(logs()).toContain("の削除に失敗しました")

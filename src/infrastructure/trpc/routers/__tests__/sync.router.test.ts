@@ -132,10 +132,17 @@ describe("sync.pull（#62 O5）", () => {
     expect(purgeAuthRecordsInBackground).toHaveBeenCalledWith(expect.anything(), expect.any(Date))
   })
 
-  it.each([1, 2])("版 %i の同期は CLIENT_TOO_OLD で断る（sync.pull は何も読まない。#298・#299）", async (protocolVersion) => {
-    await expect(caller().pull({ protocolVersion })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+  // Scenario: 断られる古い版の同期でも最後に使った日時が進む（#299 の段階 6）
+  it.each([1, 2])("版 %i の同期は CLIENT_TOO_OLD で断るが、最後に使った日時は 1 日に 1 回まで記録する", async (protocolVersion) => {
+    const tooOld = { code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" }
+    const seen = [expect.anything(), "user-1", expect.any(Date), { minIntervalMs: 24 * 60 * 60 * 1000 }]
+    await expect(caller().pull({ protocolVersion })).rejects.toMatchObject(tooOld)
+    expect(recordUserSeen.mock.calls).toEqual([seen])
+    // 送る変更のある端末は、push で断られて pull まで進まない
+    await expect(caller().push({ protocolVersion, operations: [] })).rejects.toMatchObject(tooOld)
+    expect(recordUserSeen.mock.calls).toEqual([seen, seen])
     expect(pullService).not.toHaveBeenCalled()
-    expect(recordUserSeen).not.toHaveBeenCalled()
+    expect(pushService).not.toHaveBeenCalled()
   })
 
   it("対応外の protocolVersion は CLIENT_TOO_OLD で、何も読まない", async () => {

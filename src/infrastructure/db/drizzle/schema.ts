@@ -627,6 +627,27 @@ export const e2eeKeyWraps = pgTable(
 )
 
 /**
+ * 移行しない利用者の個人のデータを、期限で消す前の知らせの記録（#299 の段階 6。design-dormant.md）。
+ * 送れたと確かめてから入れる。宛先は残さない
+ * - kind: 30d（30 日前）・7d（7 日前）
+ * - sentAt: 送り始めた時刻。これより後に使った・個人の行が変わったときは、送っていないものとして扱う
+ */
+export const dormantPurgeNotices = pgTable(
+  "dormant_purge_notices",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"30d" | "7d">().notNull(),
+    sentAt: timestamp("sent_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.kind] }),
+    check("dormant_purge_notices_kind_check", sql`${table.kind} in ('30d', '7d')`),
+  ]
+)
+
+/**
  * 外部のエージェントのトークン（#304。openspec の 304-mcp-server の design.md の D2）。トークンの秘密は置かない
  * - id: トークンの ID（端末が作る UUID）
  * - proofHash: 秘密から導いた「証しの値」の SHA-256
