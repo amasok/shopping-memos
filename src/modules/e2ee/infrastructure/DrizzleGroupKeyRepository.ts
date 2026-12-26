@@ -68,7 +68,7 @@ export async function readMemberIds(executor: Reader, groupId: string): Promise<
  * 本人の包みと鎖を、グループごとに返す。包みのある一番新しい版までで切る（それより新しい鍵は本人のものではない）
  * @param groupId 省くと、消えたグループも含む全部
  */
-async function readOwnChains(executor: Reader, userId: string, groupId?: string): Promise<Map<string, OwnChainKey[]>> {
+export async function readOwnChains(executor: Reader, userId: string, groupId?: string): Promise<Map<string, OwnChainKey[]>> {
   const newest = executor
     .select({ groupId: e2eeGroupKeys.groupId, version: sql<number>`max(${e2eeGroupKeys.version})`.as("newest") })
     .from(e2eeGroupKeyWraps)

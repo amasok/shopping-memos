@@ -5,6 +5,7 @@ import { encryptValue } from "@/modules/e2ee/domain/crypto"
 import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
 import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
 import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
+import { createListGroupsTool } from "@/modules/mcp/application/services/listGroupsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import type { McpItemPage } from "@/modules/mcp/domain/repositories/McpItemReader"
 import type { McpTokenRecord } from "@/modules/mcp/domain/repositories/McpTokenRepository"
@@ -69,6 +70,7 @@ beforeEach(async () => {
   read.mockReset().mockResolvedValue({
     generation: 1,
     migrated: true,
+    group: null,
     rows: [{ id: ITEM_ID, at: "1", name, quantity: 2, memo: null, purchased: false }],
     tags: [],
     activeEntries: [],
@@ -535,6 +537,54 @@ describe("道具の呼び出し", () => {
       expect(JSON.parse(text.split("\n")[0]).result.structuredContent.error.message).toContain("items の 1 番目: name")
       expect(text).not.toContain(SECRET_NAME)
       expect(push).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("グループ", () => {
+    const GROUP_ID = "33333333-3333-4333-8333-333333333333"
+    const readGroups = vi.fn(async () => ({ generation: 1, migrated: true, groups: [], unavailableCount: 1 }))
+    const tools = [createListGroupsTool({ readGroups }), createListItemsTool({ read })]
+    const IN_GROUP = callTool("list_items", { group_id: GROUP_ID })
+    beforeEach(() => readGroups.mockClear())
+
+    // Scenario: グループを付けないトークンには欄も出ない
+    // Scenario: 今あるトークンではグループを使えない
+    it("許していないトークンには list_groups も group_id も見せず、付けて呼ばれても何も読まずに断る", async () => {
+      record = { ...record, scopes: ["read", "write", "delete"] }
+      const serve = endpoint({ tools })
+      const listed = await (await serve(mcpRequest(issued.token, LIST))).text()
+      expect(JSON.parse(listed).result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_items"])
+      expect(listed).not.toMatch(/list_groups|group_id|withGroups/)
+      const { result } = await (await serve(mcpRequest(issued.token, IN_GROUP))).json()
+      expect(result).toMatchObject({ isError: true, structuredContent: { error: { code: "invalid_input" } } })
+      const hidden = await (await serve(mcpRequest(issued.token, callTool("list_groups")))).json()
+      expect(hidden).toEqual(await (await serve(mcpRequest(issued.token, callTool("no_such_tool")))).json())
+      expect(read).not.toHaveBeenCalled()
+      expect(readGroups).not.toHaveBeenCalled()
+      expect(openWrap).not.toHaveBeenCalled()
+    })
+
+    it("許したトークンには見せる。見る道具なので、書く回数には数えない", async () => {
+      record = { ...record, scopes: ["read", "groups"] }
+      const check = vi.fn(pass.check)
+      const serve = endpoint({ tools, writeLimits: [{ check }] })
+      const listed = (await (await serve(mcpRequest(issued.token, LIST))).json()).result.tools
+      expect(listed.map(({ name }: { name: string }) => name)).toEqual(["list_groups", "list_items"])
+      expect(listed[1].inputSchema.properties).toHaveProperty("group_id")
+      const { result } = await (await serve(mcpRequest(issued.token, callTool("list_groups")))).json()
+      expect(result.structuredContent).toEqual({ groups: [], unavailable: { group_unavailable: 1, group_key_waiting: 0 } })
+      expect(check).not.toHaveBeenCalled()
+      expect(openWrap).not.toHaveBeenCalled()
+    })
+
+    it("使えないグループを選ぶと、鍵を開かずに断り、応答にもログにもグループの ID を出さない", async () => {
+      record = { ...record, scopes: ["read", "groups"] }
+      const text = await exposed(await endpoint({ tools })(mcpRequest(issued.token, IN_GROUP)))
+      expect(JSON.parse(text.split("\n")[0]).result.structuredContent.error.code).toBe("group_unavailable")
+      expect(logs).toMatchObject([{ tool: "list_items", result: "group_unavailable" }])
+      expect(text).not.toContain(GROUP_ID)
+      expect(text).not.toContain(SECRET_NAME)
+      expect(openWrap).not.toHaveBeenCalled()
     })
   })
 

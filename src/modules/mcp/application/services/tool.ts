@@ -30,7 +30,10 @@ export interface McpTool {
   description: string
   /** 入力の JSON Schema */
   inputSchema: { type: "object"; [key: string]: unknown }
+  /** readOnlyHint が false の道具は、書く回数の上限にも数える */
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
+  /** 「グループの商品も」（groups）を許したトークンに、代わりに見せて動かす、グループを選べる形（#428） */
+  withGroups?: McpTool
   run(input: unknown, context: McpToolContext): Promise<McpToolResult>
 }
 

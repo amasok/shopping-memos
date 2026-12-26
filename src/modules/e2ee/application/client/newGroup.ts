@@ -1,6 +1,5 @@
 import type { CreateGroupInput } from "@/shared/schemas/group"
-import { generateGroupKey, importGroupValueKey, type IdentityKey, type ValueKey } from "../../domain/crypto"
-import { wipe } from "./groupChain"
+import { generateGroupKey, importGroupValueKey, wipe, type IdentityKey, type ValueKey } from "../../domain/crypto"
 import { ownHandover, sealNameOf } from "./groupHandover"
 
 export type NewEncryptedGroup = CreateGroupInput & { encryption: NonNullable<CreateGroupInput["encryption"]> }

@@ -12,6 +12,7 @@ import type { OpenedKeys } from "@/modules/e2ee/application/client/keyOperations
 import { prepareMcpToken, type PreparedMcpToken } from "@/modules/mcp/application/client/issueToken"
 import {
   DEFAULT_MCP_TOKEN_DAYS,
+  MCP_SCOPES,
   MCP_TOKEN_DAYS,
   MCP_TOKEN_NAME_MAX,
   type McpScope,
@@ -44,6 +45,8 @@ export function McpIssueDialog({
   const [canWrite, setCanWrite] = useState(true)
   // 消した商品は元に戻せないので、選んだ人だけに許す
   const [canDelete, setCanDelete] = useState(false)
+  // ほかのメンバーが書いた商品も渡るので、選んだ人だけに許す（#428）
+  const [canUseGroups, setCanUseGroups] = useState(false)
   const [days, setDays] = useState<McpTokenDays>(DEFAULT_MCP_TOKEN_DAYS)
   const [error, setError] = useState<string | null>(null)
   /** 発行できたときだけ入れる、見せる値 */
@@ -71,7 +74,8 @@ export function McpIssueDialog({
     if (!current) return
     setStep("sending")
     setError(null)
-    const scopes: McpScope[] = ["read", ...(canWrite ? ["write" as const] : []), ...(canDelete ? ["delete" as const] : [])]
+    const chosen = { read: true, write: canWrite, delete: canDelete, groups: canUseGroups }
+    const scopes = MCP_SCOPES.filter((scope) => chosen[scope])
     try {
       await api.issue({ ...current.input, name, days, scopes })
     } catch (cause) {
@@ -126,10 +130,12 @@ export function McpIssueDialog({
             name={name}
             canWrite={canWrite}
             canDelete={canDelete}
+            canUseGroups={canUseGroups}
             days={days}
             onName={setName}
             onCanWrite={setCanWrite}
             onCanDelete={setCanDelete}
+            onCanUseGroups={setCanUseGroups}
             onDays={setDays}
             onBack={() => setStep("explain")}
             onSubmit={() => setStep("unlock")}
@@ -211,10 +217,12 @@ function TokenForm({
   name,
   canWrite,
   canDelete,
+  canUseGroups,
   days,
   onName,
   onCanWrite,
   onCanDelete,
+  onCanUseGroups,
   onDays,
   onBack,
   onSubmit,
@@ -222,10 +230,12 @@ function TokenForm({
   name: string
   canWrite: boolean
   canDelete: boolean
+  canUseGroups: boolean
   days: McpTokenDays
   onName: (name: string) => void
   onCanWrite: (canWrite: boolean) => void
   onCanDelete: (canDelete: boolean) => void
+  onCanUseGroups: (canUseGroups: boolean) => void
   onDays: (days: McpTokenDays) => void
   onBack: () => void
   onSubmit: () => void
@@ -260,15 +270,21 @@ function TokenForm({
         </p>
         <ScopeCheckbox
           scope="write"
-          hint="個人の商品の追加と変更、買い物リストの作成を許します"
+          hint="商品の追加と変更、買い物リストの作成を許します"
           checked={canWrite}
           onChange={onCanWrite}
         />
         <ScopeCheckbox
           scope="delete"
-          hint="個人の商品を消すことを許します。消した商品は元に戻せません"
+          hint="商品を消すことを許します。消した商品は元に戻せません"
           checked={canDelete}
           onChange={onCanDelete}
+        />
+        <ScopeCheckbox
+          scope="groups"
+          hint="メンバー全員が許可したグループの全部で、上で選んだことを許します。後から使えるようになったグループも含みます。ほかのメンバーが書いた商品も渡ります。商品を消せるのは、オーナーが削除も許したグループだけです"
+          checked={canUseGroups}
+          onChange={onCanUseGroups}
         />
       </fieldset>
       <fieldset className="mt-5">

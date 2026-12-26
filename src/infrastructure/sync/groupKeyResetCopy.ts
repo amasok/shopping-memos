@@ -1,6 +1,5 @@
 import type { OpeningGroupKeys } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB } from "@/lib/db"
-import { openChain, wipe } from "@/modules/e2ee/application/client/groupChain"
 import { openIdentity, type GroupKeyApi } from "@/modules/e2ee/application/client/groupKeyring"
 import {
   deriveGroupAccessValue,
@@ -9,9 +8,11 @@ import {
   groupKeyOf,
   importGroupValueKey,
   memberProof,
+  openChain,
   openDeviceCopy,
   sealDeviceCopy,
   toBase64Url,
+  wipe,
   wrapForSelf,
   type GroupKey,
   type GroupValueKey,

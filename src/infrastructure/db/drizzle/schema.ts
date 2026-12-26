@@ -662,7 +662,7 @@ export const dormantPurgeNotices = pgTable(
  * - proofHash: 秘密から導いた「証しの値」の SHA-256
  * - wrappedDataKey: 秘密から導いた鍵で包んだ、個人のデータの鍵（`w1.`）。期限が切れたら NULL にする
  * - keyGeneration: 包んだときの個人の鍵の世代
- * - scopes: 許す操作（read・write・delete）
+ * - scopes: 許すこと（read・write・delete・groups）
  * - environment: 発行した環境（VERCEL_ENV。なければ local）。本番の写しの DB を使う Preview で、本番のトークンを使わせないため
  * 取り消しと鍵の作り直しでは、行ごとすぐ消す
  */

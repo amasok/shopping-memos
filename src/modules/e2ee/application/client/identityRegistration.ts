@@ -5,12 +5,13 @@ import {
   generateIdentityKey,
   hashSecretValue,
   memberProof,
+  openChain,
+  wipe,
   type AccountKeyBytes,
   type DataKey,
   type ValueKey,
 } from "../../domain/crypto"
 import type { DeviceKeys } from "./deviceKeys"
-import { openChain, wipe } from "./groupChain"
 import { openIdentity, type MyWraps } from "./groupKeyring"
 import type { OpenedKeys } from "./keyOperations"
 

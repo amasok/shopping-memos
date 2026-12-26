@@ -4,8 +4,11 @@ import { z } from "./z"
 
 /** 外部のエージェントのトークン（#304）の決まり。サーバーの検証と端末で共用する */
 
-/** 許す操作。read はいつも付く */
-export const MCP_SCOPES = ["read", "write", "delete"] as const
+/**
+ * 許すこと。read はいつも付く。groups（#428）は操作ではなく範囲で、使えるグループの商品にも、ほかの許可と同じ操作を許す。
+ * 発行した後に増やすことはないので、前に発行したトークンには付かない
+ */
+export const MCP_SCOPES = ["read", "write", "delete", "groups"] as const
 export type McpScope = (typeof MCP_SCOPES)[number]
 
 /** 期限の選択肢（日） */

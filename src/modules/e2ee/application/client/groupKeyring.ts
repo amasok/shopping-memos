@@ -5,7 +5,9 @@ import {
   deriveGroupAccessValue,
   E2eeCryptoError,
   importGroupValueKey,
+  openChain,
   openIdentityKey,
+  wipe,
   type DataKey,
   type GroupKey,
   type GroupValueKey,
@@ -22,7 +24,7 @@ import {
 } from "../../domain/groupKeyCopy"
 import { JOIN_REQUEST_TTL_MS } from "../../domain/groupInvite"
 import type { DeviceKeys } from "./deviceKeys"
-import { openChain, receiveChain, wipe, type ServerChainLink } from "./groupChain"
+import { receiveChain, type ServerChainLink } from "./groupChain"
 
 /**
  * 端末の、グループの鍵束（#300 の段階 2。design.md の D1）
