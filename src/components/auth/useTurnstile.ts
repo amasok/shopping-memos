@@ -76,12 +76,14 @@ export function useTurnstile(siteKey: string = turnstileSiteKey()) {
   const containerRef = useRef<HTMLDivElement>(null)
   const widgetId = useRef<string | null>(null)
   const pending = useRef<((token: string | null) => void) | null>(null)
+  /** ウィジェットができたか、読み込みに失敗したら終わる */
+  const ready = useRef<Promise<void>>(Promise.resolve())
   const dummy = usesDummyTurnstile(siteKey)
 
   useEffect(() => {
     if (dummy) return
     let cancelled = false
-    loadTurnstileScript()
+    ready.current = loadTurnstileScript()
       .then((api) => {
         if (cancelled || !containerRef.current || widgetId.current) return
         const settle = (token: string | null) => {
@@ -111,20 +113,26 @@ export function useTurnstile(siteKey: string = turnstileSiteKey()) {
   /** 送信に付けるトークン。取れなければ null（サーバーが送信を断る） */
   const getToken = useCallback(async (): Promise<string | null> => {
     if (dummy) return TURNSTILE_DUMMY_TOKEN
-    const api = window.turnstile
-    const id = widgetId.current
-    if (!api || !id) return null
-    api.reset(id)
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        pending.current = null
-        resolve(null)
-      }, TOKEN_TIMEOUT_MS)
-      pending.current = (token) => {
+      const finish = (token: string | null) => {
         clearTimeout(timer)
+        if (pending.current === finish) pending.current = null
         resolve(token)
       }
-      api.execute(id)
+      const timer = setTimeout(() => finish(null), TOKEN_TIMEOUT_MS)
+      pending.current = finish
+      const execute = () => {
+        // 待つ間に時間切れになったか、次の getToken に替わった
+        if (pending.current !== finish) return
+        const api = window.turnstile
+        const id = widgetId.current
+        if (!api || !id) return finish(null)
+        api.reset(id)
+        api.execute(id)
+      }
+      // 画面が出てすぐ押すと、まだ読み込みの途中のことがある（#425）
+      if (widgetId.current) execute()
+      else void ready.current.then(execute)
     })
   }, [dummy])
 
