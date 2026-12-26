@@ -1,7 +1,6 @@
 import { serverErrorCode } from "@/lib/trpcError"
 import type { DeviceKeys } from "@/modules/e2ee/application/client/deviceKeys"
 import { MigrationStalledError } from "@/modules/e2ee/application/client/e2eeSession"
-import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
   isUsablePublicKey,
   ownHandover,
@@ -15,6 +14,7 @@ import {
   deriveGroupAccessValue,
   encryptValue,
   generateGroupKey,
+  wipe,
   type GroupValueKey,
 } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, type E2eeCell, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"

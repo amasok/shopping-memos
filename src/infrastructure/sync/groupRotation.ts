@@ -1,5 +1,4 @@
 import { serverErrorCode } from "@/lib/trpcError"
-import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
   assertSameKey,
   isUsablePublicKey,
@@ -14,6 +13,7 @@ import {
   generateGroupKey,
   openPreviousKey,
   verifyMemberProof,
+  wipe,
   wrapPreviousKey,
   type GroupKey,
 } from "@/modules/e2ee/domain/crypto"

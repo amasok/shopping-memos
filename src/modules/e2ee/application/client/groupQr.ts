@@ -9,7 +9,9 @@ import {
   generateQrSecret,
   hashSecretValue,
   importGroupValueKey,
+  openChain,
   openQrWrap,
+  wipe,
   wrapForQr,
   type Bytes,
   type GroupKeyRef,
@@ -17,7 +19,6 @@ import {
   type ValueKey,
 } from "../../domain/crypto"
 import { UNREADABLE_TEXT } from "../../domain/encryptedColumns"
-import { openChain, wipe } from "./groupChain"
 import { ownHandover } from "./groupHandover"
 import { GroupKeyWaitingError, type GroupKeyring } from "./groupKeyring"
 

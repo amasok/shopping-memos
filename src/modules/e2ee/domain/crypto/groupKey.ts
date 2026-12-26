@@ -43,6 +43,16 @@ const derive = ({ raw, groupId }: GroupKey, info: string) => {
   return hkdf(raw, utf8(groupId), utf8(info))
 }
 
+/** 導いた値を、取り出せない AES の鍵にする。途中のバイト列は残さない（#428 で、サーバーも要求の間だけ開くため） */
+async function deriveAesKey(groupKey: GroupKey, info: string): Promise<CryptoKey> {
+  const raw = await derive(groupKey, info)
+  try {
+    return await importRawAesKey(raw)
+  } finally {
+    raw.fill(0)
+  }
+}
+
 /** 新しいグループの鍵を、乱数の ID で作る。最初の鍵は版 1、入れ替えは今の版 + 1 */
 export function generateGroupKey(groupId: string, version: number): GroupKey {
   return groupKeyOf({ groupId, keyId: toBase64Url(randomBytes(KEY_ID_BYTES)), version }, randomBytes(KEY_BYTES))
@@ -50,7 +60,7 @@ export function generateGroupKey(groupId: string, version: number): GroupKey {
 
 /** 行の値とグループの名前を暗号化する、取り出せない鍵 */
 export async function importGroupValueKey(groupKey: GroupKey): Promise<GroupValueKey> {
-  return { keyId: groupKey.keyId, key: (await importRawAesKey(await derive(groupKey, INFO.value))) as GroupDataKey }
+  return { keyId: groupKey.keyId, key: (await deriveAesKey(groupKey, INFO.value)) as GroupDataKey }
 }
 
 /** 通行の値。今の鍵を持つことをサーバーに示す（サーバーは hashSecretValue だけを置く）。ログ・エラーに出さない */
@@ -84,14 +94,14 @@ export async function openSelfWrap(
 export async function wrapPreviousKey(current: GroupKey, previous: GroupKey): Promise<string> {
   if (previous.groupId !== current.groupId || previous.version !== current.version - 1) throw new E2eeCryptoError("version")
   assertKeyBytes(previous.raw)
-  const wrappingKey = await importRawAesKey(await derive(current, INFO.previous))
+  const wrappingKey = await deriveAesKey(current, INFO.previous)
   return wrapBytes(wrappingKey, previousKeyAad(current, previous.keyId), previous.raw)
 }
 
 /** 1 つ前の版の鍵を開く。新しい鍵を持たない人（サーバー・抜けた人）は、開くことも作ることもできない */
 export async function openPreviousKey(current: GroupKey, { keyId, wrapped }: PreviousKeyLink): Promise<GroupKey> {
   if (current.version <= 1) throw new E2eeCryptoError("version")
-  const wrappingKey = await importRawAesKey(await derive(current, INFO.previous))
+  const wrappingKey = await deriveAesKey(current, INFO.previous)
   const raw = await unwrapBytes(wrappingKey, previousKeyAad(current, keyId), wrapped)
   assertKeyBytes(raw)
   return groupKeyOf({ groupId: current.groupId, keyId, version: current.version - 1 }, raw)

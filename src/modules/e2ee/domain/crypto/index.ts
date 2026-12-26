@@ -50,7 +50,8 @@ export {
   type GroupKey,
   type PreviousKeyLink,
 } from "./groupKey"
-export { generateIdentityKey, importPublicKey, openIdentityKey, type IdentityKey } from "./identityKey"
+export { openChain, wipe } from "./groupChain"
+export { generateIdentityKey,importPublicKey, openIdentityKey, type IdentityKey } from "./identityKey"
 export { deriveQrLookupValue, formatQrInvite, generateQrSecret, openQrWrap, parseQrInvite, wrapForQr } from "./qrInvite"
 export { openSealedGroupKey, sealGroupKey } from "./sealedKey"
 export { decryptValue, encryptValue, type GroupValueKey, type ValueKey } from "./value"

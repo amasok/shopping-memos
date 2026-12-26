@@ -1,68 +1,24 @@
 import {
   connectsToHeldKey,
-  E2eeCryptoError,
   openPreviousKey,
   openSealedGroupKey,
-  openSelfWrap,
   wrapForSelf,
   type DataKey,
   type GroupKey,
   type IdentityKey,
   type PreviousKeyLink,
 } from "../../domain/crypto"
+import { newestFirst, openChain, tryOpen, wipe } from "../../domain/crypto/groupChain"
 import type { GroupChainLink } from "../../domain/groupKeyCopy"
 
-/** グループの鍵の鎖の、開け方と受け取り方（#300。design.md の D1）。通信も保存もしない */
+/** サーバーから届いたグループの鍵の鎖の、受け取り方（#300。design.md の D1）。通信も保存もしない */
 
 /** サーバーが返す鎖の 1 段（本人の分） */
 export interface ServerChainLink extends GroupChainLink {
   sealed: string | null
 }
 
-/** 使い終わった生の鍵を消す */
-export function wipe(keys: readonly GroupKey[]): void {
-  for (const { raw } of keys) raw.fill(0)
-}
-
-/** 開けなければ null（鍵か包みが違う）。ほかの失敗はそのまま投げる */
-async function tryOpen(open: () => Promise<GroupKey>): Promise<GroupKey | null> {
-  try {
-    return await open()
-  } catch (error) {
-    if (error instanceof E2eeCryptoError) return null
-    throw error
-  }
-}
-
-const newestFirst = <T extends { version: number }>(links: readonly T[]): T[] =>
-  [...links].sort((a, b) => b.version - a.version)
-
 const idOf = ({ keyId, version }: { keyId: string; version: number }) => `${version}:${keyId}`
-
-/**
- * 本人の包みと鎖で開ける鍵を、新しい版から順にすべて開く。公開鍵で包まれたもの（sealed）は使わない。
- * サーバーは同じ版に偽の段を混ぜられるので、開けない段は飛ばし、1 つ上の版で開けた鍵を全部試す。
- * 呼んだ側が、使い終わったら wipe で消す
- */
-export async function openChain(
-  dataKey: DataKey,
-  userId: string,
-  groupId: string,
-  chain: readonly GroupChainLink[]
-): Promise<GroupKey[]> {
-  const opened: { key: GroupKey; previousWrapped: string | null }[] = []
-  for (const { keyId, version, selfWrapped, previousWrapped } of newestFirst(chain)) {
-    let key: GroupKey | null = null
-    if (selfWrapped) key = await tryOpen(() => openSelfWrap(dataKey, userId, { groupId, keyId, version }, selfWrapped))
-    for (const above of opened) {
-      if (key) break
-      const wrapped = above.previousWrapped
-      if (wrapped && above.key.version === version + 1) key = await tryOpen(() => openPreviousKey(above.key, { keyId, wrapped }))
-    }
-    if (key) opened.push({ key, previousWrapped })
-  }
-  return opened.map(({ key }) => key)
-}
 
 /** 届いた鍵から to の版まで下りる鎖（connectsToHeldKey に渡す形）。同じ版の段が複数あれば、開けるものを選ぶ */
 async function linksBelow(chain: readonly GroupChainLink[], from: GroupKey, to: number): Promise<PreviousKeyLink[]> {
