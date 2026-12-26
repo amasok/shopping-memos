@@ -105,7 +105,7 @@ flowchart TB
 | identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
 | e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵を開く。#304） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites}.ts` |
-| mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304。今は個人の商品の一覧・追加・更新と、買い物リストの作成。書くには「追加と変更」の許可が要る）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は開かない。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
+| mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304。個人の商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。消したことは、消す前にお知らせに残す）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は開かない。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
 | notifications | お知らせ（#376）。identity と e2ee と mcp の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる。コミットの後に、応答と切り離してプッシュを送る（`dispatchPush.ts`） | `src/modules/notifications/`、`routers/notifications.ts` |
 
 - 共有カーネル: `src/shared/schemas/`（Zod・`limits.ts` の上限）、`src/infrastructure/db/ownership.ts`（自分のデータか所属グループのデータか）
