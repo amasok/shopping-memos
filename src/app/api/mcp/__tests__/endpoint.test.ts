@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { encryptValue } from "@/modules/e2ee/domain/crypto"
 import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
 import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
+import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import type { McpItemPage } from "@/modules/mcp/domain/repositories/McpItemReader"
 import type { McpTokenRecord } from "@/modules/mcp/domain/repositories/McpTokenRepository"
@@ -416,6 +417,60 @@ describe("道具の呼び出し", () => {
       })
       expect(text).not.toContain(SECRET_NAME)
       expect(logs.at(-1)).toMatchObject({ tool: "add_items", result: "ok" })
+    })
+
+    describe("削除", () => {
+      const noteDeletion = vi.fn(async () => {})
+      const withDelete = [...tools, createDeleteItemsTool({ reader: { readTargets }, writer, noteDeletion })]
+      const DELETE = callTool("delete_items", { request_id: "request-1", items: [{ id: ITEM_ID, name: SECRET_NAME }] })
+
+      beforeEach(async () => {
+        noteDeletion.mockClear()
+        const name = await encryptValue(issued.valueKey, { table: "items", column: "name", rowId: ITEM_ID }, SECRET_NAME)
+        const target = { id: ITEM_ID, name, quantity: 1, memo: null, tagIds: [] }
+        readTargets.mockResolvedValue({ generation: 1, migrated: true, now: NOW, items: [target], tagIds: [] })
+      })
+
+      it.each([[["read"]], [["read", "write"]]])("%j のトークンでは一覧に出ず、呼んでも消えない", async (scopes) => {
+        record = { ...record, scopes }
+        const serve = endpoint({ tools: withDelete })
+        const list = await (await serve(mcpRequest(issued.token, LIST))).json()
+        expect(list.result.tools.map(({ name }: { name: string }) => name)).not.toContain("delete_items")
+        const hidden = await (await serve(mcpRequest(issued.token, DELETE))).json()
+        expect(hidden).toEqual(await (await serve(mcpRequest(issued.token, callTool("no_such_tool")))).json())
+        expect(push).not.toHaveBeenCalled()
+        expect(noteDeletion).not.toHaveBeenCalled()
+      })
+
+      it("「削除」を許していれば消せて、書く道具の回数に数える。名前は応答にもログにも出ない", async () => {
+        record = { ...record, scopes: ["read", "delete"] }
+        const check = vi.fn(pass.check)
+        const serve = endpoint({ tools: withDelete, writeLimits: [{ check }] })
+        const list = await (await serve(mcpRequest(issued.token, LIST))).json()
+        expect(list.result.tools).toEqual([
+          expect.objectContaining({ name: "list_items" }),
+          expect.objectContaining({
+            name: "delete_items",
+            annotations: expect.objectContaining({ destructiveHint: true, readOnlyHint: false }),
+          }),
+        ])
+        const text = await exposed(await serve(mcpRequest(issued.token, DELETE)))
+        expect(JSON.parse(text.split("\n")[0]).result.structuredContent).toEqual({ items: [{ id: ITEM_ID, status: "done" }] })
+        expect(check).toHaveBeenCalledExactlyOnceWith(USER)
+        expect(text).not.toContain(SECRET_NAME)
+      })
+
+      it("お知らせを残せないエラーと、名前の違いの応答にも、名前は出ない", async () => {
+        record = { ...record, scopes: ["read", "delete"] }
+        const serve = endpoint({ tools: withDelete })
+        noteDeletion.mockRejectedValueOnce(new TypeError(`Failed query: params: ${SECRET_NAME}`))
+        const failed = await exposed(await serve(mcpRequest(issued.token, DELETE)))
+        const wrong = callTool("delete_items", { request_id: "request-2", items: [{ id: ITEM_ID, name: "違う名前" }] })
+        const refused = await exposed(await serve(mcpRequest(issued.token, wrong)))
+        expect(logs.map(({ result }) => result)).toEqual(["interrupted", "not_found"])
+        expect(failed + refused).not.toMatch(new RegExp(`${SECRET_NAME}|違う名前`))
+        expect(push).not.toHaveBeenCalled()
+      })
     })
 
     it("回数の上限は利用者ごとに数え、超えたら鍵を開かずに、待つ秒数を返して断る", async () => {

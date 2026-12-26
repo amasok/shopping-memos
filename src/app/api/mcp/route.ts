@@ -5,11 +5,13 @@ import { policies } from "@/infrastructure/rate-limit/policies"
 import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenticator"
 import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
 import { createShoppingListTool } from "@/modules/mcp/application/services/createShoppingListTool"
+import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import { createUpdateItemTool } from "@/modules/mcp/application/services/updateItemTool"
 import { mcpTokenEnvironment } from "@/modules/mcp/domain/token"
 import { DrizzleMcpItemReader } from "@/modules/mcp/infrastructure/DrizzleMcpItemReader"
 import { DrizzleMcpTokenRepository } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
+import { noteMcpDeletion } from "@/modules/mcp/infrastructure/deletionNotice"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { createMcpEndpoint } from "./endpoint"
 
@@ -34,6 +36,7 @@ const handler = createMcpEndpoint({
     createAddItemsTool(writeDeps),
     createUpdateItemTool(writeDeps),
     createShoppingListTool(writeDeps),
+    createDeleteItemsTool({ ...writeDeps, noteDeletion: (userId) => noteMcpDeletion(db, userId) }),
   ],
   log: (entry) => console.info(`[mcp] ${JSON.stringify(entry)}`),
 })

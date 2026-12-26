@@ -1,6 +1,6 @@
 # バックエンドアーキテクチャ設計書
 
-> **当時の資料。** 今の作りとは違う。今の構成・データの流れ・表は [design-doc.md](./design-doc.md) を見る。認証は NextAuth ではなく Better Auth、`shopping` ルーターと `ShoppingService` はない。3.2 の「退会（#360）」だけは、後から書き足した今の内容。
+> **当時の資料。** 今の作りとは違う。今の構成・データの流れ・表は [design-doc.md](./design-doc.md) を見る。認証は NextAuth ではなく Better Auth、`shopping` ルーターと `ShoppingService` はない。3.2 の「退会（#360）」と 3.6 の「外部のエージェント（#304）」だけは、後から書き足した今の内容。
 
 ## 1. 概要
 
@@ -191,6 +191,24 @@ Catalog ←──── itemId/tagIds ───→ Shopping
 - **Identity → Catalog/Shopping**: グループIDによるスコープ
 - **Catalog → Shopping**: アイテムがListItemにコピー（スナップショット）
 - **Shopping → Catalog**: 未購入アイテムはCatalogに戻る
+
+### 3.6 外部のエージェント（MCP。#304）
+
+**責務**: AI などの外部のエージェントに、本人の個人の商品と買い物リストを扱う道具を渡す
+
+- 入口は `POST /api/mcp`（`src/app/api/mcp/`）。`MCP_SERVER` が `on` のときだけ開く。Cookie は見ず、`Authorization: Bearer` のトークンだけで確かめる
+- トークンの発行・一覧・取り消しは `mcpTokens` ルーターと、設定の「外部のエージェント」。サーバーには、トークンの証しと、トークンで包んだ個人の鍵だけを置く（`mcp_tokens`）
+- 書く道具は、表を直接書かず、端末と同じ `SyncPushService` を通す。グループのデータは扱わない
+
+| 道具 | 要る許可 | すること |
+|------|---------|---------|
+| `list_items` | 見る | 商品の一覧（名前で探せる） |
+| `add_items` | 追加と変更 | 商品の追加（50 件まで） |
+| `update_item` | 追加と変更 | 商品 1 件の変更 |
+| `create_shopping_list` | 追加と変更 | 選んだ商品からリストを作る（100 件まで） |
+| `delete_items` | 削除（最初はオフ） | ID と今の名前の両方が合う商品を消す（20 件まで。元に戻せない）。消す前にお知らせに残す |
+
+- 止め方と戻し方は `docs/operations/rollback.md` の 1.11、鍵が漏れたときは `docs/operations/encryption-keys.md` の 11.1
 
 ---
 

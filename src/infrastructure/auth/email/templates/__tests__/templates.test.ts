@@ -85,7 +85,7 @@ describe("通知のメール", () => {
   it("外部のエージェントのトークンの発行の通知は、できることと止め方を案内する（#304）", () => {
     const { text } = renderNoticeEmail({ kind: "mcp-token-created" })
     expect(text).toContain("あなたの個人の商品を読めます")
-    expect(text).toContain("発行のときに許していれば、商品の追加と変更、買い物リストの作成もできます")
+    expect(text).toContain("発行のときに許していれば、商品の追加と変更、買い物リストの作成、商品の削除もできます")
     expect(text).toContain("設定画面でそのトークンを取り消し、［すべての端末からログアウト］を押して、復旧キーを作り直してください")
   })
 

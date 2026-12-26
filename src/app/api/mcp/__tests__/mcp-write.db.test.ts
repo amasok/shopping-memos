@@ -6,6 +6,7 @@ import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { callTool, mcpRequest, prepareMcpToken } from "@/test/mcpToken"
+import { createNotices } from "@/test/noticesDb"
 
 /**
  * `/api/mcp` の書く道具を、本物の route と同期から DB まで通して確かめる（#304 の段階 2）
@@ -35,6 +36,7 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
 
 const DAY = 24 * 60 * 60 * 1000
 const SYNC_VERSION = 4
+const ALL = ["read", "write", "delete"]
 
 interface ToolResult {
   isError?: boolean
@@ -49,6 +51,7 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
   let sync: typeof import("@/modules/sync/application/services/SyncPushService").syncPushService
   let pull: import("@/modules/sync/application/services/SyncPullService").SyncPullService
   let fixture: ReturnType<typeof createE2eeFixture>
+  let notices: ReturnType<typeof createNotices>
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
@@ -60,6 +63,7 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
     sync = (await import("@/modules/sync/application/services/SyncPushService")).syncPushService
     pull = new (await import("@/modules/sync/application/services/SyncPullService")).SyncPullService()
     fixture = createE2eeFixture(db)
+    notices = createNotices(db)
   })
 
   beforeEach(() => {
@@ -226,21 +230,24 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
     })
   })
 
-  // Scenario: グループと他人の商品には書けない（更新とリストの作成）
+  // Scenario: グループと他人の商品には書けない（更新・削除とリストの作成）
   it("グループ・他人・消した・ない商品は、どれも同じ「見つかりません」で断り、何も変わらない", async () => {
-    const [me, other] = [await connected(), await connected()]
+    const [me, other] = [await connected(ALL), await connected()]
     const group = await fixture.group(me.userId, other.userId)
+    const name = "見本の商品"
     const targets = [
-      await addItem(me, "グループの商品", { groupId: group }),
-      await addItem(other, "他人のグループの商品", { groupId: group }),
-      await addItem(other, "他人の商品"),
-      await addItem(me, "消した商品", { deletedAt: new Date() }),
+      // 名前も自分の鍵で読めるので、グループの行かどうかだけで断る
+      await addItem(me, name, { groupId: group }),
+      await addItem(other, name, { groupId: group }),
+      await addItem(other, name),
+      await addItem(me, name, { deletedAt: new Date() }),
       crypto.randomUUID(),
     ]
     const before = [await snapshot(me.userId), await snapshot(other.userId)]
     for (const [tool, args] of [
       ["update_item", (id: string) => ({ id, quantity: 9 })],
       ["create_shopping_list", (id: string) => ({ name: "西友", item_ids: [id] })],
+      ["delete_items", (id: string) => ({ items: [{ id, name }] })],
     ] as const) {
       const answers = []
       for (const id of targets) {
@@ -252,16 +259,18 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
       expect(new Set(answers).size).toBe(1)
     }
     expect([await snapshot(me.userId), await snapshot(other.userId)]).toEqual(before)
+    expect(await notices.of(me.userId)).toEqual([])
   })
 
   it("平文が混じっている間は、書く道具も断る", async () => {
-    const me = await connected()
+    const me = await connected(ALL)
     const id = await addItem(me, "卵")
     await db.update(schema.e2eeKeySets).set({ migratedAt: null }).where(eq(schema.e2eeKeySets.userId, me.userId))
     const before = await snapshot(me.userId)
     for (const [tool, args] of [
       ["add_items", { items: [{ name: "牛乳" }] }],
       ["update_item", { id, quantity: 9 }],
+      ["delete_items", { items: [{ id, name: "卵" }] }],
       ["create_shopping_list", { name: "西友", item_ids: [id] }],
     ] as const) {
       const result = await call(me, tool, { request_id: request(), ...args })
@@ -356,6 +365,105 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
         })
       }
       expect((await entriesOf(me.userId)).length).toBeLessThanOrEqual(1)
+    })
+  })
+
+  describe("delete_items", () => {
+    const remainingOf = async (userId: string) =>
+      (await itemsOf(userId)).filter(({ deletedAt }) => deletedAt === null).map(({ id }) => id)
+
+    it("消した商品が端末に届き、記録にもお知らせにも名前は残らない", async () => {
+      const me = await connected(ALL)
+      const [egg, milk] = [await addItem(me, "卵"), await addItem(me, "牛乳")]
+      const result = await call(me, "delete_items", { request_id: request(), items: [{ id: egg, name: "卵" }] })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({ items: [{ id: egg, status: "done" }] })
+      expect(await remainingOf(me.userId)).toEqual([milk])
+      const { changes } = await pull.pull(me.userId, undefined, SYNC_VERSION)
+      const pulled = changes.items as unknown as { id: string; deletedAt: Date | null }[]
+      expect(pulled.filter(({ deletedAt }) => deletedAt !== null).map(({ id }) => id)).toEqual([egg])
+      const records = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, me.userId))
+      expect(records).toHaveLength(1)
+      expect(JSON.stringify([records, await notices.of(me.userId)])).not.toContain("卵")
+    })
+
+    // Scenario: 名前が合わなければ消さない
+    it("2 件のうち 1 件の名前が違えば、2 件とも残り、お知らせも残らない", async () => {
+      const me = await connected(ALL)
+      const [egg, milk] = [await addItem(me, "卵"), await addItem(me, "牛乳")]
+      const before = await snapshot(me.userId)
+      const result = await call(me, "delete_items", {
+        request_id: request(),
+        items: [
+          { id: egg, name: "卵" },
+          { id: milk, name: "豆乳" },
+        ],
+      })
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "not_found" }, not_found_ids: [milk] },
+      })
+      expect(await snapshot(me.userId)).toBe(before)
+      expect(await notices.of(me.userId)).toEqual([])
+    })
+
+    // Scenario: 済んだ削除の呼び直しは済みと返る
+    it("消し終わった要求を呼び直すと済みと返り、お知らせを見た後でも増えない", async () => {
+      const me = await connected(ALL)
+      const items = [
+        { id: await addItem(me, "卵"), name: "卵" },
+        { id: await addItem(me, "牛乳"), name: "牛乳" },
+      ]
+      const args = { request_id: request(), items }
+      const first = await call(me, "delete_items", args)
+      expect(first.isError).toBeFalsy()
+      expect(await remainingOf(me.userId)).toEqual([])
+      await notices.markAllRead(me.userId)
+      expect(await call(me, "delete_items", args)).toEqual(first)
+      expect(await notices.kindsOf(me.userId)).toEqual(["mcp_items_deleted"])
+    })
+
+    it("同じ要求が同時に 2 つ来ても、2 つとも済みと返り、お知らせは 1 行だけ", async () => {
+      const me = await connected(ALL)
+      const args = { request_id: request(), items: [{ id: await addItem(me, "卵"), name: "卵" }] }
+      let both: Promise<ToolResult[]> | undefined
+      await db.transaction(async (tx) => {
+        await tx.select().from(schema.e2eeKeySets).where(eq(schema.e2eeKeySets.userId, me.userId)).for("update")
+        const running = [call(me, "delete_items", args), call(me, "delete_items", args)]
+        both = Promise.all(running)
+        both.catch(() => {})
+        await waitUntilBlocked(running)
+      })
+      const [first, second] = await both!
+      expect(first.isError).toBeFalsy()
+      expect(second).toEqual(first)
+      expect(await notices.kindsOf(me.userId)).toEqual(["mcp_items_deleted"])
+    })
+
+    // Scenario: 削除はお知らせに 1 行で残る
+    it("お知らせを見ない間に 3 回に分けて消しても、1 行だけ並ぶ", async () => {
+      const me = await connected(ALL)
+      for (const name of ["卵", "牛乳", "豆乳"]) {
+        const result = await call(me, "delete_items", {
+          request_id: request(),
+          items: [{ id: await addItem(me, name), name }],
+        })
+        expect(result.isError).toBeFalsy()
+      }
+      expect(await notices.of(me.userId)).toMatchObject([{ kind: "mcp_items_deleted", groupId: "", readAt: null }])
+    })
+
+    it.each([[["read"]], [["read", "write"]]])("%j のトークンでは、一覧に出ず、呼んでも消えない", async (scopes) => {
+      const me = await connected(scopes)
+      const egg = await addItem(me, "卵")
+      const list = await POST(mcpRequest(me.token, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }))
+      expect((await list.json()).result.tools.map(({ name }: { name: string }) => name)).not.toContain("delete_items")
+      const response = await POST(
+        mcpRequest(me.token, callTool("delete_items", { request_id: request(), items: [{ id: egg, name: "卵" }] }))
+      )
+      expect((await response.json()).error).toEqual({ code: -32602, message: "Invalid params" })
+      expect(await remainingOf(me.userId)).toEqual([egg])
+      expect(await notices.of(me.userId)).toEqual([])
     })
   })
 

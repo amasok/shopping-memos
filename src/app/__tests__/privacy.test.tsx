@@ -94,6 +94,7 @@ describe("プライバシーの説明", () => {
     expect(section).toHaveTextContent("呼び出すたびに、その間だけ、届いたトークンで暗号化の鍵を開き、個人のデータを読める状態になります")
     expect(section).toHaveTextContent("エージェントの会社：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります")
     expect(section).toHaveTextContent("「追加と変更」を許すと、エージェントは個人の商品の追加と変更、買い物リストの作成もできます")
+    expect(section).toHaveTextContent("「削除」を許すと、個人の商品を消すこともできます。消した商品は元に戻せません")
     expect(section).toHaveTextContent("エージェントが書いた商品とリストは、サーバーがその鍵で暗号化して保存します")
     expect(section).toHaveTextContent("預ける鍵の仕組みではグループのデータも開けるため")
     expect(section).toHaveTextContent("設定画面の「外部のエージェント」でトークンを取り消してください")

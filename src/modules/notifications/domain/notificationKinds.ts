@@ -42,6 +42,8 @@ const KIND_SPECS = {
   /** 外部のエージェントのトークン（#304） */
   mcp_token_created: { hasGroup: false, needsAction: false, push: "safety" },
   mcp_token_revoked: { hasGroup: false, needsAction: false, push: "safety" },
+  /** 外部のエージェントが個人の商品を消した（#304）。元に戻せないので知らせる */
+  mcp_items_deleted: { hasGroup: false, needsAction: false, push: "safety" },
 } as const satisfies Record<string, KindSpec>
 
 export type NotificationKind = keyof typeof KIND_SPECS

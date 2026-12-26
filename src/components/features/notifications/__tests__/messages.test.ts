@@ -39,6 +39,7 @@ const TABLE: [NotificationKind, string, string, string | null][] = [
   ["deletion_postponed", "退会の日が延びました", "退会の日が延びました", "/settings"],
   ["mcp_token_created", "外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
   ["mcp_token_revoked", "外部のエージェントのトークンが取り消されました", "外部のエージェントのトークンが取り消されました", "/settings"],
+  ["mcp_items_deleted", "外部のエージェントが商品を消しました", "外部のエージェントが商品を消しました", "/settings"],
 ]
 
 describe("お知らせの文（#376）", () => {
@@ -80,7 +81,7 @@ describe("お知らせの文（#376）", () => {
   it("2 行目は、安全の種類と、読めなくなるおそれにだけある", () => {
     const withDetail = NOTIFICATION_KINDS.filter((kind) => noticeDetail(kind) !== null)
     const safety = NOTIFICATION_KINDS.filter((kind) => noticeHref(kind, null) === "/settings")
-    expect(safety).toHaveLength(13)
+    expect(safety).toHaveLength(14)
     expect(withDetail.sort()).toEqual([...safety, "group_key_loss"].sort())
   })
 })

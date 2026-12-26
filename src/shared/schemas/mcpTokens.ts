@@ -8,9 +8,6 @@ import { z } from "./z"
 export const MCP_SCOPES = ["read", "write", "delete"] as const
 export type McpScope = (typeof MCP_SCOPES)[number]
 
-/** 今の版で発行できる許可。道具を足す段階で増やす（先に付けると、前のトークンの許可が後から広がる） */
-const ISSUABLE_SCOPES = ["read", "write"] as const satisfies readonly McpScope[]
-
 /** 期限の選択肢（日） */
 export const MCP_TOKEN_DAYS = [30, 90, 180] as const
 export const DEFAULT_MCP_TOKEN_DAYS = 90
@@ -46,7 +43,7 @@ export const issueMcpTokenInputSchema = z
     generation: z.number().int().min(1).max(MAX_KEY_VERSION),
     name: z.string().trim().min(1).max(MCP_TOKEN_NAME_MAX),
     scopes: z
-      .array(z.enum(ISSUABLE_SCOPES))
+      .array(z.enum(MCP_SCOPES))
       .refine((scopes) => scopes.includes("read") && new Set(scopes).size === scopes.length),
     days: z.literal(MCP_TOKEN_DAYS).default(DEFAULT_MCP_TOKEN_DAYS),
     expectedUserId: expectedUserIdSchema,
