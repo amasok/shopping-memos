@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useAuth } from "@/contexts/AuthContext"
 import { useNotifications } from "@/contexts/NotificationsContext"
 import {
+  closeShownNotifications,
   disableDevicePush,
   enableDevicePush,
   inspectDevicePush,
@@ -62,6 +63,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
   }, [userId, sessionTime, canAsk])
 
   useWorkerSignals()
+  useClearShownNotifications()
 
   const push = device?.userId === userId ? device.push : null
 
@@ -102,6 +104,26 @@ export function PushProvider({ children }: { children: ReactNode }) {
   }, [userId, push, isBusy, change])
 
   return <PushContext.Provider value={value}>{children}</PushContext.Provider>
+}
+
+/**
+ * まだ見ていないお知らせがなくなったら、通知欄に残った通知も閉じる。通知を押さずにアプリを開いて読むと、
+ * 通知とアイコンの印が残るため。ほかの端末で見た後に開いたときも、読み直すたびに確かめる
+ */
+function useClearShownNotifications(): void {
+  const notifications = useNotifications()
+  const isAllSeen =
+    notifications !== null &&
+    notifications.canAsk &&
+    notifications.notices !== undefined &&
+    notifications.unreadCount === 0
+  const checkedAt = notifications?.checkedAt ?? 0
+
+  useEffect(() => {
+    if (!isAllSeen) return
+    // 閉じられなくても、次に読んだときにやり直す
+    closeShownNotifications().catch(() => console.error("Failed to close the shown notifications"))
+  }, [isAllSeen, checkedAt])
 }
 
 /** Service Worker からの合図で、お知らせを読み直し、通知を押したときはお知らせの画面へ移る */

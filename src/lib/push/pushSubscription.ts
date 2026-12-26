@@ -92,6 +92,11 @@ async function closeNotifications(registration: ServiceWorkerRegistration | null
   for (const notification of shown) notification.close()
 }
 
+/** 端末の通知欄に残った、このアプリの通知を閉じる。ホーム画面のアイコンの印も、これで消える */
+export async function closeShownNotifications(): Promise<void> {
+  await closeNotifications(await currentRegistration())
+}
+
 export interface ReleaseOptions {
   /** 今だれかがログインしているか。していなければ、サーバーの登録はセッションと一緒に消えているので、尋ねない */
   isSignedIn: boolean
