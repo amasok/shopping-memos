@@ -76,15 +76,11 @@ export const policies = {
   /** 安全のお知らせのプッシュ: 相手ごとに 24 時間 20 回。他人の出来事で使い切られないよう、グループの枠とは別に数える */
   pushSafetyPerUser: createLimiter({ name: "pushSafetyUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
   /**
-   * 外部のエージェントが商品を消したお知らせのプッシュ（#304）: 相手ごとに 6 時間に 1 回。安全の枠より先に数え、
-   * エージェントが何度も消しても、パスキーの追加などのプッシュの枠を使い切らせない
+   * 外部のエージェントの操作のお知らせのプッシュ（#433 の design D4）: 追加・変更・リスト作成を合わせて、相手ごとに 1 時間に 1 回。
+   * 削除は、それとは別に 1 時間に 1 回。どちらも安全の枠では数えない
    */
-  pushMcpDeletionPerUser: createLimiter({
-    name: "pushMcpDeletionUser",
-    limit: 1,
-    windowSec: 21600,
-    store: "redis-or-memory",
-  }),
+  pushMcpWritePerUser: createLimiter({ name: "pushMcpWriteUser", limit: 1, windowSec: 3600, store: "redis-or-memory" }),
+  pushMcpDeletionPerUser: createLimiter({ name: "pushMcpDeletionUser", limit: 1, windowSec: 3600, store: "redis-or-memory" }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

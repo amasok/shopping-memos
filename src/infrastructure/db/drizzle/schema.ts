@@ -314,6 +314,7 @@ export const accountDeletions = pgTable(
  * アプリの中のお知らせ（#376 の D2）。書くのは runWithNotices だけ。起きてから 90 日で消す
  * - kind: notificationKinds.ts の種類。種類を足すたびに制約を作り直さないように、CHECK は付けない
  * - groupId: グループに関わらない種類と、相手がまだ ID を知らない種類では空文字。消えたグループの知らせも残すので、外部キーは付けない
+ * - itemCount: 外部のエージェントの操作の件数（#433）。ほかの種類と、列を足す前の行では空
  * - createdAt: ミリ秒まで。端末が受け取った値と同じかを、「見た」にするときに比べる
  * グループ・人・商品の名前、メールアドレス、相手の ID は入れない
  */
@@ -326,6 +327,7 @@ export const notifications = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
     groupId: text("group_id").default("").notNull(),
+    itemCount: integer("item_count"),
     createdAt: timestamp("created_at", { precision: 3 }).notNull(),
     readAt: timestamp("read_at", { precision: 3 }),
   },

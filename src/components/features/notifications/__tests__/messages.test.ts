@@ -39,6 +39,9 @@ const TABLE: [NotificationKind, string, string, string | null][] = [
   ["deletion_postponed", "退会の日が延びました", "退会の日が延びました", "/settings"],
   ["mcp_token_created", "外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
   ["mcp_token_revoked", "外部のエージェントのトークンが取り消されました", "外部のエージェントのトークンが取り消されました", "/settings"],
+  ["mcp_items_added", "外部のエージェントが商品を追加しました", "外部のエージェントが商品を追加しました", "/settings"],
+  ["mcp_items_updated", "外部のエージェントが商品を変更しました", "外部のエージェントが商品を変更しました", "/settings"],
+  ["mcp_list_created", "外部のエージェントが買い物リストを作りました", "外部のエージェントが買い物リストを作りました", "/settings"],
   ["mcp_items_deleted", "外部のエージェントが商品を消しました", "外部のエージェントが商品を消しました", "/settings"],
 ]
 
@@ -49,9 +52,27 @@ describe("お知らせの文（#376）", () => {
   })
 
   it.each(TABLE)("%s の文と押した先", (kind, named, unnamed, href) => {
-    expect(noticeText(kind, "見本の家族")).toBe(named)
-    expect(noticeText(kind, null)).toBe(unnamed)
+    expect(noticeText(kind, { groupName: "見本の家族", itemCount: null })).toBe(named)
+    expect(noticeText(kind, { groupName: null, itemCount: null })).toBe(unnamed)
     expect(noticeHref(kind, GROUP_ID)).toBe(href)
+  })
+
+  it.each<[NotificationKind, string]>([
+    ["mcp_items_added", "外部のエージェントが商品を 12 件追加しました"],
+    ["mcp_items_updated", "外部のエージェントが商品を 12 回変更しました"],
+    ["mcp_list_created", "外部のエージェントが買い物リストを 12 件作りました"],
+    ["mcp_items_deleted", "外部のエージェントが商品を 12 件消しました"],
+  ])("%s は、件数があれば数を入れる", (kind, text) => {
+    expect(noticeText(kind, { groupName: null, itemCount: 12 })).toBe(text)
+  })
+
+  it("追加・変更・リスト作成は「追加と変更」の、削除は「削除」の許可のあるトークンの取り消しを案内する", () => {
+    for (const kind of ["mcp_items_added", "mcp_items_updated", "mcp_list_created"] as const) {
+      expect(noticeDetail(kind)).toBe(
+        "心当たりがなければ、設定の「外部のエージェント」で、「追加と変更」を許したトークンを取り消してください。"
+      )
+    }
+    expect(noticeDetail("mcp_items_deleted")).toContain("「削除」を許したトークン")
   })
 
   it("グループの ID がなければ、グループの画面を開かせない", () => {
@@ -78,11 +99,11 @@ describe("お知らせの文（#376）", () => {
     )
   })
 
-  it("2 行目は、安全の種類と、読めなくなるおそれにだけある", () => {
+  it("2 行目は、設定を開く種類（安全とエージェントの操作）と、読めなくなるおそれにだけある", () => {
     const withDetail = NOTIFICATION_KINDS.filter((kind) => noticeDetail(kind) !== null)
-    const safety = NOTIFICATION_KINDS.filter((kind) => noticeHref(kind, null) === "/settings")
-    expect(safety).toHaveLength(14)
-    expect(withDetail.sort()).toEqual([...safety, "group_key_loss"].sort())
+    const opensSettings = NOTIFICATION_KINDS.filter((kind) => noticeHref(kind, null) === "/settings")
+    expect(opensSettings).toHaveLength(17)
+    expect(withDetail.sort()).toEqual([...opensSettings, "group_key_loss"].sort())
   })
 })
 

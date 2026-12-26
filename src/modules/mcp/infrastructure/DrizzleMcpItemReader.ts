@@ -4,10 +4,16 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { items, itemTags, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
 import { rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
-import { scopeCondition } from "@/infrastructure/db/ownership"
+import { scopeCondition, type DbTransaction } from "@/infrastructure/db/ownership"
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
-import type { McpItemPage, McpItemPosition, McpItemQuery, McpItemReader } from "../domain/repositories/McpItemReader"
-import type { McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
+import type {
+  McpItemPage,
+  McpItemPosition,
+  McpItemQuery,
+  McpItemReader,
+  McpNamedRow,
+} from "../domain/repositories/McpItemReader"
+import type { McpTargetQuery, McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
 
 /** 進行中のリストの商品を読む数。これより多いと、古いものは「進行中のリストにある」と分からない */
 const MAX_ACTIVE_ENTRIES = 5000
@@ -30,13 +36,29 @@ function openColumn(column: PgColumn, raw: string | null): string {
   }
 }
 
+/** 個人の進行中のリストにある商品（消えたリストと、リストから外した商品は除く）。新しい順 */
+async function readActiveEntries(tx: DbTransaction, userId: string, limit: number): Promise<McpNamedRow[]> {
+  const entries = await tx
+    .select({ id: listItems.id, name: rawEncryptedValue(listItems.name) })
+    .from(listItems)
+    .innerJoin(shoppingLists, eq(shoppingLists.id, listItems.listId))
+    .where(
+      and(
+        scopeCondition(shoppingLists, { userId, groupId: null }),
+        eq(shoppingLists.status, "in_progress"),
+        isNull(shoppingLists.deletedAt),
+        isNull(listItems.deletedAt)
+      )
+    )
+    .orderBy(desc(listItems.createdAt), desc(listItems.id))
+    .limit(limit)
+  return entries.map((row) => ({ ...row, name: openColumn(listItems.name, row.name) }))
+}
+
 export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
   constructor(private readonly db: PostgresJsDatabase<typeof schema>) {}
 
-  readTargets(
-    userId: string,
-    { itemIds, tagIds }: { itemIds: readonly string[]; tagIds: readonly string[] }
-  ): Promise<McpTargets> {
+  readTargets(userId: string, { itemIds, tagIds, includeActiveEntries }: McpTargetQuery): Promise<McpTargets> {
     const scope = { userId, groupId: null }
     return this.db.transaction(
       async (tx) => {
@@ -49,6 +71,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
           now: new Date(now),
           items: [],
           tagIds: [],
+          activeEntries: [],
         }
         if (!targets.migrated) return targets
 
@@ -81,6 +104,10 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
             .from(tags)
             .where(and(inArray(tags.id, [...tagIds]), scopeCondition(tags, scope), isNull(tags.deletedAt)))
           targets.tagIds = rows.map(({ id }) => id)
+        }
+        if (includeActiveEntries) {
+          const entries = await readActiveEntries(tx, userId, MAX_ACTIVE_ENTRIES + 1)
+          targets.activeEntries = entries.length > MAX_ACTIVE_ENTRIES ? null : entries
         }
         return targets
       },
@@ -135,20 +162,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
             )
           )
           .orderBy(asc(tags.id))
-        const entries = await tx
-          .select({ id: listItems.id, name: rawEncryptedValue(listItems.name) })
-          .from(listItems)
-          .innerJoin(shoppingLists, eq(shoppingLists.id, listItems.listId))
-          .where(
-            and(
-              scopeCondition(shoppingLists, scope),
-              eq(shoppingLists.status, "in_progress"),
-              isNull(shoppingLists.deletedAt),
-              isNull(listItems.deletedAt)
-            )
-          )
-          .orderBy(desc(listItems.createdAt), desc(listItems.id))
-          .limit(MAX_ACTIVE_ENTRIES)
+        const activeEntries = await readActiveEntries(tx, userId, MAX_ACTIVE_ENTRIES)
 
         return {
           ...page,
@@ -159,7 +173,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
             purchased: purchasedAt !== null,
           })),
           tags: tagRows.map((row) => ({ ...row, name: openColumn(tags.name, row.name) })),
-          activeEntries: entries.map((row) => ({ ...row, name: openColumn(listItems.name, row.name) })),
+          activeEntries,
         }
       },
       { isolationLevel: "repeatable read", accessMode: "read only" }

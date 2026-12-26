@@ -9,6 +9,8 @@ export interface NoticeView {
   kind: NotificationKind
   /** グループに関わらない種類と、グループの ID を知らせない種類では null */
   groupId: string | null
+  /** 外部のエージェントの操作の件数。ほかの種類と、数を持たない前の行では null */
+  itemCount: number | null
   createdAt: Date
   readAt: Date | null
   /** 本人の対応が要る種類で、もう対応できるものがない */

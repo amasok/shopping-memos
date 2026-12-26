@@ -2,9 +2,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { decryptValue, encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
 import type { SyncPushOperation, SyncPushOutput } from "@/shared/schemas/sync"
 import { newRequestKey, newValueKey } from "@/test/valueKey"
-import type { McpTargetItem, McpTargets } from "../../../domain/repositories/McpTargetReader"
+import type { McpTargetItem, McpTargetQuery, McpTargets } from "../../../domain/repositories/McpTargetReader"
 import { createAddItemsTool } from "../addItemsTool"
 import { createShoppingListTool } from "../createShoppingListTool"
 import { createDeleteItemsTool } from "../deleteItemsTool"
@@ -23,6 +24,7 @@ let generation: number
 let migrated: boolean
 let items: McpTargetItem[]
 let tagIds: string[]
+let activeEntries: McpTargets["activeEntries"]
 /** sync_operations の代わり。操作の ID → 最初の結果 */
 let records: Map<string, string | undefined>
 /** 1 つの操作の結果を決める。投げると、その操作から先は書かれない */
@@ -30,12 +32,13 @@ let decide: (op: SyncPushOperation) => string
 let written: SyncPushOperation[]
 
 const readTargets = vi.fn(
-  async (_userId: string, query: { itemIds: readonly string[]; tagIds: readonly string[] }): Promise<McpTargets> => ({
+  async (_userId: string, query: McpTargetQuery): Promise<McpTargets> => ({
     generation,
     migrated,
     now: NOW,
     items: items.filter((item) => query.itemIds.includes(item.id)),
     tagIds: tagIds.filter((tagId) => query.tagIds.includes(tagId)),
+    activeEntries: query.includeActiveEntries ? activeEntries : [],
   })
 )
 const push = vi.fn<(userId: string, ops: SyncPushOperation[], version?: number) => Promise<SyncPushOutput>>(async (_userId, ops) => {
@@ -56,12 +59,12 @@ const push = vi.fn<(userId: string, ops: SyncPushOperation[], version?: number) 
 const recordedResults = vi.fn(
   async (_userId: string, opIds: readonly string[]) => new Map([...records].filter(([opId]) => opIds.includes(opId)))
 )
-const deps = { reader: { readTargets }, writer: { push, recordedResults } }
+const noteWrite = vi.fn<(userId: string, notice: CountedNotice) => Promise<void>>(async () => {})
+const deps = { reader: { readTargets }, writer: { push, recordedResults }, noteWrite }
 const addItems = createAddItemsTool(deps)
 const updateItem = createUpdateItemTool(deps)
 const createList = createShoppingListTool(deps)
-const noteDeletion = vi.fn<(userId: string) => Promise<void>>(async () => {})
-const deleteItems = createDeleteItemsTool({ ...deps, noteDeletion })
+const deleteItems = createDeleteItemsTool(deps)
 
 const opened = vi.fn()
 const call = (tool: McpTool, input: unknown) =>
@@ -98,6 +101,7 @@ beforeEach(async () => {
   generation = 1
   migrated = true
   tagIds = [id(500)]
+  activeEntries = []
   records = new Map()
   written = []
   decide = () => "applied"
@@ -206,6 +210,52 @@ describe("書く道具の共通の決まり", () => {
     recordedResults.mockResolvedValueOnce(new Map()).mockRejectedValueOnce(new Error("records"))
     expect(await call(tool, input)).toMatchObject({ ok: false, code: "interrupted", cause: { message: "push" } })
   })
+
+  describe("お知らせ（#433）", () => {
+    const kinds = new Map<McpTool, CountedNotice["kind"]>([
+      [addItems, "mcp_items_added"],
+      [updateItem, "mcp_items_updated"],
+      [createList, "mcp_list_created"],
+      [deleteItems, "mcp_items_deleted"],
+    ])
+
+    // Scenario: 操作の種類ごとに別の行になる / 呼び直しで件数は増えない
+    it.each(calls)("%s: 書く前に種類と件数を 1 度だけ残し、済んだ要求の呼び直しでは残さない", async (_, tool, input) => {
+      push.mockImplementationOnce(async (...args) => {
+        expect(noteWrite).toHaveBeenCalledTimes(1)
+        return push.getMockImplementation()!(...args)
+      })
+      await data(tool, input)
+      await data(tool, input)
+      expect(noteWrite.mock.calls).toEqual([["me", { kind: kinds.get(tool), itemCount: 1 }]])
+    })
+
+    // Scenario: 残せなければ書かない
+    it.each(calls)("%s: 残せなければ何も書かず、同じ request_id でやり直せる", async (_, tool, input) => {
+      const error = new Error("牛乳")
+      noteWrite.mockRejectedValueOnce(error)
+      expect(await call(tool, input)).toMatchObject({
+        ok: false,
+        code: "interrupted",
+        cause: error,
+        message: expect.stringContaining("同じ request_id"),
+      })
+      expect(push).not.toHaveBeenCalled()
+      expect(await call(tool, input)).toMatchObject({ ok: true })
+    })
+
+    // Scenario: 見ただけと断られた入力では残らない
+    it("使えない商品・タグを選んだ要求では残さない", async () => {
+      for (const [tool, input] of [
+        [addItems, { items: [{ name: "x", tag_ids: [UNKNOWN_TAG] }] }],
+        [updateItem, { id: id(100), quantity: 5 }],
+        [createList, { name: "西友", item_ids: [id(1), id(100)] }],
+      ] as const) {
+        expect(await call(tool, { request_id: REQUEST, ...input })).toMatchObject({ ok: false })
+      }
+      expect(noteWrite).not.toHaveBeenCalled()
+    })
+  })
 })
 
 describe("add_items", () => {
@@ -302,6 +352,8 @@ describe("add_items", () => {
     expect(second).toMatchObject({ ok: true, data: { items: [{ status: "done" }, { status: "done" }, { status: "done" }] } })
     expect(written).toHaveLength(3)
     expect(push.mock.lastCall![1]).toHaveLength(2)
+    // お知らせには、その呼び出しで新しく書く数だけを足す
+    expect(noteWrite.mock.calls.map(([, notice]) => notice.itemCount)).toEqual([3, 2])
   })
 })
 
@@ -385,7 +437,7 @@ describe("delete_items", () => {
 
   it("ID と名前の合う商品だけを、お知らせを残してから消し、名前は返さない", async () => {
     push.mockImplementationOnce(async (...args) => {
-      expect(noteDeletion).toHaveBeenCalledExactlyOnceWith("me")
+      expect(noteWrite).toHaveBeenCalledExactlyOnceWith("me", { kind: "mcp_items_deleted", itemCount: 2 })
       return push.getMockImplementation()!(...args)
     })
     const result = await remove([milk, egg])
@@ -421,7 +473,17 @@ describe("delete_items", () => {
     })
     expect(JSON.stringify(result)).not.toMatch(/ひみつ|牛|豆乳|卵/)
     expect(push).not.toHaveBeenCalled()
-    expect(noteDeletion).not.toHaveBeenCalled()
+    expect(noteWrite).not.toHaveBeenCalled()
+  })
+
+  it("消し終わった商品を別の request_id で呼び直すと、前に消えていることがあると伝える", async () => {
+    await remove([egg])
+    items = items.filter((candidate) => candidate.id !== id(1))
+    const result = await remove([egg], "another-request")
+    expect(result).toMatchObject({ ok: false, code: "not_found", data: { not_found_ids: [id(1)] } })
+    expect(result).toHaveProperty("message", expect.stringContaining("この呼び出しでは、何も消していません"))
+    expect(result).toHaveProperty("message", expect.stringContaining("前の呼び出しで消えた商品"))
+    expect(noteWrite).toHaveBeenCalledTimes(1)
   })
 
   it("名前の違い・ない商品・読めない商品は、同じ答えで断る", async () => {
@@ -456,21 +518,81 @@ describe("delete_items", () => {
     const first = await remove([egg, milk])
     items = []
     expect(await remove([egg, milk])).toEqual(first)
-    expect(noteDeletion).toHaveBeenCalledTimes(1)
+    expect(noteWrite).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledTimes(1)
   })
 
-  it("お知らせを残せなければ、何も消さず、同じ request_id でやり直せる", async () => {
-    const error = new Error("牛乳")
-    noteDeletion.mockRejectedValueOnce(error)
-    expect(await remove([egg])).toMatchObject({
-      ok: false,
-      code: "interrupted",
-      cause: error,
-      data: { items: [{ id: id(1), status: "pending" }] },
+  describe("進行中のリストに入っている商品（#433）", () => {
+    const entry = async (n: number, name: string) => ({
+      id: id(n),
+      name: await encryptValue(key, { table: "list_items", column: "name", rowId: id(n) }, name),
     })
-    expect(push).not.toHaveBeenCalled()
-    expect(await remove([egg])).toMatchObject({ ok: true })
+
+    // Scenario: 進行中のリストに入っている商品は消せない
+    it("1 件でも入っていれば、何も消さず、お知らせも残さず、その ID だけを返す", async () => {
+      activeEntries = [await entry(700, "卵"), await entry(701, "パン")]
+      const result = await remove([milk, egg])
+      expect(result).toEqual({
+        ok: false,
+        code: "in_active_list",
+        message: expect.stringMatching(/進行中の買い物リスト.*何も消していません/),
+        data: { in_active_list_ids: [id(1)] },
+      })
+      expect(JSON.stringify(result)).not.toMatch(/卵|牛乳|パン/)
+      expect(push).not.toHaveBeenCalled()
+      expect(noteWrite).not.toHaveBeenCalled()
+    })
+
+    it("ID と名前の合わない商品が混じるときは、先に「見つかりません」を返す", async () => {
+      activeEntries = [await entry(700, "卵")]
+      expect(await remove([egg, { ...milk, name: "違う" }])).toMatchObject({
+        code: "not_found",
+        data: { not_found_ids: [id(2)] },
+      })
+    })
+
+    it("リストの商品が多すぎて確かめられなければ、消さずに断る", async () => {
+      activeEntries = null
+      expect(await remove([egg])).toMatchObject({
+        ok: false,
+        code: "active_lists_too_large",
+        message: expect.stringContaining("何も消していません"),
+      })
+      expect(push).not.toHaveBeenCalled()
+      expect(noteWrite).not.toHaveBeenCalled()
+    })
+
+    it("消し終わった後に同じ名前の商品がリストに入っても、呼び直しは済みと返る", async () => {
+      const first = await remove([egg])
+      activeEntries = [await entry(700, "卵")]
+      expect(await remove([egg])).toEqual(first)
+    })
+
+    it("読めないリストの商品は、同じ名前とみなさない", async () => {
+      activeEntries = [{ id: id(700), name: "" }, { id: id(701), name: "卵" }]
+      expect(await remove([egg])).toMatchObject({ ok: true })
+    })
+
+    it("途中で止まった後に残りがリストに入ったら、もう消さず、消した分も返す", async () => {
+      let count = 0
+      decide = () => {
+        if (++count === 2) throw new Error("db")
+        return "applied"
+      }
+      await remove([egg, milk])
+      activeEntries = [await entry(700, "牛乳")]
+      const result = await remove([egg, milk])
+      expect(result).toMatchObject({
+        code: "in_active_list",
+        data: { in_active_list_ids: [id(2)], items: [{ id: id(1), status: "done" }] },
+      })
+      expect(result).toHaveProperty("message", expect.not.stringContaining("何も消していません"))
+      expect(written).toHaveLength(1)
+    })
+
+    it("道具の説明に、消せないことを書く", () => {
+      expect(deleteItems.description).toContain("進行中の買い物リストに入っている商品")
+    })
   })
 
   describe("1 件目を消した所で止まった後の呼び直し", () => {
@@ -587,6 +709,8 @@ describe("create_shopping_list", () => {
     expect(second).toMatchObject({ written_count: 2, pending_item_ids: [], skipped_item_ids: [id(3)] })
     expect(written.filter(({ entity }) => entity === "list")).toHaveLength(1)
     expect(listItems()).toHaveLength(2)
+    // 商品だけを書く続きでは、リストを数え直さない
+    expect(noteWrite.mock.calls).toEqual([["me", { kind: "mcp_list_created", itemCount: 1 }]])
   })
 
   it("リストを書くときに止まったら、商品は書かず、続きから全部を書く", async () => {

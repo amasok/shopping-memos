@@ -1,3 +1,5 @@
+import type { McpNamedRow } from "./McpItemReader"
+
 /** 書く前に確かめる商品。値は `e1.` のまま。サーバーの列の暗号化が読めない値は空文字にする */
 export interface McpTargetItem {
   id: string
@@ -19,9 +21,18 @@ export interface McpTargets {
   items: McpTargetItem[]
   /** 頼んだタグのうち、個人の、消えていないもの */
   tagIds: string[]
+  /** 個人の進行中のリストにある商品の行。頼まなければ空、多すぎて全部を読めなければ null */
+  activeEntries: McpNamedRow[] | null
+}
+
+export interface McpTargetQuery {
+  itemIds: readonly string[]
+  tagIds: readonly string[]
+  /** 進行中のリストの商品も読むか */
+  includeActiveEntries: boolean
 }
 
 /** 書く道具が扱う行を読む。グループの行・ほかの人の行・消した行は、ない行と同じに返さない */
 export interface McpTargetReader {
-  readTargets(userId: string, query: { itemIds: readonly string[]; tagIds: readonly string[] }): Promise<McpTargets>
+  readTargets(userId: string, query: McpTargetQuery): Promise<McpTargets>
 }

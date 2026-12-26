@@ -8,6 +8,8 @@ interface NoticeMessage {
   text: string
   /** グループの名前を引けたときの文。name は「」付き */
   named?: (name: string) => string
+  /** 件数があるときの文 */
+  counted?: (count: number) => string
   /** 2 行目。今のメールの案内と中身をそろえる */
   detail?: string
   /** 押した先。group は、そのグループの画面 */
@@ -16,6 +18,9 @@ interface NoticeMessage {
 
 const CHECK_PASSKEYS = "心当たりがなければ、すべての端末からログアウトし、身に覚えのないパスキーを削除してください。"
 const RECREATE_RECOVERY = "心当たりがなければ、すべての端末からログアウトし、復旧キーを作り直してください。"
+
+const REVOKE_WRITE_TOKEN =
+  "心当たりがなければ、設定の「外部のエージェント」で、「追加と変更」を許したトークンを取り消してください。"
 
 const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
   join_requested: {
@@ -112,8 +117,28 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
     detail: "心当たりがなければ、すべての端末からログアウトしてください。",
     opens: "/settings",
   },
+  mcp_items_added: {
+    text: "外部のエージェントが商品を追加しました",
+    counted: (count) => `外部のエージェントが商品を ${count} 件追加しました`,
+    detail: REVOKE_WRITE_TOKEN,
+    opens: "/settings",
+  },
+  mcp_items_updated: {
+    text: "外部のエージェントが商品を変更しました",
+    // 同じ商品を 2 度変えても 2 と数えるので、「件」にしない
+    counted: (count) => `外部のエージェントが商品を ${count} 回変更しました`,
+    detail: REVOKE_WRITE_TOKEN,
+    opens: "/settings",
+  },
+  mcp_list_created: {
+    text: "外部のエージェントが買い物リストを作りました",
+    counted: (count) => `外部のエージェントが買い物リストを ${count} 件作りました`,
+    detail: REVOKE_WRITE_TOKEN,
+    opens: "/settings",
+  },
   mcp_items_deleted: {
     text: "外部のエージェントが商品を消しました",
+    counted: (count) => `外部のエージェントが商品を ${count} 件消しました`,
     detail: "心当たりがなければ、設定の「外部のエージェント」で、「削除」を許したトークンを取り消してください。",
     opens: "/settings",
   },
@@ -130,9 +155,15 @@ export function findGroupName(groups: readonly { id: string; name: string }[], g
   return name && name !== UNREADABLE_TEXT ? name : null
 }
 
-export function noticeText(kind: NotificationKind, groupName: string | null): string {
-  const { text, named } = NOTICE_MESSAGES[kind]
-  return named && groupName ? named(`「${groupName}」`) : text
+/** グループの名前や件数が分かれば入れた文、なければ入れない文 */
+export function noticeText(
+  kind: NotificationKind,
+  { groupName, itemCount }: { groupName: string | null; itemCount: number | null }
+): string {
+  const { text, named, counted } = NOTICE_MESSAGES[kind]
+  if (named && groupName) return named(`「${groupName}」`)
+  if (counted && itemCount) return counted(itemCount)
+  return text
 }
 
 export function noticeDetail(kind: NotificationKind): string | null {

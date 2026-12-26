@@ -8,6 +8,8 @@ export interface NoticeSubject {
 
 export interface StoredNotice extends NoticeSubject {
   id: string
+  /** 外部のエージェントの操作の件数。ほかの種類と、数を持たない前の行では null */
+  itemCount: number | null
   createdAt: Date
   readAt: Date | null
 }

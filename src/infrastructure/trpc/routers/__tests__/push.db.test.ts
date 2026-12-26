@@ -448,17 +448,73 @@ describe.skipIf(!TEST_DB_URL)("プッシュ（実 DB）", () => {
       expect(fetchMock).toHaveBeenCalledTimes(40)
     })
 
-    // Scenario: 削除をくり返しても大事なプッシュは止まらない（#304）
-    it("エージェントが 25 回消してもプッシュは 1 回だけで、その後のパスキーの追加は届く", async () => {
-      const { userId } = await subscriber()
-      const push = async (notice: Notice) => {
+    describe("外部のエージェントの操作（#433）", () => {
+      // 時計を進めて、1 時間ごとの上限が明けるのを確かめる
+      const START = Date.now()
+      const HOUR = 60 * 60 * 1000
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"], now: START })
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+      const pusher = (userId: string) => async (notice: Notice) => {
         await notify(userId, notice)
         await runAfterResponse()
       }
-      for (let i = 0; i < 25; i++) await push({ kind: "mcp_items_deleted" })
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      await push({ kind: "passkey_added" })
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      /** 届いた中身（古い順） */
+      const received = (device: PushDevice) =>
+        fetchMock.mock.calls.map(([, init]) => JSON.parse(device.read(Buffer.from(init.body as Uint8Array))))
+
+      // Scenario: 追加がすぐ届く
+      it("最初の追加はすぐ届き、中身は区分だけで、件数は入らない", async () => {
+        const { userId, device } = await subscriber()
+        await pusher(userId)({ kind: "mcp_items_added", itemCount: 12 })
+        expect(received(device)).toEqual([{ v: 1, c: "agent" }])
+      })
+
+      // Scenario: エージェントが続けて書いても 1 回だけ鳴る
+      it("追加・変更・リスト作成を合わせて 1 時間に 1 回だけ鳴り、お知らせには全部の件数が残る", async () => {
+        const { userId } = await subscriber()
+        const push = pusher(userId)
+        const kinds = ["mcp_items_added", "mcp_items_updated", "mcp_list_created"] as const
+        for (let i = 0; i < 5; i++) {
+          for (const kind of kinds) await push({ kind, itemCount: 2 })
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        const rows = await notices.of(userId)
+        expect(rows.map(({ kind, itemCount }) => [kind, itemCount]).sort()).toEqual(kinds.map((kind) => [kind, 10]).sort())
+
+        vi.setSystemTime(START + HOUR)
+        await push({ kind: "mcp_items_updated", itemCount: 1 })
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+      })
+
+      // Scenario: 追加の直後の削除も鳴る
+      it("追加の直後の削除も、別の区分で 1 回鳴り、くり返しても増えない", async () => {
+        const { userId, device } = await subscriber()
+        const push = pusher(userId)
+        await push({ kind: "mcp_items_added", itemCount: 1 })
+        for (let i = 0; i < 3; i++) await push({ kind: "mcp_items_deleted", itemCount: 1 })
+        expect(received(device)).toEqual([
+          { v: 1, c: "agent" },
+          { v: 1, c: "safety" },
+        ])
+      })
+
+      // Scenario: エージェントの操作で安全のお知らせは止まらない
+      it("1 時間ごとに 24 回、消して足しても、その後のパスキーの追加は届く", async () => {
+        const { userId } = await subscriber()
+        const push = pusher(userId)
+        for (let hour = 0; hour < 24; hour++) {
+          vi.setSystemTime(START + hour * HOUR)
+          await push({ kind: "mcp_items_deleted", itemCount: 1 })
+          await push({ kind: "mcp_items_added", itemCount: 1 })
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(48)
+        await push({ kind: "passkey_added" })
+        expect(fetchMock).toHaveBeenCalledTimes(49)
+      })
     })
 
     it("1 回の出来事で同じ区分のお知らせが重なっても、1 台に 1 回だけ送る", async () => {

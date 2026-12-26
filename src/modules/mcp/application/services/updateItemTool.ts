@@ -75,7 +75,9 @@ export function createUpdateItemTool(deps: McpWriteDeps): McpTool {
         }
         if (tagIds !== undefined) patch.tagIds = tagIds
 
-        const outcomes = await request.push([{ opId, entity: "item", entityId: id, type: "update", patch }])
+        const outcomes = await request.push([{ opId, entity: "item", entityId: id, type: "update", patch }], () =>
+          deps.noteWrite(context.userId, { kind: "mcp_items_updated", itemCount: 1 })
+        )
         const outcome = outcomes.get(opId)!
         return summarize(request, [outcome], {
           id,

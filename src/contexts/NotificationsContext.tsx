@@ -22,6 +22,8 @@ export interface NoticeItem {
   id: string
   kind: NotificationKind
   groupId: string | null
+  /** 外部のエージェントの操作の件数。なければ、数のない文を出す */
+  itemCount: number | null
   createdAt: Date
   isRead: boolean
   /** 対応が要る種類で、もう対応が済んでいる */
@@ -137,6 +139,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           id: notice.id,
           kind: notice.kind,
           groupId: notice.groupId,
+          itemCount: notice.itemCount,
           createdAt: notice.createdAt,
           isRead: notice.readAt !== null || seenKeys.has(noticeKey(notice)),
           isDone: notice.isDone,
