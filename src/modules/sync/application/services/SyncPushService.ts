@@ -8,7 +8,7 @@ import {
   syncOperations,
   tags,
 } from "@/infrastructure/db/drizzle/schema"
-import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
+import { canAccessScope, type DbExecutor, type DbTransaction } from "@/infrastructure/db/ownership"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import {
   applyFinishPlanByIds,
@@ -36,6 +36,7 @@ import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastruct
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { idSchema } from "@/shared/schemas/common"
 import { assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
+import { withinSyncWriteWindow } from "../../infrastructure/syncWriteWindow"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
@@ -83,6 +84,16 @@ type Row = Record<string, unknown> & {
 }
 
 type Outcome = Omit<SyncPushResult, "opId">
+
+/** 1 つのグループへの書き込みに、端末からの同期にはない条件を足す（外部のエージェント。#428） */
+export interface GroupWriteGuard {
+  groupId: string
+  /**
+   * 操作ごとに、書くのと同じトランザクションで、groupId のグループの行を共有でロックした後に呼ぶ。
+   * 断るなら理由を返す。理由は、ほかの rejected と同じく操作の記録に残る
+   */
+  refuse(tx: DbTransaction, op: SyncPushOperation): Promise<string | null>
+}
 
 /** 行のグループを読んだ後に、そのグループの行ができた（別の端末がリストを作った直後など）ときにやり直す回数 */
 const SCOPE_CHANGE_MAX_ATTEMPTS = 5
@@ -224,17 +235,21 @@ function originalResult(payload: string): string | undefined {
 }
 
 export class SyncPushService {
-  /** 操作を順に反映する（対応外のプロトコルの版は、ルーターが呼ぶ前に CLIENT_TOO_OLD で断る） */
+  /**
+   * 操作を順に反映する（対応外のプロトコルの版は、ルーターが呼ぶ前に CLIENT_TOO_OLD で断る）
+   * @param guard 端末からの同期では渡さない
+   */
   async push(
     userId: string,
     operations: SyncPushOperation[],
-    protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION
+    protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION,
+    guard?: GroupWriteGuard
   ): Promise<SyncPushOutput> {
     // 未来の時刻の丸めには、リクエストの開始時刻を使う
     const serverMs = await dbNowMs()
     const results: SyncPushResult[] = []
     for (const op of operations) {
-      results.push({ opId: op.opId, ...(await this.applyOne(userId, op, serverMs, protocolVersion)) })
+      results.push({ opId: op.opId, ...(await this.applyOne(userId, op, serverMs, protocolVersion, guard)) })
     }
     // 操作が 0 件でも版を確かめる。世代は、操作を当てた後のものを返す
     const keySet = await readKeySet(db, userId)
@@ -264,11 +279,12 @@ export class SyncPushService {
     userId: string,
     op: SyncPushOperation,
     serverMs: number,
-    protocolVersion: number
+    protocolVersion: number,
+    guard?: GroupWriteGuard
   ): Promise<Outcome> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.applyInTransaction(userId, op, serverMs, protocolVersion)
+        return await this.applyInTransaction(userId, op, serverMs, protocolVersion, guard)
       } catch (error) {
         if (!(error instanceof ScopeChangedError) || attempt >= SCOPE_CHANGE_MAX_ATTEMPTS) throw error
       }
@@ -279,18 +295,16 @@ export class SyncPushService {
     userId: string,
     op: SyncPushOperation,
     serverMs: number,
-    protocolVersion: number
+    protocolVersion: number,
+    guard?: GroupWriteGuard
   ): Promise<Outcome> {
-    return db.transaction(async (tx) => {
-      // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。設計書）
-      await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
-
+    return db.transaction((tx) => withinSyncWriteWindow(tx, async () => {
       const keySet = await lockKeySetForWrite(tx, userId)
       // 途中で暗号化が始まったら、残りの操作は当てずに要求ごと断る（当てた分は、更新の後の再送で duplicate になる）
       assertClientVersion(keySet, protocolVersion)
       const locked = new LockedState(
         keySet,
-        await lockGroupsForWrite(tx, await findTargetGroupIds(tx, op)),
+        await lockGroupsForWrite(tx, [...(await findTargetGroupIds(tx, op)), ...(guard ? [guard.groupId] : [])]),
         protocolVersion
       )
       // 断った平文が、操作の記録に残らないように、中身を残さないことがある
@@ -323,7 +337,10 @@ export class SyncPushService {
 
       let outcome: Outcome
       try {
-        outcome = await this.apply(tx, userId, op, serverMs, locked)
+        const refusal = await guard?.refuse(tx, op)
+        outcome = refusal
+          ? { status: "rejected", reason: refusal }
+          : await this.apply(tx, userId, op, serverMs, locked)
       } catch (error) {
         // リポジトリの「対象なし」（UPDATE が 0 行。DB のエラーではないのでトランザクションは続けられる）は、
         // 決まって失敗する操作なので rejected にする（500 にすると、再送でもキュー全体が止まり続ける）
@@ -352,7 +369,7 @@ export class SyncPushService {
         })
         .where(eq(syncOperations.id, op.opId))
       return outcome
-    })
+    }))
   }
 
   private async apply(

@@ -15,6 +15,7 @@ import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepositor
 import { readGroupStates } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { assertClientVersion, assertGroupClientVersion } from "../e2eeRules"
 import { InvalidCursorError } from "../errors"
+import { PULL_LOOKBACK_SECONDS } from "../../infrastructure/syncWriteWindow"
 
 /**
  * sync.pull（#62 O5）: 前回からの差分を、カーソルで少しずつ返す
@@ -87,11 +88,14 @@ export function decodeCursor(value: string | undefined): Cursor {
 
 type Table = typeof items | typeof tags | typeof shoppingLists | typeof listItems
 
+/** さかのぼる幅。同期の行を書く側は、これより短く終わる（withinSyncWriteWindow） */
+const LOOKBACK = sql.raw(`interval '${PULL_LOOKBACK_SECONDS} seconds'`)
+
 /** カーソルより後の行の条件（最初のページは 60 秒さかのぼる） */
 function afterPosition(table: Table, pos: Position): SQL | undefined {
   if (!pos) return undefined
   if (!pos.started) {
-    return sql`${table.updatedAt} > ${pos.at}::timestamp - interval '60 seconds'`
+    return sql`${table.updatedAt} > ${pos.at}::timestamp - ${LOOKBACK}`
   }
   // 行の比較だけだとインデックスの範囲にならないので、updated_at の下限も付ける
   return sql`${table.updatedAt} >= ${pos.at}::timestamp AND (${table.updatedAt}, ${table.id}) > (${pos.at}::timestamp, ${pos.id})`

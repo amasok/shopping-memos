@@ -5,11 +5,13 @@ import {
   generateIdentityKey,
   hashSecretValue,
   memberProof,
-  type Bytes,
+  openChain,
+  wipe,
+  type AccountKeyBytes,
+  type DataKey,
   type ValueKey,
 } from "../../domain/crypto"
 import type { DeviceKeys } from "./deviceKeys"
-import { openChain, wipe } from "./groupChain"
 import { openIdentity, type MyWraps } from "./groupKeyring"
 import type { OpenedKeys } from "./keyOperations"
 
@@ -25,7 +27,7 @@ const MAX_MEMBER_PROOFS = 200
 
 /** 持っているグループの鍵で、新しい公開鍵の証しを作る（次の鍵の入れ替えで除かれないように） */
 async function createMemberProofs(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
   publicKey: string,
   groups: MyWraps["groups"]
@@ -44,7 +46,12 @@ async function createMemberProofs(
   return proofs
 }
 
-async function registerOnce(api: IdentityApi, userId: string, key: ValueKey, accountKey: Bytes): Promise<void> {
+async function registerOnce(
+  api: IdentityApi,
+  userId: string,
+  key: ValueKey,
+  accountKey: AccountKeyBytes
+): Promise<void> {
   const { identity, groups } = await api.listMyWraps()
   if (identity && (await openIdentity(key, userId, identity))) return
   const { publicKey, wrappedPrivateKey, proof } = await generateIdentityKey(key.key, userId, key.version)

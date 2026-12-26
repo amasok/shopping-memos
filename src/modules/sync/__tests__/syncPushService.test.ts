@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   deleted: [] as Array<[string, string]>,
   throwRowNotFound: false,
   scoped: [] as unknown[][],
+  /** DB の時計で見た、トランザクションが始まってからの時間 */
+  elapsedMs: 0,
 }))
 const recordDelete = vi.hoisted(() => (entity: string) => async (id: string) => {
   if (state.throwRowNotFound) {
@@ -88,7 +90,7 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
     insert,
     update,
     delete: () => ({ where: async () => undefined }),
-    execute: async () => [{ now: new Date("2026-06-01T00:00:00.000Z") }],
+    execute: async () => [{ now: new Date("2026-06-01T00:00:00.000Z"), elapsedMs: state.elapsedMs }],
   }
   return { db: { ...tx, transaction: async (cb: (t: unknown) => unknown) => cb(tx) } }
 })
@@ -127,7 +129,8 @@ vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepos
   shoppingListRepository: { delete: recordDelete("list"), removeItem: recordDelete("listItem") },
 }))
 
-import { syncPushService } from "../application/services/SyncPushService"
+import { SyncWriteTimedOutError } from "../application/errors"
+import { syncPushService, type GroupWriteGuard } from "../application/services/SyncPushService"
 
 const SERVER = "2026-06-01T00:00:00.000Z"
 const T1 = "2026-01-01T00:00:00.000Z"
@@ -161,6 +164,19 @@ beforeEach(() => {
   state.deleted = []
   state.throwRowNotFound = false
   state.scoped = []
+  state.elapsedMs = 0
+})
+
+describe("SyncPushService: 時間の上限（pull がさかのぼる 60 秒の前提。#388）", () => {
+  it("始まってから 45 秒を超えた操作は、確定せずに要求ごと失敗させ、残りの操作も当てない", async () => {
+    const [slow, next] = ["食品", "日用品"].map((name) => op({ entity: "tag", type: "create", patch: { name } }))
+    state.elapsedMs = 45_001
+    await expect(syncPushService.push(ME, [slow, next])).rejects.toBeInstanceOf(SyncWriteTimedOutError)
+    expect(rows("tags").has(next.entityId)).toBe(false)
+
+    state.elapsedMs = 45_000
+    expect(await push1(next)).toMatchObject({ status: "applied" })
+  })
 })
 
 describe("SyncPushService: 冪等化と結果の記録", () => {
@@ -203,6 +219,40 @@ describe("SyncPushService: 冪等化と結果の記録", () => {
       ["rejected", "not_found"],
       ["applied", undefined],
     ])
+  })
+})
+
+describe("SyncPushService: グループに書くときの確かめ（#428）", () => {
+  const groupId = crypto.randomUUID()
+  const refuse = vi.fn<GroupWriteGuard["refuse"]>()
+  const pushGuarded = async (...operations: SyncPushOperation[]) =>
+    (await syncPushService.push(ME, operations, undefined, { groupId, refuse })).results.map(({ status, reason }) => [status, reason])
+  const create = () => op({ entity: "tag", type: "create", patch: { name: "食品", groupId } })
+
+  beforeEach(() => {
+    state.members.add(`${groupId}:${ME}`)
+    refuse.mockReset().mockResolvedValue(null)
+  })
+
+  it("操作ごとに確かめ、途中で断られるようになったら、その操作から書かない", async () => {
+    const operations = [create(), create()]
+    refuse.mockResolvedValueOnce(null).mockResolvedValueOnce("group_unavailable")
+    expect(await pushGuarded(...operations)).toEqual([
+      ["applied", undefined],
+      ["rejected", "group_unavailable"],
+    ])
+    expect(refuse.mock.calls.map(([, checked]) => checked)).toEqual(operations)
+    expect([...rows("tags").keys()]).toEqual([operations[0].entityId])
+  })
+
+  it("断った結果は記録に残り、後で許されても、同じ操作は書かない", async () => {
+    const operation = create()
+    refuse.mockResolvedValueOnce("group_delete_off")
+    await pushGuarded(operation)
+    expect(await pushGuarded(operation)).toEqual([["duplicate", "rejected:group_delete_off"]])
+    // 記録のある操作は、確かめるまでもなく当てない
+    expect(refuse).toHaveBeenCalledOnce()
+    expect(rows("tags").size).toBe(0)
   })
 })
 

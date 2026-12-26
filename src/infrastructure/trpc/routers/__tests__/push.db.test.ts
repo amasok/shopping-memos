@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { policies, resetRateLimiters } from "@/infrastructure/rate-limit/policies"
+import type { SealedValue } from "@/modules/e2ee/domain/crypto"
 import type { Notice } from "@/modules/notifications/domain/notificationKinds"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
@@ -500,6 +501,39 @@ describe.skipIf(!TEST_DB_URL)("プッシュ（実 DB）", () => {
           { v: 1, c: "agent" },
           { v: 1, c: "safety" },
         ])
+      })
+
+      // Scenario: グループの商品の削除は安全の通知として届かない
+      it("グループの商品の操作は、削除も agent の区分で届き、中身に人も名前も件数も入らない", async () => {
+        const { userId, device } = await subscriber()
+        const push = pusher(userId)
+        const by = { userId: crypto.randomUUID(), itemCount: 2 }
+        const groupId = crypto.randomUUID()
+        const deleted = { id: "id-1", value: "e1.gx.y" as SealedValue, count: 2 }
+        await push({ kind: "group_agent_items_deleted", groupId, by: { ...by, deleted } })
+        await push({ kind: "group_agent_items_added", groupId, by })
+        expect(received(device)).toEqual([
+          { v: 1, c: "agent" },
+          { v: 1, c: "agent" },
+        ])
+      })
+
+      it("個人の分と、別のグループの分を合わせて、追加などと削除で 1 時間に 1 回ずつだけ鳴る", async () => {
+        const { userId } = await subscriber()
+        const push = pusher(userId)
+        const by = { userId: crypto.randomUUID(), itemCount: 1 }
+        await push({ kind: "mcp_items_deleted", itemCount: 1 })
+        await push({ kind: "mcp_items_added", itemCount: 1 })
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        for (let i = 0; i < 2; i++) {
+          const groupId = crypto.randomUUID()
+          await push({ kind: "group_agent_items_deleted", groupId, by })
+          await push({ kind: "group_agent_items_added", groupId, by })
+          await push({ kind: "group_agent_items_updated", groupId, by })
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        // 鳴らなくても、お知らせは残る
+        expect(await notices.of(userId)).toHaveLength(8)
       })
 
       // Scenario: エージェントの操作で安全のお知らせは止まらない

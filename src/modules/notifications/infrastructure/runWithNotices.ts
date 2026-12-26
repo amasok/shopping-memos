@@ -3,6 +3,7 @@ import { after } from "next/server"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { notifications, users } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
+import { addAgentAction } from "../domain/agentActivity"
 import type { Notice } from "../domain/notificationKinds"
 import { dispatchPush, type WrittenNotice } from "./dispatchPush"
 
@@ -13,7 +14,7 @@ import { dispatchPush, type WrittenNotice } from "./dispatchPush"
  */
 export interface NoticeWriter {
   /**
-   * もういない人は飛ばす。まだ見ていない同じお知らせがあれば、日時を新しくし、件数を足す。
+   * もういない人は飛ばす。まだ見ていない同じお知らせがあれば、日時を新しくし、件数（グループの商品への操作なら、人ごとの分も）を足す。
    * 件数を持たない前の行（#433 の前）と重なったら、足りない数を出さないよう、件数は空のままにする
    */
   add(userIds: readonly string[], notice: Notice, now: Date): Promise<void>
@@ -70,12 +71,15 @@ function pushInBackground(db: Parameters<typeof dispatchPush>[0], notices: reado
 async function insertNotices(
   tx: DbTransaction,
   recipients: SQL | undefined,
-  { kind, groupId = "", itemCount }: Notice,
+  notice: Notice,
   now: Date
 ): Promise<string[]> {
-  const rows = await tx.execute<{ user_id: string }>(sql`
+  const { kind, groupId = "" } = notice
+  const by = "by" in notice ? notice.by : undefined
+  const itemCount = by?.itemCount ?? notice.itemCount ?? null
+  const rows = await tx.execute<{ id: string; user_id: string; details: unknown }>(sql`
     INSERT INTO ${notifications} (id, user_id, kind, group_id, item_count, created_at)
-    SELECT gen_random_uuid()::text, ${users.id}, ${kind}::text, ${groupId}::text, ${itemCount ?? null}::integer,
+    SELECT gen_random_uuid()::text, ${users.id}, ${kind}::text, ${groupId}::text, ${itemCount}::integer,
       ${now.toISOString()}::timestamp(3)
     FROM ${users}
     WHERE ${recipients}
@@ -84,6 +88,15 @@ async function insertNotices(
     ON CONFLICT (user_id, kind, group_id) WHERE read_at IS NULL DO UPDATE SET
       created_at = excluded.created_at,
       item_count = notifications.item_count + excluded.item_count
-    RETURNING user_id`)
+    RETURNING id, user_id, details`)
+  if (by) {
+    // 上の文で行を押さえたので、コミットまで、ほかの操作は details を読めずに待つ（同時に足しても取りこぼさない）
+    for (const { id, details } of rows) {
+      await tx
+        .update(notifications)
+        .set({ details: addAgentAction(details, by) })
+        .where(eq(notifications.id, id))
+    }
+  }
   return rows.map((row) => row.user_id)
 }

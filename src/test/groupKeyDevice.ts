@@ -15,6 +15,7 @@ import {
   toBase64Url,
   wrapForSelf,
   wrapPreviousKey,
+  type DataKey,
   type GroupKey,
   type IdentityKey,
 } from "@/modules/e2ee/domain/crypto"
@@ -29,7 +30,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export interface TestDevice {
   userId: string
   authKey: string
-  dataKey: CryptoKey
+  dataKey: DataKey
   generation: number
   identity: IdentityKey & { wrappedPrivateKey: string }
 }

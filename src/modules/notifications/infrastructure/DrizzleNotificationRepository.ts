@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import { notifications } from "@/infrastructure/db/drizzle/schema"
+import { parseAgentActivities } from "../domain/agentActivity"
 import { NOTIFICATION_KINDS, NOTIFICATION_RETENTION_MS, type NotificationKind } from "../domain/notificationKinds"
 import type { NotificationRepository, NoticeSubject, StoredNotice } from "../domain/repositories/NotificationRepository"
 
@@ -18,6 +19,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         kind: notifications.kind,
         groupId: notifications.groupId,
         itemCount: notifications.itemCount,
+        details: notifications.details,
         createdAt: notifications.createdAt,
         readAt: notifications.readAt,
       })
@@ -25,7 +27,11 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       .where(knownKindsOf(userId))
       .orderBy(desc(notifications.createdAt), desc(notifications.id))
       .limit(limit)
-    return rows.map((row) => ({ ...row, kind: row.kind as NotificationKind }))
+    return rows.map(({ details, ...row }) => ({
+      ...row,
+      kind: row.kind as NotificationKind,
+      activities: parseAgentActivities(details),
+    }))
   }
 
   async listUnread(userId: string, limit: number): Promise<NoticeSubject[]> {

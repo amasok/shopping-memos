@@ -78,63 +78,44 @@ export default function SettingsPage() {
       <Header title="設定" />
       <PageContainer>
         <div className="space-y-6" data-testid="settings-page">
-          {/* ユーザー情報 or ログイン促進 */}
-          {isLoading ? (
-            <div className="rounded-xl bg-card p-4 shadow-sm">
-              <div className="flex items-center justify-center py-4">
-                <div
-                  className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
-                  style={{ borderColor: "var(--theme-primary)", borderTopColor: "transparent" }}
-                />
-              </div>
-            </div>
-          ) : user ? (
-            <div className="rounded-xl bg-card p-4 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div
-                  className="flex h-12 w-12 items-center justify-center rounded-full"
-                  style={{ backgroundColor: "var(--theme-primary-light)" }}
-                  data-testid="account-icon"
+          {/* よく開くタグとグループを一番上に置く。めったに触らないアカウント・鍵・トークンは下にまとめる */}
+          <ul className="divide-y divide-gray-100 rounded-xl bg-card shadow-sm">
+            {settingItems.map((item) => (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  data-testid={`settings-${item.href.slice(1)}-link`}
+                  className={cn(
+                    "flex items-center justify-between p-4",
+                    "transition-colors hover:bg-gray-50"
+                  )}
                 >
-                  <User className="h-6 w-6" style={{ color: "var(--theme-primary)" }} />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold text-gray-900" data-testid="account-name">{user.name}</p>
-                  <p className="text-sm text-gray-500" data-testid="account-email">{user.email}</p>
-                </div>
-              </div>
-              {/* 表示名の変更・すべての端末からログアウト（#61 A4） */}
-              <AccountActions />
-              <Button
-                variant="ghost"
-                className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
-                data-testid="logout-button"
-                disabled={onlineOnly.disabled || logoutFlow.pending}
-                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
-                onClick={handleLogoutClick}
-              >
-                <LogOut className="mr-2 h-5 w-5" />
-                ログアウト
-              </Button>
-              {logoutFailure && (
-                <p role="alert" className="mt-2 text-sm text-red-600" data-testid="logout-error">
-                  {logoutFailedMessage(logoutFailure)}
-                </p>
-              )}
-              {/* 退会の画面へ（#360）。申し込みはオンラインでしかできないので、ほかのアカウントの操作と同じく押せなくする */}
-              <Button
-                variant="ghost"
-                className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
-                data-testid="delete-account-button"
-                disabled={onlineOnly.disabled}
-                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
-                onClick={() => router.push("/settings/delete-account")}
-              >
-                <UserX className="mr-2 h-5 w-5" />
-                退会する
-              </Button>
-            </div>
-          ) : (
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-600">
+                      {item.icon}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-gray-900">
+                        {item.label}
+                      </p>
+                      {item.description && (
+                        <p className="text-sm text-gray-500">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {item.href === "/groups" && <RequestBadge />}
+                    <ChevronRight className="h-5 w-5 text-gray-400" />
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+
+          {/* ログイン促進 */}
+          {!isLoading && !user && (
             <div
               className="rounded-xl p-4"
               style={{ backgroundColor: "var(--theme-primary-light)" }}
@@ -161,23 +142,8 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* パスキー（#61 A5。ログイン中で、機能が有効なときだけ） */}
-          {!isLoading && user && <PasskeySection />}
-
-          {/* 暗号化の鍵（#299。ログイン中だけ） */}
-          {!isLoading && user && <EncryptionSection protectionNote={<McpProtectionNote />} />}
-
-          {/* 外部のエージェントのトークン（#304。ログイン中で、発行できるか、トークンが残っているときだけ） */}
-          {!isLoading && user && <McpTokenSection />}
-
           {/* プッシュ通知（#376。ログイン中で、この環境で使えるときだけ） */}
           {!isLoading && user && <NotificationSection />}
-
-          <OgpPreviewSetting />
-
-          {/* アプリインストール */}
-          <InstallPrompt />
-
 
           {/* テーマ設定 */}
           <section>
@@ -237,46 +203,78 @@ export default function SettingsPage() {
             </div>
           </section>
 
-          {/* 設定項目 */}
-          <section>
-            <h2 className="mb-3 text-sm font-semibold text-gray-500">
-              設定
-            </h2>
-            <ul className="divide-y divide-gray-100 rounded-xl bg-card shadow-sm">
-              {settingItems.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    data-testid={`settings-${item.href.slice(1)}-link`}
-                    className={cn(
-                      "flex items-center justify-between p-4",
-                      "transition-colors hover:bg-gray-50"
-                    )}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-600">
-                        {item.icon}
-                      </div>
-                      <div>
-                        <p className="font-semibold text-gray-900">
-                          {item.label}
-                        </p>
-                        {item.description && (
-                          <p className="text-sm text-gray-500">
-                            {item.description}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {item.href === "/groups" && <RequestBadge />}
-                      <ChevronRight className="h-5 w-5 text-gray-400" />
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <OgpPreviewSetting />
+
+          {/* アプリインストール */}
+          <InstallPrompt />
+
+          {/* アカウント */}
+          {(isLoading || user) && <h2 className="mb-3 text-sm font-semibold text-gray-500">アカウント</h2>}
+          {isLoading ? (
+            <div className="rounded-xl bg-card p-4 shadow-sm">
+              <div className="flex items-center justify-center py-4">
+                <div
+                  className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+                  style={{ borderColor: "var(--theme-primary)", borderTopColor: "transparent" }}
+                />
+              </div>
+            </div>
+          ) : user ? (
+            <div className="rounded-xl bg-card p-4 shadow-sm">
+              <div className="flex items-center gap-3">
+                <div
+                  className="flex h-12 w-12 items-center justify-center rounded-full"
+                  style={{ backgroundColor: "var(--theme-primary-light)" }}
+                  data-testid="account-icon"
+                >
+                  <User className="h-6 w-6" style={{ color: "var(--theme-primary)" }} />
+                </div>
+                <div className="flex-1">
+                  <p className="font-semibold text-gray-900" data-testid="account-name">{user.name}</p>
+                  <p className="text-sm text-gray-500" data-testid="account-email">{user.email}</p>
+                </div>
+              </div>
+              {/* 表示名の変更・すべての端末からログアウト（#61 A4） */}
+              <AccountActions />
+              <Button
+                variant="ghost"
+                className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+                data-testid="logout-button"
+                disabled={onlineOnly.disabled || logoutFlow.pending}
+                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
+                onClick={handleLogoutClick}
+              >
+                <LogOut className="mr-2 h-5 w-5" />
+                ログアウト
+              </Button>
+              {logoutFailure && (
+                <p role="alert" className="mt-2 text-sm text-red-600" data-testid="logout-error">
+                  {logoutFailedMessage(logoutFailure)}
+                </p>
+              )}
+              {/* 退会の画面へ（#360）。申し込みはオンラインでしかできないので、ほかのアカウントの操作と同じく押せなくする */}
+              <Button
+                variant="ghost"
+                className="mt-2 w-full text-red-600 hover:bg-red-50 hover:text-red-700"
+                data-testid="delete-account-button"
+                disabled={onlineOnly.disabled}
+                aria-describedby={onlineOnly.disabled ? ACCOUNT_ONLINE_ONLY_HINT_ID : undefined}
+                onClick={() => router.push("/settings/delete-account")}
+              >
+                <UserX className="mr-2 h-5 w-5" />
+                退会する
+              </Button>
+            </div>
+          ) : null}
+
+          {/* パスキー（#61 A5。ログイン中で、機能が有効なときだけ） */}
+          {!isLoading && user && <PasskeySection />}
+
+          {/* 暗号化の鍵（#299。ログイン中だけ） */}
+          {!isLoading && user && <EncryptionSection protectionNote={<McpProtectionNote />} />}
+
+          {/* 外部のエージェントのトークン（#304。ログイン中で、発行できるか、トークンが残っているときだけ） */}
+          {!isLoading && user && <McpTokenSection />}
 
           {/* アプリ情報 */}
           <section>

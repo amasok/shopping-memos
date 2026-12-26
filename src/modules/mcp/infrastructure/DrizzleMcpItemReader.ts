@@ -2,10 +2,14 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm"
 import type { PgColumn } from "drizzle-orm/pg-core"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
-import { items, itemTags, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
+import { groupMembers, groups, items, itemTags, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
 import { rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
 import { scopeCondition, type DbTransaction } from "@/infrastructure/db/ownership"
+import type { OwnChainKey } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
+import { readOwnChains } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import type { OwnerScope } from "@/shared/domain/ownerScope"
+import type { McpGroupChain, McpGroupList, McpGroupReader } from "../domain/repositories/McpGroupReader"
 import type {
   McpItemPage,
   McpItemPosition,
@@ -13,7 +17,8 @@ import type {
   McpItemReader,
   McpNamedRow,
 } from "../domain/repositories/McpItemReader"
-import type { McpTargetQuery, McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
+import type { McpTargetGroup, McpTargetQuery, McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
+import { readUsableAgents } from "./usableGroup"
 
 /** 進行中のリストの商品を読む数。これより多いと、古いものは「進行中のリストにある」と分からない */
 const MAX_ACTIVE_ENTRIES = 5000
@@ -36,15 +41,38 @@ function openColumn(column: PgColumn, raw: string | null): string {
   }
 }
 
-/** 個人の進行中のリストにある商品（消えたリストと、リストから外した商品は除く）。新しい順 */
-async function readActiveEntries(tx: DbTransaction, userId: string, limit: number): Promise<McpNamedRow[]> {
+/** 使えると確かめたグループの、本人の鍵の包み。公開鍵で包まれて届いただけの鍵（sealed）は渡さない */
+const toGroupChain = (groupId: string, currentKeyId: string | null, chain: readonly OwnChainKey[] = []): McpGroupChain => ({
+  groupId,
+  currentKeyId,
+  chain: chain.map(({ keyId, version, previousWrapped, selfWrapped }) => ({ keyId, version, previousWrapped, selfWrapped })),
+})
+
+/** 本人が使えるグループの、鍵の包みと、書けるかの設定。使えなければ null */
+async function readUsableGroup(tx: DbTransaction, userId: string, groupId: string): Promise<McpTargetGroup | null> {
+  const agents = await readUsableAgents(tx, userId, groupId)
+  if (!agents) return null
+  const [group] = await tx
+    .select({ currentKeyId: groups.currentKeyId, rotationNeededAt: groups.rotationNeededAt })
+    .from(groups)
+    .where(eq(groups.id, groupId))
+  const chains = await readOwnChains(tx, userId, groupId)
+  return {
+    ...toGroupChain(groupId, group.currentKeyId, chains.get(groupId)),
+    rotationNeeded: group.rotationNeededAt !== null,
+    deleteAllowed: agents.deleteAllowedAt !== null,
+  }
+}
+
+/** 選んだ範囲の進行中のリストにある商品（消えたリストと、リストから外した商品は除く）。新しい順 */
+async function readActiveEntries(tx: DbTransaction, scope: OwnerScope, limit: number): Promise<McpNamedRow[]> {
   const entries = await tx
     .select({ id: listItems.id, name: rawEncryptedValue(listItems.name) })
     .from(listItems)
     .innerJoin(shoppingLists, eq(shoppingLists.id, listItems.listId))
     .where(
       and(
-        scopeCondition(shoppingLists, { userId, groupId: null }),
+        scopeCondition(shoppingLists, scope),
         eq(shoppingLists.status, "in_progress"),
         isNull(shoppingLists.deletedAt),
         isNull(listItems.deletedAt)
@@ -55,11 +83,14 @@ async function readActiveEntries(tx: DbTransaction, userId: string, limit: numbe
   return entries.map((row) => ({ ...row, name: openColumn(listItems.name, row.name) }))
 }
 
-export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
+export class DrizzleMcpItemReader implements McpItemReader, McpGroupReader, McpTargetReader {
   constructor(private readonly db: PostgresJsDatabase<typeof schema>) {}
 
-  readTargets(userId: string, { itemIds, tagIds, includeActiveEntries }: McpTargetQuery): Promise<McpTargets> {
-    const scope = { userId, groupId: null }
+  readTargets(
+    userId: string,
+    { groupId, itemIds, tagIds, includeActiveEntries }: McpTargetQuery
+  ): Promise<McpTargets> {
+    const scope = { userId, groupId }
     return this.db.transaction(
       async (tx) => {
         await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
@@ -69,11 +100,16 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
           generation: keySet?.generation ?? null,
           migrated: Boolean(keySet?.migratedAt),
           now: new Date(now),
+          group: null,
           items: [],
           tagIds: [],
           activeEntries: [],
         }
         if (!targets.migrated) return targets
+        if (groupId !== null) {
+          targets.group = await readUsableGroup(tx, userId, groupId)
+          if (!targets.group) return targets
+        }
 
         if (itemIds.length > 0) {
           const rows = await tx
@@ -106,7 +142,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
           targets.tagIds = rows.map(({ id }) => id)
         }
         if (includeActiveEntries) {
-          const entries = await readActiveEntries(tx, userId, MAX_ACTIVE_ENTRIES + 1)
+          const entries = await readActiveEntries(tx, scope, MAX_ACTIVE_ENTRIES + 1)
           targets.activeEntries = entries.length > MAX_ACTIVE_ENTRIES ? null : entries
         }
         return targets
@@ -115,15 +151,54 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
     )
   }
 
-  read(userId: string, query: McpItemQuery): Promise<McpItemPage> {
-    const scope = { userId, groupId: null }
-    // 鍵の世代と値を、同じ時点で読む（間に鍵の作り直しや移行が入っても、食い違わない）
+  readGroups(userId: string): Promise<McpGroupList> {
     return this.db.transaction(
       async (tx) => {
         await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
         const keySet = await readKeySet(tx, userId)
-        const page = { generation: keySet?.generation ?? null, migrated: Boolean(keySet?.migratedAt) }
-        if (!page.migrated) return { ...page, rows: [], tags: [], activeEntries: [] }
+        const list: McpGroupList = {
+          generation: keySet?.generation ?? null,
+          migrated: Boolean(keySet?.migratedAt),
+          groups: [],
+          unavailableCount: 0,
+        }
+        if (!list.migrated) return list
+
+        const joined = await tx
+          .select({ id: groups.id, name: rawEncryptedValue(groups.name), currentKeyId: groups.currentKeyId })
+          .from(groupMembers)
+          .innerJoin(groups, eq(groups.id, groupMembers.groupId))
+          .where(eq(groupMembers.userId, userId))
+          .orderBy(asc(groups.createdAt), asc(groups.id))
+        const usable: typeof joined = []
+        for (const group of joined) if (await readUsableAgents(tx, userId, group.id)) usable.push(group)
+        list.unavailableCount = joined.length - usable.length
+        if (usable.length === 0) return list
+
+        const chains = await readOwnChains(tx, userId)
+        list.groups = usable.map(({ id, name, currentKeyId }) => ({
+          ...toGroupChain(id, currentKeyId, chains.get(id)),
+          name: openColumn(groups.name, name),
+        }))
+        return list
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" }
+    )
+  }
+
+  read(userId: string, query: McpItemQuery): Promise<McpItemPage> {
+    const scope = { userId, groupId: query.groupId }
+    // 鍵の世代・グループの設定と許可・値を、同じ時点で読む（間に鍵の作り直しや移行が入っても、食い違わない）
+    return this.db.transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+        const keySet = await readKeySet(tx, userId)
+        const state = { generation: keySet?.generation ?? null, migrated: Boolean(keySet?.migratedAt) }
+        const nothing = { rows: [], tags: [], activeEntries: [] }
+        if (!state.migrated) return { ...state, group: null, ...nothing }
+        const group = query.groupId === null ? null : await readUsableGroup(tx, userId, query.groupId)
+        if (query.groupId !== null && !group) return { ...state, group, ...nothing }
+        const page = { ...state, group }
 
         const rows = await tx
           .select({
@@ -145,7 +220,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
           )
           .orderBy(desc(items.createdAt), desc(items.id))
           .limit(query.limit)
-        if (rows.length === 0) return { ...page, rows: [], tags: [], activeEntries: [] }
+        if (rows.length === 0) return { ...page, ...nothing }
 
         const tagRows = await tx
           .select({ itemId: itemTags.itemId, id: tags.id, name: rawEncryptedValue(tags.name) })
@@ -162,7 +237,7 @@ export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
             )
           )
           .orderBy(asc(tags.id))
-        const activeEntries = await readActiveEntries(tx, userId, MAX_ACTIVE_ENTRIES)
+        const activeEntries = await readActiveEntries(tx, scope, MAX_ACTIVE_ENTRIES)
 
         return {
           ...page,

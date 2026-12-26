@@ -10,6 +10,7 @@ import { formatJstDateTime } from "@/lib/format"
 import { requestJoin, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
 import { inviterDisplayName } from "@/modules/e2ee/domain/groupInvite"
+import { AGENT_JOIN_NOTICE } from "./agentMessages"
 import { ConfirmationNumber } from "./ConfirmationNumber"
 import { GroupEncryptionSetup } from "./GroupEncryptionSetup"
 import { joinErrorMessage } from "./inviteMessages"
@@ -91,12 +92,13 @@ export function ReceivedInvites({
     }
   }
 
-  const join = async (inviteId: string) => {
+  /** agentsShown は、外部のエージェントを使うグループだと、この画面に出していたか（#428） */
+  const join = async (inviteId: string, agentsShown: boolean) => {
     const latest = await run(inviteId, async () => {
       if (!groupKeyring) throw new GroupKeyWaitingError()
       // 申し込みの前に入っていたグループを、この端末に知らせておく（承認で入るグループと見分けるため）
       await sync()
-      await requestJoin(groupKeyring, api.groupInvites, inviteId)
+      await requestJoin(groupKeyring, api.groupInvites, inviteId, { agentsAcknowledged: agentsShown })
     })
     // 応答は届かなかったが、申し込みは入っていた
     if (latest?.invites.some(({ id, isNoted }) => id === inviteId && isNoted)) setError(null)
@@ -121,7 +123,7 @@ export function ReceivedInvites({
         </p>
       )}
       <ul className="space-y-3">
-        {invites.map(({ id, inviterName, expiresAt, requested, isNoted }) => (
+        {invites.map(({ id, inviterName, expiresAt, requested, isNoted, agentsOn }) => (
           <li key={id} className="rounded-xl bg-white p-4 shadow-sm" data-testid="received-invite">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100">
@@ -157,6 +159,11 @@ export function ReceivedInvites({
                 {error?.message}
               </p>
             )}
+            {agentsOn && !isNoted && (
+              <p className="mt-3 text-sm leading-relaxed text-gray-700" data-testid="received-invite-agents">
+                {AGENT_JOIN_NOTICE}
+              </p>
+            )}
             <div className="mt-3 flex gap-2">
               <Button
                 variant="ghost"
@@ -171,7 +178,7 @@ export function ReceivedInvites({
                 <Button
                   className="flex-1"
                   disabled={disabled || busyId !== null}
-                  onClick={() => void join(id)}
+                  onClick={() => void join(id, agentsOn)}
                   data-testid="received-invite-join"
                 >
                   {busyId === id ? "送信中..." : requested ? "この端末でも受け取る" : "参加する"}

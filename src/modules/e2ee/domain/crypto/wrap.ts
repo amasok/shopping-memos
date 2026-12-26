@@ -1,6 +1,7 @@
 import { wrapAad, type WrapContext } from "./aad"
 import { open, seal } from "./aesGcm"
 import { E2eeCryptoError, assertKeyBytes, fromBase64Url, toBase64Url, type Bytes } from "./bytes"
+import type { RawKey, WrappedKind, WrappingKey } from "./kinds"
 
 const W1_PREFIX = "w1."
 
@@ -16,14 +17,22 @@ export async function unwrapBytes(wrappingKey: CryptoKey, aad: Bytes, wrapped: s
 }
 
 /** 32 バイトの鍵（AK・DK）を `w1.<本体>` に包む */
-export async function wrapKeyBytes(wrappingKey: CryptoKey, context: WrapContext, key: Bytes): Promise<string> {
+export async function wrapKeyBytes<Kind extends WrappedKind>(
+  wrappingKey: WrappingKey<Kind>,
+  context: WrapContext,
+  key: NoInfer<RawKey<Kind>>
+): Promise<string> {
   assertKeyBytes(key)
   return wrapBytes(wrappingKey, wrapAad(context), key)
 }
 
 /** 包みを解く。包む鍵か、持ち主・種類・参照・中身・版のどれかが違えば E2eeCryptoError */
-export async function unwrapKeyBytes(wrappingKey: CryptoKey, context: WrapContext, wrapped: string): Promise<Bytes> {
+export async function unwrapKeyBytes<Kind extends WrappedKind>(
+  wrappingKey: WrappingKey<Kind>,
+  context: WrapContext,
+  wrapped: string
+): Promise<RawKey<Kind>> {
   const key = await unwrapBytes(wrappingKey, wrapAad(context), wrapped)
   assertKeyBytes(key)
-  return key
+  return key as RawKey<Kind>
 }

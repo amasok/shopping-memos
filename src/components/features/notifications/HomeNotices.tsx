@@ -8,9 +8,37 @@ import { pushCategoryOf } from "@/modules/notifications/domain/notificationKinds
 import { findGroupName } from "./messages"
 import { NoticeRow } from "./NoticeRow"
 import { PushGuide } from "./PushGuide"
+import { useNoticeActors } from "./useNoticeActors"
 
 /** ホームに出す件数。残りは一覧で見る */
 const MAX_HOME_NOTICES = 3
+
+interface ShownNoticesProps {
+  notices: readonly NoticeItem[]
+  groups: readonly { id: string; name: string }[]
+  onOpen: (notice: NoticeItem) => void
+  onClose: (notice: NoticeItem) => void
+}
+
+/** 出すお知らせがあるときだけ、メンバーの一覧を読む */
+function ShownNotices({ notices, groups, onOpen, onClose }: ShownNoticesProps) {
+  const actorsOf = useNoticeActors(notices)
+  return (
+    <ul className="space-y-2">
+      {notices.map((notice) => (
+        <NoticeRow
+          key={noticeKey(notice)}
+          notice={notice}
+          groupName={findGroupName(groups, notice.groupId)}
+          actors={actorsOf(notice)}
+          isCompact
+          onOpen={() => onOpen(notice)}
+          onClose={() => onClose(notice)}
+        />
+      ))}
+    </ul>
+  )
+}
 
 /** ホームの一番上に、まだ見ていないお知らせを出す（#376）。なければ何も出さない */
 export function HomeNotices({ groups }: { groups: readonly { id: string; name: string }[] }) {
@@ -28,7 +56,7 @@ export function HomeNotices({ groups }: { groups: readonly { id: string; name: s
   const candidates = waiting.filter(({ kind }) => !(kind === "deletion_requested" && isDeletionHidden))
   if (candidates.length === 0) return null
 
-  // エージェントの追加や変更で、参加の申し込みや安全のお知らせを押し出さない（それぞれの中は新しい順のまま）
+  // エージェントの操作で、参加の申し込みや安全のお知らせを押し出さない（それぞれの中は新しい順のまま）
   const isAgentWrite = ({ kind }: NoticeItem) => pushCategoryOf(kind) === "agent"
   const ordered = [...candidates.filter((notice) => !isAgentWrite(notice)), ...candidates.filter(isAgentWrite)]
   const shown = ordered.slice(0, MAX_HOME_NOTICES)
@@ -40,17 +68,12 @@ export function HomeNotices({ groups }: { groups: readonly { id: string; name: s
 
   return (
     <section aria-label="お知らせ" className="mb-4" data-testid="home-notices">
-      <ul className="space-y-2">
-        {shown.map((notice) => (
-          <NoticeRow
-            key={noticeKey(notice)}
-            notice={notice}
-            groupName={findGroupName(groups, notice.groupId)}
-            onOpen={() => void markRead([notice])}
-            onClose={() => void handleClose(notice)}
-          />
-        ))}
-      </ul>
+      <ShownNotices
+        notices={shown}
+        groups={groups}
+        onOpen={(notice) => void markRead([notice])}
+        onClose={(notice) => void handleClose(notice)}
+      />
       {restCount > 0 && (
         <Link
           href="/notifications"

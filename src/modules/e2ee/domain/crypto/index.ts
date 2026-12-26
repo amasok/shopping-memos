@@ -19,10 +19,27 @@ export {
   importAccountKey,
   importAesKey,
 } from "./keys"
+export type {
+  AccountKeyBytes,
+  DataKey,
+  DataKeyBytes,
+  DeviceCopyKey,
+  GroupDataKey,
+  GroupKeyBytes,
+  McpRequestKey,
+  OpenedValue,
+  PlainText,
+  SealedText,
+  SealedValue,
+  SecretBytes,
+  StoredAccountKey,
+  WrappingKey,
+} from "./kinds"
 export {
   connectsToHeldKey,
   deriveGroupAccessValue,
   generateGroupKey,
+  groupKeyOf,
   importGroupValueKey,
   memberProof,
   openPreviousKey,
@@ -33,6 +50,7 @@ export {
   type GroupKey,
   type PreviousKeyLink,
 } from "./groupKey"
+export { openChain, wipe } from "./groupChain"
 export { generateIdentityKey, importPublicKey, openIdentityKey, type IdentityKey } from "./identityKey"
 export { deriveQrLookupValue, formatQrInvite, generateQrSecret, openQrWrap, parseQrInvite, wrapForQr } from "./qrInvite"
 export { openSealedGroupKey, sealGroupKey } from "./sealedKey"

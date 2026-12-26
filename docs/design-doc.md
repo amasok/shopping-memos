@@ -104,8 +104,8 @@ flowchart TB
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`（サーバーでは `sync.push` から呼ぶ。専用の router はない） |
 | identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
-| e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵を開く。#304） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites}.ts` |
-| mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304。個人の商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。書く前に、種類と件数をお知らせに残す。進行中のリストに入っている商品は消さない。#433）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は開かない。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
+| e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵と、許可されたグループの鍵を開く。#304・#428）。グループを外部のエージェントに使わせる設定と、メンバーの許可（#428） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites,groupAgents}.ts` |
+| mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304・#428。個人と、許可されたグループの商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。書く前に、種類と件数をお知らせに残す。進行中のリストに入っている商品は消さない。#433）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は、使えるグループを選んだときだけ開く。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
 | notifications | お知らせ（#376）。identity と e2ee と mcp の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる。コミットの後に、応答と切り離してプッシュを送る（`dispatchPush.ts`） | `src/modules/notifications/`、`routers/notifications.ts` |
 
 - 共有カーネル: `src/shared/schemas/`（Zod・`limits.ts` の上限）、`src/infrastructure/db/ownership.ts`（自分のデータか所属グループのデータか）
@@ -208,14 +208,14 @@ sequenceDiagram
 
 ### 端末での暗号化の鍵（E2EE）
 
-個人とグループのリスト・商品・タグの名前とメモ・購入場所は、端末が暗号化してから送り、サーバーは鍵を持たない（#299・#300）。設計は `openspec/changes/299-personal-e2ee/design.md`・`openspec/changes/300-group-e2ee/design.md`、運用は `docs/operations/encryption-keys.md` の 9 と 12。
+個人とグループのリスト・商品・タグの名前とメモ・購入場所は、端末が暗号化してから送り、サーバーは鍵を持たない（#299・#300）。設計は `openspec/changes/archive/2026-12-26-299-personal-e2ee/design.md`・`openspec/changes/archive/2026-12-26-300-group-e2ee/design.md`、運用は `docs/operations/encryption-keys.md` の 9 と 12。
 
 - **個人の鍵**: 値はデータの鍵 DK で暗号化し、DK はアカウントの鍵 AK から導いた鍵で包む。AK は、パスキーの PRF の出力から導いた鍵と、復旧キーから導いた鍵で、それぞれ包む。サーバーが持つのは包み（`w1.`。`e2ee_key_wraps`）だけ。復旧キーは端末にもサーバーにも残らない
 - **値の形**: 個人は `e1.p<世代>.…`、グループは `e1.g<鍵の ID>.…`（AES-256-GCM。AAD にテーブル・列・行の ID を入れ、別の行への付け替えを見つける）。サーバーはこの値をさらに `s1.` で包んで保存する（#297）
 - **鍵を持つことの証し**: 包みの変更は、AK から導いた `authKey` を示した要求だけを受け付ける。サーバーはそのハッシュだけを持つ
 - **端末の中**: ユーザー DB にも `e1.` のまま入れる。鍵は `keyStore` に置き、パスキーで開いた端末では、最後に使ってから 24 時間で消す。PRF の使えない端末では期限なしで置く
 - **利用者の状態**: 鍵なし → 鍵あり → 暗号化中 → 移行済み（`e2ee_key_sets`）。移行済みの利用者の個人の行には、平文を書けない
-- **例外**: 外部のエージェントをつないだ人の要求の間だけ、サーバーが DK を開く（#304）
+- **例外**: 外部のエージェントをつないだ人の要求の間だけ、サーバーが DK と、許可されたグループの鍵を開く（#304・#428）
 
 ## 6. データモデル
 
@@ -235,7 +235,7 @@ sequenceDiagram
 | login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306）。`user_id` か `email_hash` のどちらか 1 つを持ち、退会すると `email_hash` に付け替わる（#360） |
 | otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
 | auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
-| notifications | お知らせ（受け取る人・種類・グループの ID・外部のエージェントの操作の件数・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけで、件数は足す。#376・#433） |
+| notifications | お知らせ（受け取る人・種類・グループの ID・外部のエージェントの操作の件数・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけで、件数は足す。グループの商品をエージェントが操作した行だけは、`details` に、操作した人の ID ごとの件数と、消した商品の名前をグループの鍵で暗号化したものを持つ。#376・#433・#428） |
 | push_subscriptions | プッシュ通知の送り先（端末ごと。セッションに結び付き、一緒に消える。受けた環境と同じ環境からだけ送る。#376） |
 | dormant_purge_notices | 来なくなった利用者の、暗号化されていない個人のデータを期限で消す前の知らせ（30 日前・7 日前）を送った時刻。使うと消える（#299 の段階 6） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）と merge が書く |

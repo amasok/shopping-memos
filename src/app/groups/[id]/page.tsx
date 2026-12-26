@@ -6,6 +6,7 @@ import { Header } from "@/components/layouts/Header"
 import { headerIconButtonClass, headerShellClass } from "@/components/layouts/headerStyles"
 import { AccountDeletionBanner } from "@/components/features/account/AccountDeletionBanner"
 import { EncryptedInvites } from "@/components/features/groups/EncryptedInvites"
+import { GroupAgents, GroupAgentsLeaveNotice } from "@/components/features/groups/GroupAgents"
 import { GroupDepartureNotice } from "@/components/features/groups/GroupDepartureNotice"
 import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { GroupKeyHandover } from "@/components/features/groups/GroupKeyHandover"
@@ -97,6 +98,10 @@ export default function GroupDetailPage() {
   // メンバー情報からオーナーかどうかを判定
   const myMembership = members?.find((m) => m.userId === user?.id)
   const isOwner = myMembership?.role === "owner"
+  const memberNames = (members ?? []).map((member) => ({
+    userId: member.userId,
+    name: memberNameOf(member as GroupMember),
+  }))
   // 暗号化したグループでは、8 文字のコードを使わず、オーナーだけが招待する（#300）。
   // どちらのグループか分かるまでは、使えないコードを出さないように、招待を出さない
   const canInvite = !isCheckingEncryption && (!isEncrypted || isOwner)
@@ -373,7 +378,7 @@ export default function GroupDetailPage() {
             <GroupReadiness
               groupId={groupId}
               userId={user.id}
-              members={(members ?? []).map((member) => ({ userId: member.userId, name: memberNameOf(member as GroupMember) }))}
+              members={memberNames}
               disabled={offlineDisabled}
             />
           )}
@@ -452,6 +457,10 @@ export default function GroupDetailPage() {
               })}
             </ul>
           </section>
+
+          {user && isEncrypted && (
+            <GroupAgents groupId={groupId} userId={user.id} members={memberNames} disabled={offlineDisabled} />
+          )}
 
           {/* 招待コード */}
           {isOwner && !isEncrypted && !isCheckingEncryption && (
@@ -546,6 +555,9 @@ export default function GroupDetailPage() {
         <p className="text-gray-600">
           「{group.name}」から退出しますか？
         </p>
+        {user && isEncrypted && (
+          <GroupAgentsLeaveNotice groupId={groupId} userId={user.id} disabled={offlineDisabled} />
+        )}
       </ConfirmSheet>
 
       {/* メンバー削除確認 */}
@@ -566,6 +578,9 @@ export default function GroupDetailPage() {
         <p className="text-gray-600">
           {removeTarget?.name}さんをグループから削除しますか？
         </p>
+        {user && isEncrypted && (
+          <GroupAgentsLeaveNotice groupId={groupId} userId={user.id} disabled={offlineDisabled} />
+        )}
       </ConfirmSheet>
 
       {/* 鍵の渡し方 */}

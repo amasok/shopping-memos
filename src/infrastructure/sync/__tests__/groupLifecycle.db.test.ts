@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto"
 import { eq } from "drizzle-orm"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { createItem, updateItem } from "@/infrastructure/local/catalogRepository"
+import { createItem, createTag, updateItem } from "@/infrastructure/local/catalogRepository"
 import { sealGroupName } from "@/infrastructure/local/rowCipher"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { createNewGroup } from "@/modules/e2ee/application/client/newGroup"
@@ -131,6 +131,31 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの作成・名前の�
     expect((await itemRow(rice.id)).name).toMatch(/^e1\.p/)
     expect(await b.names()).toEqual(["玄米"])
     expect(await b.local.syncQueue.count()).toBe(0)
+  })
+
+  it("消えたグループの、ほかの人のタグとの結び付きは端末にも残らず、残ったタグのまま編集できる（#330）", async () => {
+    const { devices, groupId, key } = await groups.encrypted(2)
+    const [owner, maker] = devices
+    await groups.openApp(maker, key)
+    const a = await apps.open(owner)
+    const ofOwner = await createTag(a.store, { name: "食品", groupId })
+    await a.engine.sync()
+    const b = await apps.open(maker)
+    const own = await createTag(b.store, { name: "米類", groupId })
+    const rice = await createItem(b.store, { name: "米", quantity: 1, tagIds: [ofOwner.id, own.id], groupId })
+    await b.engine.sync()
+    expect((await b.local.items.get(rice.id))?.tagIds).toHaveLength(2)
+
+    await a.caller.identity.deleteGroup({ id: groupId })
+    await b.engine.sync()
+
+    const item = await b.local.items.get(rice.id)
+    expect(item?.tagIds).toEqual([own.id])
+    // 編集の画面は、今のタグも一緒に送る
+    await updateItem(b.store, { id: rice.id, name: "玄米", tagIds: item!.tagIds })
+    await b.engine.sync()
+    expect(await b.local.syncQueue.count()).toBe(0)
+    expect(await b.names()).toEqual(["玄米"])
   })
 
   // Scenario: 消えたグループの行は新しい端末でも読める

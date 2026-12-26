@@ -1,16 +1,18 @@
 import type { OpeningGroupKeys } from "@/infrastructure/local/rowCipher"
 import type { ShoppingMemosDB } from "@/lib/db"
-import { openChain, wipe } from "@/modules/e2ee/application/client/groupChain"
 import { openIdentity, type GroupKeyApi } from "@/modules/e2ee/application/client/groupKeyring"
 import {
   deriveGroupAccessValue,
   fromBase64Url,
   generateDeviceCopyKey,
+  groupKeyOf,
   importGroupValueKey,
   memberProof,
+  openChain,
   openDeviceCopy,
   sealDeviceCopy,
   toBase64Url,
+  wipe,
   wrapForSelf,
   type GroupKey,
   type GroupValueKey,
@@ -40,12 +42,7 @@ interface SavedKey {
   generation: number
 }
 
-const toGroupKey = ({ groupId, keyId, version, raw }: SavedKey): GroupKey => ({
-  groupId,
-  keyId,
-  version,
-  raw: fromBase64Url(raw),
-})
+const toGroupKey = ({ raw, ...ref }: SavedKey): GroupKey => groupKeyOf(ref, fromBase64Url(raw))
 
 /** もうないグループの鍵を写しから開く（個人の行に残った `e1.g` を解くため） */
 export async function openGoneGroupKeys(

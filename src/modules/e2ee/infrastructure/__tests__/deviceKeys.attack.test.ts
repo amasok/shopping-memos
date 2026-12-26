@@ -5,7 +5,7 @@ import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { createDeviceKeys } from "../../application/client/deviceKeys"
 import type { OpenedKeys } from "../../application/client/keyOperations"
 import { keyVault } from "../../application/client/keyVault"
-import { generateDataKey, importAesKey } from "../../domain/crypto"
+import { generateAccountKey, generateDataKey, importAesKey } from "../../domain/crypto"
 import { isUnlockExpired, TOUCH_INTERVAL_MS, UNLOCK_TTL_MS, type KeySetCopy } from "../../domain/deviceKey"
 import { deviceKeyStore } from "../deviceKeyStore"
 
@@ -18,7 +18,7 @@ let clock = START
 let keys = createDeviceKeys(deviceKeyStore, () => clock)
 
 async function opened(generation = 1): Promise<OpenedKeys> {
-  return { generation, accountKey: new Uint8Array(32).fill(7), dataKey: await importAesKey(generateDataKey()) }
+  return { generation, accountKey: generateAccountKey(), dataKey: await importAesKey(generateDataKey()) }
 }
 const hold = async (method: "prf" | "persistent" = "prf", generation = 1) => {
   await keys.hold(USER, await opened(generation), method, keyVault.epoch(USER))

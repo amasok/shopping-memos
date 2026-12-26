@@ -1,4 +1,4 @@
-import { eq, and, gt, inArray, lt, or, sql } from "drizzle-orm"
+import { eq, and, gt, inArray, isNull, lt, notExists, or, sql } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { isUniqueViolation } from "@/infrastructure/db/errors"
 import {
@@ -6,6 +6,7 @@ import {
   groupMembers,
   inviteCodeAttempts,
   items,
+  itemTags,
   listItems,
   shoppingLists,
   tags,
@@ -17,6 +18,7 @@ import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRep
 import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember, releaseGroupRows, type ReleaseOptions } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { noticeAgentsOnLeave } from "@/modules/e2ee/infrastructure/groupAgents"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import { rejectEncryptedColumns } from "@/modules/sync/application/e2eeRules"
@@ -85,6 +87,20 @@ async function releasePlainRows(tx: DbTransaction, id: string): Promise<void> {
 }
 
 /**
+ * 個人のものになった商品から、同じ人の個人のタグでないものとの結び付きを外す（#330。残すと、商品の編集が断られる）。
+ * 持ち主が決まった後に呼ぶ。商品の updated_at は個人の行にしたときに進んでいるので、端末にも次の pull で届く
+ */
+async function unlinkForeignTags(tx: DbTransaction, itemIds: string[]): Promise<void> {
+  if (itemIds.length === 0) return
+  const ownTag = tx
+    .select({ id: tags.id })
+    .from(tags)
+    .innerJoin(items, eq(items.userId, tags.userId))
+    .where(and(eq(tags.id, itemTags.tagId), eq(items.id, itemTags.itemId), isNull(tags.groupId)))
+  await tx.delete(itemTags).where(and(inArray(itemTags.itemId, itemIds), notExists(ownTag)))
+}
+
+/**
  * グループの行を個人の行にして、グループを消す。グループの削除と、退会の実行（#360）で使う。
  * メンバー・行の持ち主の鍵の組（ID の順）とグループの行（FOR UPDATE）は、呼ぶ側がロックしておく
  * @param ownerId 切り替えの始まったグループで、ほかに受け取る人のいない行を受け取る人
@@ -95,12 +111,14 @@ export async function releaseAndDeleteGroup(
   ownerId: string | null,
   options: ReleaseOptions
 ): Promise<void> {
+  const groupItems = await tx.select({ id: items.id }).from(items).where(eq(items.groupId, group.id))
   if (group.encryptionStartedAt) {
     if (!ownerId) throw new Error("オーナーのいないグループは削除できません")
     await releaseGroupRows(tx, group, ownerId, options)
   } else {
     await releasePlainRows(tx, group.id)
   }
+  await unlinkForeignTags(tx, groupItems.map((item) => item.id))
   // 鍵と包みは、残った行を読むために残す（e2ee_group_keys.group_id は外部キーでない）
   await tx.delete(groups).where(eq(groups.id, group.id))
 }
@@ -379,7 +397,10 @@ export class DrizzleGroupRepository implements GroupRepository {
       // メンバーでない人の ID も、ここまで来る。知っている ID の他人に、お知らせを送りつけさせない（#376）
       if (state?.encryptionStartedAt) {
         const memberIds = await readMemberIds(tx, groupId)
-        if (memberIds.includes(userId)) await notifyRemoved()
+        if (memberIds.includes(userId)) {
+          await notifyRemoved()
+          await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: removedBy }, now)
+        }
         await expelMember(tx, state, memberIds, userId, now)
         return
       }

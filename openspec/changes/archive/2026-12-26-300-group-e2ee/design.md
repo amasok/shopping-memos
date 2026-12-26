@@ -1,6 +1,6 @@
 # Design: グループのデータの E2EE（#300）
 
-今あるグループの切り替えと同期の受け付けは `design-migration.md`、招待は `design-invite.md`。値の形・包み・AAD・端末の鍵の期限は、#299 の設計（`openspec/changes/299-personal-e2ee/design.md`）を土台にする。
+今あるグループの切り替えと同期の受け付けは `design-migration.md`、招待は `design-invite.md`。値の形・包み・AAD・端末の鍵の期限は、#299 の設計（`openspec/changes/archive/2026-12-26-299-personal-e2ee/design.md`）を土台にする。
 
 ## 言葉
 

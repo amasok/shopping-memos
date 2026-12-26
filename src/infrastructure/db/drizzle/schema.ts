@@ -315,8 +315,10 @@ export const accountDeletions = pgTable(
  * - kind: notificationKinds.ts の種類。種類を足すたびに制約を作り直さないように、CHECK は付けない
  * - groupId: グループに関わらない種類と、相手がまだ ID を知らない種類では空文字。消えたグループの知らせも残すので、外部キーは付けない
  * - itemCount: 外部のエージェントの操作の件数（#433）。ほかの種類と、列を足す前の行では空
+ * - details: エージェントがグループの商品を操作したお知らせ（#428）だけが持つ、人ごとの内訳（agentActivity.ts の AgentActivity の配列）。
+ *   操作した人の ID と件数と、グループの鍵で暗号化した（`e1.g`）、消した商品の名前。サーバーの鍵の層（`s1.`）は重ねない
  * - createdAt: ミリ秒まで。端末が受け取った値と同じかを、「見た」にするときに比べる
- * グループ・人・商品の名前、メールアドレス、相手の ID は入れない
+ * グループ・人・商品の名前、メールアドレスは入れない。相手の ID は、details のほかには入れない
  */
 export const notifications = pgTable(
   "notifications",
@@ -328,6 +330,7 @@ export const notifications = pgTable(
     kind: text("kind").notNull(),
     groupId: text("group_id").default("").notNull(),
     itemCount: integer("item_count"),
+    details: jsonb("details"),
     createdAt: timestamp("created_at", { precision: 3 }).notNull(),
     readAt: timestamp("read_at", { precision: 3 }),
   },
@@ -366,6 +369,11 @@ export const groups = pgTable(
     migratedAt: timestamp("migrated_at"),
     // メンバーが抜けて、鍵の入れ替えを待っている
     rotationNeededAt: timestamp("rotation_needed_at"),
+    // 外部のエージェントに使わせる設定（#428）。オーナーがオンにした時刻で、NULL ならオフ。使えるのは、
+    // 今いるメンバーの全員が許可している（group_members.agents_allowed_at）ときだけ
+    agentsRequestedAt: timestamp("agents_requested_at"),
+    // オーナーが、エージェントに商品の削除も許した時刻。NULL ならオフ
+    agentsDeleteAllowedAt: timestamp("agents_delete_allowed_at"),
   },
   (table) => [uniqueIndex("groups_invite_code_idx").on(table.inviteCode)]
 )
@@ -386,6 +394,8 @@ export const groupMembers = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").notNull().default("member"), // 'owner' | 'member'
     joinedAt: timestamp("joined_at").defaultNow().notNull(),
+    // この人が、外部のエージェントに使わせることを許可した時刻（#428）。抜けると行と一緒に消える
+    agentsAllowedAt: timestamp("agents_allowed_at"),
   },
   (table) => [uniqueIndex("group_members_group_user_idx").on(table.groupId, table.userId)]
 )
@@ -655,7 +665,7 @@ export const dormantPurgeNotices = pgTable(
  * - proofHash: 秘密から導いた「証しの値」の SHA-256
  * - wrappedDataKey: 秘密から導いた鍵で包んだ、個人のデータの鍵（`w1.`）。期限が切れたら NULL にする
  * - keyGeneration: 包んだときの個人の鍵の世代
- * - scopes: 許す操作（read・write・delete）
+ * - scopes: 許すこと（read・write・delete・groups）
  * - environment: 発行した環境（VERCEL_ENV。なければ local）。本番の写しの DB を使う Preview で、本番のトークンを使わせないため
  * 取り消しと鍵の作り直しでは、行ごとすぐ消す
  */
@@ -813,6 +823,7 @@ export const groupEmailInvites = pgTable(
 /**
  * 参加（join）と、鍵の渡し直し（rekey）の申し込み。グループと利用者の組に 1 つ
  * - publicKey: 申し込んだときの公開鍵。承認するときに、今の登録と同じことを確かめる
+ * - agentsAcknowledged: 参加を申し込むときに、外部のエージェントを使うグループだと見せたか（#428）
  */
 export const groupJoinRequests = pgTable(
   "group_join_requests",
@@ -826,6 +837,7 @@ export const groupJoinRequests = pgTable(
     kind: text("kind").notNull(),
     publicKey: text("public_key").notNull(),
     requestedAt: timestamp("requested_at").defaultNow().notNull(),
+    agentsAcknowledged: boolean("agents_acknowledged").default(false).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.groupId, table.userId] }),

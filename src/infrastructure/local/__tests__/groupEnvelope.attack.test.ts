@@ -3,8 +3,9 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { sealRecord, UNREADABLE_TEXT } from "@/modules/e2ee/application/client/recordCipher"
-import { encryptValue, generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { encryptValue, generateDataKey, importAesKey, type GroupDataKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { isPersonalEnvelope } from "@/shared/schemas/e2ee"
+import { forceKind } from "@/test/forceKind"
 import { sealQueue } from "../../sync/personalValues"
 import { createItem, updateItem } from "../catalogRepository"
 import { createClock } from "../clock"
@@ -34,7 +35,7 @@ beforeEach(async () => {
   database = new ShoppingMemosDB(`group-envelope-${crypto.randomUUID()}`)
   key = { version: 1, key: await importAesKey(generateDataKey()) }
   // 個人の鍵と同じ中身の鍵で作る（範囲の確かめがなければ解けてしまう形）
-  groupValue = await encryptValue({ keyId: KEY_ID, key: key.key }, { table: "items", column: "name", rowId: ITEM }, "秘密")
+  groupValue = await encryptValue({ keyId: KEY_ID, key: forceKind<GroupDataKey>(key.key) }, { table: "items", column: "name", rowId: ITEM }, "秘密")
 })
 afterEach(async () => {
   await database.delete()

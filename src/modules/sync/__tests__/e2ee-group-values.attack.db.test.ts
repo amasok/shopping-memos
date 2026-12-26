@@ -99,25 +99,27 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
       await expectNoGroupValue(user)
     })
 
-    it.each(["個人", "グループ"])("sync.merge は、%sのどの種類の値にも e1.g を入れない", async (scope) => {
+    it.each(["個人", "グループ"])("sync.merge は、%sのリストがあっても、どの種類の値にも e1.g を入れない", async (scope) => {
       const user = await fixture.user(state)
-      const groupId = scope === "グループ" ? await fixture.group(user) : undefined
-      const name = state === "migrated" && !groupId ? e1() : "牛乳"
-      const own = await fixture.rows(user, groupId ?? null, name)
+      const groupId = scope === "グループ" ? await fixture.group(user) : null
+      // 商品・タグ・リストは個人の行になり、リストの商品・履歴は、指しているリストのスコープで決まる
+      const personalName = state === "migrated" ? e1() : "牛乳"
+      const name = groupId ? "牛乳" : personalName
+      const own = await fixture.rows(user, groupId, name)
       const base = { quantity: 1, tagIds: [], createdAt: NOW }
       const id = () => crypto.randomUUID()
       const list = { status: "completed" as const, createdAt: NOW }
       const data = {
-        items: [{ ...base, id: id(), name: G }, { ...base, id: id(), name, memo: G }],
+        items: [{ ...base, id: id(), name: G }, { ...base, id: id(), name: personalName, memo: G }],
         tags: [{ id: id(), name: G, createdAt: NOW }],
-        lists: [{ ...list, id: id(), name: G }, { ...list, id: id(), name, location: G }],
+        lists: [{ ...list, id: id(), name: G }, { ...list, id: id(), name: personalName, location: G }],
         listItems: [
           { ...base, id: id(), listId: own.list, name: G, checked: false },
           { ...base, id: id(), listId: own.list, name, memo: G, checked: false },
         ],
         history: [{ id: id(), listId: own.list, location: G, purchasedAt: NOW }],
       }
-      const result = await mergeService.merge(user, data, groupId, 3)
+      const result = await mergeService.merge(user, data, undefined, 3)
       expect(result.fatal).toBe(false)
       expect(result.mergedCounts).toEqual({ items: 0, tags: 0, lists: 0, listItems: 0, history: 0 })
       expect(result.failedCount).toBe(8)

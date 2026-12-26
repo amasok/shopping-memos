@@ -4,7 +4,7 @@ import { sealNameOf } from "@/modules/e2ee/application/client/groupHandover"
 import { GroupKeyWaitingError, type GroupKeyView } from "@/modules/e2ee/application/client/groupKeyring"
 import { hideEncrypted } from "@/modules/e2ee/application/client/recordCipher"
 import { readableText } from "@/modules/e2ee/application/client/readableText"
-import { encryptValue, type GroupValueKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { encryptValue, type GroupValueKey, type PlainText, type SealedValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_COLUMNS, UNREADABLE_TEXT, type E2eeCell, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import { E1_PREFIX, isPersonalEnvelope, parseE1Envelope } from "@/shared/schemas/e2ee"
 
@@ -68,9 +68,9 @@ interface OpenJob {
   value: string
 }
 
-const openedValues = new WeakMap<CryptoKey, Map<string, string>>()
+const openedValues = new WeakMap<CellKey["key"], Map<string, PlainText>>()
 
-function openedOf({ key }: CellKey): Map<string, string> {
+function openedOf({ key }: CellKey): Map<string, PlainText> {
   let values = openedValues.get(key)
   if (!values) {
     values = new Map()
@@ -285,7 +285,7 @@ const MAX_ATTEMPTS = 50
 export class WritePlan {
   private personalKey: ValueKey | null = null
   /** 鍵ごとの、暗号化した値 */
-  private readonly sealed = new Map<CryptoKey, Map<string, string>>()
+  private readonly sealed = new Map<CellKey["key"], Map<string, SealedValue>>()
   private openJobs: OpenJob[] = []
   private sealJobs: SealJob[] = []
   private readonly ids: string[] = []
@@ -360,7 +360,7 @@ export class WritePlan {
     await Promise.all(
       sealJobs.map(async ({ key, cell, value }) => {
         const sealed = await encryptValue(key, cell, value)
-        const values = this.sealed.get(key.key) ?? new Map<string, string>()
+        const values = this.sealed.get(key.key) ?? new Map<string, SealedValue>()
         this.sealed.set(key.key, values.set(memoKey(cell, value), sealed))
       })
     )

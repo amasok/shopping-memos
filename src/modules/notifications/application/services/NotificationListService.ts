@@ -1,3 +1,4 @@
+import type { AgentActivity } from "../../domain/agentActivity"
 import { needsAction, type ActionNotificationKind, type NotificationKind } from "../../domain/notificationKinds"
 import type { NotificationRepository, NoticeSubject } from "../../domain/repositories/NotificationRepository"
 
@@ -11,6 +12,8 @@ export interface NoticeView {
   groupId: string | null
   /** 外部のエージェントの操作の件数。ほかの種類と、数を持たない前の行では null */
   itemCount: number | null
+  /** グループの商品への、エージェントの操作の、人ごとの内訳（#428）。消した商品の名前は、端末がグループの鍵で開く */
+  activities: AgentActivity[] | null
   createdAt: Date
   readAt: Date | null
   /** 本人の対応が要る種類で、もう対応できるものがない */
@@ -25,6 +28,8 @@ export interface PendingActions {
   hasInvite(userId: string, now: Date): Promise<boolean>
   /** ほかの人の退会で、今も読めなくなりうるグループ */
   keyLossGroupIds(userId: string, groupIds: readonly string[]): Promise<ReadonlySet<string>>
+  /** 外部のエージェントの設定がオンで、自分がまだ許可していないグループ（#428） */
+  unansweredAgentGroupIds(userId: string, groupIds: readonly string[]): Promise<ReadonlySet<string>>
 }
 
 export class NotificationListService {
@@ -52,10 +57,11 @@ export class NotificationListService {
       ...new Set(subjects.filter(({ kind }) => kinds.some((each) => each === kind)).map(({ groupId }) => groupId)),
     ]
     const hasInviteNotice = groupsOf("invite_received").length > 0
-    const [requests, hasInvite, keyLossGroupIds] = await Promise.all([
+    const [requests, hasInvite, keyLossGroupIds, unansweredAgentGroupIds] = await Promise.all([
       pending.requests(userId, groupsOf("join_requested", "rekey_requested"), now),
       hasInviteNotice ? pending.hasInvite(userId, now) : false,
       pending.keyLossGroupIds(userId, groupsOf("group_key_loss")),
+      pending.unansweredAgentGroupIds(userId, groupsOf("group_agents_requested")),
     ])
     const hasRequest = (groupId: string, kind: "join" | "rekey") =>
       requests.some((request) => request.groupId === groupId && request.kind === kind)
@@ -69,6 +75,8 @@ export class NotificationListService {
           return hasInvite
         case "group_key_loss":
           return keyLossGroupIds.has(groupId)
+        case "group_agents_requested":
+          return unansweredAgentGroupIds.has(groupId)
       }
     }
   }

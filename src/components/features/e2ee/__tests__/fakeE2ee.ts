@@ -109,6 +109,13 @@ export const server = {
       openQr: vi.fn<GroupInvitesApi["openQr"]>(),
       joinByQr: vi.fn<GroupInvitesApi["joinByQr"]>(),
     },
+    groupAgents: {
+      get: vi.fn<E2eeApi["groupAgents"]["get"]>(),
+      enable: vi.fn<E2eeApi["groupAgents"]["enable"]>(),
+      allow: vi.fn<E2eeApi["groupAgents"]["allow"]>(),
+      disable: vi.fn<E2eeApi["groupAgents"]["disable"]>(),
+      setDelete: vi.fn<E2eeApi["groupAgents"]["setDelete"]>(),
+    },
   },
   /** 登録してある公開鍵の組 */
   get identity() {

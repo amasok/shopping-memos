@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { DepartedUserError, describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
@@ -24,7 +24,8 @@ import {
   assertGroupClientVersion,
   rejectEncryptedColumns,
 } from "../e2eeRules"
-import { MergeTimedOutError } from "../errors"
+import { MergeTimedOutError, SyncWriteTimedOutError } from "../errors"
+import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "../../infrastructure/syncWriteWindow"
 import { CREATED_FIELDS } from "../pushPatches"
 import {
   items,
@@ -72,21 +73,6 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 type SavepointResult = { ok: true } | { ok: false; error: DbErrorKind }
 
-/**
- * 取り込みの時間の上限（#404）。sync.pull は 60 秒より前に始まった書き込みを確定済みと見なすので、それを超えて確定させない。
- * 確かめてから COMMIT が届くまでに止まっても、idleMs で接続ごと取り消され、合わせて 60 秒より短い
- */
-export interface MergeTimeLimits {
-  /** トランザクションが始まってから、確定してよい長さ */
-  totalMs: number
-  /** 1 つの SQL の長さ */
-  statementMs: number
-  /** 次の SQL を待つ長さ */
-  idleMs: number
-}
-
-const MERGE_TIME_LIMITS: MergeTimeLimits = { totalMs: 45_000, statementMs: 30_000, idleMs: 10_000 }
-
 /** statement_timeout で SQL が止められた（query_canceled） */
 const isStatementTimeout = (error: unknown) => describeDbError(error).code === "57014"
 
@@ -122,35 +108,19 @@ function logMergeFailure(label: string, error: DbErrorKind) {
  */
 export class DataMergeService {
   /** @param limits 時間の上限（テストで差し込む） */
-  constructor(private readonly limits: MergeTimeLimits = MERGE_TIME_LIMITS) {}
-
-  /** 1 つの SQL と、次の SQL を待つ長さの上限を、このトランザクションだけに付ける */
-  private async setTimeouts(tx: Tx): Promise<void> {
-    const { statementMs, idleMs } = this.limits
-    await tx.execute(
-      sql`SELECT set_config('statement_timeout', ${`${statementMs}ms`}, true), set_config('idle_in_transaction_session_timeout', ${`${idleMs}ms`}, true)`
-    )
-  }
-
-  /** 始まってから上限を超えていたら投げる（now() はトランザクションの開始時刻で、行の updated_at と同じ） */
-  private async assertWithinTime(tx: Tx): Promise<void> {
-    const [row] = await tx.execute<{ elapsedMs: number }>(
-      sql`SELECT (extract(epoch FROM clock_timestamp() - now()) * 1000)::float8 AS "elapsedMs"`
-    )
-    if (!(row.elapsedMs <= this.limits.totalMs)) throw new MergeTimedOutError()
-  }
+  constructor(private readonly limits: SyncWriteLimits = SYNC_WRITE_LIMITS) {}
 
   /**
-   * ローカルデータをサーバーにマージ
+   * ローカルデータをサーバーにマージする。タグ・アイテム・リストは、いつも利用者の個人のデータとして作る
    * @param userId ログインユーザーID
    * @param data ローカルデータ
-   * @param targetGroupId マージ先のグループID（省略時は個人のデータ）
+   * @param _reserved 使わない（前は取り込み先のグループの ID だった）。渡せるのは undefined だけ
    * @param protocolVersion 端末の同期の版。暗号化したグループに入った利用者の版 3 なら ClientTooOldError（#300）
    */
   async merge(
     userId: string,
     data: MergeData,
-    targetGroupId?: string,
+    _reserved?: undefined,
     protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION
   ): Promise<MergeResult> {
     const errors: string[] = []
@@ -168,10 +138,6 @@ export class DataMergeService {
       history: 0,
     }
 
-    // マージ先グループを決定
-    // targetGroupIdが指定されていなければ個人アイテムとして扱う（groupId = undefined）
-    const groupId = targetGroupId
-
     const now = new Date()
 
     // 今回のマージで作成したタグID（アイテムへのタグ付けで常に許可）
@@ -182,7 +148,7 @@ export class DataMergeService {
 
     // 利用者の鍵の組（トランザクションの最初にロックして読む。#299）
     let keySet: KeySet | null = null
-    // 書き込み先のグループの状態（鍵の組の後にロックして読む。#300）
+    // リストの商品・履歴が指す、既存のリストのグループの状態（鍵の組の後にロックして読む。#300）
     let groupStates: Map<string, GroupEncryption> = new Map()
 
     /** ロックしたグループの状態。個人のデータなら null。行のグループが途中で替わった（ロックしていない）なら undefined */
@@ -192,7 +158,7 @@ export class DataMergeService {
     // 書き込めるリスト（今回作成したリスト、または自分がアクセスできる既存リストのみ）のスコープ。書き込めなければ null
     const writableListScope = async (executor: DbExecutor, listId: string): Promise<OwnerScope | null> => {
       if (mergedListIds.has(listId)) {
-        return { userId, groupId: groupId ?? null }
+        return { userId, groupId: null }
       }
       const scope = await findListScope(executor, listId)
       if (scope === null || !(await canAccessScope(executor, scope, userId))) return null
@@ -218,7 +184,7 @@ export class DataMergeService {
       try {
         // 取り込んだ後にサーバーで削除したものも「取り込み済み」とする（送り直しで復活させない。#144）
         const scope = await findEntityScope(executor, entity, id, { includeDeleted: true })
-        return scope !== null && scope.userId === userId && (scope.groupId ?? undefined) === groupId
+        return scope !== null && scope.userId === userId && scope.groupId === null
       } catch (error) {
         if (isStatementTimeout(error)) throw error
         return false
@@ -281,7 +247,6 @@ export class DataMergeService {
           id,
           name: tag.name,
           userId, // 作成者を設定
-          groupId,
           createdAt: tag.createdAt,
           // updated_at は DB の既定値（now()）にする（#62 O3b）
           fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.tag),
@@ -294,7 +259,7 @@ export class DataMergeService {
           entity: "tag",
           entityId: id,
           operation: "create",
-          payload: payloadToLog(groupId, { ...tag, id, groupId }),
+          payload: JSON.stringify({ ...tag, id }),
           createdAt: now,
         })
       })
@@ -324,25 +289,19 @@ export class DataMergeService {
 
     // トランザクションでまとめて実行
     try {
-      await db.transaction(async (tx) => {
-        await this.setTimeouts(tx)
+      await db.transaction((tx) => withinSyncWriteWindow(tx, async () => {
         // 同じ利用者の書き込みと移行済みの判定を順に並べる（sync.push と同じ）
         keySet = await lockKeySetForWrite(tx, userId)
         assertClientVersion(keySet, protocolVersion)
         // 切り替えの完了・鍵の入れ替えと並べる（sync.push と同じ順。#300）
         const listIds = [...data.listItems, ...data.history].map((entry) => entry.listId)
-        groupStates = await lockGroupsForWrite(tx, [
-          ...(groupId ? [groupId] : []),
-          ...(await findListGroupIds(tx, [...new Set(listIds)])),
-        ])
-        const targetGroup = lockedGroup(groupId)
-        if (targetGroup) assertGroupClientVersion(targetGroup, protocolVersion)
+        groupStates = await lockGroupsForWrite(tx, await findListGroupIds(tx, [...new Set(listIds)]))
 
         // 1. タグをマージ（アイテムより先に）
         // 名前ではまとめない。同じ名前の自分のタグへの付け替えは、端末が送る前にする（planGuestTagMerge。#298）
         for (const [index, tag] of data.tags.entries()) {
           const label = `タグ ${tag.id}`
-          const target = { entity: "tag" as const, id: tag.id, groupId, row: tag }
+          const target = { entity: "tag" as const, id: tag.id, groupId: null, row: tag }
           if (await isDenied(tx, target, { entity: "tags", index }, label)) continue
           const result = await insertTag(tx, tag, tag.id)
           if (result.ok) {
@@ -378,7 +337,7 @@ export class DataMergeService {
           // ID を付け替えたタグを参照していれば、付け替え後の ID にする
           const itemTagIds = item.tagIds.map(resolveTagId)
           const label = `アイテム ${item.id}`
-          const target = { entity: "item" as const, id: item.id, groupId, row: item }
+          const target = { entity: "item" as const, id: item.id, groupId: null, row: item }
           if (await isDenied(tx, target, { entity: "items", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(items).values({
@@ -387,7 +346,6 @@ export class DataMergeService {
               quantity: item.quantity,
               memo: item.memo ?? null,
               userId, // 作成者を設定
-              groupId,
               purchasedAt: item.purchasedAt ?? null,
               createdAt: item.createdAt,
               fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.item),
@@ -397,7 +355,7 @@ export class DataMergeService {
             // 今回作成したタグ、またはアイテムと同じスコープの既存タグのみ関連付ける
             const allowedTagIds: string[] = []
             for (const tagId of itemTagIds) {
-              const allowed = await areTagsInScope([tagId], { userId, groupId }, {
+              const allowed = await areTagsInScope([tagId], { userId, groupId: null }, {
                 executor: sp,
                 allowedTagIds: mergedTagIds,
               })
@@ -424,7 +382,7 @@ export class DataMergeService {
               entity: "item",
               entityId: item.id,
               operation: "create",
-              payload: payloadToLog(groupId, { ...item, tagIds: itemTagIds, groupId }),
+              payload: JSON.stringify({ ...item, tagIds: itemTagIds }),
               createdAt: now,
             })
           })
@@ -445,7 +403,7 @@ export class DataMergeService {
         // 3. リストをマージ
         for (const [index, list] of data.lists.entries()) {
           const label = `リスト ${list.id}`
-          const target = { entity: "list" as const, id: list.id, groupId, row: list }
+          const target = { entity: "list" as const, id: list.id, groupId: null, row: list }
           if (await isDenied(tx, target, { entity: "lists", index }, label)) continue
           const result = await inSavepoint(tx, async (sp) => {
             await sp.insert(shoppingLists).values({
@@ -453,7 +411,6 @@ export class DataMergeService {
               name: list.name,
               status: list.status,
               userId, // 作成者を設定
-              groupId,
               createdAt: list.createdAt,
               completedAt: list.completedAt ?? null,
               purchasedAt: list.purchasedAt ?? null,
@@ -467,7 +424,7 @@ export class DataMergeService {
               entity: "list",
               entityId: list.id,
               operation: "create",
-              payload: payloadToLog(groupId, { ...list, groupId }),
+              payload: JSON.stringify(list),
               createdAt: now,
             })
           })
@@ -515,7 +472,6 @@ export class DataMergeService {
               memo: listItem.memo ?? null,
               tagIds: listItemTagIds,
               userId, // 作成者を設定
-              groupId,
               checked: listItem.checked,
               createdAt: listItem.createdAt,
               fieldModifiedAt: createdFieldTimes(CREATED_FIELDS.listItem),
@@ -527,7 +483,7 @@ export class DataMergeService {
               entity: "listItem",
               entityId: listItem.id,
               operation: "create",
-              payload: payloadToLog(scope.groupId, { ...listItem, tagIds: listItemTagIds, groupId }),
+              payload: payloadToLog(scope.groupId, { ...listItem, tagIds: listItemTagIds }),
               createdAt: now,
             })
           })
@@ -589,7 +545,6 @@ export class DataMergeService {
                 id: history.listId,
                 purchasedAt: history.purchasedAt,
                 location: history.location,
-                groupId,
               }),
               createdAt: now,
             })
@@ -604,10 +559,7 @@ export class DataMergeService {
             recordFailure({ entity: "history", index }, `履歴のマージに失敗`)
           }
         }
-
-        // 確定の直前に確かめる。この後に SQL を足さない（#404）
-        await this.assertWithinTime(tx)
-      })
+      }, this.limits))
 
       return {
         success: errors.length === 0,
@@ -621,10 +573,10 @@ export class DataMergeService {
       }
     } catch (error) {
       if (error instanceof ClientTooOldError || error instanceof DepartedUserError) throw error
-      if (error instanceof MergeTimedOutError || isStatementTimeout(error)) {
+      if (error instanceof SyncWriteTimedOutError || isStatementTimeout(error)) {
         const count = Object.values(data).reduce((sum, records) => sum + records.length, 0)
         console.error(`[DataMerge] 時間の上限を超えたので取り消した (${count} 件)`)
-        throw error instanceof MergeTimedOutError ? error : new MergeTimedOutError()
+        throw new MergeTimedOutError()
       }
       // トランザクションごとロールバックされ、何も取り込まれていない
       return {

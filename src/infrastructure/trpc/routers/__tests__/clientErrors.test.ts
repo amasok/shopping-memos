@@ -69,6 +69,9 @@ const E2EE_CODES: Record<keyof typeof E2EE_ERRORS, string> = {
   groupQrInvalid: "BAD_REQUEST",
   groupLastKeyHolder: "PRECONDITION_FAILED",
   groupDeleteLosesData: "PRECONDITION_FAILED",
+  groupNotMigrated: "PRECONDITION_FAILED",
+  groupAgentsOff: "PRECONDITION_FAILED",
+  agentsServerOff: "PRECONDITION_FAILED",
 }
 
 const G = "22222222-2222-4222-8222-222222222222"

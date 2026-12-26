@@ -9,7 +9,9 @@ import {
   generateQrSecret,
   hashSecretValue,
   importGroupValueKey,
+  openChain,
   openQrWrap,
+  wipe,
   wrapForQr,
   type Bytes,
   type GroupKeyRef,
@@ -17,7 +19,6 @@ import {
   type ValueKey,
 } from "../../domain/crypto"
 import { UNREADABLE_TEXT } from "../../domain/encryptedColumns"
-import { openChain, wipe } from "./groupChain"
 import { ownHandover } from "./groupHandover"
 import { GroupKeyWaitingError, type GroupKeyring } from "./groupKeyring"
 
@@ -70,14 +71,18 @@ interface OpenedQr {
   keyId: string
   wrapped: string
   chain: { keyId: string; version: number; previousWrapped: string | null }[]
+  /** 外部のエージェントを使うグループか（#428）。前の版のサーバーは返さない */
+  agentsOn?: boolean
 }
 
 export interface ScannedGroup {
   groupId: string
   /** 解いたグループの名前。解けなければ「（読めない値）」 */
   name: string
-  /** 参加する */
-  join(): Promise<void>
+  /** 外部のエージェントを使うグループか（#428）。参加の前に、渡るものを見せる */
+  agentsOn: boolean
+  /** 参加する。agentsAcknowledged は、外部のエージェントを使うグループだと本人に見せたか */
+  join(options?: { agentsAcknowledged?: boolean }): Promise<void>
 }
 
 /** グループの名前を解く。前の版の鍵で書かれていることもあるので、鎖をたどる */
@@ -127,7 +132,11 @@ export async function openScannedQr(
       return {
         groupId: qr.groupId,
         name: await readGroupName(qr, ref, own, userId, self.selfWrapped),
-        join: async () => void (await api.joinByQr({ lookupValue, identityProof: identity.proof, ...self })),
+        agentsOn: qr.agentsOn === true,
+        join: async ({ agentsAcknowledged = false } = {}) => {
+          const mark = agentsAcknowledged ? { agentsAcknowledged } : {}
+          await api.joinByQr({ lookupValue, identityProof: identity.proof, ...self, ...mark })
+        },
       }
     } finally {
       wipe([key])

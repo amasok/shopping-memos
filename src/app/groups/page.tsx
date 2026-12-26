@@ -29,6 +29,9 @@ const GroupQrScanner = dynamic(
 /** オフラインで押せない作成・参加に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
 
+/** 参加のシートで畳んである、招待コードの入力欄の id */
+const JOIN_CODE_FORM_ID = "group-join-code-form"
+
 export default function GroupsPage() {
   const { user, isLoading: authLoading } = useAuth()
   const { showError, showToast } = useToast()
@@ -40,6 +43,7 @@ export default function GroupsPage() {
   const [isCreating, setIsCreating] = useState(false)
   const [isJoinSheetOpen, setIsJoinSheetOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState("")
+  const [isCodeOpen, setIsCodeOpen] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
   const [isJoining, setIsJoining] = useState(false)
   const [joinError, setJoinError] = useState<string | null>(null)
@@ -161,6 +165,7 @@ export default function GroupsPage() {
               className="flex-1"
               onClick={() => {
                 setIsScanning(false)
+                setIsCodeOpen(false)
                 setIsJoinSheetOpen(true)
               }}
               disabled={onlineOnly.disabled}
@@ -245,48 +250,68 @@ export default function GroupsPage() {
           )
         ) : (
           <>
-            <form onSubmit={handleJoinGroup} className="space-y-6">
-              <div>
-                <Input
-                  label="招待コード"
-                  name="inviteCode"
-                  value={inviteCode}
-                  onChange={(e) => {
-                    setInviteCode(e.target.value.toUpperCase())
-                    setJoinError(null)
-                  }}
-                  placeholder="例: ABCD2345"
-                  autoFocus
-                  maxLength={8}
-                  data-testid="group-join-code-input"
+            <Button
+              className="w-full"
+              disabled={isJoining || onlineOnly.disabled}
+              onClick={() => setIsScanning(true)}
+              data-testid="group-qr-scan-button"
+            >
+              <ScanQrCode className="mr-2 h-5 w-5" aria-hidden="true" />
+              QR コードを読み取る
+            </Button>
+            <p className="mt-2 text-sm text-gray-500">
+              招待する人のグループの画面に出した QR コードを読み取ります。メールで招待されたときは、「グループ管理」の画面に届いた招待から参加できます
+            </p>
+            {/* コードで入れるのは、暗号化していないグループだけ（#300）。コードの仕組みごと消すのは #438 */}
+            <div className="mt-6 border-t border-gray-200 pt-2">
+              <button
+                type="button"
+                className="flex min-h-11 w-full items-center justify-between text-sm font-medium text-gray-700"
+                aria-expanded={isCodeOpen}
+                aria-controls={isCodeOpen ? JOIN_CODE_FORM_ID : undefined}
+                disabled={isJoining}
+                onClick={() => setIsCodeOpen((open) => !open)}
+                data-testid="group-join-code-toggle"
+              >
+                招待コードをお持ちの方
+                <ChevronRight
+                  className={cn("h-5 w-5 text-gray-400 transition-transform", isCodeOpen && "rotate-90")}
+                  aria-hidden="true"
                 />
-                <p className="mt-2 text-sm text-gray-500">
-                  グループの管理者から共有されたコード（8文字）を入力してください
-                </p>
-                {joinError && (
-                  <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
-                )}
-              </div>
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
-                data-testid="group-join-submit"
-              >
-                {isJoining ? "参加中..." : "参加"}
-              </Button>
-            </form>
-            <div className="mt-6 border-t border-gray-200 pt-4">
-              <Button
-                variant="secondary"
-                className="w-full"
-                disabled={isJoining || onlineOnly.disabled}
-                onClick={() => setIsScanning(true)}
-                data-testid="group-qr-scan-button"
-              >
-                <ScanQrCode className="mr-2 h-5 w-5" aria-hidden="true" />
-                QR コードを読み取る
-              </Button>
+              </button>
+              {/* hidden で隠すと、シートの Tab の閉じ込めが見えない欄を端とみなすので、畳んでいる間は描かない */}
+              {isCodeOpen && (
+                <form id={JOIN_CODE_FORM_ID} onSubmit={handleJoinGroup} className="mt-2 space-y-6">
+                  <div>
+                    <Input
+                      label="招待コード"
+                      name="inviteCode"
+                      value={inviteCode}
+                      onChange={(e) => {
+                        setInviteCode(e.target.value.toUpperCase())
+                        setJoinError(null)
+                      }}
+                      placeholder="例: ABCD2345"
+                      maxLength={8}
+                      data-testid="group-join-code-input"
+                    />
+                    <p className="mt-2 text-sm text-gray-500">
+                      グループの管理者から共有されたコード（8文字）を入力してください
+                    </p>
+                    {joinError && (
+                      <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
+                    )}
+                  </div>
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
+                    data-testid="group-join-submit"
+                  >
+                    {isJoining ? "参加中..." : "参加"}
+                  </Button>
+                </form>
+              )}
             </div>
           </>
         )}

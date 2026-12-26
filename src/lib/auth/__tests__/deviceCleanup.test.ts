@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { GUEST_DB_NAME, ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { generateAccountKey, generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { FakeLocks } from "@/test/fakeLocks"
@@ -150,7 +150,7 @@ describe("cleanupUserDevice", () => {
   describe("暗号化の鍵（#299）", () => {
     async function holdKey(userId: string) {
       const dataKey = await importAesKey(generateDataKey())
-      const opened = { generation: 1, accountKey: new Uint8Array(32).fill(3), dataKey }
+      const opened = { generation: 1, accountKey: generateAccountKey(), dataKey }
       await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch(userId))
     }
     /** 画面の接続とは別に、鍵の残りを数える */

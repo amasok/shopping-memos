@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB } from "@/lib/db"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
-import { generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
+import { generateAccountKey, generateDataKey, importAesKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { PENDING_USER_DB_DELETION_KEY, cleanupUserDevice, retryPendingUserDbDeletion } from "../deviceCleanup"
 
@@ -13,7 +13,7 @@ const A = "user-a"
 const B = "user-b"
 
 async function holdKey(userId: string) {
-  const opened = { generation: 1, accountKey: new Uint8Array(32).fill(3), dataKey: await importAesKey(generateDataKey()) }
+  const opened = { generation: 1, accountKey: generateAccountKey(), dataKey: await importAesKey(generateDataKey()) }
   await deviceKeys.hold(userId, opened, "persistent", keyVault.epoch(userId))
 }
 

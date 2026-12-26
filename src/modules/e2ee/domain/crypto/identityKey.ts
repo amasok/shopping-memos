@@ -1,6 +1,7 @@
 import { identityWrapAad } from "./aad"
 import { E2eeCryptoError, assertKeyBytes, fromBase64Url, toBase64Url, utf8, type Bytes } from "./bytes"
 import { hkdf } from "./keys"
+import type { DataKey } from "./kinds"
 import { unwrapBytes, wrapBytes } from "./wrap"
 
 /**
@@ -51,7 +52,7 @@ async function toIdentityKey(pkcs8: Bytes, publicKey: string, userId: string): P
 
 /** 公開鍵の組を作り、秘密鍵を本人の DK で包む。generation は個人の鍵の世代 */
 export async function generateIdentityKey(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
   generation: number
 ): Promise<IdentityKey & { wrappedPrivateKey: string }> {
@@ -71,7 +72,7 @@ export async function generateIdentityKey(
  * この秘密鍵と対になるものでなければ E2eeCryptoError になる（端末は authKey で登録し直す）
  */
 export async function openIdentityKey(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
   generation: number,
   { publicKey, wrappedPrivateKey }: { publicKey: string; wrappedPrivateKey: string }

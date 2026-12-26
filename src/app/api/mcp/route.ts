@@ -6,12 +6,14 @@ import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenti
 import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
 import { createShoppingListTool } from "@/modules/mcp/application/services/createShoppingListTool"
 import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
+import { createListGroupsTool } from "@/modules/mcp/application/services/listGroupsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import { createUpdateItemTool } from "@/modules/mcp/application/services/updateItemTool"
 import type { McpWriteDeps } from "@/modules/mcp/application/services/writeRequest"
 import { mcpTokenEnvironment } from "@/modules/mcp/domain/token"
 import { DrizzleMcpItemReader } from "@/modules/mcp/infrastructure/DrizzleMcpItemReader"
 import { DrizzleMcpTokenRepository } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
+import { guardAgentWrites } from "@/modules/mcp/infrastructure/usableGroup"
 import { noteMcpWrite } from "@/modules/mcp/infrastructure/writeNotice"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { createMcpEndpoint } from "./endpoint"
@@ -25,7 +27,8 @@ const reader = new DrizzleMcpItemReader(db)
 const writeDeps: McpWriteDeps = {
   reader,
   writer: syncPushService,
-  noteWrite: (userId, notice) => noteMcpWrite(db, userId, notice),
+  guardGroup: guardAgentWrites,
+  noteWrite: (by, note) => noteMcpWrite(db, by, note),
 }
 
 /** 外部のエージェントの入口（MCP。#304）。MCP_SERVER が on のときだけ開く */
@@ -37,6 +40,7 @@ const handler = createMcpEndpoint({
   writeLimits: [policies.mcpWritePerMinute, policies.mcpWritePerDay],
   authenticator: new McpAuthenticator({ repository: new DrizzleMcpTokenRepository(db, environment), environment }),
   tools: [
+    createListGroupsTool(reader),
     createListItemsTool(reader),
     createAddItemsTool(writeDeps),
     createUpdateItemTool(writeDeps),

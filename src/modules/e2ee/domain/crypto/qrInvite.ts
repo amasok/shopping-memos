@@ -1,7 +1,8 @@
 import { qrWrapAad, type GroupKeyRef } from "./aad"
 import { KEY_BYTES, assertKeyBytes, fromBase64Url, randomBytes, toBase64Url, utf8, type Bytes } from "./bytes"
-import type { GroupKey } from "./groupKey"
-import { hkdf, importAesKey } from "./keys"
+import { groupKeyOf, type GroupKey } from "./groupKey"
+import { hkdf, importRawAesKey } from "./keys"
+import type { SecretBytes } from "./kinds"
 import { unwrapBytes, wrapBytes } from "./wrap"
 
 /**
@@ -28,7 +29,7 @@ export function generateQrSecret(): Bytes {
 }
 
 /** QR コードに入れる文字列 */
-export function formatQrInvite(secret: Bytes): string {
+export function formatQrInvite(secret: SecretBytes): string {
   assertKeyBytes(secret)
   return QR_PREFIX + toBase64Url(secret)
 }
@@ -46,20 +47,24 @@ export function parseQrInvite(text: string): Bytes | null {
 }
 
 /** 照合の値（base64url）。サーバーは hashSecretValue だけを置く */
-export async function deriveQrLookupValue(secret: Bytes): Promise<string> {
+export async function deriveQrLookupValue(secret: SecretBytes): Promise<string> {
   return toBase64Url(await derive(secret, INFO.lookup))
 }
 
 /** グループの鍵を、S から導いた鍵で包む */
-export async function wrapForQr(secret: Bytes, groupKey: GroupKey): Promise<string> {
+export async function wrapForQr(secret: SecretBytes, groupKey: GroupKey): Promise<string> {
   assertKeyBytes(groupKey.raw)
-  return wrapBytes(await importAesKey(await derive(secret, INFO.wrap)), qrWrapAad(groupKey), groupKey.raw)
+  return wrapBytes(await importRawAesKey(await derive(secret, INFO.wrap)), qrWrapAad(groupKey), groupKey.raw)
 }
 
 /** wrapForQr の逆。S を知らないサーバーは、これで解ける包みを作れない */
-export async function openQrWrap(secret: Bytes, { groupId, keyId, version }: GroupKeyRef, wrapped: string): Promise<GroupKey> {
-  const wrappingKey = await importAesKey(await derive(secret, INFO.wrap))
+export async function openQrWrap(
+  secret: SecretBytes,
+  { groupId, keyId, version }: GroupKeyRef,
+  wrapped: string
+): Promise<GroupKey> {
+  const wrappingKey = await importRawAesKey(await derive(secret, INFO.wrap))
   const raw = await unwrapBytes(wrappingKey, qrWrapAad({ groupId, keyId, version }), wrapped)
   assertKeyBytes(raw)
-  return { groupId, keyId, version, raw }
+  return groupKeyOf({ groupId, keyId, version }, raw)
 }

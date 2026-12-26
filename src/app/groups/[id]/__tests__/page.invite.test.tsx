@@ -17,6 +17,10 @@ vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncry
 vi.mock("@/components/features/groups/GroupDepartureNotice", () => ({ GroupDepartureNotice: () => null }))
 vi.mock("@/components/features/groups/EncryptedInvites",() => ({ EncryptedInvites: () => <p>暗号化したグループの招待</p> }))
 vi.mock("@/components/features/groups/JoinRequests", () => ({ JoinRequests: () => <p>承認待ち</p> }))
+vi.mock("@/components/features/groups/GroupAgents", () => ({
+  GroupAgents: ({ members }: { members: { name: string }[] }) => <p>エージェントの設定 {members.map((m) => m.name).join()}</p>,
+  GroupAgentsLeaveNotice: () => <p>商品が残る知らせ</p>,
+}))
 vi.mock("@/components/features/groups/GroupReadiness", () => ({
   GroupReadiness: ({ members }: { members: { name: string }[] }) => <p>準備の表示 {members.map((m) => m.name).join()}</p>,
 }))
@@ -91,6 +95,31 @@ describe("「⋮」のメニューから開いたシート", () => {
     expect(screen.getByRole("dialog")).toHaveFocus()
     fireEvent.click(screen.getByTestId("bottom-sheet-close"))
     expect(menuButton).toHaveFocus()
+  })
+})
+
+describe("外部のエージェントの設定（#428）", () => {
+  // Scenario: 抜ける前に商品が残ることを知らせる
+  it.each([
+    ["退出", "member-1", async () => {
+      fireEvent.click(screen.getByTestId("group-menu-button"))
+      fireEvent.click(screen.getByTestId("group-menu-leave"))
+    }],
+    ["メンバーの削除", "owner-1", async () => {
+      fireEvent.click(screen.getByRole("button", { name: /メンバー.*削除/ }))
+    }],
+  ])("暗号化したグループでは設定を出し、%sの確認に、商品が残る知らせを入れる", async (_label, userId, open) => {
+    h.userId = userId
+    render(<GroupDetailPage />)
+    expect(screen.getByText("エージェントの設定 オーナー,メンバー")).toBeInTheDocument()
+    await open()
+    expect(await screen.findByRole("dialog")).toHaveTextContent("商品が残る知らせ")
+  })
+
+  it("平文のグループでは、設定を出さない", () => {
+    h.isEncrypted = false
+    render(<GroupDetailPage />)
+    expect(screen.queryByText(/エージェントの設定/)).toBeNull()
   })
 })
 

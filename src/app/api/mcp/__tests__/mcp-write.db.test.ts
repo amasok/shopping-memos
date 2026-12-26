@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { decryptValue, encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { decryptValue, encryptValue, generateDataKey, type DataKeyBytes, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { waitUntilBlocked } from "@/test/dbRace"
@@ -83,9 +83,9 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
   type Person = Awaited<ReturnType<typeof connected>>
 
   /** 移行の済んだ人と、使えるトークン。userId と dataKey を渡すと、同じ人の 2 つ目のトークンになる */
-  async function connected(scopes = ["read", "write"], same?: { userId: string; dataKey: Uint8Array<ArrayBuffer> }) {
+  async function connected(scopes = ["read", "write"], same?: { userId: string; dataKey: DataKeyBytes }) {
     const userId = same?.userId ?? (await fixture.user("migrated"))
-    const dataKey = same?.dataKey ?? crypto.getRandomValues(new Uint8Array(32))
+    const dataKey = same?.dataKey ?? generateDataKey()
     const prepared = await prepareMcpToken(userId, { dataKey })
     await db.insert(schema.mcpTokens).values({
       id: prepared.id,

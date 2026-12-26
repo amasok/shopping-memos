@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { encryptValue, type McpRequestKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { e1g } from "@/test/e2eeDb"
 import { newRequestKey, newValueKey } from "@/test/valueKey"
 import type { McpItemPage, McpItemQuery, McpItemRow } from "../../../domain/repositories/McpItemReader"
@@ -11,7 +11,7 @@ let key: ValueKey
 let page: McpItemPage
 const read = vi.fn(async (_userId: string, query: McpItemQuery) => ({ ...page, rows: page.rows.slice(0, query.limit) }))
 const opened = vi.fn()
-const withDataKey = async <T>(work: (key: ValueKey, requestKey: CryptoKey) => Promise<T>) => {
+const withDataKey = async <T>(work: (key: ValueKey, requestKey: McpRequestKey) => Promise<T>) => {
   opened()
   return work(key, await newRequestKey())
 }
@@ -24,7 +24,7 @@ const seal = (table: "items" | "tags" | "list_items", rowId: string, value: stri
 async function row(n: number, name: string, extra: Partial<McpItemRow> = {}): Promise<McpItemRow> {
   return { id: id(n), at: String(1000 - n), name: await seal("items", id(n), name), quantity: 1, memo: null, purchased: false, ...extra }
 }
-const call = (input?: unknown) => tool.run(input, { userId: "me", keyGeneration: 1, withDataKey })
+const call = (input?: unknown) => tool.run(input, { userId: "me", tokenId: "token", keyGeneration: 1, withDataKey })
 async function data(input?: unknown) {
   const result = await call(input)
   if (!result.ok) throw new Error(result.code)
@@ -38,7 +38,7 @@ async function data(input?: unknown) {
 beforeEach(async () => {
   vi.clearAllMocks()
   key = await newValueKey()
-  page = { generation: 1, migrated: true, rows: [], tags: [], activeEntries: [] }
+  page = { generation: 1, migrated: true, group: null, rows: [], tags: [], activeEntries: [] }
 })
 
 describe("list_items", () => {
@@ -50,7 +50,13 @@ describe("list_items", () => {
 
   it("既定では 50 件で、購入済みとメモを読まない", async () => {
     await data()
-    expect(read).toHaveBeenCalledExactlyOnceWith("me", { includePurchased: false, includeMemo: false, after: null, limit: 51 })
+    expect(read).toHaveBeenCalledExactlyOnceWith("me", {
+      groupId: null,
+      includePurchased: false,
+      includeMemo: false,
+      after: null,
+      limit: 51,
+    })
     expect((await data()).items).toEqual([])
   })
 

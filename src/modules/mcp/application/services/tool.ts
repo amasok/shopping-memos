@@ -3,7 +3,7 @@ import { z } from "@/shared/schemas/z"
 import type { McpSession } from "./McpAuthenticator"
 
 /** 道具が呼んだ人について知ってよいこと。鍵は withDataKey の中でだけ使える */
-export type McpToolContext = Pick<McpSession, "userId" | "keyGeneration" | "withDataKey">
+export type McpToolContext = Pick<McpSession, "userId" | "tokenId" | "keyGeneration" | "withDataKey">
 
 /**
  * 道具の結果。message は決まった文だけにし、入力の値・商品の名前・エラーのメッセージを入れない
@@ -30,7 +30,10 @@ export interface McpTool {
   description: string
   /** 入力の JSON Schema */
   inputSchema: { type: "object"; [key: string]: unknown }
+  /** readOnlyHint が false の道具は、書く回数の上限にも数える */
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
+  /** 「グループの商品も」（groups）を許したトークンに、代わりに見せて動かす、グループを選べる形（#428） */
+  withGroups?: McpTool
   run(input: unknown, context: McpToolContext): Promise<McpToolResult>
 }
 

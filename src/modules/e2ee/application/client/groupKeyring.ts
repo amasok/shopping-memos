@@ -5,7 +5,10 @@ import {
   deriveGroupAccessValue,
   E2eeCryptoError,
   importGroupValueKey,
+  openChain,
   openIdentityKey,
+  wipe,
+  type DataKey,
   type GroupKey,
   type GroupValueKey,
   type IdentityKey,
@@ -21,7 +24,7 @@ import {
 } from "../../domain/groupKeyCopy"
 import { JOIN_REQUEST_TTL_MS } from "../../domain/groupInvite"
 import type { DeviceKeys } from "./deviceKeys"
-import { openChain, receiveChain, wipe, type ServerChainLink } from "./groupChain"
+import { receiveChain, type ServerChainLink } from "./groupChain"
 
 /**
  * 端末の、グループの鍵束（#300 の段階 2。design.md の D1）
@@ -106,7 +109,7 @@ interface HeldKey {
 
 interface Loaded {
   copies: GroupKeyCopies
-  dataKey: CryptoKey | null
+  dataKey: DataKey | null
   /** グループの ID → 鍵の ID → 値の鍵 */
   held: ReadonlyMap<string, ReadonlyMap<string, HeldKey>>
 }
@@ -243,7 +246,7 @@ export function createGroupKeyring(params: {
   }
 
   /** 写しから値の鍵を解く。同じ DK で前に解いた鍵は、同じ CryptoKey のまま使う（解いた値のメモが鍵ごとなので） */
-  async function openCopies(copies: GroupKeyCopies, dataKey: CryptoKey): Promise<Loaded["held"]> {
+  async function openCopies(copies: GroupKeyCopies, dataKey: DataKey): Promise<Loaded["held"]> {
     const before = loaded.dataKey === dataKey ? loaded : null
     const held = new Map<string, ReadonlyMap<string, HeldKey>>()
     for (const { groupId, chain } of copies.groups) {

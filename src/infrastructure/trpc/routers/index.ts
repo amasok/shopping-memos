@@ -5,6 +5,7 @@ import { syncRouter } from "./sync"
 import { e2eeRouter } from "./e2ee"
 import { groupKeysRouter } from "./groupKeys"
 import { groupInvitesRouter } from "./groupInvites"
+import { groupAgentsRouter } from "./groupAgents"
 import { accountDeletionRouter } from "./accountDeletion"
 import { notificationsRouter } from "./notifications"
 import { mcpTokensRouter } from "./mcpTokens"
@@ -20,6 +21,7 @@ export const appRouter = router({
   e2ee: e2eeRouter,
   groupKeys: groupKeysRouter,
   groupInvites: groupInvitesRouter,
+  groupAgents: groupAgentsRouter,
   accountDeletion: accountDeletionRouter,
   notifications: notificationsRouter,
   mcpTokens: mcpTokensRouter,

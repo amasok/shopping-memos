@@ -1,5 +1,5 @@
 import type { GroupEncryptionState } from "@/shared/schemas/sync"
-import type { Bytes } from "./crypto"
+import type { Bytes, DeviceCopyKey } from "./crypto"
 
 /**
  * 端末に置く、グループの鍵の記録（#300。design.md の D1「端末での置き場所」）。
@@ -90,6 +90,6 @@ export interface GroupKeyResetCopy {
   /** 申し込む前に置いた日時（申し込みの途中の写しを、ほかのタブに片づけさせないため） */
   createdAt: Date
   revision: string
-  key: CryptoKey
+  key: DeviceCopyKey
   sealed: Bytes
 }
