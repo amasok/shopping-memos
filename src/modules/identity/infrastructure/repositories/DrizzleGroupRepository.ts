@@ -18,6 +18,7 @@ import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRep
 import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember, releaseGroupRows, type ReleaseOptions } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { noticeAgentsOnLeave } from "@/modules/e2ee/infrastructure/groupAgents"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import { rejectEncryptedColumns } from "@/modules/sync/application/e2eeRules"
@@ -396,7 +397,10 @@ export class DrizzleGroupRepository implements GroupRepository {
       // メンバーでない人の ID も、ここまで来る。知っている ID の他人に、お知らせを送りつけさせない（#376）
       if (state?.encryptionStartedAt) {
         const memberIds = await readMemberIds(tx, groupId)
-        if (memberIds.includes(userId)) await notifyRemoved()
+        if (memberIds.includes(userId)) {
+          await notifyRemoved()
+          await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: removedBy }, now)
+        }
         await expelMember(tx, state, memberIds, userId, now)
         return
       }

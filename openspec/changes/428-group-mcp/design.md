@@ -1,6 +1,6 @@
 # Design: グループの商品を外部のエージェントから使う（#428）
 
-土台は #304（`openspec/changes/archive/2026-12-26-304-mcp-server/`）と #300（`openspec/changes/300-group-e2ee/`）。
+土台は #304（`openspec/changes/archive/2026-12-26-304-mcp-server/`）と #300（`openspec/changes/archive/2026-12-26-300-group-e2ee/`）。
 
 ## D1: 使えるかは、許可から毎回決める
 

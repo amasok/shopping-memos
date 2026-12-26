@@ -62,6 +62,26 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
       "鍵を持つ最後のメンバーが退会を申し込みました。グループの画面を開き、商品の名前が読めなければ「鍵を渡してもらう」を押して、承認してもらってください。",
     opens: "group",
   },
+  group_agents_requested: {
+    text: "グループで外部のエージェントを使う許可を求められています",
+    named: (name) => `${name}で外部のエージェントを使う許可を求められています`,
+    opens: "group",
+  },
+  group_agents_enabled: {
+    text: "グループの商品を、外部のエージェントから使えるようになりました",
+    named: (name) => `${name}の商品を、外部のエージェントから使えるようになりました`,
+    opens: "group",
+  },
+  group_agents_delete_enabled: {
+    text: "グループの商品を、外部のエージェントから消せるようになりました",
+    named: (name) => `${name}の商品を、外部のエージェントから消せるようになりました`,
+    opens: "group",
+  },
+  group_agents_disabled: {
+    text: "グループの商品は、外部のエージェントから使えなくなりました",
+    named: (name) => `${name}の商品は、外部のエージェントから使えなくなりました`,
+    opens: "group",
+  },
   passkey_added: { text: "パスキーが追加されました", detail: CHECK_PASSKEYS, opens: "/settings" },
   passkey_removed: { text: "パスキーが削除されました", detail: CHECK_PASSKEYS, opens: "/settings" },
   key_passkey_added: {

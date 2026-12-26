@@ -366,6 +366,11 @@ export const groups = pgTable(
     migratedAt: timestamp("migrated_at"),
     // メンバーが抜けて、鍵の入れ替えを待っている
     rotationNeededAt: timestamp("rotation_needed_at"),
+    // 外部のエージェントに使わせる設定（#428）。オーナーがオンにした時刻で、NULL ならオフ。使えるのは、
+    // 今いるメンバーの全員が許可している（group_members.agents_allowed_at）ときだけ
+    agentsRequestedAt: timestamp("agents_requested_at"),
+    // オーナーが、エージェントに商品の削除も許した時刻。NULL ならオフ
+    agentsDeleteAllowedAt: timestamp("agents_delete_allowed_at"),
   },
   (table) => [uniqueIndex("groups_invite_code_idx").on(table.inviteCode)]
 )
@@ -386,6 +391,8 @@ export const groupMembers = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").notNull().default("member"), // 'owner' | 'member'
     joinedAt: timestamp("joined_at").defaultNow().notNull(),
+    // この人が、外部のエージェントに使わせることを許可した時刻（#428）。抜けると行と一緒に消える
+    agentsAllowedAt: timestamp("agents_allowed_at"),
   },
   (table) => [uniqueIndex("group_members_group_user_idx").on(table.groupId, table.userId)]
 )
@@ -813,6 +820,7 @@ export const groupEmailInvites = pgTable(
 /**
  * 参加（join）と、鍵の渡し直し（rekey）の申し込み。グループと利用者の組に 1 つ
  * - publicKey: 申し込んだときの公開鍵。承認するときに、今の登録と同じことを確かめる
+ * - agentsAcknowledged: 参加を申し込むときに、外部のエージェントを使うグループだと見せたか（#428）
  */
 export const groupJoinRequests = pgTable(
   "group_join_requests",
@@ -826,6 +834,7 @@ export const groupJoinRequests = pgTable(
     kind: text("kind").notNull(),
     publicKey: text("public_key").notNull(),
     requestedAt: timestamp("requested_at").defaultNow().notNull(),
+    agentsAcknowledged: boolean("agents_acknowledged").default(false).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.groupId, table.userId] }),

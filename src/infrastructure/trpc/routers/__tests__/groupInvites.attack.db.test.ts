@@ -588,7 +588,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
       const jiro = await encrypted.device()
       await caller(devices[0].userId).invite({ groupId, email: emailOf(jiro.userId) })
       const [received] = await caller(jiro.userId).listReceived()
-      expect(Object.keys(received).sort()).toEqual(["expiresAt", "id", "inviterName", "requested"])
+      // agentsOn は、参加の前に見せる、外部のエージェントを使えるグループか（#428 の design）。真偽だけを返す
+      expect(Object.keys(received).sort()).toEqual(["agentsOn", "expiresAt", "id", "inviterName", "requested"])
+      expect(received.agentsOn).toBe(false)
     })
 
     it("申し込みは 7 日を過ぎると、招待が有効でも承認も一覧もできない", async () => {

@@ -122,6 +122,23 @@ describe("GroupQrScanner", () => {
     await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", true))
   })
 
+  // Scenario: 参加する前に見せて、参加で許可になる / メンバーが QR を読み直しても許可は変わらない（#428）
+  it.each([
+    ["初めて参加する人", false, true],
+    ["前からのメンバー", true, undefined],
+  ])("外部のエージェントを使うグループの説明と印（%s）", async (_label, wasMember, mark) => {
+    isMember = wasMember
+    openQr.mockResolvedValue({ ...((await openQr({ lookupValue: "" })) as object), agentsOn: true } as never)
+    show()
+    await screen.findByLabelText("カメラの映像")
+    await read(text)
+    expect(await screen.findByTestId("qr-join")).toBeInTheDocument()
+    expect(screen.queryAllByTestId("qr-join-agents")).toHaveLength(wasMember ? 0 : 1)
+    await click("qr-join")
+    await waitFor(() => expect(joinByQr).toHaveBeenCalled())
+    expect(joinByQr.mock.calls[0][0].agentsAcknowledged).toBe(mark)
+  })
+
   it("鍵を受け取るときにカメラを使えなければ、申し込みを案内する", async () => {
     renderWithQuery(<GroupQrScanner userId={USER} purpose="rekey" onJoined={onJoined} onClose={onClose} />)
     await screen.findByLabelText("カメラの映像")

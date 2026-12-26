@@ -32,7 +32,15 @@ export const cancelInviteInputSchema = z
   .object({ groupId: groupIdSchema, inviteId: inviteIdSchema, ...expectedUser })
   .strict()
 
-export const requestJoinInputSchema = z.object({ inviteId: inviteIdSchema, ...applicantShape, ...expectedUser }).strict()
+/**
+ * 外部のエージェントを使うグループだと、参加の前に見せた印（#428）。見せたときだけ付ける。
+ * オフのグループでは付けないので、この欄を知らない前の版のサーバーでも断られない
+ */
+const agentsAcknowledgedShape = { agentsAcknowledged: z.literal(true).optional() }
+
+export const requestJoinInputSchema = z
+  .object({ inviteId: inviteIdSchema, ...applicantShape, ...agentsAcknowledgedShape, ...expectedUser })
+  .strict()
 
 export const declineInviteInputSchema = z.object({ inviteId: inviteIdSchema, ...expectedUser }).strict()
 
@@ -70,7 +78,13 @@ export const closeQrInputSchema = z.object({ groupId: groupIdSchema, qrId: invit
 export const openQrInputSchema = z.object({ lookupValue: bytes32Schema, ...expectedUser }).strict()
 
 export const joinByQrInputSchema = z
-  .object({ lookupValue: bytes32Schema, identityProof: bytes32Schema, ...selfWrapSchema.shape, ...expectedUser })
+  .object({
+    lookupValue: bytes32Schema,
+    identityProof: bytes32Schema,
+    ...selfWrapSchema.shape,
+    ...agentsAcknowledgedShape,
+    ...expectedUser,
+  })
   .strict()
 
 export type RequestJoinInput = z.infer<typeof requestJoinInputSchema>
