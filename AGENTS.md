@@ -12,7 +12,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 - グループ（家族）の作成・招待（8 文字のコード。暗号化したグループはメールか QR コード）・グループ内でのデータ共有
 - 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）
 - URL の OGP プレビュー（`/api/ogp`）
-- 外部のエージェント（MCP。#304）: 設定で発行したトークンで、`/api/mcp` から個人の商品の一覧・追加・変更・削除と、買い物リストの作成（許可はトークンごと。「削除」は最初はオフ。グループは扱わない）。書くことは、本人のお知らせとプッシュで知らせる（#433）
+- 外部のエージェント（MCP。#304・#428）: 設定で発行したトークンで、`/api/mcp` から商品の一覧・追加・変更・削除と、買い物リストの作成（許可はトークンごと。「削除」と「グループの商品も」は最初はオフ）。グループは、オーナーがオンにし、今のメンバー全員が許可したものだけ（削除は、オーナーが別に許したときだけ）。書くことは、本人（グループの商品の追加・変更・削除はメンバー全員）のお知らせとプッシュで知らせる（#433・#428）
 - ゲストモード: ログインなしでグループ以外の機能を端末内（IndexedDB）だけで利用でき、ログイン時にサーバーへマージ
 
 ## 技術スタック
@@ -112,7 +112,7 @@ src/
 │   ├── shopping/           # 買い物リスト・リストアイテム
 │   ├── sync/               # 同期操作
 │   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・暗号化したグループの招待
-│   ├── mcp/                # 外部のエージェントのトークンと道具（#304）
+│   ├── mcp/                # 外部のエージェントのトークンと道具（#304・#428）
 │   └── notifications/      # お知らせ
 │       # 主な層（モジュールによって一部ない）: domain/{entities,value-objects,repositories,services} /
 │       #   application/services（e2ee は application/client も） / infrastructure（Drizzle 実装）
@@ -122,7 +122,7 @@ src/
 │   ├── crypto/             # サーバーの列の暗号化（#297）
 │   ├── db/drizzle/         # client.ts, schema.ts, migrations/
 │   ├── trpc/               # server.ts（protectedProcedure / freshSessionProcedure など）, client.ts, provider.tsx,
-│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,accountDeletion,notifications,mcpTokens}.ts, middleware/
+│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,groupAgents,accountDeletion,notifications,mcpTokens}.ts, middleware/
 │   ├── local/              # 端末の DB のリポジトリ（書き込みと syncQueue への記録）
 │   ├── rate-limit/, redis/ # 回数の制限（Upstash。なければメモリ）
 │   └── sync/               # クライアント側同期エンジン（SyncEngine.ts）
