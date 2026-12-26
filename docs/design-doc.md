@@ -208,7 +208,7 @@ sequenceDiagram
 
 ### 端末での暗号化の鍵（E2EE）
 
-個人とグループのリスト・商品・タグの名前とメモ・購入場所は、端末が暗号化してから送り、サーバーは鍵を持たない（#299・#300）。設計は `openspec/changes/299-personal-e2ee/design.md`・`openspec/changes/300-group-e2ee/design.md`、運用は `docs/operations/encryption-keys.md` の 9 と 12。
+個人とグループのリスト・商品・タグの名前とメモ・購入場所は、端末が暗号化してから送り、サーバーは鍵を持たない（#299・#300）。設計は `openspec/changes/archive/2026-12-26-299-personal-e2ee/design.md`・`openspec/changes/archive/2026-12-26-300-group-e2ee/design.md`、運用は `docs/operations/encryption-keys.md` の 9 と 12。
 
 - **個人の鍵**: 値はデータの鍵 DK で暗号化し、DK はアカウントの鍵 AK から導いた鍵で包む。AK は、パスキーの PRF の出力から導いた鍵と、復旧キーから導いた鍵で、それぞれ包む。サーバーが持つのは包み（`w1.`。`e2ee_key_wraps`）だけ。復旧キーは端末にもサーバーにも残らない
 - **値の形**: 個人は `e1.p<世代>.…`、グループは `e1.g<鍵の ID>.…`（AES-256-GCM。AAD にテーブル・列・行の ID を入れ、別の行への付け替えを見つける）。サーバーはこの値をさらに `s1.` で包んで保存する（#297）

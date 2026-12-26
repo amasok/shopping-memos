@@ -30,7 +30,7 @@ Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Pre
 | `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
 | グループの暗号化のスイッチ `E2EE_GROUP_ENCRYPTION`（9） | 2026-12-26 に `on` | `on` |
 | 端末での暗号化の後の `VACUUM FULL`（9.2 の 4・12.3） | 2026-12-26 に済み（平文のグループは 0） | — |
-| `status`（3・12.1） | 2026-12-26 に確かめた。平文のグループ・切り替えの途中・`undecryptable`・`purgeable` は 0。鍵の準備がまだの人の個人のデータは平文のまま残る（13 の対象） | — |
+| `status`（3・12.1） | 2026-12-26 に確かめた。平文のグループ・切り替えの途中・`undecryptable`・`purgeable` は 0。鍵の準備がまだの人の個人のデータは、サーバーの鍵だけで守られたまま残る（180 日使わないと 13 の対象になる） | — |
 | Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み。12.3 の後の分はまだ |
 
 ## 2. 環境変数の置き方（Vercel の CLI）
@@ -554,7 +554,7 @@ VACUUM (FULL, ANALYZE) sync_operations;
 
 ## 13. 来なくなった利用者の、暗号化されていない個人のデータを消す（#299 の段階 6）
 
-E2EE に移らないまま使われなくなった利用者の、平文の個人のリスト・商品・タグを、2 回メールで知らせてから消す。決まりは `openspec/changes/299-personal-e2ee/design-dormant.md`。**消したデータは戻せない**（Neon の PITR の保持の期間の中だけ、`rollback.md` の 1.13 で拾える。**Free プランでは 6 時間**）。
+E2EE に移らないまま使われなくなった利用者の、平文の個人のリスト・商品・タグを、2 回メールで知らせてから消す。決まりは `openspec/changes/archive/2026-12-26-299-personal-e2ee/design-dormant.md`。**消したデータは戻せない**（Neon の PITR の保持の期間の中だけ、`rollback.md` の 1.13 で拾える。**Free プランでは 6 時間**）。
 
 自動では動かない。ユーザーが人数を確かめて、手で流したときだけ動く。
 
