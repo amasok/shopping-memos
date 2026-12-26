@@ -155,6 +155,13 @@
       "when": 1798246952026,
       "tag": "0021_299_dormant_purge_notices_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798273424101,
+      "tag": "0022_433_notification_item_count_expand",
+      "breakpoints": true
     }
   ]
 }
