@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { hashAuthKey, toBase64Url } from "@/modules/e2ee/domain/crypto"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
+import type { McpScope } from "@/shared/schemas/mcpTokens"
 import { createE2eeFixture, type KeyState } from "@/test/e2eeDb"
 import { prepareMcpToken } from "@/test/mcpToken"
 import { createNotices } from "@/test/noticesDb"
@@ -114,12 +115,15 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
       for (const secret of prepared.secrets) expect(JSON.stringify([rows, raw, result])).not.toContain(secret)
     })
 
-    it("「追加と変更」を付けたトークンも発行できる", async () => {
-      const userId = await newUser()
-      const { input } = await inputFor(userId)
-      await caller(userId).issue({ ...input, scopes: ["read", "write"] })
-      expect(await rowsOf(userId)).toMatchObject([{ scopes: ["read", "write"] }])
-    })
+    it.each<[McpScope[]]>([[["read", "write"]], [["read", "delete"]], [["read", "write", "delete"]]])(
+      "「追加と変更」「削除」を付けたトークンも発行できる（%j）",
+      async (scopes) => {
+        const userId = await newUser()
+        const { input } = await inputFor(userId)
+        await caller(userId).issue({ ...input, scopes })
+        expect(await rowsOf(userId)).toMatchObject([{ scopes }])
+      }
+    )
 
     it("ログインできるだけの人は発行できない", async () => {
       const userId = await newUser()
@@ -165,8 +169,9 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
         { token: prepared.token },
         { scopes: ["write"] },
         { scopes: ["read", "write", "write"] },
-        { scopes: ["read", "delete"] },
+        { scopes: ["read", "admin"] },
         { scopes: ["delete"] },
+        { scopes: ["write", "delete"] },
         { scopes: [] },
         { days: 365 },
         { name: " " },

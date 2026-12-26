@@ -7,6 +7,7 @@ import { newRequestKey, newValueKey } from "@/test/valueKey"
 import type { McpTargetItem, McpTargets } from "../../../domain/repositories/McpTargetReader"
 import { createAddItemsTool } from "../addItemsTool"
 import { createShoppingListTool } from "../createShoppingListTool"
+import { createDeleteItemsTool } from "../deleteItemsTool"
 import type { McpTool } from "../tool"
 import { createUpdateItemTool } from "../updateItemTool"
 
@@ -59,6 +60,8 @@ const deps = { reader: { readTargets }, writer: { push, recordedResults } }
 const addItems = createAddItemsTool(deps)
 const updateItem = createUpdateItemTool(deps)
 const createList = createShoppingListTool(deps)
+const noteDeletion = vi.fn<(userId: string) => Promise<void>>(async () => {})
+const deleteItems = createDeleteItemsTool({ ...deps, noteDeletion })
 
 const opened = vi.fn()
 const call = (tool: McpTool, input: unknown) =>
@@ -110,10 +113,11 @@ describe("書く道具の共通の決まり", () => {
     ["add_items", addItems, { request_id: REQUEST, items: [{ name: "バナナ" }] }],
     ["update_item", updateItem, { request_id: REQUEST, id: id(1), quantity: 5 }],
     ["create_shopping_list", createList, { request_id: REQUEST, name: "西友", item_ids: [id(1)] }],
+    ["delete_items", deleteItems, { request_id: REQUEST, items: [{ id: id(1), name: "卵" }] }],
   ]
 
-  it.each(calls)("%s: 追加と変更の許可が要り、読むだけでないと印を付ける", (_, tool) => {
-    expect(tool.scope).toBe("write")
+  it.each(calls)("%s: 追加と変更か、削除の許可が要り、読むだけでないと印を付ける", (_, tool) => {
+    expect(tool.scope).toBe(tool === deleteItems ? "delete" : "write")
     expect(tool.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true, openWorldHint: false })
     expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false })
     expect(tool.description).toContain("同じ request_id")
@@ -164,9 +168,14 @@ describe("書く道具の共通の決まり", () => {
   it.each(calls)("%s: 断られた要求は、呼び直しても済みと返さない", async (_, tool, input) => {
     decide = () => "rejected:encryption_required"
     const first = await call(tool, input)
-    expect(first).toMatchObject({ ok: false, code: "rejected", message: expect.stringContaining(
-        tool === createList ? "入れたい商品の全部を、新しい request_id" : "書けなかったものだけを、新しい request_id"
-      ),
+    const guide = new Map([
+      [createList, "入れたい商品の全部を、新しい request_id"],
+      [deleteItems, "まだ残っている商品だけを、新しい request_id"],
+    ]).get(tool)
+    expect(first).toMatchObject({
+      ok: false,
+      code: "rejected",
+      message: expect.stringContaining(guide ?? "書けなかったものだけを、新しい request_id"),
     })
     expect(JSON.stringify(first)).toContain("encryption_required")
     decide = () => "applied"
@@ -365,6 +374,140 @@ describe("update_item", () => {
     const result = await update({ quantity: 9 })
     expect(result).toMatchObject({ ok: false, code: "rejected", data: { status: "failed", reason: "deleted" } })
     expect(JSON.stringify(result)).not.toContain("previous")
+  })
+})
+
+describe("delete_items", () => {
+  const egg = { id: id(1), name: "卵" }
+  const milk = { id: id(2), name: "牛乳" }
+  const soy = { id: id(3), name: "豆乳" }
+  const remove = (list: unknown[], request_id = REQUEST) => call(deleteItems, { request_id, items: list })
+
+  it("ID と名前の合う商品だけを、お知らせを残してから消し、名前は返さない", async () => {
+    push.mockImplementationOnce(async (...args) => {
+      expect(noteDeletion).toHaveBeenCalledExactlyOnceWith("me")
+      return push.getMockImplementation()!(...args)
+    })
+    const result = await remove([milk, egg])
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        items: [
+          { id: id(2), status: "done" },
+          { id: id(1), status: "done" },
+        ],
+      },
+    })
+    expect(written.map(({ entity, entityId, type, patch }) => ({ entity, entityId, type, patch }))).toEqual([
+      { entity: "item", entityId: id(2), type: "delete", patch: undefined },
+      { entity: "item", entityId: id(1), type: "delete", patch: undefined },
+    ])
+  })
+
+  // Scenario: 名前が合わなければ消さない
+  it.each([
+    ["違う名前", "ひみつ"],
+    ["ほかの商品の名前", "豆乳"],
+    ["名前の一部", "牛"],
+    ["空の名前", ""],
+    ["前後に空白のある名前", " 牛乳"],
+  ])("2 件のうち 1 件が%sなら、何も消さず、合わない ID だけを返す", async (_, name) => {
+    const result = await remove([egg, { ...milk, name }])
+    expect(result).toEqual({
+      ok: false,
+      code: "not_found",
+      message: expect.stringContaining("何も消していません"),
+      data: { not_found_ids: [id(2)] },
+    })
+    expect(JSON.stringify(result)).not.toMatch(/ひみつ|牛|豆乳|卵/)
+    expect(push).not.toHaveBeenCalled()
+    expect(noteDeletion).not.toHaveBeenCalled()
+  })
+
+  it("名前の違い・ない商品・読めない商品は、同じ答えで断る", async () => {
+    items.push(await item(4, "x", { name: "平文の名前" }), await item(5, "x", { memo: "e1.p1.broken" }))
+    const answers = []
+    for (const target of [{ ...egg, name: "違う" }, { id: id(100), name: "x" }, { id: id(4), name: "平文の名前" }, { id: id(5), name: "x" }]) {
+      const result = await remove([target])
+      answers.push(JSON.stringify(result).replaceAll(target.id, "ID"))
+    }
+    expect(new Set(answers).size).toBe(1)
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it("今の規則に合わない古い名前の商品も、名前が同じなら消せる", async () => {
+    const old = ` 改行\nのある${"長".repeat(100)} `
+    items.push(await item(4, old))
+    expect(await remove([{ id: id(4), name: old }])).toMatchObject({ ok: true })
+  })
+
+  it("0 件・21 件・同じ ID の重なり・名前のない商品・知らない項目は、値を返さずに断る", async () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({ id: id(i), name: "ひみつ" }))
+    for (const list of [[], many, [egg, egg], [egg, { ...egg, name: "ひみつ" }], [{ id: id(1) }], [{ id: "ひみつ", name: "x" }], [{ ...egg, ひみつ: 1 }]]) {
+      const result = await remove(list)
+      expect(result).toMatchObject({ ok: false, code: "invalid_input" })
+      expect(JSON.stringify(result)).not.toContain("ひみつ")
+    }
+    expect(readTargets).not.toHaveBeenCalled()
+  })
+
+  // Scenario: 済んだ削除の呼び直しは済みと返る
+  it("消し終わった後の呼び直しは済みと返り、お知らせを増やさず、何も書かない", async () => {
+    const first = await remove([egg, milk])
+    items = []
+    expect(await remove([egg, milk])).toEqual(first)
+    expect(noteDeletion).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenCalledTimes(1)
+  })
+
+  it("お知らせを残せなければ、何も消さず、同じ request_id でやり直せる", async () => {
+    const error = new Error("牛乳")
+    noteDeletion.mockRejectedValueOnce(error)
+    expect(await remove([egg])).toMatchObject({
+      ok: false,
+      code: "interrupted",
+      cause: error,
+      data: { items: [{ id: id(1), status: "pending" }] },
+    })
+    expect(push).not.toHaveBeenCalled()
+    expect(await remove([egg])).toMatchObject({ ok: true })
+  })
+
+  describe("1 件目を消した所で止まった後の呼び直し", () => {
+    beforeEach(async () => {
+      let count = 0
+      decide = () => {
+        if (++count === 2) throw new Error("db")
+        return "applied"
+      }
+      expect(await remove([egg, milk, soy])).toMatchObject({
+        ok: false,
+        code: "interrupted",
+        data: { items: [{ status: "done" }, { status: "pending" }, { status: "pending" }] },
+      })
+      items = items.filter((candidate) => candidate.id !== id(1))
+    })
+
+    it("消えた商品を「見つかりません」とせず、残りを消す", async () => {
+      expect(await remove([egg, milk, soy])).toMatchObject({
+        ok: true,
+        data: { items: [{ status: "done" }, { status: "done" }, { status: "done" }] },
+      })
+      expect(written.map(({ entityId }) => entityId)).toEqual([id(1), id(2), id(3)])
+    })
+
+    it("その間に残りの名前が変わっていれば、もう消さず、消した分と合わない ID を返す", async () => {
+      items = [await item(2, "低脂肪乳"), await item(3, "豆乳")]
+      const result = await remove([egg, milk, soy])
+      expect(result).toMatchObject({
+        ok: false,
+        code: "not_found",
+        message: expect.stringContaining("新しい request_id"),
+        data: { not_found_ids: [id(2)], items: [{ id: id(1), status: "done" }] },
+      })
+      expect(result).toHaveProperty("message", expect.not.stringContaining("何も消していません"))
+      expect(written).toHaveLength(1)
+    })
   })
 })
 

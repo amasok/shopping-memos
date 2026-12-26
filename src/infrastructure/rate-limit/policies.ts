@@ -75,6 +75,16 @@ export const policies = {
   pushGroupPerUser: createLimiter({ name: "pushGroupUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
   /** 安全のお知らせのプッシュ: 相手ごとに 24 時間 20 回。他人の出来事で使い切られないよう、グループの枠とは別に数える */
   pushSafetyPerUser: createLimiter({ name: "pushSafetyUser", limit: 20, windowSec: 86400, store: "redis-or-memory" }),
+  /**
+   * 外部のエージェントが商品を消したお知らせのプッシュ（#304）: 相手ごとに 6 時間に 1 回。安全の枠より先に数え、
+   * エージェントが何度も消しても、パスキーの追加などのプッシュの枠を使い切らせない
+   */
+  pushMcpDeletionPerUser: createLimiter({
+    name: "pushMcpDeletionUser",
+    limit: 1,
+    windowSec: 21600,
+    store: "redis-or-memory",
+  }),
 } satisfies Record<string, Limiter>
 
 /** テスト用: 全部の limiter の回数を消す */

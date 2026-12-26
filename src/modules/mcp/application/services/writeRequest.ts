@@ -164,11 +164,18 @@ export class WriteRequest {
     return new Map([...results].map(([opId, result]) => [opId, outcomeOf(result)]))
   }
 
-  /** 操作を順に書く。途中でエラーになったら、記録にある分を結果にし、残りは pending にする */
-  async push(operations: readonly WriteOperation[]): Promise<Map<string, WriteOutcome>> {
+  /**
+   * 操作を順に書く。途中でエラーになったら、記録にある分を結果にし、残りは pending にする
+   * @param before 書くものがあるときだけ、書く前にすること。失敗したら何も書かない
+   */
+  async push(
+    operations: readonly WriteOperation[],
+    before?: () => Promise<void>
+  ): Promise<Map<string, WriteOutcome>> {
     if (operations.length === 0) return new Map()
     const clientTime = this.targets.now.toISOString()
     try {
+      await before?.()
       const { results } = await this.writer.push(
         this.userId,
         operations.map((operation) => ({ ...operation, clientTime })),
