@@ -24,7 +24,7 @@ const seal = (table: "items" | "tags" | "list_items", rowId: string, value: stri
 async function row(n: number, name: string, extra: Partial<McpItemRow> = {}): Promise<McpItemRow> {
   return { id: id(n), at: String(1000 - n), name: await seal("items", id(n), name), quantity: 1, memo: null, purchased: false, ...extra }
 }
-const call = (input?: unknown) => tool.run(input, { userId: "me", keyGeneration: 1, withDataKey })
+const call = (input?: unknown) => tool.run(input, { userId: "me", tokenId: "token", keyGeneration: 1, withDataKey })
 async function data(input?: unknown) {
   const result = await call(input)
   if (!result.ok) throw new Error(result.code)

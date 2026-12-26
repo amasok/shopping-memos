@@ -43,6 +43,7 @@ const read = vi.fn(async (_userId: string, query: McpItemQuery) => ({ ...page, r
 const readGroups = vi.fn(async () => list)
 const context = {
   userId: ME,
+  tokenId: "token",
   keyGeneration: 1,
   async withDataKey<T>(work: (key: ValueKey, requestKey: McpRequestKey) => Promise<T>) {
     openedOwn()

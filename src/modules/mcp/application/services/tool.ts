@@ -3,7 +3,7 @@ import { z } from "@/shared/schemas/z"
 import type { McpSession } from "./McpAuthenticator"
 
 /** 道具が呼んだ人について知ってよいこと。鍵は withDataKey の中でだけ使える */
-export type McpToolContext = Pick<McpSession, "userId" | "keyGeneration" | "withDataKey">
+export type McpToolContext = Pick<McpSession, "userId" | "tokenId" | "keyGeneration" | "withDataKey">
 
 /**
  * 道具の結果。message は決まった文だけにし、入力の値・商品の名前・エラーのメッセージを入れない

@@ -1,4 +1,6 @@
 // @vitest-environment node
+import type { SQL } from "drizzle-orm"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { GroupAgents } from "@/modules/e2ee/domain/groupAgents"
@@ -11,14 +13,18 @@ import { guardAgentWrites } from "../usableGroup"
 
 /** グループに書く操作ごとの確かめ（#428）。ロックとの組み合わせは mcp-group-write.db.test.ts で確かめる */
 const now = new Date("2026-12-26T00:00:00Z")
-const tx = {} as DbTransaction
-const guard = guardAgentWrites("me", "group")
+let tokens: { id: string }[]
+const where = vi.fn<(condition: SQL) => Promise<{ id: string }[]>>(async () => tokens)
+const tx = { select: () => ({ from: () => ({ where }) }) } as unknown as DbTransaction
+const guard = guardAgentWrites({ userId: "me", tokenId: "token" }, "group")
 const refuse = (type: SyncPushOperation["type"]) =>
   guard.refuse(tx, { opId: "op", entity: "item", entityId: "item", type, clientTime: now.toISOString() })
 
 let agents: GroupAgents
 
 beforeEach(() => {
+  where.mockClear()
+  tokens = [{ id: "token" }]
   agents = {
     migratedAt: now,
     requestedAt: now,
@@ -44,6 +50,17 @@ describe("guardAgentWrites", () => {
     expect(await refuse("delete")).toBe("group_delete_off")
     expect(await refuse("create")).toBeNull()
     expect(await refuse("update")).toBeNull()
+  })
+
+  it("トークンの行を、本人・期限・操作に要る許可で確かめ直し、なければ断る", async () => {
+    await refuse("create")
+    await refuse("delete")
+    const [write, remove] = where.mock.calls.map(([condition]) => new PgDialect().sqlToQuery(condition))
+    expect(write.params).toEqual(["token", "me", expect.stringMatching(/^\d{4}-/), '{"groups","write"}'])
+    expect(remove.params).toEqual(["token", "me", expect.stringMatching(/^\d{4}-/), '{"groups","delete"}'])
+    expect(write.sql).toContain('"expires_at" > $3')
+    tokens = []
+    for (const type of ["create", "update", "delete"] as const) expect(await refuse(type)).toBe("group_unavailable")
   })
 
   it.each<[string, (usable: GroupAgents) => GroupAgents | null]>([

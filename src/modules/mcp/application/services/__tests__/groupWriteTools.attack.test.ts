@@ -84,6 +84,7 @@ const openedOwn = vi.fn()
 const call = (tool: McpTool, input: unknown) =>
   tool.run(input, {
     userId: ME,
+    tokenId: "token",
     keyGeneration: 1,
     withDataKey: async (work) => {
       openedOwn()

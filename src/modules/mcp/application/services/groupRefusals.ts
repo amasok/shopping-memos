@@ -36,7 +36,13 @@ const GROUP_KEY_CHANGING = {
     "このグループは暗号化の鍵を入れ替えているので、今は書けません（見ることはできます）。グループのメンバーが買い物メモのアプリを開くと、書けるようになります。その後に、新しい request_id で呼んでください。",
 } as const satisfies McpToolRefusal
 
-const REFUSALS = [GROUP_UNAVAILABLE, GROUP_DELETE_OFF, GROUP_KEY_CHANGING]
+/** 書く直前に使えなくなった。断った結果が記録に残るので、同じ request_id では、使えるようになった後も断られる */
+const GROUP_UNAVAILABLE_ON_WRITE = {
+  ...GROUP_UNAVAILABLE,
+  message: `${GROUP_UNAVAILABLE.message}使えるようになったら、新しい request_id で呼んでください。`,
+} as const satisfies McpToolRefusal
+
+const REFUSALS = [GROUP_UNAVAILABLE_ON_WRITE, GROUP_DELETE_OFF, GROUP_KEY_CHANGING]
 
 /** 操作を断った理由の符号から、グループの側の理由の応答を引く。ほかの理由なら undefined */
 export function groupRefusalOf(reason: string | undefined): McpToolRefusal | undefined {

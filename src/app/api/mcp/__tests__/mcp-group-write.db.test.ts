@@ -421,6 +421,28 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループに書く道具（実 DB�
       expect(await liveIn(groupId)).toEqual([id])
     })
 
+    it("書く直前にトークンを取り消すか、期限が切れるか、「削除」の許しがなくなると、消さない", async () => {
+      for (const change of ["revoked", "expired", "noDelete"] as const) {
+        const { partner, groupId, key } = await home()
+        await allowDelete(groupId)
+        const id = await groups.addItem(partner, key, "卵")
+        const own = eq(schema.mcpTokens.userId, partner.userId)
+        const [result] = await during(
+          groupId,
+          () => call(partner, "delete_items", { group_id: groupId, items: [{ id, name: "卵" }] }),
+          (tx) =>
+            change === "revoked"
+              ? tx.delete(schema.mcpTokens).where(own)
+              : tx
+                  .update(schema.mcpTokens)
+                  .set(change === "expired" ? { expiresAt: new Date(Date.now() - 1000) } : { scopes: ["read", "write", "groups"] })
+                  .where(own)
+        )
+        expect(codeOf(result)).toBe("group_unavailable")
+        expect(await liveIn(groupId)).toEqual([id])
+      }
+    })
+
     it("書く直前に鍵の入れ替え待ちになると、消すのも含めて、何も変えない", async () => {
       const { partner, groupId, key } = await home()
       await allowDelete(groupId)

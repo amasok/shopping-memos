@@ -47,6 +47,7 @@ const read = vi.fn(async (_userId: string, { after, limit, includeMemo }: McpIte
 })
 const context = {
   userId: ME,
+  tokenId: "token",
   keyGeneration: 1,
   async withDataKey<T>(work: (key: ValueKey, requestKey: McpRequestKey) => Promise<T>) {
     openedOwn()

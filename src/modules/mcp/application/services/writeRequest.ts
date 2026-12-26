@@ -28,7 +28,7 @@ export interface McpWriteDeps {
   reader: McpTargetReader
   writer: Pick<SyncPushService, "push" | "recordedResults">
   /** グループに書く操作ごとの確かめ（usableGroup.ts） */
-  guardGroup(userId: string, groupId: string): GroupWriteGuard
+  guardGroup(by: Pick<McpToolContext, "userId" | "tokenId">, groupId: string): GroupWriteGuard
   /** 書くことを、お知らせに残す。userId はトークンの持ち主 */
   noteWrite(userId: string, note: McpWriteNote): Promise<void>
 }
@@ -160,7 +160,7 @@ interface WriteInput {
   group_id?: string
 }
 
-export type WriteOperation =Pick<SyncPushOperation, "opId" | "entity" | "entityId" | "type" | "patch">
+export type WriteOperation = Pick<SyncPushOperation, "opId" | "entity" | "entityId" | "type" | "patch">
 
 /** 鍵を開いている間の、1 つの書く要求。外の変数に残さない */
 export class WriteRequest {
@@ -169,7 +169,7 @@ export class WriteRequest {
 
   constructor(
     private readonly deps: Omit<McpWriteDeps, "reader">,
-    private readonly userId: string,
+    private readonly by: Pick<McpToolContext, "userId" | "tokenId">,
     private readonly cipher: ScopeCipher,
     private readonly targets: McpTargets,
     /** この要求の、用途と番号ごとの ID */
@@ -229,7 +229,7 @@ export class WriteRequest {
 
   /** 前の呼び出しで処理した操作の結果。記録があるだけで済みとはしない（断った操作も記録に残る） */
   async recorded(opIds: readonly string[]): Promise<Map<string, WriteOutcome>> {
-    const results = await this.deps.writer.recordedResults(this.userId, opIds)
+    const results = await this.deps.writer.recordedResults(this.by.userId, opIds)
     return new Map([...results].map(([opId, result]) => [opId, outcomeOf(result)]))
   }
 
@@ -247,12 +247,12 @@ export class WriteRequest {
     if (operations.length === 0) return new Map()
     const clientTime = this.targets.now.toISOString()
     try {
-      if (note) await this.deps.noteWrite(this.userId, { ...note, ...this.groupField })
+      if (note) await this.deps.noteWrite(this.by.userId, { ...note, ...this.groupField })
       const { results } = await this.deps.writer.push(
-        this.userId,
+        this.by.userId,
         operations.map((operation) => ({ ...operation, clientTime })),
         SYNC_PROTOCOL_VERSION,
-        this.groupId === null ? undefined : this.deps.guardGroup(this.userId, this.groupId)
+        this.groupId === null ? undefined : this.deps.guardGroup(this.by, this.groupId)
       )
       return new Map(
         results.map(({ opId, status, reason }) => [
@@ -287,7 +287,7 @@ export async function withWriteRequest(
   }: { tool: string; input: WriteInput } & Partial<Omit<McpTargetQuery, "groupId">>,
   work: (request: WriteRequest) => Promise<McpToolResult>
 ): Promise<McpToolResult> {
-  const { userId } = context
+  const { userId, tokenId } = context
   const groupId = input.group_id ?? null
   const targets = await reader.readTargets(userId, { groupId, itemIds, tagIds, includeActiveEntries })
   const { group } = targets
@@ -296,6 +296,7 @@ export async function withWriteRequest(
   return context.withDataKey(async (own, requestKey) => {
     const cipher = group ? await openGroup(own, userId, group) : personalCipher(own)
     if (!cipher) return GROUP_KEY_WAITING
-    return work(new WriteRequest(deps, userId, cipher, targets, createRequestIds(requestKey, { tool, requestId, input })))
+    const idFor = createRequestIds(requestKey, { tool, requestId, input })
+    return work(new WriteRequest(deps, { userId, tokenId }, cipher, targets, idFor))
   })
 }

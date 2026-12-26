@@ -100,6 +100,7 @@ const openedOwn = vi.fn()
 const call = (tool: McpTool, input: unknown) =>
   tool.run(input, {
     userId: ME,
+    tokenId: "token",
     keyGeneration: 1,
     withDataKey: async (work) => {
       openedOwn()
@@ -154,7 +155,7 @@ describe("書く道具の group_id の、共通の決まり", () => {
   it.each(calls)("%s: 選んだグループの行だけを読み、同じトランザクションの確かめを付けて書く", async (_, tool, args, kind) => {
     expect(await call(tool, inGroup(args))).toMatchObject({ ok: true })
     expect(readTargets).toHaveBeenCalledExactlyOnceWith(ME, expect.objectContaining({ groupId: GROUP }))
-    expect(guardGroup).toHaveBeenCalledWith(ME, GROUP)
+    expect(guardGroup).toHaveBeenCalledWith({ userId: ME, tokenId: "token" }, GROUP)
     for (const [, , , passed] of push.mock.calls) expect(passed).toBe(guard)
     // お知らせを残す所に、グループが渡る
     expect(noteWrite).toHaveBeenCalledExactlyOnceWith(ME, { kind, itemCount: 1, groupId: GROUP })
@@ -214,7 +215,7 @@ describe("書く道具の group_id の、共通の決まり", () => {
       const input = { ...inGroup(args), request_id: `request-${reason}`.slice(0, 64) }
       decide = () => `rejected:${reason}`
       const refused = await call(tool, input)
-      expect(refused).toMatchObject({ ok: false, code })
+      expect(refused).toMatchObject({ ok: false, code, message: expect.stringContaining("新しい request_id") })
       expect(refused).not.toHaveProperty("data")
       decide = () => "applied"
       expect(await call(tool, input)).toEqual(refused)
