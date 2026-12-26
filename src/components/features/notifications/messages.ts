@@ -112,6 +112,11 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
     detail: "心当たりがなければ、すべての端末からログアウトしてください。",
     opens: "/settings",
   },
+  mcp_items_deleted: {
+    text: "外部のエージェントが商品を消しました",
+    detail: "心当たりがなければ、設定の「外部のエージェント」で、「削除」を許したトークンを取り消してください。",
+    opens: "/settings",
+  },
 }
 
 /** この版の画面が文を持つ種類か。新しいサーバーが足した種類は、前の版の画面では出せない */

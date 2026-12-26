@@ -14,6 +14,7 @@ import {
   DEFAULT_MCP_TOKEN_DAYS,
   MCP_TOKEN_DAYS,
   MCP_TOKEN_NAME_MAX,
+  type McpScope,
   type McpTokenDays,
 } from "@/shared/schemas/mcpTokens"
 import { MCP_MESSAGES, MCP_SCOPE_LABELS, MCP_WARNINGS, issueRefusalMessage } from "./mcpMessages"
@@ -41,6 +42,8 @@ export function McpIssueDialog({
   const [step, setStep] = useState<Step>("explain")
   const [name, setName] = useState("")
   const [canWrite, setCanWrite] = useState(true)
+  // 消した商品は元に戻せないので、選んだ人だけに許す
+  const [canDelete, setCanDelete] = useState(false)
   const [days, setDays] = useState<McpTokenDays>(DEFAULT_MCP_TOKEN_DAYS)
   const [error, setError] = useState<string | null>(null)
   /** 発行できたときだけ入れる、見せる値 */
@@ -68,8 +71,9 @@ export function McpIssueDialog({
     if (!current) return
     setStep("sending")
     setError(null)
+    const scopes: McpScope[] = ["read", ...(canWrite ? ["write" as const] : []), ...(canDelete ? ["delete" as const] : [])]
     try {
-      await api.issue({ ...current.input, name, days, scopes: canWrite ? ["read", "write"] : ["read"] })
+      await api.issue({ ...current.input, name, days, scopes })
     } catch (cause) {
       const refusal = issueRefusalMessage(serverErrorCode(cause))
       // 応答だけが届かなかったか、前に送った分がもう届いているかもしれない。上限で断られたときも、数えられたのは自分の分かもしれない
@@ -121,9 +125,11 @@ export function McpIssueDialog({
           <TokenForm
             name={name}
             canWrite={canWrite}
+            canDelete={canDelete}
             days={days}
             onName={setName}
             onCanWrite={setCanWrite}
+            onCanDelete={setCanDelete}
             onDays={setDays}
             onBack={() => setStep("explain")}
             onSubmit={() => setStep("unlock")}
@@ -204,18 +210,22 @@ function Explanation({ onNext }: { onNext: () => void }) {
 function TokenForm({
   name,
   canWrite,
+  canDelete,
   days,
   onName,
   onCanWrite,
+  onCanDelete,
   onDays,
   onBack,
   onSubmit,
 }: {
   name: string
   canWrite: boolean
+  canDelete: boolean
   days: McpTokenDays
   onName: (name: string) => void
   onCanWrite: (canWrite: boolean) => void
+  onCanDelete: (canDelete: boolean) => void
   onDays: (days: McpTokenDays) => void
   onBack: () => void
   onSubmit: () => void
@@ -246,22 +256,20 @@ function TokenForm({
       <fieldset className="mt-5">
         <legend className="text-base font-semibold text-gray-900">できること</legend>
         <p className="mt-1 text-sm leading-relaxed text-gray-700">
-          「{MCP_SCOPE_LABELS.read}」はいつも付きます。個人の商品を一覧にして見せます。商品の削除はできません。
+          「{MCP_SCOPE_LABELS.read}」はいつも付きます。個人の商品を一覧にして見せます。後から変えるときは、トークンを発行し直します。
         </p>
-        <label className="mt-1 flex min-h-11 cursor-pointer items-center gap-3 py-1.5 text-gray-900">
-          <input
-            type="checkbox"
-            className="h-5 w-5 shrink-0 accent-[var(--theme-primary)]"
-            checked={canWrite}
-            onChange={(event) => onCanWrite(event.target.checked)}
-            aria-describedby="mcp-scope-write-hint"
-            data-testid="mcp-scope-write"
-          />
-          <span className="text-base">{MCP_SCOPE_LABELS.write}</span>
-        </label>
-        <p id="mcp-scope-write-hint" className="text-sm leading-relaxed text-gray-600">
-          個人の商品の追加と変更、買い物リストの作成を許します。後から変えるときは、トークンを発行し直します
-        </p>
+        <ScopeCheckbox
+          scope="write"
+          hint="個人の商品の追加と変更、買い物リストの作成を許します"
+          checked={canWrite}
+          onChange={onCanWrite}
+        />
+        <ScopeCheckbox
+          scope="delete"
+          hint="個人の商品を消すことを許します。消した商品は元に戻せません"
+          checked={canDelete}
+          onChange={onCanDelete}
+        />
       </fieldset>
       <fieldset className="mt-5">
         <legend className="text-base font-semibold text-gray-900">期限</legend>
@@ -296,6 +304,38 @@ function TokenForm({
         </Button>
       </StepActions>
     </form>
+  )
+}
+
+function ScopeCheckbox({
+  scope,
+  hint,
+  checked,
+  onChange,
+}: {
+  scope: Exclude<McpScope, "read">
+  hint: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = `mcp-scope-${scope}`
+  return (
+    <>
+      <label className="mt-1 flex min-h-11 cursor-pointer items-center gap-3 py-1.5 text-gray-900">
+        <input
+          type="checkbox"
+          className="h-5 w-5 shrink-0 accent-[var(--theme-primary)]"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+          aria-describedby={`${id}-hint`}
+          data-testid={id}
+        />
+        <span className="text-base">{MCP_SCOPE_LABELS[scope]}</span>
+      </label>
+      <p id={`${id}-hint`} className="text-sm leading-relaxed text-gray-600">
+        {hint}
+      </p>
+    </>
   )
 }
 

@@ -83,6 +83,7 @@ async function withinLimits(notices: readonly WrittenNotice[]): Promise<Message[
 }
 
 async function isWithinLimit(userId: string, kind: NotificationKind, groupId: string): Promise<boolean> {
+  if (kind === "mcp_items_deleted" && !(await policies.pushMcpDeletionPerUser.check(userId)).ok) return false
   if (pushCategoryOf(kind) === "safety") return (await policies.pushSafetyPerUser.check(userId)).ok
   // 同じグループのくり返しで、相手の 1 日の枠を減らさないよう、先にこちらを数える
   if (!(await policies.pushGroupPerKind.check(`${userId}:${kind}:${groupId}`)).ok) return false

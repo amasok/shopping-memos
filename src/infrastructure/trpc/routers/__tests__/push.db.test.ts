@@ -448,6 +448,19 @@ describe.skipIf(!TEST_DB_URL)("プッシュ（実 DB）", () => {
       expect(fetchMock).toHaveBeenCalledTimes(40)
     })
 
+    // Scenario: 削除をくり返しても大事なプッシュは止まらない（#304）
+    it("エージェントが 25 回消してもプッシュは 1 回だけで、その後のパスキーの追加は届く", async () => {
+      const { userId } = await subscriber()
+      const push = async (notice: Notice) => {
+        await notify(userId, notice)
+        await runAfterResponse()
+      }
+      for (let i = 0; i < 25; i++) await push({ kind: "mcp_items_deleted" })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      await push({ kind: "passkey_added" })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
     it("1 回の出来事で同じ区分のお知らせが重なっても、1 台に 1 回だけ送る", async () => {
       const { userId } = await subscriber()
       await runWithNotices(db, async (_tx, writer) => {

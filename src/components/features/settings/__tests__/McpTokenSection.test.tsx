@@ -182,6 +182,7 @@ describe("発行", () => {
       "エージェントを動かす会社に渡ります",
       "その間だけサーバーが暗号化の鍵を開き、個人のデータを読める状態になります",
       "頼んでいない変更をすることもあります",
+      "頼んでいない商品を消すこともあり、消した商品は元に戻せません",
       "グループの商品は、アプリが断るのでエージェントには渡りません",
       "預ける鍵の仕組みでは、グループのデータも、ほかのメンバーが書いたものも含めて開けてしまいます",
       "トークンをチャットに貼らないでください",
@@ -256,6 +257,25 @@ describe("発行", () => {
     await openByRecoveryKey(key)
     await screen.findByTestId("mcp-token")
     expect(issue.mock.calls[0][0].scopes).toEqual(["read"])
+  })
+
+  it("「削除」は最初はオフで、元に戻せないことを示し、選ぶと削除も許すトークンになる", async () => {
+    const key = await preparedUser()
+    await renderSection()
+    await openIssue()
+    await click("mcp-issue-next")
+    const remove = screen.getByRole("checkbox", { name: "削除" })
+    expect(remove).not.toBeChecked()
+    expect(remove).toHaveAccessibleDescription(expect.stringContaining("元に戻せません"))
+    await click("mcp-scope-delete")
+    expect(remove).toBeChecked()
+    type("mcp-token-name", "Muse")
+    await click("mcp-issue-to-unlock")
+    await openByRecoveryKey(key)
+    await screen.findByTestId("mcp-token")
+    expect(issue.mock.calls[0][0].scopes).toEqual(["read", "write", "delete"])
+    await click("mcp-issue-done")
+    expect(await screen.findByTestId("mcp-token-item")).toHaveTextContent("できること: 見る・追加と変更・削除")
   })
 
   it("期限を選べ、トークンを出した画面は Esc と右上では閉じない", async () => {

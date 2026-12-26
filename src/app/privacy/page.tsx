@@ -181,6 +181,7 @@ export default function PrivacyPolicyPage() {
               <p className="text-gray-700 leading-relaxed mb-3">
                 設定画面でトークンを発行すると、AI などの外部のエージェントから、個人の商品を見られるようになります。
                 発行のときに「追加と変更」を許すと、エージェントは個人の商品の追加と変更、買い物リストの作成もできます。
+                「削除」を許すと、個人の商品を消すこともできます。消した商品は元に戻せません。消したときは、アプリの中のお知らせに残します。
                 トークンを発行した人だけの機能です。発行しなければ、個人のデータの扱いは変わりません。
               </p>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">
