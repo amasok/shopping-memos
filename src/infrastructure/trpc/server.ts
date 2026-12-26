@@ -5,7 +5,7 @@ import superjson from "superjson"
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch"
 import { getAuth } from "@/infrastructure/auth/server"
 import { SESSION_NOT_FRESH, isSessionFresh } from "@/lib/auth/passkey"
-import { getClientIp } from "@/infrastructure/rate-limit/client-ip"
+import { clientIpKey } from "@/infrastructure/http/clientIp"
 
 /**
  * tRPCコンテキスト
@@ -22,7 +22,7 @@ export interface Context {
   sessionId?: string
   /** セッションを作った時刻（直近のログインを求める操作に使う。#299）。なければ直近のログインではない扱い */
   sessionCreatedAt?: Date | string
-  /** 送信元 IP（回数の制限に使う。#239）。createCaller で作ったときは無い */
+  /** 送信元 IP のキー（回数の制限に使う。IPv6 は /64 にそろえた後。#239・#388）。createCaller で作ったときは無い */
   clientIp?: string
 }
 
@@ -35,7 +35,7 @@ export interface Context {
  */
 export async function createContext(opts?: Pick<FetchCreateContextFnOptions, "req">): Promise<Context> {
   if (!opts?.req) return {}
-  const clientIp = getClientIp(opts.req.headers)
+  const clientIp = clientIpKey(opts.req.headers)
   const session = await (await getAuth()).api.getSession({ headers: opts.req.headers })
   if (!session) return { clientIp }
   return {

@@ -1,5 +1,5 @@
 import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
-import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
+import { serverErrorCode } from "@/lib/trpcError"
 import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
 import { QrUnusableError } from "@/modules/e2ee/application/client/groupQr"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest"
-import { CLIENT_IP_HEADERS, IPV6_SUBNET, UNKNOWN_IP, clientIpForTurnstile, clientIpKey } from "../ip"
+import { CLIENT_IP_HEADERS, IPV6_SUBNET, UNKNOWN_IP, clientIpForTurnstile, clientIpKey } from "../clientIp"
 
 function headers(init: Record<string, string>) {
   return new Headers(init)
@@ -40,7 +40,22 @@ describe("IP のキー（#61 A3a 1.2。design の D4）", () => {
   })
 
   it("IPv4 を埋め込んだ IPv6 は IPv4 にする", () => {
-    expect(clientIpKey(headers({ "x-real-ip": "::ffff:203.0.113.1" }))).toBe("203.0.113.1")
+    for (const value of ["::ffff:203.0.113.1", "::FFFF:203.0.113.1", "::ffff:cb00:7101", "0:0:0:0:0:ffff:cb00:7101"]) {
+      expect(clientIpKey(headers({ "x-real-ip": value }))).toBe("203.0.113.1")
+    }
+  })
+
+  it("/64 の境目: 4 グループ目が違えば別のキー、5 グループ目からの違い（IPv4 の埋め込みも）は同じキー", () => {
+    const key = (value: string) => clientIpKey(headers({ "x-real-ip": value }))
+    expect(key("2001:db8:1:2::")).toBe(key("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+    expect(key("2001:db8:1:2::203.0.113.5")).toBe(key("2001:db8:1:2::1"))
+    expect(key("2001:db8:1:2::")).not.toBe(key("2001:db8:1:3::"))
+  })
+
+  it("とても長い値でも例外を投げず 'unknown' にする", () => {
+    for (const value of ["1:".repeat(50_000) + "1", "a".repeat(100_000), ",".repeat(100_000)]) {
+      expect(clientIpKey(headers({ "x-real-ip": value }))).toBe(UNKNOWN_IP)
+    }
   })
 
   it("Turnstile には丸める前の x-real-ip を渡し、IP でなければ 'unknown'", () => {
@@ -50,7 +65,7 @@ describe("IP のキー（#61 A3a 1.2。design の D4）", () => {
     expect(clientIpForTurnstile(headers({}))).toBe(UNKNOWN_IP)
   })
 
-  it.each(["", "not-an-ip", "203.0.113.1, 198.51.100.1", "999.1.1.1"])(
+  it.each(["", "   ", "not-an-ip", "203.0.113.1, 198.51.100.1", "999.1.1.1", "::ffff:999.1.1.1", "1::2::3", "1:2:3:4:5:6:7:8:9", "12345::1", "g::1", "::1.2.3"])(
     "IP として読めない x-real-ip（%s）は 'unknown'（制限は外さない）",
     (value) => {
       expect(clientIpKey(headers({ "x-real-ip": value }))).toBe(UNKNOWN_IP)

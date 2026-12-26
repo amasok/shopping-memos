@@ -6,15 +6,17 @@ import { Input } from "@/components/ui/Input"
 import { SESSION_NOT_FRESH } from "@/lib/auth/passkey"
 import { requestResetWithCopy, ResetCopySaveError, ResetCopyUnresolvedError } from "@/infrastructure/sync/resetCopy"
 import { resetUserDbAfter } from "@/lib/auth/deviceCleanup"
+import { formatJstDateTime } from "@/lib/format"
+import { serverErrorCode } from "@/lib/trpcError"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deriveAuthKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { userGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import { E2EE_ERRORS, E2EE_RESET_CONFIRMATION } from "@/shared/schemas/e2ee"
 import { ErrorText, KeyDialog, LossWarning, StepActions, StepHeading } from "./KeyDialog"
-import { E2EE_MESSAGES, formatDateTime } from "./messages"
+import { E2EE_MESSAGES } from "./messages"
 import { UnlockPanel } from "./UnlockPanel"
-import { serverErrorCode, type E2eeApi, type KeySet } from "./useE2eeApi"
+import type { E2eeApi, KeySet } from "./useE2eeApi"
 
 const REAUTH_URL = `/login?${new URLSearchParams({ reauth: "1", callbackUrl: "/settings" }).toString()}`
 
@@ -148,10 +150,10 @@ export function ResetAlertDialog({
       <div className="flex flex-1 flex-col">
         <StepHeading>個人のデータを消す申し込みがあります</StepHeading>
         <LossWarning>
-          {formatDateTime(keySet.resetExecuteAfter!)} に消えます。心当たりがなければ取り消してください
+          {formatJstDateTime(keySet.resetExecuteAfter!)} に消えます。心当たりがなければ取り消してください
         </LossWarning>
         <p className="mt-4 text-sm leading-relaxed text-gray-700">
-          この日から {formatDateTime(keySet.resetExpiresAt!)}{" "}
+          この日から {formatJstDateTime(keySet.resetExpiresAt!)}{" "}
           までの間に、あなたのアカウントでログインしている人が、個人の商品・タグ・リスト・購入履歴を消せるようになります。心当たりがなければ、取り消してから、設定画面ですべての端末からログアウトしてください。
         </p>
         {error && <ErrorText>{error}</ErrorText>}
@@ -250,8 +252,8 @@ export function ResetPendingNotice({
   return (
     <div className="mt-3 rounded-lg border-2 border-red-600 bg-red-50 p-3" data-testid="reset-pending">
       <p className="text-sm font-bold leading-relaxed text-red-800">
-        個人のデータを消す申し込みがあります。{formatDateTime(keySet.resetExecuteAfter)} から{" "}
-        {formatDateTime(keySet.resetExpiresAt)} までの間に実行できます。心当たりがなければ取り消してください
+        個人のデータを消す申し込みがあります。{formatJstDateTime(keySet.resetExecuteAfter)} から{" "}
+        {formatJstDateTime(keySet.resetExpiresAt)} までの間に実行できます。心当たりがなければ取り消してください
       </p>
       {error && <ErrorText>{error}</ErrorText>}
       {reauth && <ReauthNotice />}

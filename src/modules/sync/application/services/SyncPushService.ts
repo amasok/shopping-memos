@@ -22,6 +22,7 @@ import { LIST_STATE_FIELDS } from "@/modules/shopping/domain/services/listState"
 import { RowNotFoundError } from "@/infrastructure/db/errors"
 import {
   OLDEST_SYNC_PROTOCOL_VERSION,
+  type PushRejection,
   type SyncPushEntity,
   type SyncPushOperation,
   type SyncPushOutput,
@@ -141,7 +142,7 @@ const lockedList = (row: Row): LockedList => ({
   purchasedAt: (row.purchasedAt as Date | null) ?? null,
 })
 
-const rejected = (reason: string): Outcome => ({ status: "rejected", reason })
+const rejected = (reason: PushRejection): Outcome => ({ status: "rejected", reason })
 
 const TABLES = {
   item: items,

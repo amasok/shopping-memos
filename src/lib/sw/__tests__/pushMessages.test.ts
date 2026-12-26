@@ -27,9 +27,20 @@ const scopeWith = (windows: AppWindow[]) => ({
   openWindow: vi.fn(async () => {}),
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
 
 describe("通知の文", () => {
+  it.each([
+    ["", "/icons/icon-192x192.png"],
+    ["preview", "/icons/preview/icon-192x192.png"],
+  ])("通知のアイコンで Preview と本番を見分けられる（NEXT_PUBLIC_APP_ENV=%o）", (appEnv, icon) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", appEnv)
+    expect(notificationFor(body("group")).options.icon).toBe(icon)
+  })
+
   it.each([
     ["join_request", "グループへの参加の申し込みが届いています"],
     ["rekey_request", "グループの鍵の渡し直しを頼まれています"],

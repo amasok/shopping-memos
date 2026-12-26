@@ -2,12 +2,12 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
 import { hasNoticeMessage } from "@/components/features/notifications/messages"
 import { useAuth } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { useConnectivity } from "@/hooks/useConnectivity"
 import { trpc } from "@/infrastructure/trpc/client"
+import { serverErrorCode } from "@/lib/trpcError"
 import type { NotificationKind } from "@/modules/notifications/domain/notificationKinds"
 import { SESSION_USER_CHANGED } from "@/shared/schemas/e2ee"
 

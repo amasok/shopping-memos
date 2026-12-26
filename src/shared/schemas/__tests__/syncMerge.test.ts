@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import {
   MERGE_LIMITS,
+  SUPPORTED_SYNC_PROTOCOL_VERSIONS,
   parseMergeData,
   syncMergeInputSchema,
   syncMergeStrictInputSchema,
@@ -88,6 +89,12 @@ describe("syncMergeInputSchema（sync.merge の入力検証 #86）", () => {
     expect(parse(empty).success).toBe(true)
     const rest = omit(validItem(), ["memo", "purchasedAt"])
     expect(parse({ ...empty, items: [rest] }).success).toBe(true)
+  })
+
+  it("版を省略したら版 2 とみなし、受け付ける版にしない（#299）", () => {
+    const { protocolVersion } = syncMergeInputSchema.parse({ data: empty })
+    expect(protocolVersion).toBe(2)
+    expect(SUPPORTED_SYNC_PROTOCOL_VERSIONS).not.toContain(protocolVersion)
   })
 
   describe("不正な入力は拒否する", () => {

@@ -111,7 +111,7 @@ test.describe("sync.merge の分割送信 (#116)", () => {
       createdAt: now,
     }))
 
-    const status = await trpcMutationStatus(request, "sync.merge", { data: { ...empty, items } })
+    const status = await trpcMutationStatus(request, "sync.merge", { protocolVersion: 4, data: { ...empty, items } })
 
     expect(status).toBe(400)
   })
@@ -135,7 +135,7 @@ test.describe("sync.merge の分割送信 (#116)", () => {
   test("sync.merge 単独のボディが 4MB を超えると 413 になる", async ({ request }) => {
     const pad = "x".repeat(4 * 1024 * 1024 + 1024)
 
-    const status = await trpcMutationStatus(request, "sync.merge", { data: { ...empty }, pad })
+    const status = await trpcMutationStatus(request, "sync.merge", { protocolVersion: 4, data: { ...empty }, pad })
 
     expect(status).toBe(413)
   })

@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest"
 import type { BetterAuthOptions, DBAdapter } from "better-auth/types"
+import { getTableColumns } from "drizzle-orm"
 import { encryptingAdapter } from "../encryptingAdapter"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { EncryptedValueError, encryptedColumnInfo } from "@/infrastructure/db/drizzle/encryptedText"
+import { authSessions, authVerifications } from "@/infrastructure/db/drizzle/schema"
 
 /**
  * Better Auth の adapter を包む層（#297 の design D5b）の単体テスト。DB を通す確かめは encrypting-adapter.db.test.ts
@@ -44,6 +47,59 @@ function setup(found: string | null = "u1") {
   })({} as BetterAuthOptions)
   return { adapter, calls: inner.calls, lookup }
 }
+
+describe("復号できない行がある一覧（Better Auth 1.7.31 は、消す前の読み取りの失敗を無視しない）", () => {
+  const EXPIRED = [{ field: "expiresAt", value: new Date(0), operator: "lt" as const }]
+
+  /** 列を絞らない読み取りだけが error で失敗する内側 */
+  function unreadable(error: Error) {
+    const findMany = vi.fn(async (args: { select?: string[] }) => {
+      if (!args.select) throw error
+      return [{ id: "row" }]
+    })
+    const adapter = encryptingAdapter(() => ({ ...fakeInner().adapter, findMany }) as unknown as DBAdapter, {
+      findUserIdByEmail: async () => null,
+      hashRateLimitKey: (key) => key,
+    })({} as BetterAuthOptions)
+    return { adapter, findMany }
+  }
+
+  it.each([
+    ["session", ["ipAddress", "userAgent"]],
+    ["verification", ["value"]],
+  ])("%s は暗号化した列を除いて読み直し、空の一覧にしない", async (model, encrypted) => {
+    const t = unreadable(new EncryptedValueError("x"))
+    expect(await t.adapter.findMany({ model, where: EXPIRED, limit: 5 })).toEqual([{ id: "row" }])
+    expect(t.findMany).toHaveBeenCalledTimes(2)
+    const retry = t.findMany.mock.calls[1][0] as { select: string[] }
+    expect(retry).toMatchObject({ model, where: EXPIRED, limit: 5 })
+    for (const field of encrypted) expect(retry.select).not.toContain(field)
+  })
+
+  it("コードの照合（並べて読む）・ほかのモデル・ほかのエラーは、読み直さずに失敗する", async () => {
+    const broken = new EncryptedValueError("x")
+    const sortBy = { field: "createdAt", direction: "desc" as const }
+    const a = unreadable(broken)
+    await expect(a.adapter.findMany({ model: "verification", sortBy, limit: 1 })).rejects.toBe(broken)
+    await expect(a.adapter.findMany({ model: "passkey" })).rejects.toBe(broken)
+    expect(a.findMany).toHaveBeenCalledTimes(2)
+
+    const down = new Error("connection lost")
+    const b = unreadable(down)
+    await expect(b.adapter.findMany({ model: "session" })).rejects.toBe(down)
+    expect(b.findMany).toHaveBeenCalledTimes(1)
+  })
+
+  it("読み直す列に、schema の暗号化していない列がすべて入っている", async () => {
+    for (const [model, table] of [["session", authSessions], ["verification", authVerifications]] as const) {
+      const t = unreadable(new EncryptedValueError("x"))
+      await t.adapter.findMany({ model })
+      const plain = Object.entries(getTableColumns(table)).filter(([, column]) => !encryptedColumnInfo(column))
+      const retry = t.findMany.mock.calls[1][0] as { select: string[] }
+      expect([...retry.select].sort()).toEqual(plain.map(([name]) => name).sort())
+    }
+  })
+})
 
 describe("encryptingAdapter", () => {
   it("ユーザーを email で探すときは HMAC で引いた ID の where に置き換える", async () => {

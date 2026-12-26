@@ -70,7 +70,7 @@ describe("sync.push の patch の大きさの境界（#298・攻撃側）", () =
 
   it("入力全体でも、複合操作の大きな patch を受け付ける", () => {
     const parsed = syncPushInputSchema.safeParse({
-      protocolVersion: 2,
+      protocolVersion: 4,
       operations: [op("finishShopping", patchOfBytes(large))],
     })
     expect(parsed.success).toBe(true)

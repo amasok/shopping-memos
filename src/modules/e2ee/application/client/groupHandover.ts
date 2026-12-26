@@ -1,3 +1,4 @@
+import { LocalSyncError } from "@/lib/trpcError"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import type { GroupEncryptionState } from "@/shared/schemas/sync"
 import type { E2eeCell } from "../../domain/encryptedColumns"
@@ -40,8 +41,6 @@ export interface Recipient {
   publicKey: string
 }
 
-export const codeOf = (error: unknown): string | null => (error instanceof Error ? error.message : null)
-
 export class GroupNameTooLongError extends Error {
   constructor() {
     super(`名前は${TEXT_LIMITS.groupName}文字以内です`)
@@ -50,9 +49,7 @@ export class GroupNameTooLongError extends Error {
 }
 
 /** 包んだ鍵や値が元に戻らない。サーバーには送らない（message に鍵や値を入れない） */
-export class GroupKeyWrapError extends Error {
-  /** 通信はできているので、オフラインとは数えない（SyncEngine の httpStatusOf） */
-  readonly data = { httpStatus: 500 }
+export class GroupKeyWrapError extends LocalSyncError {
   constructor() {
     super("グループの鍵を包めませんでした")
     this.name = "GroupKeyWrapError"

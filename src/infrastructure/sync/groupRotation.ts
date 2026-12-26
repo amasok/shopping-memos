@@ -1,7 +1,7 @@
+import { serverErrorCode } from "@/lib/trpcError"
 import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
   assertSameKey,
-  codeOf,
   isUsablePublicKey,
   ownHandover,
   sealForOthers,
@@ -92,7 +92,7 @@ export function createGroupRotation(params: {
         })
         return true
       } catch (error) {
-        const code = codeOf(error)
+        const code = serverErrorCode(error)
         if (code === E2EE_ERRORS.groupMembersChanged) return false
         // 負けた（先に入った鍵を受け取る）・自分も外された（次の pull で分かる）
         if (code === E2EE_ERRORS.groupKeyOutdated || code === E2EE_ERRORS.groupNotMember) return true
@@ -117,7 +117,7 @@ export function createGroupRotation(params: {
         for (let tries = 0; tries < MAX_TRIES && !shouldStop(); tries++) if (await tryRotate(groupId)) break
         await keyring.refresh([groupId])
       } catch (error) {
-        if (codeOf(error) !== E2EE_ERRORS.groupNotMember) failures.push(error)
+        if (serverErrorCode(error) !== E2EE_ERRORS.groupNotMember) failures.push(error)
       }
     }
     if (failures.length > 0) throw failures[0]

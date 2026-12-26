@@ -5,6 +5,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui"
 import { useToast } from "@/contexts/ToastContext"
 import { trpc } from "@/infrastructure/trpc/client"
+import { formatJstShortDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { isInviteCodeExpired } from "@/modules/identity/domain/entities/InviteCode"
 
@@ -35,14 +36,7 @@ function useInviteCode(group: PlainGroup) {
   return {
     inviteEnabled: group.inviteEnabled ?? true,
     isCodeExpired: expiresAt ? isInviteCodeExpired(expiresAt) : false,
-    expiryLabel: expiresAt
-      ? expiresAt.toLocaleString("ja-JP", {
-          month: "numeric",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : null,
+    expiryLabel: expiresAt ? formatJstShortDateTime(expiresAt) : null,
     copiedCode,
     copy,
   }

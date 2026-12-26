@@ -1,3 +1,4 @@
+import { LocalSyncError, serverErrorCode } from "@/lib/trpcError"
 import { E2EE_ERRORS, E2EE_MIGRATION_BATCH, type E2eeReencryptRow } from "@/shared/schemas/e2ee"
 import type { ValueKey } from "../../domain/crypto"
 import type { KeySetCopy } from "../../domain/deviceKey"
@@ -39,9 +40,7 @@ export class KeyClosedError extends Error {
 }
 
 /** 移行が進まない（同じ行が書けない状態が続く）。同期の再試行に任せる */
-export class MigrationStalledError extends Error {
-  /** 通信はできているので、オフラインとは数えない（SyncEngine の httpStatusOf） */
-  readonly data = { httpStatus: 500 }
+export class MigrationStalledError extends LocalSyncError {
   constructor() {
     super("データの暗号化が進みませんでした")
     this.name = "MigrationStalledError"
@@ -50,8 +49,6 @@ export class MigrationStalledError extends Error {
 
 /** 続けて 1 行も進まなかったら打ち切る回数 */
 const MAX_IDLE_ROUNDS = 3
-
-const codeOf = (error: unknown) => (error instanceof Error ? error.message : null)
 
 /** 端末に置く包みの写し。解除に使わないもの（日時など）は置かない */
 export function keySetCopyOf(keySet: ServerKeySet, encryptionStarted = keySet.encryptionStartedAt !== null): KeySetCopy {
@@ -164,7 +161,7 @@ export function createE2eeSession(params: {
           try {
             await api.startEncryption()
           } catch (error) {
-            if (codeOf(error) === E2EE_ERRORS.startEncryptionOff) return { key, sealing: false }
+            if (serverErrorCode(error) === E2EE_ERRORS.startEncryptionOff) return { key, sealing: false }
             throw error
           }
           startedGeneration = key.version
@@ -199,7 +196,7 @@ export function createE2eeSession(params: {
             migrated = true
           } catch (error) {
             // 数える間に平文の行が増えた
-            if (codeOf(error) !== E2EE_ERRORS.migrationIncomplete) throw error
+            if (serverErrorCode(error) !== E2EE_ERRORS.migrationIncomplete) throw error
             idle += 1
           }
         } else {

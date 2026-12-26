@@ -1,8 +1,8 @@
+import { serverErrorCode } from "@/lib/trpcError"
 import type { DeviceKeys } from "@/modules/e2ee/application/client/deviceKeys"
 import { MigrationStalledError } from "@/modules/e2ee/application/client/e2eeSession"
 import { wipe } from "@/modules/e2ee/application/client/groupChain"
 import {
-  codeOf,
   isUsablePublicKey,
   ownHandover,
   sealForOthers,
@@ -135,7 +135,7 @@ export function createGroupMigration(params: {
       if (keys.currentKey(userId)?.key !== own.key) return
       await api.start(input)
     } catch (error) {
-      const code = codeOf(error)
+      const code = serverErrorCode(error)
       if (code === E2EE_ERRORS.groupEncryptionOff) {
         offUntil = now() + START_RECHECK_MS
         return
@@ -178,7 +178,7 @@ export function createGroupMigration(params: {
           return true
         } catch (error) {
           // 数える間に、平文の行が増えた
-          if (codeOf(error) !== E2EE_ERRORS.migrationIncomplete) throw error
+          if (serverErrorCode(error) !== E2EE_ERRORS.migrationIncomplete) throw error
           idle += 1
         }
       } else {
@@ -228,7 +228,7 @@ export function createGroupMigration(params: {
           if (!(await finish(groupId, shouldStop))) return
           await onCompleted()
         } catch (error) {
-          if (!FINISH_LATER.has(codeOf(error))) throw error
+          if (!FINISH_LATER.has(serverErrorCode(error))) throw error
         }
         await keyring.refresh([groupId])
       })

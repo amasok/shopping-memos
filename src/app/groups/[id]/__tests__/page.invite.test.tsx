@@ -62,6 +62,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
 
 import GroupDetailPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { serverError } from "@/test/trpcErrors"
 
 beforeEach(() => {
   h.isAlone = false
@@ -73,6 +74,25 @@ beforeEach(() => {
   h.deleteGroup.mockReset()
 })
 afterEach(cleanup)
+
+describe("「⋮」のメニューから開いたシート", () => {
+  it.each([
+    ["招待", "group-menu-invite", "owner-1"],
+    ["鍵を渡す", "group-menu-handover", "owner-1"],
+    ["削除", "group-menu-delete", "owner-1"],
+    ["退出", "group-menu-leave", "member-1"],
+  ])("%sのシートを閉じると、フォーカスが「⋮」に戻る", (_label, item, userId) => {
+    h.userId = userId
+    render(<GroupDetailPage />)
+    const menuButton = screen.getByTestId("group-menu-button")
+    fireEvent.click(menuButton)
+    screen.getByTestId(item).focus()
+    fireEvent.click(screen.getByTestId(item))
+    expect(screen.getByRole("dialog")).toHaveFocus()
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    expect(menuButton).toHaveFocus()
+  })
+})
 
 describe("グループの招待の画面", () => {
   it("暗号化したグループのオーナーには、コードを出さず、メールと QR コードの招待を出し、閉じるとすぐ外す", async () => {
@@ -138,7 +158,7 @@ describe("鍵の渡し直しの入口（2.7）", () => {
   it("鍵待ちのオーナーが鍵を持つ最後の人を外そうとしたら、その人から渡してもらうよう案内する", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     h.keyStatus = "waiting"
-    h.removeMember.mockRejectedValue(new Error("E2EE_GROUP_LAST_KEY_HOLDER"))
+    h.removeMember.mockRejectedValue(serverError("E2EE_GROUP_LAST_KEY_HOLDER"))
     render(<ToastProvider><GroupDetailPage /></ToastProvider>)
     fireEvent.click(screen.getByLabelText("メンバーを削除"))
     fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
@@ -160,7 +180,7 @@ describe("鍵の渡し直しの入口（2.7）", () => {
   it("鍵待ちのオーナーは、失うものの確認から「鍵を渡してもらう」に進める", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     h.keyStatus = "waiting"
-    h.deleteGroup.mockRejectedValue(new Error("E2EE_GROUP_DELETE_LOSES_DATA"))
+    h.deleteGroup.mockRejectedValue(serverError("E2EE_GROUP_DELETE_LOSES_DATA"))
     render(<GroupDetailPage />)
     fireEvent.click(screen.getByTestId("group-menu-button"))
     fireEvent.click(screen.getByTestId("group-menu-delete"))

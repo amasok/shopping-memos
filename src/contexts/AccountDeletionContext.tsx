@@ -3,12 +3,12 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { DELETION_MESSAGES } from "@/components/features/account/messages"
-import { serverErrorCode } from "@/components/features/e2ee/useE2eeApi"
 import { useAuth } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
 import { useConnectivity } from "@/hooks/useConnectivity"
 import { trpc } from "@/infrastructure/trpc/client"
+import { serverErrorCode } from "@/lib/trpcError"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 import { SESSION_USER_CHANGED } from "@/shared/schemas/e2ee"
 

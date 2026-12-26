@@ -8,6 +8,7 @@ import { PASSKEY_MESSAGES, passkeyAddErrorMessage } from "@/components/auth/otpM
 import { passkeyNameFromUserAgent } from "@/lib/auth/passkey"
 import { supportsWebAuthn } from "@/lib/auth/webauthnSupport"
 import { isPasskeyEnabled } from "@/lib/featureFlags"
+import { formatJstDate } from "@/lib/format"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { registerPasskey, signInWithPasskey } from "@/modules/e2ee/infrastructure/webauthnPrf"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
@@ -29,12 +30,6 @@ type ApiError = { code?: string } | null | undefined
 type Notice = { tone: "status" | "alert"; text: string }
 
 const REAUTH_URL = `/login?${new URLSearchParams({ reauth: "1", callbackUrl: "/settings" }).toString()}`
-
-function formatDate(value: string | Date): string {
-  const d = new Date(value)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`
-}
 
 /** WebAuthn の対応は途中で変わらないので、購読するものはない */
 function subscribeNothing(): () => void {
@@ -129,7 +124,7 @@ function PasskeySectionContent() {
             <li key={p.id} className="flex items-center gap-3 py-2" data-testid="passkey-item">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-gray-900">{p.name ?? "パスキー"}</p>
-                <p className="text-xs text-gray-500">{formatDate(p.createdAt)}</p>
+                <p className="text-xs text-gray-500">{formatJstDate(p.createdAt)}</p>
               </div>
               <Button
                 variant="ghost"

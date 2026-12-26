@@ -127,6 +127,8 @@ describe("24 時間の期限（パスキーで開いた端末）", () => {
     await reopenAfter(23 * HOUR)
     await waitFor(() => expect(openVault()).not.toBeNull())
     await act(async () => void fireEvent.pointerDown(document.body))
+    // 使った時刻は、鍵が開いた後に端末の DB に書く。書く前に時計を進めて開き直すと、期限切れとみなされる
+    await waitFor(async () => expect((await deviceKeyStore.read(USER))?.lastUsedAt).toBe(Date.now()))
     await reopenAfter(23 * HOUR)
     await waitFor(() => expect(openVault()).not.toBeNull())
     expect(screen.queryByTestId("key-unlock")).toBeNull()

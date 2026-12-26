@@ -4,6 +4,7 @@ import type { GroupMembersState } from "@/modules/e2ee/application/client/groupH
 import { generateGroupKey, generateIdentityKey, memberProof, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys } from "@/test/groupKeyDevice"
+import { serverError } from "@/test/trpcErrors"
 import { createGroupRotation, type GroupRotationApi } from "../groupRotation"
 
 /** 偽の応答をするサーバーに、入れ替えた鍵を渡させようとする（#300 の 2.4。design.md の D5） */
@@ -98,7 +99,7 @@ describe("鍵の入れ替えへの、偽の応答", () => {
 
   it("断りのエラーに、要求の中身を足さずに投げる", async () => {
     const t = await setup()
-    const failure = new Error(E2EE_ERRORS.identityProofInvalid)
+    const failure = serverError(E2EE_ERRORS.identityProofInvalid)
     t.api.rotate.mockRejectedValue(failure)
     await expect(t.rotate(() => false)).rejects.toBe(failure)
     expect(failure.message).toBe(E2EE_ERRORS.identityProofInvalid)

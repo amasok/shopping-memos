@@ -5,6 +5,7 @@ import { createKeySet, type PasskeyPrf } from "@/modules/e2ee/application/client
 import { generateRecoveryKey, hashAuthKey } from "@/modules/e2ee/domain/crypto"
 import { ACCOUNT_SLOT, passkeySlot, RECOVERY_SLOT } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import type { E2eeSetupInput } from "@/shared/schemas/e2ee"
+import { serverError } from "@/test/trpcErrors"
 import type { E2eeApi, KeySet } from "../useE2eeApi"
 
 /** e2ee ルーターの代わり（鍵の画面のテスト用）。鍵の計算は本物で、包みの出し入れだけをまねる */
@@ -18,10 +19,7 @@ export const prfOf = (credentialId: string, fill: number): PasskeyPrf => ({
   output: new Uint8Array(32).fill(fill),
 })
 
-/** サーバーが返すエラー（TRPCClientError の形） */
-export function serverError(message: string, code = "CONFLICT") {
-  return Object.assign(new Error(message), { data: { code } })
-}
+export { serverError }
 
 let current: KeySet | null = null
 let authKeyHash = ""

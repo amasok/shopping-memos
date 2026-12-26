@@ -3,6 +3,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB, type SyncQueueItem } from "@/lib/db"
 import { getMeta, setMeta } from "@/lib/db/meta"
+import { LocalSyncError } from "@/lib/trpcError"
 import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { applyServerChanges } from "../applyServerRows"
@@ -211,6 +212,17 @@ describe("SyncEngine.push", () => {
     expect(instance.getState().isOnline).toBe(true)
   })
 
+  it.each([
+    ["端末の中の失敗（LocalSyncError）", new LocalSyncError("stalled"), true],
+    ["応答のない失敗", new TypeError("Failed to fetch"), false],
+    ["サーバーの中の失敗（500）", trpcError("INTERNAL_SERVER_ERROR", 500), true],
+  ])("%s は再試行し、オフラインと数えるのは応答のないときだけ", async (_name, error, isOnline) => {
+    const { instance } = engine({ transport: { push: vi.fn(applyAll), pull: vi.fn().mockRejectedValue(error) } })
+    await instance.sync()
+    expect(timers.map((t) => t.ms)).toEqual([2000])
+    expect(instance.getState().isOnline).toBe(isOnline)
+  })
+
   it("送信中に積まれた変更は、送信中の操作にまとめず別に送る", async () => {
     await database.syncQueue.add(op(1, { patch: { name: "A" } }))
     const { enqueue } = await import("@/infrastructure/local/syncQueue")
@@ -366,6 +378,35 @@ describe("SyncEngine.push", () => {
     expect(instance.getState().clientTooOld).toBe(true)
     expect(await queue()).toHaveLength(1)
   })
+
+  it.each(["push", "pull"] as const)(
+    "%s が CLIENT_TOO_OLD で断られた端末は、キューをそのまま残して送るのをやめ、更新した後に全部送る（#299）",
+    async (refused) => {
+      if (refused === "push") await database.syncQueue.bulkAdd([op(1), op(2)])
+      const tooOld = trpcError("PRECONDITION_FAILED", 412, "CLIENT_TOO_OLD")
+      const old = engine()
+      old.transport[refused].mockRejectedValue(tooOld)
+      await old.instance.sync()
+      expect(old.instance.getState().clientTooOld).toBe(true)
+
+      // 断られた後の書き込みも積み続ける。同期し直しても、送らず、消さず、再試行も予約しない
+      await database.syncQueue.add(op(3))
+      const before = await queue()
+      const calls = old.transport.push.mock.calls.length
+      await old.instance.sync()
+      expect(old.transport.push).toHaveBeenCalledTimes(calls)
+      expect(await queue()).toEqual(before)
+      expect(before.every((queued) => queued.status === "pending")).toBe(true)
+      expect(timers).toEqual([])
+
+      const updated = engine()
+      await updated.instance.sync()
+      expect(updated.transport.push.mock.calls.flatMap(([input]) => input.operations.map((sent) => sent.opId))).toEqual(
+        refused === "push" ? [uuid(1), uuid(2), uuid(3)] : [uuid(3)]
+      )
+      expect(await queue()).toEqual([])
+    }
+  )
 
   it("入力ごと拒否された（BAD_REQUEST）操作は failed にして、キューを止めない", async () => {
     await database.syncQueue.add(op(1))

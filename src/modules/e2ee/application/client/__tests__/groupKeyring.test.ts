@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createDeviceKeys, groupValue, type TestDevice } from "@/test/groupKeyDevice"
+import { serverError } from "@/test/trpcErrors"
 import { decryptValue, generateDataKey, generateGroupKey, importAesKey, toBase64Url } from "../../../domain/crypto"
 import { createGroupKeyring } from "../groupKeyring"
 import { prepareIdentity, prepareIdentityInBackground } from "../identityRegistration"
@@ -402,7 +403,7 @@ describe("prepareIdentity", () => {
     server.state.identity = null
     server.api.registerIdentity.mockImplementationOnce(async () => {
       server.state.identity = winner
-      throw new Error("E2EE_IDENTITY_CHANGED")
+      throw serverError("E2EE_IDENTITY_CHANGED")
     })
     await prepareIdentity(server.api, USER, opened())
     expect(server.api.registerIdentity).toHaveBeenCalledTimes(1)

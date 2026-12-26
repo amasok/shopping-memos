@@ -14,6 +14,7 @@ import { createGroupKeyring } from "@/modules/e2ee/application/client/groupKeyri
 import { createGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import type { SyncPullInput, SyncPushInput } from "@/shared/schemas/sync"
 import type { TestDevice } from "./groupKeyDevice"
+import { asClient } from "./trpcErrors"
 
 type Caller = ReturnType<typeof appRouter.createCaller>
 type GroupWorkApi = Omit<GroupRotationApi & GroupMigrationApi, "getState">
@@ -27,7 +28,7 @@ export function createGroupApps(callerOf: (userId: string) => Caller) {
     async open(device: TestDevice, { api: over = {} }: { api?: Partial<GroupWorkApi> } = {}) {
       const { userId } = device
       const local = new ShoppingMemosDB(`group-app-${crypto.randomUUID()}`)
-      const caller = callerOf(userId)
+      const caller = asClient(callerOf(userId))
       const fake = await createFakeKeys()
       const key = { version: device.generation, key: device.dataKey }
       fake.state.key = key
