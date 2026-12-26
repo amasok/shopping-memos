@@ -1,18 +1,12 @@
 // @vitest-environment node
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
-import {
-  encryptValue,
-  generateGroupKey,
-  wrapForSelf,
-  wrapPreviousKey,
-  type GroupKey,
-  type ValueKey,
-} from "@/modules/e2ee/domain/crypto"
+import { encryptValue, generateGroupKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { groupValue } from "@/test/groupKeyDevice"
-import { callTool, mcpRequest, prepareMcpToken } from "@/test/mcpToken"
+import { createMcpGroups, e2eeCell as cell, type McpMember as Member } from "@/test/mcpGroups"
+import { callTool, mcpRequest } from "@/test/mcpToken"
 
 /**
  * グループの商品を見る道具（#428 の段階 2）を、本物の route で、入口から DB まで確かめる
@@ -29,11 +23,7 @@ vi.mock("@/infrastructure/auth/env", () => ({
   resolveAuthEnv: () => ({ trustedOrigins: ["https://app.example.com"] }),
 }))
 
-interface Member {
-  userId: string
-  valueKey: ValueKey
-  token: string
-}
+type Groups = ReturnType<typeof createMcpGroups>
 
 describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
   let db: typeof import("@/infrastructure/db/drizzle/client").db
@@ -41,7 +31,7 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
   let drizzle: typeof import("drizzle-orm")
   let POST: typeof import("../route").POST
   let fixture: ReturnType<typeof createE2eeFixture>
-  const groupIds: string[] = []
+  let groups: Groups
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
@@ -51,6 +41,7 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
     drizzle = await import("drizzle-orm")
     POST = (await import("../route")).POST
     fixture = createE2eeFixture(db)
+    groups = createMcpGroups(db, fixture)
   })
   beforeEach(() => {
     resetRateLimiters()
@@ -61,83 +52,14 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
   afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     vi.unstubAllEnvs()
-    if (groupIds.length > 0) {
-      await db.delete(schema.e2eeGroupKeys).where(drizzle.inArray(schema.e2eeGroupKeys.groupId, groupIds))
-    }
+    await groups?.cleanup()
     await fixture?.cleanup()
   })
 
-  /** 移行の済んだ人と、使えるトークン */
-  async function member(scopes = ["read", "groups"]): Promise<Member> {
-    const userId = await fixture.user("migrated")
-    const { id, proofHash, wrappedDataKey, valueKey, token } = await prepareMcpToken(userId)
-    await db.insert(schema.mcpTokens).values({
-      id,
-      userId,
-      name: "Muse",
-      proofHash,
-      wrappedDataKey,
-      keyGeneration: 1,
-      scopes,
-      environment: "local",
-      createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-    })
-    return { userId, valueKey, token }
-  }
-
-  const cell = (table: E2eeCell["table"], rowId: string, column = "name") => ({ table, column, rowId }) as E2eeCell
-
-  /** 鍵を置く。holders は自分の鍵で包んだ人、received は公開鍵で包まれて届いただけの人 */
-  async function putKey(key: GroupKey, previous: GroupKey | null, holders: Member[], received: Member[] = []) {
-    await db.insert(schema.e2eeGroupKeys).values({
-      id: key.keyId,
-      groupId: key.groupId,
-      version: key.version,
-      previousWrapped: previous && (await wrapPreviousKey(key, previous)),
-      accessHash: "x",
-    })
-    for (const { userId, valueKey } of holders) {
-      const selfWrapped = await wrapForSelf(valueKey.key, userId, key)
-      await db.insert(schema.e2eeGroupKeyWraps).values({ keyId: key.keyId, userId, selfWrapped, memberProof: "x" })
-    }
-    for (const { userId } of received) {
-      await db.insert(schema.e2eeGroupKeyWraps).values({ keyId: key.keyId, userId, sealed: "g1.x", memberProof: "x" })
-    }
-    await db.update(schema.groups).set({ currentKeyId: key.keyId }).where(drizzle.eq(schema.groups.id, key.groupId))
-  }
-
-  /** 全員が許可した、使えるグループ。1 人目がオーナー */
-  async function usableGroup(name: string, ...members: Member[]) {
-    const groupId = await fixture.group(...members.map(({ userId }) => userId))
-    groupIds.push(groupId)
-    const key = generateGroupKey(groupId, 1)
-    const now = new Date()
-    await db
-      .update(schema.groups)
-      .set({
-        name: await groupValue(key, cell("groups", groupId), name),
-        encryptionStartedAt: now,
-        migratedAt: now,
-        agentsRequestedAt: now,
-      })
-      .where(drizzle.eq(schema.groups.id, groupId))
-    await db.update(schema.groupMembers).set({ agentsAllowedAt: now }).where(drizzle.eq(schema.groupMembers.groupId, groupId))
-    await putKey(key, null, members)
-    return { groupId, key }
-  }
-
-  async function addItem(author: Member, key: GroupKey, name: string, values: Partial<typeof schema.items.$inferInsert> = {}) {
-    const id = crypto.randomUUID()
-    await db.insert(schema.items).values({
-      id,
-      userId: author.userId,
-      groupId: key.groupId,
-      name: await groupValue(key, cell("items", id), name),
-      ...values,
-    })
-    return id
-  }
+  const member = (scopes = ["read", "groups"]) => groups.member(scopes)
+  const usableGroup: Groups["usableGroup"] = (...args) => groups.usableGroup(...args)
+  const addItem: Groups["addItem"] = (...args) => groups.addItem(...args)
+  const putKey: Groups["putKey"] = (...args) => groups.putKey(...args)
   async function addPersonalItem({ userId, valueKey }: Member, name: string) {
     const id = crypto.randomUUID()
     await db.insert(schema.items).values({ id, userId, name: await encryptValue(valueKey, cell("items", id), name) })
