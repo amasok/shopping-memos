@@ -424,6 +424,16 @@ describe("delete_items", () => {
     expect(noteDeletion).not.toHaveBeenCalled()
   })
 
+  it("消し終わった商品を別の request_id で呼び直すと、前に消えていることがあると伝える", async () => {
+    await remove([egg])
+    items = items.filter((candidate) => candidate.id !== id(1))
+    const result = await remove([egg], "another-request")
+    expect(result).toMatchObject({ ok: false, code: "not_found", data: { not_found_ids: [id(1)] } })
+    expect(result).toHaveProperty("message", expect.stringContaining("この呼び出しでは、何も消していません"))
+    expect(result).toHaveProperty("message", expect.stringContaining("前の呼び出しで消えた商品"))
+    expect(noteDeletion).toHaveBeenCalledTimes(1)
+  })
+
   it("名前の違い・ない商品・読めない商品は、同じ答えで断る", async () => {
     items.push(await item(4, "x", { name: "平文の名前" }), await item(5, "x", { memo: "e1.p1.broken" }))
     const answers = []
