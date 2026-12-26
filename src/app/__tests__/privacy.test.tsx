@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 
 /** プライバシーの説明（#299 の 2.5） */
@@ -7,6 +7,9 @@ vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { c
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 
 import PrivacyPolicyPage from "../privacy/page"
+import TermsOfServicePage from "../terms/page"
+
+afterEach(() => vi.unstubAllEnvs())
 
 describe("プライバシーの説明", () => {
   it("守るもの・守らないもの・なくしたとき・URL のプレビューが書いてあり、鍵の準備の後に暗号化するとわかる", () => {
@@ -98,6 +101,29 @@ describe("プライバシーの説明", () => {
     expect(screen.getByTestId("privacy-encryption")).toHaveTextContent(
       "外部のエージェントをつないだ場合だけは、エージェントが呼び出している間、サーバーが鍵を開きます"
     )
+  })
+
+  // Scenario: プライバシーの説明と利用規約に期限が出る（#299 の段階 6）
+  it("最後に使った日時の記録と、使わないまま期限を過ぎたら消すことが、利用規約と同じ文で書いてある", () => {
+    vi.stubEnv("DORMANT_PERSONAL_DATA_DAYS", "180")
+    vi.stubEnv("DORMANT_PURGE_START", "2027-01-10")
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent("最後に使った日時：ログインしたときと、アプリがデータを同期したとき（1 日に 1 回まで）の日時")
+    render(<TermsOfServicePage />)
+    for (const section of [screen.getByTestId("privacy-dormant"), screen.getByTestId("terms-dormant")]) {
+      expect(section).toHaveTextContent("アプリを使わないまま 180 日たつと、暗号化されていない個人のリスト・商品・タグを消します")
+      expect(section).toHaveTextContent("消す 30 日前と 7 日前に、メールでお知らせします")
+      expect(section).toHaveTextContent("グループのデータとアカウントは消えません")
+    }
+    expect(screen.getByTestId("privacy-dormant")).toHaveTextContent("控えが残っている間だけは、運営が戻せることがあります")
+  })
+
+  it("期限が決まっていなければ、消すことは書かない（最後に使った日時の記録は書く）", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    render(<TermsOfServicePage />)
+    expect(screen.queryByTestId("privacy-dormant")).toBeNull()
+    expect(screen.queryByTestId("terms-dormant")).toBeNull()
+    expect(container).toHaveTextContent("最後に使った日時：")
   })
 
   it("持たなくなったプロフィール画像は、収集する情報に出ない（#306）", () => {

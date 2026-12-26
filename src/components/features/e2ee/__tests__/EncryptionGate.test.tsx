@@ -117,6 +117,20 @@ describe("鍵のない利用者", () => {
   })
 })
 
+describe("鍵が開いた後の案内（children）", () => {
+  it("鍵を開くまでは出さず、開いてほかに出すものがなくなってから出す", async () => {
+    await server.prepare([prfOf(PASSKEY_A, 1)])
+    state.evaluatePrf.mockResolvedValue({ status: "ok", prf: prfOf(PASSKEY_A, 1) })
+    await act(async () => {
+      render(<EncryptionGate>案内</EncryptionGate>)
+    })
+    expect(screen.getByTestId("key-unlock")).toBeInTheDocument()
+    expect(screen.queryByText("案内")).toBeNull()
+    await click("unlock-passkey")
+    await waitFor(() => expect(screen.getByText("案内")).toBeInTheDocument())
+  })
+})
+
 describe("鍵のある利用者", () => {
   it("PRF が返るパスキーでログインすると鍵が開く（パスキーはもう求めない）", async () => {
     await server.prepare([prfOf(PASSKEY_A, 1)])

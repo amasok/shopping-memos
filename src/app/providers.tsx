@@ -17,7 +17,8 @@ import { OnboardingGate } from "@/components/auth/OnboardingGate"
 import { PostLoginPrompts } from "@/components/features/e2ee/PostLoginPrompts"
 import { type ReactNode } from "react"
 
-export function Providers({ children }: { children: ReactNode }) {
+/** dormantDays は、サーバーの設定（DORMANT_PERSONAL_DATA_DAYS）。layout から渡す */
+export function Providers({ children, dormantDays }: { children: ReactNode; dormantDays: number | null }) {
   return (
     <ThemeProvider>
       <TRPCProvider>
@@ -35,7 +36,7 @@ export function Providers({ children }: { children: ReactNode }) {
                           {children}
                           <DataMergeStatus />
                           <OnboardingGate />
-                          <PostLoginPrompts />
+                          <PostLoginPrompts dormantDays={dormantDays} />
                         </PushProvider>
                       </NotificationsProvider>
                     </AccountDeletionProvider>
