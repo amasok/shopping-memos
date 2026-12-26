@@ -83,8 +83,31 @@ export default function PrivacyPolicyPage() {
               <ul className="list-disc list-inside text-gray-700 space-y-2 mt-3">
                 <li>ユーザーが参加するグループのメンバーへの共有データ</li>
                 <li>ユーザーが外部のエージェントをつないだ場合の、エージェントが見た商品（「9. 外部のエージェント」）</li>
+                <li>本アプリを動かすために使っている、下の外部のサービス</li>
                 <li>法令に基づく開示要請があった場合</li>
               </ul>
+              <div className="mt-3" data-testid="privacy-processors">
+                <p className="text-gray-700 leading-relaxed mb-3">
+                  本アプリは、次の外部のサービスを使っています。それぞれに、動かすのに必要な情報だけが渡ります：
+                </p>
+                <ul className="list-disc list-inside text-gray-700 space-y-2">
+                  <li>
+                    <strong>Vercel</strong>（アプリの配信とサーバー）：本アプリとの通信の内容、IP アドレス、ブラウザの情報
+                  </li>
+                  <li>
+                    <strong>Neon</strong>（データベース）：サーバーに保存するデータ（「2. 収集する情報」「8. データの暗号化」）
+                  </li>
+                  <li>
+                    <strong>Resend</strong>（メールの送信）：宛先のメールアドレスと、メールの中身（ログインコード、招待した人の表示名など）
+                  </li>
+                  <li>
+                    <strong>Cloudflare</strong>（ログインの画面で、人の操作かを確かめる Turnstile）：IP アドレスとブラウザの情報
+                  </li>
+                  <li>
+                    <strong>Upstash</strong>（短い時間に使いすぎていないかを数える）：IP アドレスか、利用者・グループなどを表す番号と、使った回数。長くても 1 日ほどで消えます
+                  </li>
+                </ul>
+              </div>
               <p className="text-gray-700 leading-relaxed mt-3">
                 プッシュ通知をオンにすると、通知は、お使いのブラウザの会社（Google・Apple・Mozilla・Microsoft など）の配信のサービスを通ります。中身は暗号化していて、配信の会社には読めません。グループ・人・商品の名前は、通知に入れません。
               </p>

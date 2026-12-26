@@ -36,6 +36,14 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("送った記録を 30 日残しますが")
   })
 
+  it("使っている外部のサービスと、それぞれに渡る情報が書いてある（#333）", () => {
+    render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-processors")
+    for (const name of ["Vercel", "Neon", "Resend", "Cloudflare", "Upstash"]) expect(section).toHaveTextContent(name)
+    expect(section).toHaveTextContent("宛先のメールアドレスと、メールの中身")
+    expect(section).toHaveTextContent("Turnstile）：IP アドレスとブラウザの情報")
+  })
+
   it("ログインのときに記録する情報・目的・残す期間・暗号化して保存することが書いてある（#306）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent(
