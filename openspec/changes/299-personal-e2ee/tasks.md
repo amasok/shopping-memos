@@ -56,7 +56,7 @@
 
 - [x] 5.1 `SUPPORTED_SYNC_PROTOCOL_VERSIONS = [3, 4]`（4 は #300）にし、版 2 のテストを `CLIENT_TOO_OLD` のテストに替える。段階 3 の同期の境界の暗号化のうち、段階 4 で使わなくなった道を消す（端末の側に、使われなくなった道は残っていなかった。消したのは、サーバーの利用者ごとの版 2 の判定）
 - [x] 5.2 `docs/design-doc.md`・`docs/operations/` に、鍵の仕組み・`status` の見方・`VACUUM FULL` の手順・Neon の develop ブランチの作り直しを書く
-- [ ] 5.3 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
+- [x] 5.3 `npm run lint`・`npm run typecheck`・`npm run test:run`・`npm run test:db`・`npm run build`・`npm run test:e2e:local`
 
 ## 段階 6: 移行しない利用者の個人のデータを期限で消す（リリース F。E の後）
 
@@ -66,6 +66,6 @@
 - [x] 6.4 保守用の API に `dormant-purge` を作り、`status` に対象の人数などを足す（「期限を過ぎた移行していない利用者の個人のデータが消える」「移行済みの利用者は消さない」「知らせを 2 回送っていない利用者は消さない」「直前にログインした利用者は消さない」「グループが消えて平文の行ができた移行済みの人の e1 の行は残る」「知らせが遅れても知らせてから 30 日は消さない」「暗号化した値が混ざった行と、それを含むリストは残る」「status に期限で消す対象の人数が出る」）。個人のタグがグループの商品に付けられるかを最初に確かめる（付けられない）
 - [x] 6.5 ログインした利用者に 1 回だけ、期限で消える決まりを知らせる画面と、プライバシーの説明・利用規約の文（`last_seen_at` の記録を含む）を足す（「ログインした利用者に期限を 1 回だけ知らせる」「プライバシーの説明と利用規約に期限が出る」）
 - [x] 6.6 手元で `npm run lint`・`npm run typecheck`・`npm run spec:validate`・関係する単体テスト・`scripts/encryption-maintenance_test.sh`
-- [ ] 6.7 PR の CI で `npm run test:run`・`npm run test:db`（`dormant-purge.db.test.ts`・`user-activity.db.test.ts`・`login-history.db.test.ts`・`session.db.test.ts` を含む）・`npm run build`・E2E が通る
-- [ ] 6.8 #306 に、知らせのメールが `users.email` の復号に頼ることを書く。長くオフラインだった端末に平文の写しが残ることを、後の課題として Issue にする
+- [x] 6.7 PR の CI で `npm run test:run`・`npm run test:db`（`dormant-purge.db.test.ts`・`user-activity.db.test.ts`・`login-history.db.test.ts`・`session.db.test.ts` を含む）・`npm run build`・E2E が通る
+- [x] 6.8 #306 に、知らせのメールが `users.email` の復号に頼ることを書く。長くオフラインだった端末に平文の写しが残ることを、後の課題として Issue にする
 - [ ] 6.9 リリース F の作業（migration を先に当てる・環境変数を置く・`status` を見る。`docs/operations/encryption-keys.md` の 13）

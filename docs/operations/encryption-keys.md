@@ -21,14 +21,16 @@
 
 Vercel の `DATABASE_URL` の項目は Production と Preview で共通で、Preview（develop）がつながる Neon の develop ブランチは本番から作られている。鍵を分けると、本番で暗号化した値が Preview で復号できず、読み出しがエラーになる。そのため **`FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` は Production と Preview で同じ値にする**。Development（`vercel dev` など）とローカルは別の鍵にする。
 
-### 今の状況（2026-12-24）
+### 今の状況（2026-12-26）
 
 | 名前・作業 | Production | Preview |
 |------|-----------|---------|
 | `FIELD_ENCRYPTION_KEYS`・`FIELD_ENCRYPTION_ACTIVE_KEY`・`EMAIL_LOOKUP_KEY` | 置いた | 置いた（Production と同じ値） |
 | 書き戻し（3 の 3〜5）・段階 4（リリース B） | 済み | 済み |
 | `VACUUM FULL`（7・8.3） | 2026-12-23 に済み | —（Reset で本番の写しになった） |
-| Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み |
+| グループの暗号化のスイッチ `E2EE_GROUP_ENCRYPTION`（9） | 2026-12-26 に `on` | `on` |
+| 端末での暗号化の後の `VACUUM FULL`（9.2 の 4・12.3） | 2026-12-26 に済み（平文のグループは 0） | — |
+| Neon の develop ブランチの作り直し（7） | — | 2026-12-24 に Reset 済み。12.3 の後の分はまだ |
 
 ## 2. 環境変数の置き方（Vercel の CLI）
 
@@ -301,6 +303,8 @@ Neon の PITR の古い平文は、保持の期間が過ぎるのを待つ。
 - E2E では、`on` にした別のサーバー（`playwright.config.ts` の `group-e2ee`）で確かめる。ほかの E2E のサーバーは off のまま
 
 ### 9.1 本番で on にする前に満たす条件
+
+本番は 2026-12-26 に `on` にし、グループの切り替えも済んだ。この節は、別の環境で入れるときのために残す。
 
 **1 つでも切り替わると、リリース B より前には戻せない。** 次を全部確かめ、ユーザーの確認を取ってから入れる。
 

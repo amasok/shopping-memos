@@ -32,5 +32,5 @@ PR 3（2.1〜2.3）、PR 4（2.4〜2.5）、PR 5（2.6〜2.8）に分ける。
 ## 終わりに
 
 - [ ] 3.1 `status` を確かめ、`VACUUM FULL` の手順を渡す。文書（`ARCHITECTURE.md`・`PRD.md`・`docs/operations/`）を直す
-- [ ] 3.2 平文のグループの規則・8 文字のコード・`invite_links` を消す contract の Issue を作る
+- [x] 3.2 平文のグループの規則・8 文字のコード・`invite_links` を消す contract の Issue を作る（#438）
 - [ ] 3.3 #299 が archive された後に、この change を archive する
