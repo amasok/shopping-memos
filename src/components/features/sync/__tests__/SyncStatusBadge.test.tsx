@@ -120,6 +120,15 @@ describe("FailedOperationsSheet（赤いバッジから開く）", () => {
     expect(screen.getByRole("button", { name: "破棄" })).toBeInTheDocument()
   })
 
+  it("ヘッダーから開いた一覧は、下のナビや知らせに隠れないよう、ヘッダーの外に描く", async () => {
+    state.failedCount = 1
+    state.failed = [{ opId: "op-1", label: "牛乳 を追加", reason: "権限がありません" }]
+    render(<Header title="買いたいもの" rightAction={<SyncHeaderActions />} />)
+    fireEvent.click(screen.getByRole("button", { name: "送信できない変更 1" }))
+    await screen.findByText("牛乳 を追加")
+    expect(screen.getByRole("banner")).not.toContainElement(screen.getByTestId("bottom-sheet"))
+  })
+
   it("名前は HTML として入れない", async () => {
     state.failedCount = 1
     state.failed = [{ opId: "op-1", label: "<img src=x onerror=alert(1)> を追加", reason: "権限がありません" }]

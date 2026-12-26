@@ -303,6 +303,9 @@ describe("PasskeyPrompt の登録の知らせの位置（#295）", () => {
     })
     const notice = screen.getByTestId("passkey-prompt-registered")
     expect(notice).toHaveClass("bottom-[calc(var(--bottom-nav-h)+1rem)]")
+    // シート（z-50）の文を隠さない
+    expect(notice).toHaveClass("z-40")
+    expect(notice).not.toHaveClass("z-50")
     expect(notice).not.toHaveClass("bottom-20")
   })
 })
