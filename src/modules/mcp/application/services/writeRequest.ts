@@ -80,7 +80,8 @@ export const isWritten = ({ status }: WriteOutcome): boolean => status === "done
 const INTERRUPTED =
   "途中で止まりました。同じ request_id と同じ入力でもう一度呼ぶと、二重にせずに続きから書きます。"
 const REJECTED =
-  "書けなかったものがあります。同じ request_id では直りません。list_items で今の状態を確かめてから、書けなかったものだけを、新しい request_id で呼んでください。"
+  "書けなかったものがあります。同じ request_id では直りません。list_items で今の状態を確かめてから、"
+const RETRY_REJECTED = "書けなかったものだけを、新しい request_id で呼んでください。"
 const PARTIAL = "アプリでの新しい変更があり、書かなかった欄があります。list_items で今の値を確かめてください。"
 
 /** 書いた結果をまとめる。1 つでも途中か失敗があれば、エラーにする */
@@ -88,14 +89,14 @@ export function summarize(
   request: WriteRequest,
   outcomes: readonly WriteOutcome[],
   data: Record<string, unknown>,
-  /** 失敗があったときの案内に足す文 */
-  rejectedNote = ""
+  /** 失敗があったときの、次にすることの案内 */
+  retryRejected = RETRY_REJECTED
 ): McpToolResult {
   const has = (status: WriteOutcome["status"]) => outcomes.some((outcome) => outcome.status === status)
   if (has("pending")) {
     return { ok: false, code: "interrupted", message: INTERRUPTED, data, cause: request.cause }
   }
-  if (has("failed")) return { ok: false, code: "rejected", message: REJECTED + rejectedNote, data }
+  if (has("failed")) return { ok: false, code: "rejected", message: REJECTED + retryRejected, data }
   return { ok: true, data: has("partial") ? { ...data, note: PARTIAL } : data }
 }
 

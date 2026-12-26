@@ -164,7 +164,10 @@ describe("書く道具の共通の決まり", () => {
   it.each(calls)("%s: 断られた要求は、呼び直しても済みと返さない", async (_, tool, input) => {
     decide = () => "rejected:encryption_required"
     const first = await call(tool, input)
-    expect(first).toMatchObject({ ok: false, code: "rejected", message: expect.stringContaining("書けなかったものだけを、新しい request_id") })
+    expect(first).toMatchObject({ ok: false, code: "rejected", message: expect.stringContaining(
+        tool === createList ? "入れたい商品の全部を、新しい request_id" : "書けなかったものだけを、新しい request_id"
+      ),
+    })
     expect(JSON.stringify(first)).toContain("encryption_required")
     decide = () => "applied"
     expect(await call(tool, input)).toMatchObject({ ok: false, code: "rejected" })

@@ -82,7 +82,7 @@ function report(request: WriteRequest, listId: string, entries: readonly Entry[]
       ),
       skipped_item_ids: results.filter(({ outcome }) => !outcome).map(({ itemId }) => itemId),
     },
-    "書けた分のリストが残っていれば、要らないときはアプリで消すよう、利用者に伝えてください。"
+    "入れたい商品の全部を、新しい request_id で呼んでください（リストに後から足す道具はありません）。書けた分のリストが残っていれば、要らないときはアプリで消すよう、利用者に伝えてください。"
   )
 }
 
