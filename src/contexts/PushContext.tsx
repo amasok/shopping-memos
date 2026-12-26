@@ -121,8 +121,8 @@ function useClearShownNotifications(): void {
 
   useEffect(() => {
     if (!isAllSeen) return
-    // 閉じられなくても、次に読んだときにやり直す
-    closeShownNotifications().catch(() => console.error("Failed to close the shown notifications"))
+    // 読んだ後に届いた通知は残す（つながり直した直後は、前に読んだ答えのまま）。閉じられなくても、次に読んだときにやり直す
+    closeShownNotifications(checkedAt).catch(() => console.error("Failed to close the shown notifications"))
   }, [isAllSeen, checkedAt])
 }
 

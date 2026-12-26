@@ -261,6 +261,23 @@ describe("端末の通知欄に残った通知", () => {
     await waitFor(() => expect(close()).toHaveBeenCalledTimes(2))
   })
 
+  it("お知らせを最後に読んだ後に出た通知は、読み直すまで閉じない", async () => {
+    browser.shown[0].data = { shownAt: 5 }
+    notices({ checkedAt: 4 })
+    const view = render(home())
+    await inspected()
+    // 通信が切れて戻った直後は、前に読んだ答えのまま
+    notices({ checkedAt: 4, canAsk: false })
+    view.rerender(home())
+    notices({ checkedAt: 4 })
+    view.rerender(home())
+    await act(async () => {})
+    expect(close()).not.toHaveBeenCalled()
+    notices({ checkedAt: 6 })
+    view.rerender(home())
+    await waitFor(() => expect(close()).toHaveBeenCalledTimes(1))
+  })
+
   it.each([
     ["お知らせをまだ読めていない", { notices: undefined }],
     ["サーバーに尋ねられない", { canAsk: false }],
