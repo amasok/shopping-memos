@@ -75,6 +75,25 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+describe("「⋮」のメニューから開いたシート", () => {
+  it.each([
+    ["招待", "group-menu-invite", "owner-1"],
+    ["鍵を渡す", "group-menu-handover", "owner-1"],
+    ["削除", "group-menu-delete", "owner-1"],
+    ["退出", "group-menu-leave", "member-1"],
+  ])("%sのシートを閉じると、フォーカスが「⋮」に戻る", (_label, item, userId) => {
+    h.userId = userId
+    render(<GroupDetailPage />)
+    const menuButton = screen.getByTestId("group-menu-button")
+    fireEvent.click(menuButton)
+    screen.getByTestId(item).focus()
+    fireEvent.click(screen.getByTestId(item))
+    expect(screen.getByRole("dialog")).toHaveFocus()
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    expect(menuButton).toHaveFocus()
+  })
+})
+
 describe("グループの招待の画面", () => {
   it("暗号化したグループのオーナーには、コードを出さず、メールと QR コードの招待を出し、閉じるとすぐ外す", async () => {
     // 前のコードを止めていても招待できる

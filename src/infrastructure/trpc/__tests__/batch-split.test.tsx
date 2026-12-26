@@ -44,7 +44,7 @@ function FireMergeWithQueries({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
     void Promise.all([
-      utils.client.sync.merge.mutate({ data: empty }),
+      utils.client.sync.merge.mutate({ protocolVersion: 4, data: empty }),
       ...Array.from({ length: 3 }, (_, i) =>
         utils.client.catalog.getTags.query({ groupId: groupIdFor("m", i) })
       ),

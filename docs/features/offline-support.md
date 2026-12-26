@@ -160,7 +160,7 @@
 - SW の登録は `updateViaCache: "none"` にし、`/serwist/sw.js` は `Cache-Control: no-cache, no-store, must-revalidate` で配信する（Next.js 公式の PWA ガイドの推奨）。スクリプトの置き場所が `/serwist/` 配下でスコープが `/` なので、`Service-Worker-Allowed: /` ヘッダが付くことを E2E で確認する
 - **既存の `/sw.js` からの移行**: 本番の利用者の端末には、今の素通しの `/sw.js` がスコープ `/` で登録されている。新しい SW を同じスコープ `/` で登録すると、同じ登録のスクリプトが置き換わる。新しいページをまだ読み込んでいない端末も確実に掃除するため、`public/sw.js` は削除せず、**自分の登録を解除する SW** に書き換えて残す（キャッシュを消し、`registration.unregister()` するだけ）。R3 の安定を確認したら O11 で削除する
 - **新旧クライアントの混在**: 更新は利用者任意なので、古いシェルのまま新しい API を呼ぶ端末が残る。オフラインだった端末は、古いコードのまま数日後に push してくることもある。そこで次のようにする
-  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける。例外: 版 1 は、全員がログインし直して版 2 の端末になったことを確かめたので、30 日を待たずに外した（#298。2026-12-22）
+  - `sync.push` / `sync.pull` の入力に `protocolVersion` を含める。サーバーは**現在と 1 つ前のバージョンを、少なくとも 30 日間**受け付ける。例外: 版 1 は、全員がログインし直して版 2 の端末になったことを確かめたので、30 日を待たずに外した（#298。2026-12-22）。版 2 も、断られた端末のキューが消えず、更新すれば送れるので、待たずに外した（#299。2026-12-26）
   - 対応外のバージョンなら `CLIENT_TOO_OLD` エラーを返す。未送信の操作はキューに残したまま、強制更新（下記）に進む
 - **強制更新（最低バージョン）**: 重大な不具合や API の非互換のときに、利用者の選択を待たずに更新させる
   - ビルドごとに `NEXT_PUBLIC_APP_VERSION`（コミット SHA）と `NEXT_PUBLIC_BUILD_TIME`（`next.config.ts` でビルド時の `Date.now()` を埋め込む）を持たせる。**リリース番号にはビルド時刻を使う**（Vercel のビルドは shallow clone なので、`git rev-list --count` でのコミット数は使えない。ビルド時刻なら、新しいデプロイほど必ず大きい）
@@ -336,7 +336,7 @@ output: {
   - リポジトリの「対象なし」（`RowNotFoundError`）は、その操作だけ `rejected`（`not_found`）にする（決まって失敗する操作で、キュー全体を止めない）
   - `purchasedAt` の値も、未来なら `serverTime` に丸める。返す `serverTime` は処理の後の時刻（丸めにはリクエストの開始時刻を使う）。`fieldTimes` のキーは 20 個まで
   - 予期しないエラー（DB の障害など）は、リクエスト全体を 500 にする（クライアントがまとめて再送する。適用済みの操作は `duplicate` になる）。1 操作 1 トランザクションで、`statement_timeout` は 30 秒
-  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付ける版は `src/shared/schemas/sync.ts` の `SUPPORTED_SYNC_PROTOCOL_VERSIONS`（今は 2〜4）
+  - 対応外の `protocolVersion` は `PRECONDITION_FAILED`（メッセージ `CLIENT_TOO_OLD`）。受け付ける版は `src/shared/schemas/sync.ts` の `SUPPORTED_SYNC_PROTOCOL_VERSIONS`（今は 3 と 4）。sync.merge で版を省略したら版 2 とみなし、断る（#299）
   - **版 2（#298）**: `finishShopping` の patch は `{ location?, itemIds, checkedEntryIds }`、`revertHistory` は `{ itemIds }`（どれも UUID で 1000 件まで。リストに対する複合操作の patch は 96KB まで、ほかの操作は 16KB まで）。サーバーは名前で照合せず、`itemIds` のうちリストと同じスコープの論理削除されていない商品だけを書き換える。完了は `checkedEntryIds` がサーバーのチェック済みの集まりと違えば `conflict`（`stale`）。`itemIds` か `checkedEntryIds` がなければ `rejected`（`invalid_patch`）。詳しくは `openspec/specs/shopping/spec.md`・`openspec/specs/sync/spec.md`
   - **複合操作（O4b）**: `finishShopping` / `revertHistory` は `entity: "list"` で送り、パッチは上の版 2 の形。1 トランザクションで、時刻はすべて操作の時刻（`clientTime` を丸めたもの）にする
     - `finishShopping`: `itemIds` のうち、リストと同じスコープの未購入のカタログのアイテムを購入済みにし（`purchasedAt` も操作の時刻）、未チェックの行を論理削除し、リストを完了にする（`status` / `completedAt` / `purchasedAt` / `location` の時刻は操作の時刻）

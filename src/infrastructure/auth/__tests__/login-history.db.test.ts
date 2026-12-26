@@ -208,7 +208,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
     })
 
     it("IPv6 は /64 にまとめて残す", async () => {
-      const { clientIpKey } = await import("../ip")
+      const { clientIpKey } = await import("@/infrastructure/http/clientIp")
       const ip = "2001:db8:61:1:aaaa:bbbb:cccc:dddd"
       const { userId } = await setup({ ip }).login()
       const [row] = await historyOf(userId)
@@ -437,7 +437,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const caller = syncRouter.createCaller({ userId: user })
       await addHistory(user, ago(91))
       const remove = vi.spyOn(appDb, "delete")
-      const page = await caller.pull({ protocolVersion: 2 })
+      const page = await caller.pull({ protocolVersion: 4 })
       await vi.waitFor(async () => expect(await historyOf(user)).toHaveLength(0), { timeout: 10_000 })
       // 8 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように。
       // メールの招待は、対になる申し込みと一緒にトランザクションの中で消すので数えない）
@@ -454,7 +454,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
           return Object.assign(failed, { returning: () => failed })
         },
       })) as never)
-      const next = await caller.pull({ protocolVersion: 2 })
+      const next = await caller.pull({ protocolVersion: 4 })
       await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(8), { timeout: 10_000 })
       expect(next.changes).toEqual(page.changes)
       expect(next.memberships).toEqual(page.memberships)

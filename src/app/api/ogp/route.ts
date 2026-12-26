@@ -6,7 +6,7 @@ import zlib from "zlib"
 import { requestPinned } from "./http-client"
 import { decodeHtml } from "./charset"
 import { parseOGP } from "./parse-ogp"
-import { getClientIp, toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { clientIpKey } from "@/infrastructure/http/clientIp"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import {
   HostResolutionError,
@@ -193,7 +193,7 @@ export async function GET(request: NextRequest) {
   }
 
   // メモリで数える（ログインなしで呼べるので Redis を使わない。主な守りは WAF。#239）
-  const limited = await policies.ogp.check(toRateLimitKey(getClientIp(request.headers)))
+  const limited = await policies.ogp.check(clientIpKey(request.headers))
   if (!limited.ok) {
     return NextResponse.json(
       { error: "Too many requests" },

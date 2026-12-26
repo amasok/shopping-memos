@@ -129,18 +129,19 @@ describe("端末の版", () => {
   const keys = (over: object = {}) => ({ encryptionStartedAt: null, groupEncryptedAt: null, ...over })
 
   it.each([
-    ["鍵のない利用者は版 2 から", null, 2],
-    ["鍵を準備しただけなら版 2 から", keys(), 2],
-    ["個人の暗号化を始めたら版 3 から", keys({ encryptionStartedAt: AT }), 3],
+    ["鍵のない利用者は版 3 から", null, 3],
+    ["鍵を準備しただけなら版 3 から", keys(), 3],
+    ["個人の暗号化を始めても版 3 から", keys({ encryptionStartedAt: AT }), 3],
     ["暗号化したグループに入ったら版 4 から", keys({ groupEncryptedAt: AT }), 4],
     ["両方なら版 4 から", keys({ encryptionStartedAt: AT, groupEncryptedAt: AT }), 4],
   ])("%s", (_, state, oldest) => {
     expect(() => assertClientVersion(state, oldest)).not.toThrow()
-    if (oldest > 2) expect(() => assertClientVersion(state, oldest - 1)).toThrow(ClientTooOldError)
+    // 版 3 より前は、利用者によらずルーターが断る（sync.router.test.ts）
+    if (oldest > 3) expect(() => assertClientVersion(state, oldest - 1)).toThrow(ClientTooOldError)
   })
 
   it("切り替えの始まったグループは版 4 から、平文のグループは今のまま", () => {
-    expect(() => assertGroupClientVersion(plain, 2)).not.toThrow()
+    expect(() => assertGroupClientVersion(plain, 3)).not.toThrow()
     for (const group of [switching, encrypted]) {
       expect(() => assertGroupClientVersion(group, 3)).toThrow(ClientTooOldError)
       expect(() => assertGroupClientVersion(group, 4)).not.toThrow()

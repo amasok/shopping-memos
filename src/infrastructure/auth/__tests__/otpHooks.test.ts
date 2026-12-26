@@ -110,7 +110,7 @@ describe("コードの送信", () => {
   })
 
   it.each([
-    ["本文がない", undefined, "INVALID_EMAIL"],
+    ["本文がオブジェクトでない", undefined, "INVALID_EMAIL"],
     ["本文が null", null, "INVALID_EMAIL"],
     ["種類が違う", { email: EMAIL, type: "forget-password" }, "INVALID_OTP_TYPE"],
     ["種類もアドレスもない", {}, "INVALID_OTP_TYPE"],

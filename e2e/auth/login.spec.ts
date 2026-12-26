@@ -129,9 +129,12 @@ test("既存のユーザーでもう一度ログインできる（同じユー�
 })
 
 test("3 回まちがえるとコードが無効になり、60 秒たってから再送するとログインできる", async ({ page }) => {
-  test.slow()
+  test.slow() // サーバーの DB に届かない環境では、再送の間隔（60 秒）を待つ（passResendInterval）
   const email = uniqueEmail("retry")
   await page.goto("/login")
+  await expect(page.getByTestId("login-email")).toBeVisible()
+  // 画面の 60 秒を待たずに進める。秒読みのタイマーが偽の時計に載るよう、コードを送る前に入れる
+  await page.clock.install()
   const otp = await sendCodeFromScreen(page, email)
   const wrong = otp === "000000" ? "111111" : "000000"
 
@@ -143,8 +146,21 @@ test("3 回まちがえるとコードが無効になり、60 秒たってから
   await expect(page.getByTestId("login-error")).toHaveText("コードの有効期限が切れました。再送信してください")
 
   const { sentAt } = await latestOtp(page, email)
-  await expect(page.getByTestId("login-resend")).toBeEnabled({ timeout: 70_000 })
-  await page.getByTestId("login-resend").click()
+  const resend = page.getByTestId("login-resend")
+  await expect(resend).toBeDisabled()
+  // サーバーの間隔は、送信の記録を古くして過ぎたことにする（制限は外さない）
+  await passResendInterval(page, email)
+  // 秒読みは、描き直すたびに次の 1 秒のタイマーを置くので、1 秒ずつ進める
+  await expect
+    .poll(
+      async () => {
+        await page.clock.fastForward(1000)
+        return resend.isEnabled()
+      },
+      { timeout: 30_000, intervals: [0] }
+    )
+    .toBe(true)
+  await resend.click()
   const next = await waitForNewOtp(page, email, sentAt)
   await enterCodeAsNewUser(page, next)
   await page.waitForURL(`${E2E_ORIGIN}/`)

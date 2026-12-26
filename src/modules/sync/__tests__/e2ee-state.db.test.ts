@@ -24,7 +24,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
   let pushService: typeof import("../application/services/SyncPushService").syncPushService
   let pullService: typeof import("../application/services/SyncPullService").syncPullService
   let mergeService: typeof import("../application/services/DataMergeService").dataMergeService
-  let ClientTooOldError: typeof import("../application/e2eeRules").ClientTooOldError
+  let syncRouter: typeof import("@/infrastructure/trpc/routers/sync").syncRouter
   let fixture: ReturnType<typeof createE2eeFixture>
 
   beforeAll(async () => {
@@ -35,7 +35,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
     pushService = (await import("../application/services/SyncPushService")).syncPushService
     pullService = (await import("../application/services/SyncPullService")).syncPullService
     mergeService = (await import("../application/services/DataMergeService")).dataMergeService
-    ClientTooOldError = (await import("../application/e2eeRules")).ClientTooOldError
+    syncRouter = (await import("@/infrastructure/trpc/routers/sync")).syncRouter
     fixture = createE2eeFixture(db)
   })
 
@@ -188,31 +188,36 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
   })
 
   describe("同期の版と世代", () => {
-    it("暗号化を始めた利用者の古いアプリは更新に進む（版 2 の push・pull・merge は何も変えずに断る）", async () => {
-      const user = await fixture.user("encrypting")
-      const create = createItem(PLAIN)
-      await expect(pushService.push(user, [create], 2)).rejects.toBeInstanceOf(ClientTooOldError)
-      await expect(pushService.push(user, [], 2)).rejects.toBeInstanceOf(ClientTooOldError)
-      await expect(pullService.pull(user, undefined, 2)).rejects.toBeInstanceOf(ClientTooOldError)
-      const tag = { id: crypto.randomUUID(), name: PLAIN, createdAt: new Date() }
-      await expect(mergeService.merge(user, { ...EMPTY, tags: [tag] })).rejects.toBeInstanceOf(ClientTooOldError)
-      expect(await itemRow(create.entityId)).toBeUndefined()
-      expect(await db.select().from(schema.tags).where(drizzle.eq(schema.tags.userId, user))).toEqual([])
-      expect(await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.userId, user))).toEqual([])
-    })
+    it.each<KeyState>(["noKeys", "ready", "encrypting", "migrated"])(
+      "%s の利用者の古いアプリの push・pull・merge（版 2 と、版のない merge）は、何も変えずに断る",
+      async (state) => {
+        const user = await fixture.user(state)
+        const caller = syncRouter.createCaller({ userId: user } as never)
+        const tooOld = { code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" }
+        const create = createItem(PLAIN)
+        await expect(caller.push({ protocolVersion: 2, operations: [create] })).rejects.toMatchObject(tooOld)
+        await expect(caller.pull({ protocolVersion: 2 })).rejects.toMatchObject(tooOld)
+        const data = { ...EMPTY, tags: [{ id: crypto.randomUUID(), name: PLAIN, createdAt: T1 }] }
+        await expect(caller.merge({ protocolVersion: 2, data })).rejects.toMatchObject(tooOld)
+        await expect(caller.merge({ data })).rejects.toMatchObject(tooOld)
+        expect(await itemRow(create.entityId)).toBeUndefined()
+        expect(await db.select().from(schema.tags).where(drizzle.eq(schema.tags.userId, user))).toEqual([])
+        expect(await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.userId, user))).toEqual([])
+      }
+    )
 
-    it.each<KeyState>(["noKeys", "ready"])("%s の利用者は版 2 でも同期できる", async (state) => {
+    it.each<KeyState>(["noKeys", "ready"])("%s の利用者は版 3 で、平文のまま同期できる", async (state) => {
       const user = await fixture.user(state)
       const create = createItem(PLAIN)
       const generation = state === "noKeys" ? null : 1
-      expect(await pushService.push(user, [create], 2)).toMatchObject({
+      expect(await pushService.push(user, [create], 3)).toMatchObject({
         results: [{ status: "applied" }],
         e2eeGeneration: generation,
       })
-      const pulled = await pullService.pull(user, undefined, 2)
+      const pulled = await pullService.pull(user, undefined, 3)
       expect(pulled.e2eeGeneration).toBe(generation)
       expect(pulled.changes.items).toMatchObject([{ id: create.entityId, name: PLAIN }])
-      expect((await mergeService.merge(user, EMPTY)).success).toBe(true)
+      expect((await mergeService.merge(user, EMPTY, undefined, 3)).success).toBe(true)
     })
 
     it("端末で暗号化した値は s1 で包んで保存し e1 のまま返す", async () => {

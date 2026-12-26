@@ -248,6 +248,18 @@ describe("メニューからのリストの削除（#191）", () => {
     return screen.findByTestId("list-delete-dialog")
   }
 
+  it("ダイアログを閉じると、フォーカスが「⋮」に戻る", async () => {
+    render(<ShoppingListPage />)
+    const menuButton = await screen.findByTestId("list-menu-button")
+    fireEvent.click(menuButton)
+    screen.getByTestId("list-delete-menu").focus()
+    fireEvent.click(screen.getByTestId("list-delete-menu"))
+    await screen.findByTestId("list-delete-dialog")
+    expect(menuButton).not.toHaveFocus()
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    expect(menuButton).toHaveFocus()
+  })
+
   it("メニューの削除のダイアログは商品の扱いを選ばせる", async () => {
     render(<ShoppingListPage />)
     const dialog = await openDeleteDialog()

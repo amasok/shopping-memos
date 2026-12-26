@@ -16,7 +16,7 @@ import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRe
 import { normalizeEmail } from "@/shared/schemas/email"
 import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email"
 import { resolveAuthEnv, type AuthEnv } from "./env"
-import { clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "./ip"
+import { clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "@/infrastructure/http/clientIp"
 import { encryptingAdapter } from "./encryptingAdapter"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"

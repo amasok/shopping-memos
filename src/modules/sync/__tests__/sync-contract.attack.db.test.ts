@@ -6,7 +6,7 @@ import { withEmailHash } from "@/test/userRows"
 import { planGuestTagMerge } from "../domain/services/planGuestTagMerge"
 
 /**
- * 版 1 を外し、サーバーの名前の照合を外した後（#298 の段階 3）を、実際のルーターと実 DB で攻める
+ * 版 1 とサーバーの名前の照合（#298 の段階 3）・版 2（#299 の段階 5）を外した後を、実際のルーターと実 DB で攻める
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -86,7 +86,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
   const linksOf = async (itemId: string) =>
     (await ctx.raw<{ tag_id: string }[]>`SELECT tag_id FROM item_tags WHERE item_id = ${itemId}`).map((r) => r.tag_id)
 
-  describe("版 1 を含む対応外の版は、何も書き換えない", () => {
+  describe("版 1・2 を含む対応外の版は、何も書き換えない", () => {
     /** ユーザーに関わる行をそのまま（暗号文も時刻も）読む */
     async function snapshot(userId: string) {
       const q = (text: string) => ctx.raw.unsafe(text, [userId])
@@ -103,7 +103,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       const user = await newUser()
       const ids = { item: crypto.randomUUID(), list: crypto.randomUUID(), entry: crypto.randomUUID() }
       const res = await caller(user).push({
-        protocolVersion: 2,
+        protocolVersion: 3,
         operations: [
           op({ entity: "item", type: "create", entityId: ids.item, patch: { name: "牛乳" }, clientTime: T1 }),
           op({ entity: "list", type: "create", entityId: ids.list, patch: { name: "買い物" }, clientTime: T1 }),
@@ -122,7 +122,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       return { user, operations }
     }
 
-    it.each([1, 0, 5])("版 %i の sync.push は CLIENT_TOO_OLD で、行も操作の記録も変わらない", async (version) => {
+    it.each([1, 2, 0, 5])("版 %i の sync.push は CLIENT_TOO_OLD で、行も操作の記録も変わらない", async (version) => {
       const { user, operations } = await setup()
       const before = await snapshot(user)
       const error = await caller(user)
@@ -130,23 +130,40 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
         .then(() => null, (e: { code: string; message: string }) => e)
       expect(error).not.toBeNull()
       // 0 は入力の検証で断られてもよい（どちらでも何も書かない）
-      if (version === 1) expect(error).toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
+      if (version !== 0) expect(error).toMatchObject({ code: "PRECONDITION_FAILED", message: "CLIENT_TOO_OLD" })
       expect(await snapshot(user)).toEqual(before)
     })
 
-    it("版 1 で断った操作は記録に残らないので、版 2 で送り直すと当たる（duplicate にならない）", async () => {
+    it("版 2 で断った操作は記録に残らないので、更新して版 4 で送り直すと当たる（duplicate にならない）", async () => {
       const { user, operations } = await setup()
-      await expect(caller(user).push({ protocolVersion: 1, operations })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
-      const res = await caller(user).push({ protocolVersion: 2, operations: [operations[1]] })
+      await expect(caller(user).push({ protocolVersion: 2, operations })).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
+      const res = await caller(user).push({ protocolVersion: 4, operations: [operations[1]] })
       expect(res.results[0]).toMatchObject({ status: "applied" })
     })
 
-    it("版 1 の sync.pull は CLIENT_TOO_OLD で、何も返さない", async () => {
+    it.each([1, 2])("版 %i の sync.pull は CLIENT_TOO_OLD で、何も返さない", async (protocolVersion) => {
       const { user } = await setup()
-      await expect(caller(user).pull({ protocolVersion: 1 })).rejects.toMatchObject({
+      await expect(caller(user).pull({ protocolVersion })).rejects.toMatchObject({
         code: "PRECONDITION_FAILED",
         message: "CLIENT_TOO_OLD",
       })
+    })
+
+    it.each([
+      ["版 2", { protocolVersion: 2 }],
+      ["版のない", {}],
+    ])("%s の sync.merge は CLIENT_TOO_OLD で何も書かず、同じデータを版 4 で送ると取り込める", async (_, version) => {
+      const { user } = await setup()
+      const before = await snapshot(user)
+      const id = crypto.randomUUID()
+      const data = { ...empty, tags: [tag(id)], items: [item([id])] }
+      await expect(caller(user).merge({ ...version, data })).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: "CLIENT_TOO_OLD",
+      })
+      expect(await snapshot(user)).toEqual(before)
+      const { mergeResult } = await caller(user).merge({ protocolVersion: 4, data })
+      expect(mergeResult).toMatchObject({ notImportedCount: 0, alreadyMergedCount: 0 })
     })
   })
 
@@ -156,6 +173,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       const id = crypto.randomUUID()
       const milk = item([id])
       const { mergeResult, idMappings } = await caller(user).merge({
+        protocolVersion: 4,
         data: { ...empty, tags: [tag(id), tag(id, "別の名前")], items: [milk] },
       })
       expect(mergeResult).toMatchObject({ success: true, notImportedCount: 0, alreadyMergedCount: 1 })
@@ -171,6 +189,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       await ctx.db.insert(ctx.schema.tags).values({ id: foreign, name: "他人", userId: owner })
       const milk = item([foreign])
       const { mergeResult } = await caller(user).merge({
+        protocolVersion: 4,
         data: { ...empty, tags: [tag(foreign), tag(foreign)], items: [milk] },
       })
       expect(mergeResult.notImportedCount).toBe(0)
@@ -187,7 +206,10 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       const id = crypto.randomUUID()
       await ctx.db.insert(ctx.schema.tags).values({ id, name: "食品", userId: user, deletedAt: new Date(T1) })
       const milk = item([id])
-      const { mergeResult, idMappings } = await caller(user).merge({ data: { ...empty, tags: [tag(id)], items: [milk] } })
+      const { mergeResult, idMappings } = await caller(user).merge({
+        protocolVersion: 4,
+        data: { ...empty, tags: [tag(id)], items: [milk] },
+      })
       expect(mergeResult).toMatchObject({ notImportedCount: 0, alreadyMergedCount: 1 })
       expect(idMappings).toEqual([])
       expect(await tagRows(user)).toEqual([{ id, deleted: true, group_id: null }])
@@ -206,6 +228,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
         const listId = crypto.randomUUID()
         const entryId = crypto.randomUUID()
         const { idMappings, mergeResult } = await caller(user).merge({
+          protocolVersion: 4,
           data: {
             ...empty,
             tags: [tag(groupTag)],
@@ -231,7 +254,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
       const user = await newUser()
       const id = crypto.randomUUID()
       const data = { ...empty, tags: [tag(id)], items: [item([id])] }
-      const results = await Promise.all(Array.from({ length: 4 }, () => caller(user).merge({ data })))
+      const results = await Promise.all(Array.from({ length: 4 }, () => caller(user).merge({ protocolVersion: 4, data })))
       expect(results.map((r) => r.mergeResult.notImportedCount)).toEqual([0, 0, 0, 0])
       expect((await tagRows(user)).map((r) => r.id)).toEqual([id])
       expect(await linksOf(data.items[0].id)).toEqual([id])

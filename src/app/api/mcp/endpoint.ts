@@ -1,5 +1,5 @@
 import { errorKind } from "@/infrastructure/logging/safeErrorSummary"
-import { getClientIp, toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { clientIpKey } from "@/infrastructure/http/clientIp"
 import type { Limiter } from "@/infrastructure/rate-limit/limiter"
 import { readBodyWithLimit } from "@/infrastructure/trpc/request-limits"
 import { isSameOriginRequest } from "@/lib/security/origin"
@@ -104,7 +104,7 @@ async function handle(request: Request, deps: McpEndpointDeps, entry: McpLogEntr
     entry.result = "method_not_allowed"
     return refuse(405, "Method not allowed", { Allow: "POST" })
   }
-  const limited = await deps.perIp.check(toRateLimitKey(getClientIp(request.headers)))
+  const limited = await deps.perIp.check(clientIpKey(request.headers))
   if (!limited.ok) {
     entry.result = "rate_limited"
     return refuse(429, "Too many requests", { "Retry-After": String(limited.retryAfterSec) })

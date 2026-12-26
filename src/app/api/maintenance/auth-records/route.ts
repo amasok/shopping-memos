@@ -1,7 +1,7 @@
 import { emailSchema } from "@/shared/schemas/email"
 import { z } from "@/shared/schemas/z"
 import { resolveAuthEnv } from "@/infrastructure/auth/env"
-import { clientIpKey } from "@/infrastructure/auth/ip"
+import { clientIpKey } from "@/infrastructure/http/clientIp"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { errorKind } from "@/infrastructure/logging/safeErrorSummary"
 import {

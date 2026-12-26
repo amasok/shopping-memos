@@ -11,6 +11,31 @@ type Inputs = inferRouterInputs<AppRouter>["mcpTokens"]
 /** 利用者ごとに分ける（読み込み直さずに利用者が替わっても、前の人の一覧を出さないように） */
 const tokensKey = (userId: string | null) => ["mcpTokens", userId] as const
 
+/** 前に読めたときに、欄に出すものがなかった印（端末ごと・ユーザーごと）。値は「なかった」ことだけ */
+const nothingToShowKey = (userId: string) => `mcp-nothing-to-show:${userId}`
+
+/** スイッチが off で、トークンもない。欄を出さない */
+export const hasNothingToShow = ({ serverOn, tokens }: { serverOn: boolean; tokens: readonly unknown[] }) =>
+  !serverOn && tokens.length === 0
+
+function rememberNothingToShow(userId: string, isNothing: boolean): void {
+  try {
+    if (isNothing) localStorage.setItem(nothingToShowKey(userId), "1")
+    else localStorage.removeItem(nothingToShowKey(userId))
+  } catch {
+    // 覚えられない端末では、読めなかったときに失敗を出す側に倒す
+  }
+}
+
+/** 前に読めたとき、欄に出すものがなかったか。一度も読めていなければ false */
+export function hadNothingToShow(userId: string): boolean {
+  try {
+    return localStorage.getItem(nothingToShowKey(userId)) !== null
+  } catch {
+    return false
+  }
+}
+
 /** 外部のエージェントのトークンの一覧（#304）。最後に使った日時が出るので、設定を開くたびに読み直す */
 export function useMcpTokens(userId: string | null) {
   const { client } = trpc.useUtils()
@@ -18,6 +43,7 @@ export function useMcpTokens(userId: string | null) {
     queryKey: tokensKey(userId),
     queryFn: async () => {
       const { serverOn, tokens } = await client.mcpTokens.list.query({ expectedUserId: userId ?? undefined })
+      if (userId !== null) rememberNothingToShow(userId, hasNothingToShow({ serverOn, tokens }))
       const now = Date.now()
       return { serverOn, tokens: tokens.map((token) => ({ ...token, isExpired: token.expiresAt.getTime() <= now })) }
     },
