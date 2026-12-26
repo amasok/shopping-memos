@@ -10,4 +10,4 @@
 - [x] 1.4 お知らせの文とホームの順番（「参加の申し込みがホームに残る」と、件数がある・ないの文）
 - [x] 1.5 プライバシーポリシー・`docs/ARCHITECTURE.md`・`AGENTS.md`。lint・関係するテスト・`spec:validate`
 - [x] 1.5b 進行中のリストに入っている商品を消さない（design の D6。「進行中のリストに入っている商品は消せない」「買い終えたリストの商品は消せる」）。`McpTargetReader.ts`・`DrizzleMcpItemReader.ts`・`deleteItemsTool.ts` と、道具の説明・`docs/ARCHITECTURE.md`
-- [ ] 1.6 Preview で確かめる → リリース（ユーザーの確認）→ archive
+- [x] 1.6 Preview で確かめる → リリース（ユーザーの確認）→ archive（2026-12-26 に本番。リリース #436）
