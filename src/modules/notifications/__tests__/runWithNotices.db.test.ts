@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createNotices } from "@/test/noticesDb"
+import type { SealedValue } from "@/modules/e2ee/domain/crypto"
+import { parseAgentActivities, type AgentAction } from "../domain/agentActivity"
 import type { CountedNotice } from "../domain/notificationKinds"
 
 /**
@@ -132,6 +134,64 @@ describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
       const user = await fixture.user()
       await Promise.all([1, 2, 3, 4].map((count) => add(user, "mcp_items_added", count, count)))
       expect(await notices.of(user)).toMatchObject([{ itemCount: 10 }])
+    })
+  })
+
+  describe("グループの商品への、エージェントの操作（#428）", () => {
+    const kind = "group_agent_items_deleted"
+    const deletion = (n: number) => ({ id: `id-${n}`, value: `e1.g${n}` as SealedValue, count: 1 })
+    const add = (users: string[], groupId: string, by: AgentAction, seconds: number) =>
+      runWithNotices(db, (_tx, writer) => writer.add(users, { kind, groupId, by }, at(seconds)))
+
+    it("受け取る人ごとに 1 行にし、合計と、操作した人ごとの件数と名前を足す。別のグループには足さない", async () => {
+      const [a, b] = [await fixture.user(), await fixture.user()]
+      const groupId = crypto.randomUUID()
+      await add([a, b], groupId, { userId: a, itemCount: 1, deleted: deletion(1) }, 1)
+      await add([a, b], groupId, { userId: b, itemCount: 2 }, 2)
+      await add([a, b], groupId, { userId: a, itemCount: 1, deleted: deletion(2) }, 3)
+      await add([a], crypto.randomUUID(), { userId: b, itemCount: 7 }, 0)
+      const details = [
+        { userId: a, itemCount: 2, deleted: [deletion(2), deletion(1)] },
+        { userId: b, itemCount: 2, deleted: [] },
+      ]
+      const together = { kind, groupId, itemCount: 4, details, createdAt: at(3), readAt: null }
+      expect(await notices.of(b)).toMatchObject([together])
+      expect(await notices.of(a)).toMatchObject([together, { itemCount: 7, details: [{ userId: b, itemCount: 7 }] }])
+    })
+
+    // Scenario: 多くなっても人ごとの件数は落ちない
+    it("25 回消すと、名前は新しい 20 回分だけになり、件数は 25 件のまま", async () => {
+      const user = await fixture.user()
+      const groupId = crypto.randomUUID()
+      for (let n = 1; n <= 25; n++) await add([user], groupId, { userId: user, itemCount: 1, deleted: deletion(n) }, n)
+      const deleted = Array.from({ length: 20 }, (_, i) => deletion(25 - i))
+      expect(await notices.of(user)).toMatchObject([{ itemCount: 25, details: [{ userId: user, itemCount: 25, deleted }] }])
+    })
+
+    it("同時に足しても、人ごとの件数も名前も取りこぼさない", async () => {
+      const [a, b] = [await fixture.user(), await fixture.user()]
+      const groupId = crypto.randomUUID()
+      await Promise.all(
+        [1, 2, 3, 4].map((n) => add([a, b], groupId, { userId: n % 2 ? a : b, itemCount: n, deleted: deletion(n) }, n))
+      )
+      for (const user of [a, b]) {
+        const [{ itemCount, details }] = await notices.of(user)
+        expect(itemCount).toBe(10)
+        const counts = parseAgentActivities(details)!.map((each) => [each.userId, each.itemCount, each.deleted.length])
+        expect(counts.sort()).toEqual([[a, 4, 2], [b, 6, 2]].sort())
+      }
+    })
+
+    it("見た行の内訳は変えず、新しい行で数え直す", async () => {
+      const user = await fixture.user()
+      const groupId = crypto.randomUUID()
+      await add([user], groupId, { userId: user, itemCount: 5 }, 1)
+      await notices.markAllRead(user)
+      await add([user], groupId, { userId: user, itemCount: 2 }, 2)
+      expect((await notices.of(user)).map(({ details }) => details)).toEqual([
+        [{ userId: user, itemCount: 2, deleted: [] }],
+        [{ userId: user, itemCount: 5, deleted: [] }],
+      ])
     })
   })
 

@@ -1,6 +1,7 @@
 import type { PlainText, SealedValue } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { fieldError, type FieldKind } from "@/modules/e2ee/domain/fieldRules"
+import type { AgentAction } from "@/modules/notifications/domain/agentActivity"
 import type { CountedNotificationKind } from "@/modules/notifications/domain/notificationKinds"
 import type { GroupWriteGuard, SyncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { idSchema } from "@/shared/schemas/common"
@@ -29,16 +30,21 @@ export interface McpWriteDeps {
   writer: Pick<SyncPushService, "push" | "recordedResults">
   /** グループに書く操作ごとの確かめ（usableGroup.ts） */
   guardGroup(by: Pick<McpToolContext, "userId" | "tokenId">, groupId: string): GroupWriteGuard
-  /** 書くことを、お知らせに残す。userId はトークンの持ち主 */
-  noteWrite(userId: string, note: McpWriteNote): Promise<void>
+  /**
+   * 書くことを、お知らせに残す（writeNotice.ts）。グループに書くなら、残すときに今も書けるかを確かめ、
+   * 書けなければ何も残さずに理由を返す
+   */
+  noteWrite(by: Pick<McpToolContext, "userId" | "tokenId">, note: McpWriteNote): Promise<string | null>
 }
 
-/** これから書く操作の種類と件数。名前は渡さない */
+/** これから書く操作の種類と件数。平文の名前は渡さない */
 export interface McpWriteNote {
   kind: CountedNotificationKind
   itemCount: number
   /** 書く先のグループ。個人なら、ない */
   groupId?: string
+  /** グループから消す商品の名前を、グループの鍵で暗号化したもの */
+  deletedNames?: AgentAction["deleted"]
 }
 
 // ---- 入力の部品 ----
@@ -240,14 +246,17 @@ export class WriteRequest {
    */
   async push(
     operations: readonly WriteOperation[],
-    note?: Pick<McpWriteNote, "kind" | "itemCount">
+    note?: Omit<McpWriteNote, "groupId">
   ): Promise<Map<string, WriteOutcome>> {
+    const refuseAll = (reason: string) =>
+      new Map<string, WriteOutcome>(operations.map(({ opId }) => [opId, { status: "failed", reason }]))
     const blocked = operations.map(({ type }) => this.blockedReason(type)).find((reason) => reason !== null)
-    if (blocked) return new Map(operations.map(({ opId }) => [opId, { status: "failed", reason: blocked }]))
+    if (blocked) return refuseAll(blocked)
     if (operations.length === 0) return new Map()
     const clientTime = this.targets.now.toISOString()
     try {
-      if (note) await this.deps.noteWrite(this.by.userId, { ...note, ...this.groupField })
+      const refused = note ? await this.deps.noteWrite(this.by, { ...note, ...this.groupField }) : null
+      if (refused) return refuseAll(refused)
       const { results } = await this.deps.writer.push(
         this.by.userId,
         operations.map((operation) => ({ ...operation, clientTime })),

@@ -315,8 +315,10 @@ export const accountDeletions = pgTable(
  * - kind: notificationKinds.ts の種類。種類を足すたびに制約を作り直さないように、CHECK は付けない
  * - groupId: グループに関わらない種類と、相手がまだ ID を知らない種類では空文字。消えたグループの知らせも残すので、外部キーは付けない
  * - itemCount: 外部のエージェントの操作の件数（#433）。ほかの種類と、列を足す前の行では空
+ * - details: エージェントがグループの商品を操作したお知らせ（#428）だけが持つ、人ごとの内訳（agentActivity.ts の AgentActivity の配列）。
+ *   操作した人の ID と件数と、グループの鍵で暗号化した（`e1.g`）、消した商品の名前。サーバーの鍵の層（`s1.`）は重ねない
  * - createdAt: ミリ秒まで。端末が受け取った値と同じかを、「見た」にするときに比べる
- * グループ・人・商品の名前、メールアドレス、相手の ID は入れない
+ * グループ・人・商品の名前、メールアドレスは入れない。相手の ID は、details のほかには入れない
  */
 export const notifications = pgTable(
   "notifications",
@@ -328,6 +330,7 @@ export const notifications = pgTable(
     kind: text("kind").notNull(),
     groupId: text("group_id").default("").notNull(),
     itemCount: integer("item_count"),
+    details: jsonb("details"),
     createdAt: timestamp("created_at", { precision: 3 }).notNull(),
     readAt: timestamp("read_at", { precision: 3 }),
   },

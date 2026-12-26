@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { rawEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { decryptValue, encryptValue, generateGroupKey, importGroupValueKey, type GroupKey } from "@/modules/e2ee/domain/crypto"
-import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import { deletedNamesCell, type E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import { parseAgentActivities } from "@/modules/notifications/domain/agentActivity"
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { groupValue } from "@/test/groupKeyDevice"
@@ -346,6 +347,75 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループに書く道具（実 DB�
     })
   })
 
+  describe("メンバーへのお知らせ", () => {
+    // Scenario: グループの商品の操作は全員に届く
+    it("追加・変更・削除は、今のメンバーの全員に、だれが何件したかとして届く。抜けた人と、ほかのグループの人には届かない", async () => {
+      const [owner, partner, left, outsider] = await Promise.all([ALL, ALL, ALL, ALL].map(groups.member))
+      const { groupId, key } = await groups.usableGroup("わが家", owner, partner, left)
+      await db.delete(schema.groupMembers).where(groups.memberRow(groupId, left))
+      await groups.usableGroup("実家", outsider, partner)
+      await allowDelete(groupId)
+      const id = await groups.addItem(owner, key, "卵")
+      await call(partner, "add_items", { group_id: groupId, items: [{ name: "牛乳" }, { name: "豆乳" }] })
+      await call(partner, "update_item", { group_id: groupId, id, quantity: 5 })
+      await call(partner, "delete_items", { group_id: groupId, items: [{ id, name: "卵" }] })
+      const by = (itemCount: number) => [{ userId: partner.userId, itemCount }]
+      for (const { userId } of [owner, partner]) {
+        const rows = await notices.of(userId)
+        expect(rows.sort((a, b) => a.kind.localeCompare(b.kind))).toMatchObject([
+          { kind: "group_agent_items_added", groupId, itemCount: 2, details: by(2) },
+          { kind: "group_agent_items_deleted", groupId, itemCount: 1, details: by(1) },
+          { kind: "group_agent_items_updated", groupId, itemCount: 1, details: by(1) },
+        ])
+      }
+      for (const { userId } of [outsider, left]) expect(await notices.of(userId)).toEqual([])
+    })
+
+    // Scenario: 消した商品の名前はサーバーで読めない
+    it("消した商品の名前は、グループの鍵の暗号文だけが残り、鍵のあるメンバーは開ける。追加と変更の名前は残らない", async () => {
+      const { owner, partner, groupId, key } = await home()
+      await allowDelete(groupId)
+      const ids = [await groups.addItem(owner, key, "卵"), await groups.addItem(owner, key, "牛乳")]
+      await call(partner, "add_items", { group_id: groupId, items: [{ name: "豆乳" }] })
+      await call(partner, "update_item", { group_id: groupId, id: ids[0], name: "たまご" })
+      await call(partner, "delete_items", {
+        group_id: groupId,
+        items: [{ id: ids[0], name: "たまご" }, { id: ids[1], name: "牛乳" }],
+      })
+      const rows = await notices.of(owner.userId)
+      expect(JSON.stringify(rows)).not.toMatch(/卵|たまご|牛乳|豆乳|わが家/)
+      const [activity] = parseAgentActivities(rows.find(({ kind }) => kind === "group_agent_items_deleted")!.details)!
+      const [{ id, value, count }] = activity.deleted
+      expect(count).toBe(2)
+      expect(value).toMatch(new RegExp(`^e1\\.g${key.keyId}\\.`))
+      expect(JSON.parse(await open(key, deletedNamesCell(id), value))).toEqual(["たまご", "牛乳"])
+      for (const row of rows.filter(({ kind }) => kind !== "group_agent_items_deleted")) {
+        expect(row.details).toEqual([{ userId: partner.userId, itemCount: 1, deleted: [] }])
+      }
+    })
+
+    // Scenario: グループのリストの作成は持ち主だけに届く
+    it("リストの作成は持ち主だけに届き、個人のリストの分と 1 行にまとまる", async () => {
+      const { owner, partner, groupId, key } = await home()
+      const id = await groups.addItem(owner, key, "卵")
+      const own = await addPersonalItem(partner, "牛乳")
+      await call(partner, "create_shopping_list", { group_id: groupId, name: "西友", item_ids: [id] })
+      await call(partner, "create_shopping_list", { name: "自分用", item_ids: [own] })
+      expect(await notices.of(partner.userId)).toMatchObject([
+        { kind: "mcp_list_created", groupId: "", itemCount: 2, details: null },
+      ])
+      expect(await notices.of(owner.userId)).toEqual([])
+    })
+
+    it("済んだ要求を呼び直しても、件数は増えない", async () => {
+      const { owner, partner, groupId } = await home()
+      const args = { group_id: groupId, request_id: crypto.randomUUID(), items: [{ name: "卵" }] }
+      await call(partner, "add_items", args)
+      await call(partner, "add_items", args)
+      expect(await notices.of(owner.userId)).toMatchObject([{ itemCount: 1, details: [{ itemCount: 1 }] }])
+    })
+  })
+
   // Scenario: 入れ替え待ちの間は読めるが書けない
   it("鍵の入れ替えを待つ間は、一覧は返り、追加と変更と削除は何も変えず、お知らせも残さない", async () => {
     const { owner, partner, groupId, key } = await home()
@@ -393,7 +463,7 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループに書く道具（実 DB�
 
     it("書く直前にオーナーがオフにするか、本人が抜けると、1 件も書かない", async () => {
       for (const kind of ["off", "left"] as const) {
-        const { partner, groupId } = await home()
+        const { owner, partner, groupId } = await home()
         const args = { group_id: groupId, request_id: crypto.randomUUID(), items: [{ name: "卵" }, { name: "牛乳" }] }
         const [result] = await during(
           groupId,
@@ -405,7 +475,30 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループに書く道具（実 DB�
         )
         expect(codeOf(result)).toBe("group_unavailable")
         expect(await itemsIn(groupId)).toEqual([])
+        // 書かなかったことは、だれにも知らせない
+        for (const { userId } of [owner, partner]) expect(await notices.of(userId)).toEqual([])
+        expect(await operationsOf(partner)).toEqual([])
       }
+    })
+
+    it("消す直前に鍵が替わると、前の鍵で包んだ名前を残さず、消さない。呼び直すと、新しい鍵の名前を残して消す", async () => {
+      const { owner, partner, groupId, key } = await home()
+      await allowDelete(groupId)
+      const id = await groups.addItem(partner, key, "卵")
+      const next = generateGroupKey(groupId, 2)
+      await groups.putKey(next, key, [owner, partner])
+      await setGroup(groupId, { currentKeyId: key.keyId })
+      const args = { group_id: groupId, request_id: crypto.randomUUID(), items: [{ id, name: "卵" }] }
+      const [result] = await during(
+        groupId,
+        () => call(partner, "delete_items", args),
+        (tx) => tx.update(schema.groups).set({ currentKeyId: next.keyId }).where(eq(schema.groups.id, groupId))
+      )
+      expect(codeOf(result)).toBe("group_key_changing")
+      expect(await liveIn(groupId)).toEqual([id])
+      expect(await notices.of(owner.userId)).toEqual([])
+      expect((await call(partner, "delete_items", args)).isError).toBeFalsy()
+      expect(JSON.stringify(await notices.of(owner.userId))).toContain(`e1.g${next.keyId}.`)
     })
 
     it("消す直前にオーナーが「削除も許す」をオフにすると、消さない", async () => {

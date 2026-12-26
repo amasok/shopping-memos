@@ -169,6 +169,13 @@
       "when": 1798286794088,
       "tag": "0023_428_group_agents_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798294820086,
+      "tag": "0024_428_notification_details_expand",
+      "breakpoints": true
     }
   ]
 }

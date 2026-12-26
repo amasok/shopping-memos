@@ -1,5 +1,7 @@
+import { deletedNamesCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { excludeItemsInActiveLists } from "@/modules/shopping/domain/services/activeListExclusion"
 import { idSchema } from "@/shared/schemas/common"
+import { clipText, TEXT_LIMITS } from "@/shared/schemas/limits"
 import { z } from "@/shared/schemas/z"
 import { defineTool, type McpTool, type McpToolContext, type McpToolRefusal } from "./tool"
 import {
@@ -11,6 +13,7 @@ import {
   summarize,
   withWriteRequest,
   type McpWriteDeps,
+  type McpWriteNote,
   type WriteRequest,
 } from "./writeRequest"
 
@@ -122,6 +125,19 @@ async function refuseActive(
   return request.groupId !== null && readable.length < activeNames.length ? unreadableActiveEntries(done) : null
 }
 
+/** メンバーへのお知らせに添える、消す商品の名前（#428）。個人の商品では残さない */
+async function sealDeletedNames(
+  request: WriteRequest,
+  rows: readonly { name: string }[]
+): Promise<Pick<McpWriteNote, "deletedNames">> {
+  if (request.groupId === null || rows.length === 0) return {}
+  const id = await request.idFor("notice")
+  // 今の上限より長い古い名前で、お知らせの行が大きくなりすぎないように切る
+  const names = rows.map(({ name }) => clipText(name, TEXT_LIMITS.itemName))
+  const value = await request.seal(deletedNamesCell(id), JSON.stringify(names))
+  return { deletedNames: { id, value, count: names.length } }
+}
+
 function deleteItems(deps: McpWriteDeps, input: z.output<typeof groupSchema>, context: McpToolContext) {
   const itemIds = input.items.map(({ id }) => id)
   return withWriteRequest(deps, context, { tool: NAME, input, itemIds, includeActiveEntries: true }, async (request) => {
@@ -151,7 +167,7 @@ function deleteItems(deps: McpWriteDeps, input: z.output<typeof groupSchema>, co
 
     const outcomes = await request.push(
       rest.map(({ id, opId }) => ({ opId, entity: "item", entityId: id, type: "delete" })),
-      { kind: "mcp_items_deleted", itemCount: rest.length }
+      { kind: "mcp_items_deleted", itemCount: rest.length, ...(await sealDeletedNames(request, rest)) }
     )
     const items = rows.map(({ id, opId }) => ({ id, ...(recorded.get(opId) ?? outcomes.get(opId)!) }))
     return summarize(request, items, { items }, "まだ残っている商品だけを、新しい request_id で呼んでください。")

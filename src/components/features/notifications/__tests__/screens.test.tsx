@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { renderWithQuery } from "@/components/features/groups/__tests__/inviteTestkit"
+import { encryptValue, generateGroupKey, importGroupValueKey, type GroupKey } from "@/modules/e2ee/domain/crypto"
+import { deletedNamesCell } from "@/modules/e2ee/domain/encryptedColumns"
+import type { AgentActivity } from "@/modules/notifications/domain/agentActivity"
 
 /** ホーム・ベル・一覧（#376）。状態は本物の NotificationsProvider が持ち、サーバーだけを差し替える */
 interface Row {
@@ -12,10 +15,13 @@ interface Row {
   createdAt: Date
   readAt: Date | null
   isDone: boolean
+  /** 前の版のサーバーの応答には、ない */
+  activities?: AgentActivity[] | null
 }
 const h = vi.hoisted(() => ({
   auth: {} as { user: { id: string } | null; status: string; isLoading: boolean; login: () => Promise<void>; refresh: () => void },
-  sync: { sessionExpired: false },
+  sync: { sessionExpired: false } as { sessionExpired: boolean; groupKeys?: unknown },
+  getGroupMembers: vi.fn(),
   isOffline: false,
   deletion: null as null | {
     status: { executeAfter: Date } | null | undefined
@@ -53,6 +59,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
       list: { query: () => h.list() },
       markRead: { mutate: (input: unknown) => h.markRead(input) },
     },
+    identity: { getGroupMembers: { query: (input: { groupId: string }) => h.getGroupMembers(input) } },
   }
   return { trpc: { useUtils: () => ({ client }) } }
 })
@@ -89,7 +96,8 @@ const rowsIn = (testId: string) => within(screen.getByTestId(testId)).getAllByRo
 
 beforeEach(() => {
   h.auth = { user: { id: "u1" }, status: "authenticated", isLoading: false, login: vi.fn(async () => {}), refresh: vi.fn() }
-  h.sync.sessionExpired = false
+  h.sync = { sessionExpired: false }
+  h.getGroupMembers.mockReset().mockResolvedValue([])
   h.isOffline = false
   h.deletion = { status: null, isBannerShown: false, isLoading: false }
   h.rows = []
@@ -287,6 +295,175 @@ describe("ホーム", () => {
     expect(screen.queryByTestId("notification-bell")).toBeNull()
     expect(screen.queryByTestId("home-notices")).toBeNull()
     expect(h.list).not.toHaveBeenCalled()
+  })
+})
+
+describe("グループの商品への、エージェントの操作（#428）", () => {
+  let key: GroupKey
+  beforeEach(async () => {
+    key = generateGroupKey("g1", 1)
+    await holdKey(true)
+    h.getGroupMembers.mockResolvedValue([member("u1", "太郎"), member("u2", "花子")])
+  })
+  const member = (userId: string, name: string | null) => ({ userId, user: { id: userId, name } })
+  /** 端末がグループの鍵を持つか。view は、鍵が変わるたびに別のものになる */
+  async function holdKey(isHeld: boolean, isMember = true) {
+    const valueKey = isHeld ? await importGroupValueKey(key) : null
+    h.sync = {
+      sessionExpired: false,
+      groupKeys: {
+        isMember: (groupId: string) => isMember && groupId === "g1",
+        keyOf: (_groupId: string, keyId: string) => (keyId === key.keyId ? valueKey : null),
+      },
+    }
+  }
+  async function deleted(...names: string[]) {
+    const id = crypto.randomUUID()
+    const value = await encryptValue(await importGroupValueKey(key), deletedNamesCell(id), JSON.stringify(names))
+    return { id, value, count: names.length }
+  }
+  const byUser = (userId: string, itemCount: number, ...each: AgentActivity["deleted"]) => ({ userId, itemCount, deleted: each })
+  const work = (kind: string, activities: AgentActivity[] | null | undefined, over: Partial<Row> = {}) =>
+    row(`n-${kind}`, {
+      kind: `group_agent_items_${kind}`,
+      itemCount: activities?.reduce((sum, { itemCount }) => sum + itemCount, 0) ?? 3,
+      activities,
+      ...over,
+    })
+  const shown = async (kind: string) => screen.findByTestId(`notice-group_agent_items_${kind}`)
+  const breakdown = (item: HTMLElement) => within(item).queryAllByTestId("notice-breakdown").map((line) => line.textContent)
+
+  // Scenario: だれが何を消したかが分かる
+  it.each([
+    ["ホーム", () => <Home />],
+    ["一覧", () => <NotificationsPage />],
+  ])("%s: だれが何を消したかを、メンバーの名前と、端末で開いた商品の名前で出す", async (_, screenOf) => {
+    h.rows = [
+      work("deleted", [byUser("u2", 3, await deleted("牛乳"), await deleted("卵")), byUser("u1", 1, await deleted("豆乳"))]),
+    ]
+    renderWithQuery(inApp(screenOf()))
+    const item = await shown("deleted")
+    await waitFor(() =>
+      expect(breakdown(item)).toEqual(["花子さんのエージェントが 3 件（牛乳、卵 ほか 1 件）", "あなたのエージェントが 1 件（豆乳）"])
+    )
+    expect(item).toHaveTextContent("「見本の家族」の商品を、外部のエージェントが 4 件消しました")
+    expect(h.getGroupMembers).toHaveBeenCalledExactlyOnceWith({ groupId: "g1" })
+  })
+
+  it("1 人の分なら、その人を文に入れる。一覧を読めていて、いない人は「前のメンバー」にする", async () => {
+    h.rows = [work("added", [byUser("u2", 3)]), work("updated", [byUser("gone", 2)])]
+    h.getGroupMembers.mockResolvedValue([member("u1", "太郎"), member("u2", null)])
+    renderWithQuery(inApp(<Home />))
+    const added = await shown("added")
+    await waitFor(() => expect(added).toHaveTextContent("名前のないメンバーのエージェントが 3 件追加しました"))
+    expect(await shown("updated")).toHaveTextContent("前のメンバーのエージェントが 2 回変更しました")
+  })
+
+  // Scenario: メンバーの一覧を読めなければ人を出さない
+  it("メンバーの一覧を読み込み中か、読めなければ、人も「前のメンバー」も出さずに、合計だけを出す", async () => {
+    h.rows = [work("deleted", [byUser("u2", 2, await deleted("卵", "牛乳")), byUser("u1", 1)])]
+    let fail: (error: Error) => void = () => {}
+    h.getGroupMembers.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    renderWithQuery(inApp(<Home />))
+    const item = await shown("deleted")
+    const total = "外部のエージェントが 3 件消しました"
+    await waitFor(() => expect(h.getGroupMembers).toHaveBeenCalled())
+    expect(item).toHaveTextContent(total)
+    expect(breakdown(item)).toEqual([])
+    await act(async () => fail(new Error("FORBIDDEN")))
+    expect(item).toHaveTextContent(total)
+    expect(item.textContent).not.toMatch(/前のメンバー|花子|卵|e1\./)
+  })
+
+  it("1 つのグループの一覧を読めなくても、ほかのグループの人は出す", async () => {
+    h.rows = [work("added", [byUser("u2", 3)]), work("updated", [byUser("u2", 2)], { groupId: "g2" })]
+    h.getGroupMembers.mockImplementation(async ({ groupId }) => {
+      if (groupId === "g2") throw new Error("FORBIDDEN")
+      return [member("u2", "花子")]
+    })
+    renderWithQuery(inApp(<Home />))
+    const added = await shown("added")
+    await waitFor(() => expect(added).toHaveTextContent("花子さんのエージェントが 3 件追加しました"))
+    expect(await shown("updated")).toHaveTextContent("グループの商品を、外部のエージェントが 2 回変更しました")
+  })
+
+  it("お知らせを読み直す間、前の一覧にいない人を「前のメンバー」と決めず、読めたら名前を出す", async () => {
+    h.rows = [work("added", [byUser("u2", 1)])]
+    const view = renderWithQuery(inApp(<Home />))
+    const item = await shown("added")
+    await waitFor(() => expect(item).toHaveTextContent("花子さんのエージェントが 1 件"))
+
+    let answer: (members: unknown) => void = () => {}
+    h.getGroupMembers.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    h.rows = [work("added", [byUser("u3", 1)], { createdAt: at(9) })]
+    await act(async () => void view.client.refetchQueries({ predicate: ({ queryKey }) => queryKey.length === 2 }))
+    await waitFor(() => expect(h.getGroupMembers).toHaveBeenCalledTimes(2))
+    const next = await shown("added")
+    expect(next).toHaveTextContent("外部のエージェントが 1 件追加しました")
+    await act(async () => answer([member("u1", "太郎"), member("u3", "次郎")]))
+    await waitFor(() => expect(next).toHaveTextContent("次郎さんのエージェントが 1 件追加しました"))
+  })
+
+  // Scenario: 鍵を開けない人には件数だけが出る
+  it.each([
+    ["鍵を持たない", () => holdKey(false)],
+    ["もうメンバーでない", () => holdKey(true, false)],
+    ["鍵束がまだない", async () => void (h.sync = { sessionExpired: false, groupKeys: null })],
+  ])("%s 端末では、消した商品の名前を省き、件数だけを出す", async (_, arrange) => {
+    await arrange()
+    h.rows = [work("deleted", [byUser("u2", 2, await deleted("卵", "牛乳"))])]
+    renderWithQuery(inApp(<Home />))
+    const item = await shown("deleted")
+    await waitFor(() => expect(item).toHaveTextContent("花子さんのエージェントが 2 件消しました"))
+    expect(breakdown(item)).toEqual([])
+    expect(item.textContent).not.toMatch(/卵|e1\.|読めない/)
+  })
+
+  it("開けていた名前も、鍵を失うと出なくなる", async () => {
+    h.rows = [work("deleted", [byUser("u2", 1, await deleted("卵"))])]
+    const view = renderWithQuery(inApp(<Home />))
+    const item = await shown("deleted")
+    await waitFor(() => expect(breakdown(item)).toEqual(["卵"]))
+    await holdKey(false)
+    view.rerender(inApp(<Home />))
+    expect(breakdown(item)).toEqual([])
+  })
+
+  it("値が別の場所のものにすり替わっているか、中身が名前の配列でなければ、その分だけ省く", async () => {
+    const moved = { ...(await deleted("すり替え")), id: crypto.randomUUID() }
+    const id = crypto.randomUUID()
+    const wrongShape = await encryptValue(await importGroupValueKey(key), deletedNamesCell(id), JSON.stringify({ a: 1 }))
+    h.rows = [
+      work("deleted", [
+        byUser("u2", 4, moved, { id, value: wrongShape, count: 1 }, { id, value: "平文の名前", count: 1 }, await deleted("卵")),
+      ]),
+    ]
+    renderWithQuery(inApp(<Home />))
+    const item = await shown("deleted")
+    await waitFor(() => expect(breakdown(item)).toEqual(["卵 ほか 3 件"]))
+  })
+
+  it.each([undefined, null])("内訳のない応答（前の版のサーバーなど: %s）でも、合計を出し、メンバーの一覧を読まない", async (activities) => {
+    h.rows = [work("deleted", activities)]
+    renderWithQuery(inApp(<Home />))
+    expect(await shown("deleted")).toHaveTextContent("「見本の家族」の商品を、外部のエージェントが 3 件消しました")
+    expect(h.getGroupMembers).not.toHaveBeenCalled()
+  })
+
+  // Scenario: グループの商品の削除も大事なお知らせの後ろに並ぶ
+  it("削除も、先に来た参加の申し込みと本人の安全のお知らせの後ろに並ぶ", async () => {
+    h.rows = [
+      work("deleted", [byUser("u2", 1)], { createdAt: at(9) }),
+      row("n2", { kind: "passkey_added", groupId: null, createdAt: at(2) }),
+      row("n1", { kind: "join_requested", createdAt: at(1) }),
+    ]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices").map((each) => each.dataset.testid)).toEqual([
+      "notice-passkey_added",
+      "notice-join_requested",
+      "notice-group_agent_items_deleted",
+    ])
   })
 })
 

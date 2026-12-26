@@ -21,7 +21,7 @@ import { createShoppingListTool } from "../createShoppingListTool"
 import { createDeleteItemsTool } from "../deleteItemsTool"
 import type { McpTool, McpToolResult } from "../tool"
 import { createUpdateItemTool } from "../updateItemTool"
-import type { McpWriteDeps, McpWriteNote } from "../writeRequest"
+import type { McpWriteDeps } from "../writeRequest"
 
 /** 書く道具の group_id（#428 の段階 3）を、壊れた鍵・失敗・途中で替わる状態で確かめる */
 const NOW = new Date("2026-12-26T00:00:00.000Z")
@@ -71,7 +71,7 @@ const recordedResults = vi.fn(
   async (_userId: string, opIds: readonly string[]) => new Map([...records].filter(([opId]) => opIds.includes(opId)))
 )
 const guardGroup = vi.fn<McpWriteDeps["guardGroup"]>((_userId, groupId) => ({ groupId, refuse: async () => null }))
-const noteWrite = vi.fn<(userId: string, note: McpWriteNote) => Promise<void>>(async () => {})
+const noteWrite = vi.fn<McpWriteDeps["noteWrite"]>(async () => null)
 const deps = { reader: { readTargets }, writer: { push, recordedResults }, guardGroup, noteWrite }
 const [add, update, list, remove] = [
   createAddItemsTool(deps),

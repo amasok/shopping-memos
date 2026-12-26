@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Bell, LogIn } from "lucide-react"
 import { NOTICE_LIST_MESSAGES as MESSAGES, findGroupName } from "@/components/features/notifications/messages"
 import { NoticeRow } from "@/components/features/notifications/NoticeRow"
+import { useNoticeActors } from "@/components/features/notifications/useNoticeActors"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
 import { Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
@@ -39,6 +40,7 @@ function NoticeList() {
   const canAsk = notifications?.canAsk ?? false
   const checkedAt = notifications?.checkedAt ?? 0
   const markRead = notifications?.markRead
+  const actorsOf = useNoticeActors(notices ?? [])
 
   // この画面を開いてから、まだ見ていない状態で出したもの
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set())
@@ -76,6 +78,7 @@ function NoticeList() {
           key={notice.id}
           notice={notice}
           groupName={findGroupName(groups, notice.groupId)}
+          actors={actorsOf(notice)}
           isMarked={!notice.isDone && marked.has(noticeKey(notice))}
         />
       ))}

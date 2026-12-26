@@ -384,7 +384,7 @@ describe("道具の呼び出し", () => {
     const readTargets = vi.fn()
     const push = vi.fn()
     const writer = { push, recordedResults: async () => new Map<string, string>() }
-    const noteWrite = vi.fn(async () => {})
+    const noteWrite = vi.fn(async () => null)
     const guardGroup = (_by: unknown, groupId: string) => ({ groupId, refuse: async () => null })
     const deps = { reader: { readTargets }, writer, guardGroup, noteWrite }
     const tools = [createListItemsTool({ read }), createAddItemsTool(deps)]

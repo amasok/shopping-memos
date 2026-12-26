@@ -28,7 +28,7 @@ const writeDeps: McpWriteDeps = {
   reader,
   writer: syncPushService,
   guardGroup: guardAgentWrites,
-  noteWrite: (userId, note) => noteMcpWrite(db, userId, note),
+  noteWrite: (by, note) => noteMcpWrite(db, by, note),
 }
 
 /** 外部のエージェントの入口（MCP。#304）。MCP_SERVER が on のときだけ開く */

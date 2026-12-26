@@ -1,3 +1,4 @@
+import type { AgentActivity } from "../../domain/agentActivity"
 import { needsAction, type ActionNotificationKind, type NotificationKind } from "../../domain/notificationKinds"
 import type { NotificationRepository, NoticeSubject } from "../../domain/repositories/NotificationRepository"
 
@@ -11,6 +12,8 @@ export interface NoticeView {
   groupId: string | null
   /** 外部のエージェントの操作の件数。ほかの種類と、数を持たない前の行では null */
   itemCount: number | null
+  /** グループの商品への、エージェントの操作の、人ごとの内訳（#428）。消した商品の名前は、端末がグループの鍵で開く */
+  activities: AgentActivity[] | null
   createdAt: Date
   readAt: Date | null
   /** 本人の対応が要る種類で、もう対応できるものがない */

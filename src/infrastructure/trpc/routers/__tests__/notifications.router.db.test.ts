@@ -113,13 +113,28 @@ describe.skipIf(!TEST_DB_URL)("notifications ルーター（実 DB）", () => {
       const groupId = crypto.randomUUID()
       const old = await insert(user, { readAt: at(5) })
       const recent = await insert(user, { kind: "group_removed", groupId, createdAt: at(9) })
+      const plain = { itemCount: null, activities: null, isDone: false }
       expect(await list(user)).toEqual({
         notices: [
-          { id: recent.id, kind: "group_removed", groupId, itemCount: null, createdAt: at(9), readAt: null, isDone: false },
-          { id: old.id, kind: "passkey_added", groupId: null, itemCount: null, createdAt: at(1), readAt: at(5), isDone: false },
+          { ...plain, id: recent.id, kind: "group_removed", groupId, createdAt: at(9), readAt: null },
+          { ...plain, id: old.id, kind: "passkey_added", groupId: null, createdAt: at(1), readAt: at(5) },
         ],
         unreadCount: 1,
       })
+    })
+
+    it("グループの商品への操作の内訳を、受け取り手だけに返す。読めない形の内訳は null にする", async () => {
+      const [user, other] = [await fixture.user(), await fixture.user()]
+      const groupId = crypto.randomUUID()
+      const activities = [{ userId: other, itemCount: 2, deleted: [{ id: "id-1", value: "e1.gx.y", count: 2 }] }]
+      const over = { kind: "group_agent_items_deleted", groupId, itemCount: 2 }
+      await insert(user, { ...over, details: activities })
+      await insert(user, { ...over, details: { broken: true }, readAt: at(0), createdAt: at(0) })
+      expect((await list(user)).notices).toMatchObject([
+        { ...over, activities },
+        { ...over, activities: null },
+      ])
+      expect(await list(other)).toEqual({ notices: [], unreadCount: 0 })
     })
 
     it("外部のエージェントの操作の件数を返す", async () => {

@@ -43,20 +43,29 @@ export interface AgentCaller {
 }
 
 /**
- * グループに書く操作の 1 つずつで、トークンの許可と、グループを使えるかと、オーナーの削除の許しを確かめ直す（#428）。
- * グループの設定・許可・メンバーを変える処理はグループの行を FOR UPDATE で取るので、確かめてから書き終えるまでに変わらない。
- * 鍵の版は sync.push が確かめる
+ * トークンの許可と、グループを使えるかと、オーナーの削除の許しを確かめる（#428）。書けるなら今の設定とメンバーを、書けなければ理由を返す。
+ * グループの行を共有でロックした後に呼ぶ。グループの設定・許可・メンバーを変える処理はその行を FOR UPDATE で取るので、
+ * 確かめてからコミットまでに変わらない
  */
+export async function checkAgentWrite(
+  tx: DbTransaction,
+  by: AgentCaller,
+  groupId: string,
+  scope: Extract<McpScope, "write" | "delete">
+): Promise<GroupAgents | string> {
+  if (!(await tokenAllows(tx, by, ["groups", scope]))) return GROUP_REASONS.unavailable
+  const agents = await readUsableAgents(tx, by.userId, groupId)
+  if (!agents) return GROUP_REASONS.unavailable
+  return scope === "delete" && !agents.deleteAllowedAt ? GROUP_REASONS.deleteOff : agents
+}
+
+/** グループに書く操作の 1 つずつで、書けるかを確かめ直す。鍵の版は sync.push が確かめる */
 export function guardAgentWrites(by: AgentCaller, groupId: string): GroupWriteGuard {
   return {
     groupId,
     async refuse(tx, op) {
-      if (!(await tokenAllows(tx, by, ["groups", op.type === "delete" ? "delete" : "write"]))) {
-        return GROUP_REASONS.unavailable
-      }
-      const agents = await readUsableAgents(tx, by.userId, groupId)
-      if (!agents) return GROUP_REASONS.unavailable
-      return op.type === "delete" && !agents.deleteAllowedAt ? GROUP_REASONS.deleteOff : null
+      const checked = await checkAgentWrite(tx, by, groupId, op.type === "delete" ? "delete" : "write")
+      return typeof checked === "string" ? checked : null
     },
   }
 }

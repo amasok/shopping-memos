@@ -1,9 +1,11 @@
+import type { AgentAction } from "./agentActivity"
+
 /** お知らせの種類（#376 の design D1・D3）。純粋なデータだけを置く（画面からも使う） */
 
 /**
  * プッシュで送る区分。端末は、これだけで通知の文を決める（src/lib/sw/pushMessages.ts）。
  * safety は本人のアカウントのこと。ほかの人の出来事で止まらないよう、送る量をほかの区分と別に数える。
- * agent は、外部のエージェントが本人のデータに書いたこと
+ * agent は、外部のエージェントが本人かグループのデータに書いたこと
  */
 export type PushCategory = "join_request" | "rekey_request" | "invite" | "group" | "safety" | "agent"
 
@@ -56,6 +58,13 @@ const KIND_SPECS = {
   mcp_list_created: { hasGroup: false, needsAction: false, push: "agent", hasCount: true },
   /** 元に戻せないので、追加などの通知に置き換えられないよう、区分を分ける */
   mcp_items_deleted: { hasGroup: false, needsAction: false, push: "safety", hasCount: true },
+  /**
+   * グループの商品への、だれかのエージェントの操作（#428）。今のメンバーの全員に届く。
+   * 削除も agent にする。ほかの人のエージェントの削除で、端末の本物の安全の通知を置き換えないため
+   */
+  group_agent_items_added: { hasGroup: true, needsAction: false, push: "agent", hasCount: true },
+  group_agent_items_updated: { hasGroup: true, needsAction: false, push: "agent", hasCount: true },
+  group_agent_items_deleted: { hasGroup: true, needsAction: false, push: "agent", hasCount: true },
 } as const satisfies Record<string, KindSpec>
 
 export type NotificationKind = keyof typeof KIND_SPECS
@@ -64,9 +73,12 @@ type KindWhere<Spec extends Partial<KindSpec>> = {
   [Kind in NotificationKind]: (typeof KIND_SPECS)[Kind] extends Spec ? Kind : never
 }[NotificationKind]
 
-export type GroupNotificationKind = KindWhere<{ hasGroup: true }>
+/** グループの商品への、だれかのエージェントの操作 */
+export type GroupAgentNotificationKind = KindWhere<{ hasGroup: true; hasCount: true }>
+export type GroupNotificationKind = Exclude<KindWhere<{ hasGroup: true }>, GroupAgentNotificationKind>
 export type ActionNotificationKind = KindWhere<{ needsAction: true }>
-export type CountedNotificationKind = KindWhere<{ hasCount: true }>
+/** 本人のエージェントの、本人だけに知らせる操作 */
+export type CountedNotificationKind = KindWhere<{ hasGroup: false; hasCount: true }>
 
 /** 外部のエージェントの操作のお知らせ。件数は、まだ見ていない同じ種類の行に足される */
 export interface CountedNotice {
@@ -75,12 +87,21 @@ export interface CountedNotice {
   groupId?: undefined
 }
 
+/** グループの商品への操作のお知らせ。件数は、行の合計と、by の人の分の両方に足される */
+export interface GroupAgentNotice {
+  kind: GroupAgentNotificationKind
+  groupId: string
+  by: AgentAction
+  itemCount?: undefined
+}
+
 /** 書くお知らせ。グループの ID や件数を持たない種類には、渡せない */
 export type Notice =
   | { kind: GroupNotificationKind; groupId: string; itemCount?: undefined }
   | CountedNotice
+  | GroupAgentNotice
   | {
-      kind: Exclude<NotificationKind, GroupNotificationKind | CountedNotificationKind>
+      kind: Exclude<NotificationKind, GroupNotificationKind | CountedNotificationKind | GroupAgentNotificationKind>
       groupId?: undefined
       itemCount?: undefined
     }
