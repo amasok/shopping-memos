@@ -42,7 +42,7 @@ export interface McpDeleteDeps extends McpWriteDeps {
 function notMatched(ids: readonly string[], done: readonly Record<string, unknown>[]): McpToolRefusal {
   const rest =
     done.length === 0
-      ? "何も消していません。"
+      ? "この呼び出しでは、何も消していません（前の呼び出しで消えた商品も、見つからない商品に入ります）。"
       : "前の呼び出しで処理した商品（items）のほかは、消していません。残りは、新しい request_id で呼んでください。"
   return {
     ok: false,
