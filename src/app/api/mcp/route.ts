@@ -6,6 +6,7 @@ import { McpAuthenticator } from "@/modules/mcp/application/services/McpAuthenti
 import { createAddItemsTool } from "@/modules/mcp/application/services/addItemsTool"
 import { createShoppingListTool } from "@/modules/mcp/application/services/createShoppingListTool"
 import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
+import { createListGroupsTool } from "@/modules/mcp/application/services/listGroupsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import { createUpdateItemTool } from "@/modules/mcp/application/services/updateItemTool"
 import type { McpWriteDeps } from "@/modules/mcp/application/services/writeRequest"
@@ -37,6 +38,7 @@ const handler = createMcpEndpoint({
   writeLimits: [policies.mcpWritePerMinute, policies.mcpWritePerDay],
   authenticator: new McpAuthenticator({ repository: new DrizzleMcpTokenRepository(db, environment), environment }),
   tools: [
+    createListGroupsTool(reader),
     createListItemsTool(reader),
     createAddItemsTool(writeDeps),
     createUpdateItemTool(writeDeps),

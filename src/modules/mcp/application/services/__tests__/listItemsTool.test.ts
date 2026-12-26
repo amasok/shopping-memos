@@ -38,7 +38,7 @@ async function data(input?: unknown) {
 beforeEach(async () => {
   vi.clearAllMocks()
   key = await newValueKey()
-  page = { generation: 1, migrated: true, rows: [], tags: [], activeEntries: [] }
+  page = { generation: 1, migrated: true, group: null, rows: [], tags: [], activeEntries: [] }
 })
 
 describe("list_items", () => {
@@ -50,7 +50,13 @@ describe("list_items", () => {
 
   it("既定では 50 件で、購入済みとメモを読まない", async () => {
     await data()
-    expect(read).toHaveBeenCalledExactlyOnceWith("me", { includePurchased: false, includeMemo: false, after: null, limit: 51 })
+    expect(read).toHaveBeenCalledExactlyOnceWith("me", {
+      groupId: null,
+      includePurchased: false,
+      includeMemo: false,
+      after: null,
+      limit: 51,
+    })
     expect((await data()).items).toEqual([])
   })
 

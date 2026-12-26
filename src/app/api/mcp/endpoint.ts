@@ -50,11 +50,11 @@ function parseJson(bytes: Uint8Array): { value: unknown } | null {
 
 /** 書く道具の回数を数える。トークンを替えても、同じ人なら合わせて数える */
 async function refuseTooManyWrites(
-  { scope }: McpTool,
+  { annotations }: McpTool,
   userId: string,
   limits: McpEndpointDeps["writeLimits"]
 ): Promise<McpToolResult | null> {
-  if (scope === "read") return null
+  if (annotations.readOnlyHint) return null
   for (const limit of limits) {
     const { ok, retryAfterSec } = await limit.check(userId)
     if (ok) continue
@@ -98,7 +98,10 @@ async function serve(
     return rpcError(400, body ? INVALID_REQUEST : PARSE_ERROR)
   }
 
-  const allowed = tools.filter(({ scope }) => session.allows(scope))
+  // グループを選ぶ欄は、許したトークンにだけ見せる。ほかのトークンでは、知らない欄として断る
+  const allowed = tools
+    .filter(({ scope }) => session.allows(scope))
+    .map((tool) => (session.allows("groups") && tool.withGroups) || tool)
   const { response, errorCode } = await serveMcp(request, body.value, {
     tools: allowed,
     onError: noteError,
