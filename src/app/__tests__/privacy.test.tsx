@@ -86,7 +86,7 @@ describe("プライバシーの説明", () => {
     )
     expect(container).toHaveTextContent("外部のエージェントの操作では、種類（追加・変更・リストの作成・削除）と件数も")
     expect(container).toHaveTextContent("お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します")
-    expect(container).toHaveTextContent("最後の出来事から 90 日です")
+    expect(container).toHaveTextContent("最後の操作や出来事から 90 日です")
     expect(container).toHaveTextContent("グループ・人・リストの名前は入れません")
   })
 
@@ -149,9 +149,10 @@ describe("プライバシーの説明", () => {
       "同じグループのほかのメンバーがトークンを発行したときも同じで、あなたがグループに書いたものも含みます"
     )
     expect(container).toHaveTextContent(
-      "商品の名前は、外部のエージェントがグループから消したものだけを、グループの鍵で暗号化して入れます"
+      "商品の名前は、外部のエージェントがグループから消したものだけを、グループの鍵で暗号化して、アプリの中のお知らせに残します"
     )
-    expect(container).toHaveTextContent("操作した人が退会した後も、ほかのメンバーのお知らせに同じ期限まで残ります")
+    expect(container).toHaveTextContent("プッシュ通知には入れません")
+    expect(container).toHaveTextContent("だれのエージェントが何件操作したかの記録は、操作した人が退会した後も、ほかのメンバーのお知らせに同じ期限まで残ります")
   })
 
   // Scenario: プライバシーの説明と利用規約に期限が出る（#299 の段階 6）
