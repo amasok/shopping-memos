@@ -227,13 +227,17 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
   // Scenario: 使えないグループは理由を分けずに断る
   it("オフ・許可待ち・切り替え前・入っていない・ないグループは、どれも同じ応答で断る", async () => {
     const [me, other] = [await member(), await member()]
-    const broken = async (change: Partial<typeof schema.groups.$inferInsert>) => {
-      const group = await usableGroup("わが家", me, other)
-      await addItem(me, group.key, "ひみつの商品")
-      await db.update(schema.groups).set(change).where(drizzle.eq(schema.groups.id, group.groupId))
-      return group.groupId
+    const sharedGroup = async () => {
+      const { groupId, key } = await usableGroup("わが家", me, other)
+      await addItem(me, key, "ひみつの商品")
+      return groupId
     }
-    const waiting = await broken({})
+    const broken = async (change: Partial<typeof schema.groups.$inferInsert>) => {
+      const groupId = await sharedGroup()
+      await db.update(schema.groups).set(change).where(drizzle.eq(schema.groups.id, groupId))
+      return groupId
+    }
+    const waiting = await sharedGroup()
     await db
       .update(schema.groupMembers)
       .set({ agentsAllowedAt: null })
