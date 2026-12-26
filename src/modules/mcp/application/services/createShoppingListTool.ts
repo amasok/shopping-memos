@@ -60,15 +60,20 @@ async function entryOperation(request: WriteRequest, listId: string, { id, opId,
   } satisfies WriteOperation
 }
 
+const EMPTY_LIST =
+  "商品がすべて使えなくなったので、空のリストだけができています。要らなければアプリで消すよう、利用者に伝えてください。"
+
 /** 書けた数と、書けなかった商品をまとめる。outcomes にない商品は、続きで飛ばしたもの */
 function report(request: WriteRequest, listId: string, entries: readonly Entry[], outcomes: Map<string, WriteOutcome>) {
   const results = entries.map(({ itemId, opId }) => ({ itemId, outcome: outcomes.get(opId) }))
   const idsOf = (status: WriteOutcome["status"]) =>
     results.filter(({ outcome }) => outcome?.status === status).map(({ itemId }) => itemId)
+  const isEmpty = results.every(({ outcome }) => outcome === undefined)
   return summarize(
     request,
     results.flatMap(({ outcome }) => outcome ?? []),
     {
+      ...(isEmpty && { note: EMPTY_LIST }),
       list_id: listId,
       written_count: results.filter(({ outcome }) => outcome && isWritten(outcome)).length,
       pending_item_ids: idsOf("pending"),

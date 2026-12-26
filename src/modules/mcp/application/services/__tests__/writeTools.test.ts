@@ -164,7 +164,7 @@ describe("書く道具の共通の決まり", () => {
   it.each(calls)("%s: 断られた要求は、呼び直しても済みと返さない", async (_, tool, input) => {
     decide = () => "rejected:encryption_required"
     const first = await call(tool, input)
-    expect(first).toMatchObject({ ok: false, code: "rejected", message: expect.stringContaining("新しい request_id") })
+    expect(first).toMatchObject({ ok: false, code: "rejected", message: expect.stringContaining("書けなかったものだけを、新しい request_id") })
     expect(JSON.stringify(first)).toContain("encryption_required")
     decide = () => "applied"
     expect(await call(tool, input)).toMatchObject({ ok: false, code: "rejected" })
@@ -202,7 +202,7 @@ describe("add_items", () => {
   it("名前とメモを今の世代の鍵で暗号化し、入力の順で ID を返す", async () => {
     const result = await data(addItems, {
       request_id: REQUEST,
-      items: [{ name: " バナナ ", quantity: 3, memo: "青め", tag_ids: [id(500)] }, { name: "卵", memo: "" }],
+      items: [{ name: " バナナ ", quantity: 3, memo: "青め", tag_ids: [id(500)] }, { name: "卵", memo: " \n" }],
     })
     const [banana, egg] = written
     expect(result).toEqual({
@@ -452,6 +452,20 @@ describe("create_shopping_list", () => {
     })
     expect(push).toHaveBeenCalledTimes(1)
     expect(await data(createList, input)).toMatchObject({ written_count: 3 })
+  })
+
+  it("リストだけ書けて止まり、続きの前に商品が全部消えたら、空のリストが残ったことを伝える", async () => {
+    decide = ({ entity }) => {
+      if (entity === "listItem") throw new Error("db")
+      return "applied"
+    }
+    await call(createList, input)
+    items = []
+    expect(await data(createList, input)).toMatchObject({
+      written_count: 0,
+      skipped_item_ids: input.item_ids,
+      note: expect.stringContaining("空のリスト"),
+    })
   })
 
   // Scenario: 断られた操作は呼び直しても済みと返らない

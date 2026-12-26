@@ -360,34 +360,50 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
   })
 
   // Scenario: 書き込みの途中で鍵が作り直されても古い鍵の値は入らない
-  it("書く途中で鍵が作り直されたら、残りは断られ、古い鍵の値は残らない", async () => {
-    const { DrizzleKeySetRepository } = await import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")
-    const reset = (userId: string) =>
-      new DrizzleKeySetRepository(db).withLock(userId, { create: false }, (locked) => locked.executeReset(2, new Date()))
-
-    const adding = await connected()
-    const original = sync.push.bind(sync)
-    vi.spyOn(sync, "push").mockImplementationOnce(async (...args) => {
-      await reset(adding.userId)
-      return original(...args)
-    })
-    const added = await call(adding, "add_items", { request_id: request(), items: [{ name: "卵" }] })
-    expect(added).toMatchObject({ isError: true, structuredContent: { items: [{ status: "failed" }] } })
-
-    const listing = await connected()
-    const ids = [await addItem(listing, "卵"), await addItem(listing, "牛乳")]
-    onEntries(async (push, ...args) => {
-      await reset(listing.userId)
-      return push(...args)
-    })
-    const listed = await call(listing, "create_shopping_list", { request_id: request(), name: "西友", item_ids: ids })
-    expect(listed).toMatchObject({ isError: true, structuredContent: { written_count: 0 } })
-
-    for (const { userId, token } of [adding, listing]) {
-      expect(await snapshot(userId)).toBe(JSON.stringify([[], [], []]))
-      const again = await POST(mcpRequest(token, callTool("list_items")))
-      expect(again.status).toBe(401)
+  describe("書く途中の鍵の作り直し", () => {
+    async function reset(userId: string) {
+      const { DrizzleKeySetRepository } = await import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")
+      await new DrizzleKeySetRepository(db).withLock(userId, { create: false }, (locked) =>
+        locked.executeReset(2, new Date())
+      )
     }
+    async function expectNothingLeft({ userId, token }: Person) {
+      expect(await snapshot(userId)).toBe(JSON.stringify([[], [], []]))
+      expect((await POST(mcpRequest(token, callTool("list_items")))).status).toBe(401)
+    }
+
+    it("リストを書いた後に作り直されたら、残りの商品は断られ、古い鍵の値は残らない", async () => {
+      const me = await connected()
+      const ids = [await addItem(me, "卵"), await addItem(me, "牛乳"), await addItem(me, "豆乳")]
+      const before: number[] = []
+      onEntries(async (original, userId, ops, version) => {
+        const first = await original(userId, ops.slice(0, 1), version)
+        before.push((await listsOf(userId)).length, (await entriesOf(userId)).length)
+        await reset(userId)
+        const rest = await original(userId, ops.slice(1), version)
+        return { ...rest, results: [...first.results, ...rest.results] }
+      })
+      const listed = await call(me, "create_shopping_list", { request_id: request(), name: "西友", item_ids: ids })
+      // 作り直しの前に、リストと 1 件目は書けていた
+      expect(before).toEqual([1, 1])
+      expect(listed).toMatchObject({
+        isError: true,
+        structuredContent: { failed_items: ids.slice(1).map((id) => ({ id, reason: expect.any(String) })) },
+      })
+      await expectNothingLeft(me)
+    })
+
+    it("商品を書く直前に作り直されたら、断られ、古い鍵の値は残らない", async () => {
+      const me = await connected()
+      const original = sync.push.bind(sync)
+      vi.spyOn(sync, "push").mockImplementationOnce(async (...args) => {
+        await reset(me.userId)
+        return original(...args)
+      })
+      const added = await call(me, "add_items", { request_id: request(), items: [{ name: "卵" }] })
+      expect(added).toMatchObject({ isError: true, structuredContent: { items: [{ status: "failed" }] } })
+      await expectNothingLeft(me)
+    })
   })
 
   // Scenario: 同じ要求の呼び直しで商品は増えない

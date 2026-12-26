@@ -40,7 +40,7 @@ export function createAddItemsTool(deps: McpWriteDeps): McpTool {
     scope: "write",
     description:
       `買い物メモに、利用者の個人の商品（買いたいもの）を ${MAX_ITEMS} 件まで追加する。グループには追加しない。` +
-      "1 件でも入力が合わなければ、何も追加しない。同じ名前の商品があっても、別の商品として増える。" +
+      "要求の全体は 256KB まで（長いメモが多いときは分ける）。1 件でも入力が合わなければ、何も追加しない。同じ名前の商品があっても、別の商品として増える。" +
       `items には、入力と同じ順で、できた商品の ID と結果を返す。${RETRY_GUIDE}`,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     schema,

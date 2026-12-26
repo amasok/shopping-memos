@@ -33,9 +33,10 @@ export const requestIdSchema = z
   .describe("この要求の ID（8〜64 文字）。新しい要求では毎回違う値、同じ要求の呼び直しでは同じ値を使う")
 export const nameSchema = (kind: "itemName" | "listName") =>
   z.string().trim().min(1).max(TEXT_LIMITS[kind]).refine(follows(kind))
-/** 空のメモは、メモなしにそろえる */
+/** 端末の画面と同じく、前後の空白を取り、空のメモはメモなしにそろえる */
 export const memoSchema = z
   .string()
+  .trim()
   .max(TEXT_LIMITS.memo)
   .refine(follows("memo"))
   .nullable()
@@ -79,7 +80,7 @@ export const isWritten = ({ status }: WriteOutcome): boolean => status === "done
 const INTERRUPTED =
   "途中で止まりました。同じ request_id と同じ入力でもう一度呼ぶと、二重にせずに続きから書きます。"
 const REJECTED =
-  "書けなかったものがあります。同じ request_id では直りません。list_items で今の状態を確かめてから、新しい request_id で呼んでください。"
+  "書けなかったものがあります。同じ request_id では直りません。list_items で今の状態を確かめてから、書けなかったものだけを、新しい request_id で呼んでください。"
 const PARTIAL = "アプリでの新しい変更があり、書かなかった欄があります。list_items で今の値を確かめてください。"
 
 /** 書いた結果をまとめる。1 つでも途中か失敗があれば、エラーにする */
