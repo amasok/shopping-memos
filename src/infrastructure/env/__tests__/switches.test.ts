@@ -4,6 +4,7 @@ import { register } from "@/instrumentation"
 import {
   canStartGroupEncryption,
   canStartPersonalEncryption,
+  dormantPurgeConfig,
   findUnknownSwitches,
   isMcpServerOn,
   minClientRelease,
@@ -80,6 +81,44 @@ describe("MIN_CLIENT_RELEASE（#388）", () => {
   it.each(["-1", "1.5", "Infinity"])("リリース番号にならない %j は名前を知らせる", (value) => {
     expect(findUnknownSwitches({ MIN_CLIENT_RELEASE: value })).toEqual(["MIN_CLIENT_RELEASE"])
   })
+})
+
+describe("DORMANT_PERSONAL_DATA_DAYS・DORMANT_PURGE_START（#299 の段階 6）", () => {
+  const env = (days?: string, start?: string) => ({ DORMANT_PERSONAL_DATA_DAYS: days, DORMANT_PURGE_START: start })
+
+  it.each([
+    ["180", 180],
+    [" 180\n", 180],
+    ["31", 31],
+    ["3650", 3650],
+  ])("日数 %j は %d 日と読み、開始日は日本時間の 0 時にする", (value, days) => {
+    expect(dormantPurgeConfig(env(value, "2027-01-10"))).toEqual({ days, startsAt: new Date("2027-01-09T15:00:00Z") })
+    expect(findUnknownSwitches(env(value, "2027-01-10"))).toEqual([])
+  })
+
+  it.each([undefined, "", "0"])("日数が %j なら消さず、知らせない", (value) => {
+    expect(dormantPurgeConfig(env(value, "2027-01-10"))).toBeNull()
+    expect(findUnknownSwitches(env(value, "2027-01-10"))).toEqual([])
+  })
+
+  it("開始日がなければ消さず、知らせない", () => {
+    expect(dormantPurgeConfig(env("180"))).toBeNull()
+    expect(findUnknownSwitches(env("180"))).toEqual([])
+  })
+
+  // 30 日以下では、30 日前の知らせの時期が、最後に使った日より前になる
+  it.each(["30", "1", "-180", "180.5", "1e3", "0x100", "180日", "3651", "99999"])("日数が %j なら消さず、名前を知らせる", (value) => {
+    expect(dormantPurgeConfig(env(value, "2027-01-10"))).toBeNull()
+    expect(findUnknownSwitches(env(value, "2027-01-10"))).toEqual(["DORMANT_PERSONAL_DATA_DAYS"])
+  })
+
+  it.each(["2027-02-30", "2027-1-1", "2027/01/10", "2027-01-10T00:00:00Z", "20270110", "x"])(
+    "開始日が %j なら消さず、名前を知らせる",
+    (value) => {
+      expect(dormantPurgeConfig(env("180", value))).toBeNull()
+      expect(findUnknownSwitches(env("180", value))).toEqual(["DORMANT_PURGE_START"])
+    }
+  )
 })
 
 describe("起動時の知らせ（#388）", () => {

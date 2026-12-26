@@ -44,6 +44,29 @@ export interface PlaintextValues {
   values: Record<string, string>
 }
 
+/** condition に合う行を、ID の順に少しずつ全部読む。lock なら、読んだ行を FOR UPDATE で取る（トランザクションの中で使う） */
+export async function* scanRows(
+  executor: Reader,
+  table: E2eeTable,
+  condition: SQL,
+  { lock = false }: { lock?: boolean } = {}
+): AsyncGenerator<ValueRow[]> {
+  const source = TABLES[table]
+  let cursor = ""
+  for (;;) {
+    const query = executor
+      .select(valueColumns(table))
+      .from(source)
+      .where(and(condition, gt(source.id, cursor)))
+      .orderBy(asc(source.id))
+      .limit(SCAN_BATCH)
+    const rows = (await (lock ? query.for("update", { of: source }) : query)) as unknown as ValueRow[]
+    yield rows
+    if (rows.length < SCAN_BATCH) return
+    cursor = rows[rows.length - 1].id
+  }
+}
+
 /** condition に合う行のうち、平文の値が残っているものを limit 件まで読む */
 export async function scanPlaintext(
   executor: Reader,
@@ -53,16 +76,8 @@ export async function scanPlaintext(
   limit: number
 ): Promise<PlaintextValues[]> {
   const found: PlaintextValues[] = []
-  const source = TABLES[table]
   const columns: readonly string[] = E2EE_COLUMNS[table]
-  let cursor = ""
-  for (;;) {
-    const rows = (await executor
-      .select(valueColumns(table))
-      .from(source)
-      .where(and(condition, gt(source.id, cursor)))
-      .orderBy(asc(source.id))
-      .limit(SCAN_BATCH)) as unknown as ValueRow[]
+  for await (const rows of scanRows(executor, table, condition)) {
     for (const row of rows) {
       const plain = columns.flatMap((column) => {
         const value = row[column]
@@ -72,9 +87,8 @@ export async function scanPlaintext(
       found.push({ id: row.id, updatedAt: row.updatedAt, values: Object.fromEntries(plain) })
       if (found.length >= limit) return found
     }
-    if (rows.length < SCAN_BATCH) return found
-    cursor = rows[rows.length - 1].id
   }
+  return found
 }
 
 /**
