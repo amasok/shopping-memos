@@ -121,4 +121,17 @@ describe("DataMergeStatus の位置（#295）", () => {
     expect(notice).not.toHaveClass("z-50")
     expect(notice).not.toHaveClass("bottom-20")
   })
+
+  it("取り込みの失敗の画面は、アプリの更新の知らせ（z-40）を覆わない", () => {
+    state.value = { ...base, error: "失敗" }
+    render(<DataMergeStatus />)
+    expect(screen.getByTestId("merge-overlay")).toHaveClass("z-[35]")
+    expect(screen.getByTestId("merge-overlay")).not.toHaveClass("z-50")
+  })
+
+  it("取り込み中の画面は、知らせも覆う", () => {
+    state.value = { ...base, isMerging: true }
+    render(<DataMergeStatus />)
+    expect(screen.getByTestId("merge-overlay")).toHaveClass("z-50")
+  })
 })

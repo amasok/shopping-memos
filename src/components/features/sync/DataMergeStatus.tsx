@@ -79,7 +79,11 @@ export function DataMergeStatus() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    // 失敗の画面は閉じられないので、アプリの更新の知らせ（z-40）を上に出して押せるようにする
+    <div
+      className={cn("fixed inset-0 flex items-center justify-center bg-black/50", error ? "z-[35]" : "z-50")}
+      data-testid="merge-overlay"
+    >
       <div className="mx-4 max-w-sm rounded-xl bg-white p-6 shadow-xl">
         {isMerging && (
           <div className="text-center">
