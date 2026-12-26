@@ -13,6 +13,7 @@ import type { McpWriteDeps } from "@/modules/mcp/application/services/writeReque
 import { mcpTokenEnvironment } from "@/modules/mcp/domain/token"
 import { DrizzleMcpItemReader } from "@/modules/mcp/infrastructure/DrizzleMcpItemReader"
 import { DrizzleMcpTokenRepository } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
+import { guardAgentWrites } from "@/modules/mcp/infrastructure/usableGroup"
 import { noteMcpWrite } from "@/modules/mcp/infrastructure/writeNotice"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { createMcpEndpoint } from "./endpoint"
@@ -26,7 +27,8 @@ const reader = new DrizzleMcpItemReader(db)
 const writeDeps: McpWriteDeps = {
   reader,
   writer: syncPushService,
-  noteWrite: (userId, notice) => noteMcpWrite(db, userId, notice),
+  guardGroup: guardAgentWrites,
+  noteWrite: (userId, note) => noteMcpWrite(db, userId, note),
 }
 
 /** 外部のエージェントの入口（MCP。#304）。MCP_SERVER が on のときだけ開く */

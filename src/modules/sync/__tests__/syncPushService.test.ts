@@ -130,7 +130,7 @@ vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepos
 }))
 
 import { SyncWriteTimedOutError } from "../application/errors"
-import { syncPushService } from "../application/services/SyncPushService"
+import { syncPushService, type GroupWriteGuard } from "../application/services/SyncPushService"
 
 const SERVER = "2026-06-01T00:00:00.000Z"
 const T1 = "2026-01-01T00:00:00.000Z"
@@ -219,6 +219,40 @@ describe("SyncPushService: 冪等化と結果の記録", () => {
       ["rejected", "not_found"],
       ["applied", undefined],
     ])
+  })
+})
+
+describe("SyncPushService: グループに書くときの確かめ（#428）", () => {
+  const groupId = crypto.randomUUID()
+  const refuse = vi.fn<GroupWriteGuard["refuse"]>()
+  const pushGuarded = async (...operations: SyncPushOperation[]) =>
+    (await syncPushService.push(ME, operations, undefined, { groupId, refuse })).results.map(({ status, reason }) => [status, reason])
+  const create = () => op({ entity: "tag", type: "create", patch: { name: "食品", groupId } })
+
+  beforeEach(() => {
+    state.members.add(`${groupId}:${ME}`)
+    refuse.mockReset().mockResolvedValue(null)
+  })
+
+  it("操作ごとに確かめ、途中で断られるようになったら、その操作から書かない", async () => {
+    const operations = [create(), create()]
+    refuse.mockResolvedValueOnce(null).mockResolvedValueOnce("group_unavailable")
+    expect(await pushGuarded(...operations)).toEqual([
+      ["applied", undefined],
+      ["rejected", "group_unavailable"],
+    ])
+    expect(refuse.mock.calls.map(([, checked]) => checked)).toEqual(operations)
+    expect([...rows("tags").keys()]).toEqual([operations[0].entityId])
+  })
+
+  it("断った結果は記録に残り、後で許されても、同じ操作は書かない", async () => {
+    const operation = create()
+    refuse.mockResolvedValueOnce("group_delete_off")
+    await pushGuarded(operation)
+    expect(await pushGuarded(operation)).toEqual([["duplicate", "rejected:group_delete_off"]])
+    // 記録のある操作は、確かめるまでもなく当てない
+    expect(refuse).toHaveBeenCalledOnce()
+    expect(rows("tags").size).toBe(0)
   })
 })
 

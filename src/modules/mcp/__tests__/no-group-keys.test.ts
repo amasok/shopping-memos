@@ -20,7 +20,12 @@ const FORBIDDEN_IMPORTS =
 /** 使えるかを確かめてから呼ぶ部品と、使ってよいファイル（定義しているファイルも含む） */
 const GUARDED: Record<string, string[]> = {
   readOwnChains: ["infrastructure/DrizzleMcpItemReader.ts"],
-  openGroup: ["application/services/listGroupsTool.ts", "application/services/listItemsTool.ts", "application/services/openGroup.ts"],
+  openGroup: [
+    "application/services/listGroupsTool.ts",
+    "application/services/listItemsTool.ts",
+    "application/services/openGroup.ts",
+    "application/services/writeRequest.ts",
+  ],
 }
 
 const read = (file: string) => readFileSync(path.join(SRC, file), "utf8")

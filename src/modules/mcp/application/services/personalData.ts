@@ -1,9 +1,12 @@
 import {
   E2eeCryptoError,
   decryptValue,
+  encryptValue,
   type GroupValueKey,
   type OpenedValue,
+  type PlainText,
   type SealedText,
+  type SealedValue,
   type ValueKey,
 } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
@@ -31,6 +34,17 @@ export function refuseKeyState(
 
 /** 選んだ範囲（個人か 1 つのグループ）の値を解く。解けない値は null */
 export type OpenValue = (cell: E2eeCell, value: SealedText) => Promise<OpenedValue | null>
+
+/** 選んだ範囲の値を解き、今の鍵で暗号化する。鍵は外に出さない */
+export interface ScopeCipher {
+  open: OpenValue
+  seal(cell: E2eeCell, value: PlainText): Promise<SealedValue>
+}
+
+export const personalCipher = (own: ValueKey): ScopeCipher => ({
+  open: (cell, value) => decryptOrNull(own, cell, value),
+  seal: (cell, value) => encryptValue(own, cell, value),
+})
 
 /** 解けない値（別の鍵・壊れた値・平文）は null */
 export async function decryptOrNull(
