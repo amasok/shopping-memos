@@ -1,4 +1,5 @@
 import type { Notice } from "@/modules/notifications/domain/notificationKinds"
+import type { GroupAgents } from "../groupAgents"
 import type { GroupKeyWrap, LockedGroup } from "./GroupKeyRepository"
 
 /** オーナーに見せる、有効なメールの招待 */
@@ -15,6 +16,8 @@ export interface ReceivedInviteView {
   expiresAt: Date
   /** 参加を申し込んで、承認を待っている */
   requested: boolean
+  /** 外部のエージェントを使うグループか（#428）。参加の前に、渡るものを見せる */
+  agentsOn: boolean
 }
 
 export type JoinRequestKind = "join" | "rekey"
@@ -27,6 +30,17 @@ export interface ApprovableRequest {
   requestedAt: Date
   name: string | null
   email: string
+  /** 承認すると、この人が許可するまで、外部のエージェントから使えなくなる（#428） */
+  stopsAgents: boolean
+}
+
+export interface JoinRequest {
+  userId: string
+  kind: JoinRequestKind
+  publicKey: string
+  requestedAt: Date
+  /** 申し込んだときに、外部のエージェントを使うグループだと見せたか（#428） */
+  agentsAcknowledged: boolean
 }
 
 export interface QrInvite {
@@ -72,12 +86,22 @@ export interface LockedInviteGroup extends LockedGroup {
   deleteInvite(inviteId: string): Promise<boolean>
   /** その利用者のアドレスあての招待と、本人の申し込みを消す */
   clearInvitesAndRequests(userId: string): Promise<void>
-  saveRequest(request: { userId: string; kind: JoinRequestKind; publicKey: string; requestedAt: Date }): Promise<void>
+  saveRequest(request: JoinRequest): Promise<void>
   deleteRequest(userId: string): Promise<void>
   /** approverId が承認できる、applicantId の申し込み（条件は、同期が返す件数と同じ） */
-  findApprovable(approverId: string, applicantId: string, now: Date): Promise<Pick<ApprovableRequest, "kind" | "publicKey"> | null>
-  /** メンバーに加え、「暗号化したグループに入った」印を付ける */
-  addMember(userId: string, now: Date): Promise<void>
+  findApprovable(
+    approverId: string,
+    applicantId: string,
+    now: Date
+  ): Promise<Pick<JoinRequest, "kind" | "publicKey" | "agentsAcknowledged"> | null>
+  /** メンバーに加え、「暗号化したグループに入った」印を付ける。agentsAllowedAt は、外部のエージェントの許可（#428） */
+  addMember(userId: string, joined: { now: Date; agentsAllowedAt: Date | null }): Promise<void>
+  /** 外部のエージェントの設定と、今いるメンバーの許可（#428） */
+  agents(): Promise<GroupAgents>
+  /** before から替わった設定と許可を書く */
+  saveAgents(before: GroupAgents, after: GroupAgents): Promise<void>
+  /** 残っている申し込みの、「エージェントを使うグループだと見せた」印を消す */
+  clearAgentsAcknowledgements(): Promise<void>
   /** 今ある包みを置き換える */
   putWrap(keyId: string, wrap: GroupKeyWrap): Promise<void>
   /** グループの QR を、この 1 つに替える。照合の値のハッシュが重なっていたら false */
@@ -107,6 +131,8 @@ export interface GroupInviteRepository {
   listReceivedInvites(userId: string, now: Date): Promise<ReceivedInviteView[]>
   /** 自分が承認できる申し込み（条件は、同期が返す件数と同じ） */
   listApprovableRequests(userId: string, groupId: string, now: Date): Promise<ApprovableRequest[]>
+  /** 外部のエージェントの設定と許可（ロックしない）。グループがなければ null */
+  findAgents(groupId: string): Promise<GroupAgents | null>
   /**
    * 「鍵の組（ID の順）→ グループの行」の順にロックして work を流す。グループがないか、member がメンバーでなければ、
    * work を呼ばずに null

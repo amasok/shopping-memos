@@ -19,6 +19,7 @@ import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import { clearDepartingUserInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
 import { lockOutWrites, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember } from "@/modules/e2ee/infrastructure/encryptedGroup"
+import { noticeAgentsOnLeave } from "@/modules/e2ee/infrastructure/groupAgents"
 import { findKeyHolders, groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { deleteOperations } from "@/modules/e2ee/infrastructure/operationLog"
 import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
@@ -146,6 +147,7 @@ async function executeInTransaction(
       // 本人が受け取った行は、この後の利用者の削除で消える
       await releaseAndDeleteGroup(tx, state, userId, { confirmDataLoss: true, recipients: "wrap-owners" })
     } else {
+      if (plan.isMember) await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: userId }, now)
       const newOwner = await leaveGroup(tx, userId, plan, state, holdersOf.get(groupId), now)
       if (outcome === "transfer") await notices.add([newOwner], { kind: "group_ownership_received", groupId }, now)
     }

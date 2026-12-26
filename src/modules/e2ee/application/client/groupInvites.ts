@@ -14,16 +14,25 @@ export class IdentityNotReadyError extends Error {
   }
 }
 
-/** 参加を申し込む。承認で届く鍵を受け取れるように、送る前に端末に記録する */
+/**
+ * 参加を申し込む。承認で届く鍵を受け取れるように、送る前に端末に記録する
+ * @param agentsAcknowledged 外部のエージェントを使うグループだと、本人に見せたか（#428）。見せたときだけ印を送る
+ */
 export async function requestJoin(
   keyring: Pick<GroupKeyring, "openOwnIdentity" | "noteJoinRequest">,
   api: { requestJoin(input: RequestJoinInput): Promise<unknown> },
-  inviteId: string
+  inviteId: string,
+  { agentsAcknowledged = false }: { agentsAcknowledged?: boolean } = {}
 ): Promise<void> {
   const identity = await keyring.openOwnIdentity()
   if (!identity) throw new IdentityNotReadyError()
   await keyring.noteJoinRequest(inviteId)
-  await api.requestJoin({ inviteId, identityProof: identity.proof, publicKey: identity.publicKey })
+  await api.requestJoin({
+    inviteId,
+    identityProof: identity.proof,
+    publicKey: identity.publicKey,
+    ...(agentsAcknowledged ? { agentsAcknowledged } : {}),
+  })
 }
 
 /** サーバーが受け付けずに断ったとわかる失敗か（回数の制限・ログイン切れなども含む） */

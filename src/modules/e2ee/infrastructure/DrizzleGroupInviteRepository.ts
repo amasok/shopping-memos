@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { and, asc, eq, exists, gt, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm"
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import {
@@ -16,6 +16,7 @@ import {
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { Notice } from "@/modules/notifications/domain/notificationKinds"
 import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
+import type { GroupAgents } from "../domain/groupAgents"
 import { MAX_ACTIVE_INVITES } from "../domain/groupInvite"
 import type {
   ApprovableRequest,
@@ -23,6 +24,7 @@ import type {
   EmailInviteView,
   GroupInviteRepository,
   InviteLockOptions,
+  JoinRequest,
   JoinRequestKind,
   LockedInviteGroup,
   QrInvite,
@@ -34,6 +36,7 @@ import { LockedDrizzleGroup, readMemberIds } from "./DrizzleGroupKeyRepository"
 import { lockKeySet } from "./DrizzleKeySetRepository"
 import type { Reader } from "./encryptedRows"
 import { JOIN_REQUEST_TTL_MS } from "../domain/groupInvite"
+import { readGroupAgents, writeGroupAgents } from "./groupAgents"
 import { approvableRequestCondition, findKeyHolders, groupEncryptionColumns } from "./groupEncryptionState"
 
 type Db = PostgresJsDatabase<typeof schema>
@@ -237,13 +240,7 @@ class LockedDrizzleInviteGroup extends LockedDrizzleGroup implements LockedInvit
     return clearInvitesAndRequests(this.tx, this.group.id, userId)
   }
 
-  async saveRequest(request: {
-    userId: string
-    kind: JoinRequestKind
-    publicKey: string
-    requestedAt: Date
-  }): Promise<void> {
-    const { userId, ...values } = request
+  async saveRequest({ userId, ...values }: JoinRequest): Promise<void> {
     await this.tx
       .insert(groupJoinRequests)
       .values({ groupId: this.group.id, userId, ...values })
@@ -260,9 +257,13 @@ class LockedDrizzleInviteGroup extends LockedDrizzleGroup implements LockedInvit
     approverId: string,
     applicantId: string,
     now: Date
-  ): Promise<Pick<ApprovableRequest, "kind" | "publicKey"> | null> {
+  ): Promise<Pick<JoinRequest, "kind" | "publicKey" | "agentsAcknowledged"> | null> {
     const [row] = await this.tx
-      .select({ kind: groupJoinRequests.kind, publicKey: groupJoinRequests.publicKey })
+      .select({
+        kind: groupJoinRequests.kind,
+        publicKey: groupJoinRequests.publicKey,
+        agentsAcknowledged: groupJoinRequests.agentsAcknowledged,
+      })
       .from(groupJoinRequests)
       .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
       .where(
@@ -272,13 +273,30 @@ class LockedDrizzleInviteGroup extends LockedDrizzleGroup implements LockedInvit
           approvableRequestCondition(this.tx, approverId, now)
         )
       )
-    return row ? { kind: row.kind as JoinRequestKind, publicKey: row.publicKey } : null
+    return row ? { ...row, kind: row.kind as JoinRequestKind } : null
   }
 
-  async addMember(userId: string, now: Date): Promise<void> {
+  async agents(): Promise<GroupAgents> {
+    const agents = await readGroupAgents(this.tx, this.group.id)
+    if (!agents) throw new Error("ロックしたグループがありません")
+    return agents
+  }
+
+  saveAgents(before: GroupAgents, after: GroupAgents): Promise<void> {
+    return writeGroupAgents(this.tx, this.group.id, before, after)
+  }
+
+  async clearAgentsAcknowledgements(): Promise<void> {
+    await this.tx
+      .update(groupJoinRequests)
+      .set({ agentsAcknowledged: false })
+      .where(and(eq(groupJoinRequests.groupId, this.group.id), eq(groupJoinRequests.agentsAcknowledged, true)))
+  }
+
+  async addMember(userId: string, { now, agentsAllowedAt }: { now: Date; agentsAllowedAt: Date | null }): Promise<void> {
     await this.tx
       .insert(groupMembers)
-      .values({ id: randomUUID(), groupId: this.group.id, userId, role: "member", joinedAt: now })
+      .values({ id: randomUUID(), groupId: this.group.id, userId, role: "member", joinedAt: now, agentsAllowedAt })
     await this.tx
       .update(e2eeKeySets)
       .set({ groupEncryptedAt: now })
@@ -404,9 +422,11 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
         inviterName: users.name,
         expiresAt: groupEmailInvites.expiresAt,
         requested: sql<boolean>`${exists(requested)}`,
+        agentsOn: sql<boolean>`${isNotNull(groups.agentsRequestedAt)}`,
       })
       .from(groupEmailInvites)
       .innerJoin(users, eq(users.id, groupEmailInvites.createdBy))
+      .innerJoin(groups, eq(groups.id, groupEmailInvites.groupId))
       .where(
         and(
           inArray(groupEmailInvites.emailHash, emailHashOf(this.db, userId)),
@@ -428,6 +448,11 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
         name: users.name,
         // 招待と申し込んだ人は、アドレスの HMAC が同じ（招待したアドレスと同じ値になる）
         email: users.email,
+        stopsAgents: sql<boolean>`${and(
+          eq(groupJoinRequests.kind, "join"),
+          eq(groupJoinRequests.agentsAcknowledged, false),
+          isNotNull(groups.agentsRequestedAt)
+        )}`,
       })
       .from(groupJoinRequests)
       .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
@@ -451,6 +476,10 @@ export class DrizzleGroupInviteRepository implements GroupInviteRepository {
       .innerJoin(groups, eq(groups.id, groupJoinRequests.groupId))
       .where(and(inArray(groups.id, [...groupIds]), approvableRequestCondition(this.db, userId, now)))
     return rows.map((row) => ({ ...row, kind: row.kind as JoinRequestKind }))
+  }
+
+  findAgents(groupId: string): Promise<GroupAgents | null> {
+    return readGroupAgents(this.db, groupId)
   }
 
   withInviteLock<T>(

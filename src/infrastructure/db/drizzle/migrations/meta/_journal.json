@@ -162,6 +162,13 @@
       "when": 1798273424101,
       "tag": "0022_433_notification_item_count_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798286794088,
+      "tag": "0023_428_group_agents_expand",
+      "breakpoints": true
     }
   ]
 }

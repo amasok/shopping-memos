@@ -341,6 +341,14 @@ export const E2EE_ERRORS = {
   groupLastKeyHolder: "E2EE_GROUP_LAST_KEY_HOLDER",
   /** 鍵待ちのオーナーがグループを消すと、読めなくなるものがある（確かめてから、もう一度送る） */
   groupDeleteLosesData: "E2EE_GROUP_DELETE_LOSES_DATA",
+
+  // グループの商品を外部のエージェントに使わせる設定（#428。groupAgents ルーター）
+  /** 暗号化への切り替えが済んでいない */
+  groupNotMigrated: "E2EE_GROUP_NOT_MIGRATED",
+  /** 設定がオフ */
+  groupAgentsOff: "E2EE_GROUP_AGENTS_OFF",
+  /** この環境では、外部のエージェントを使えない */
+  agentsServerOff: "E2EE_AGENTS_SERVER_OFF",
 } as const
 
 export type E2eeErrorCode = (typeof E2EE_ERRORS)[keyof typeof E2EE_ERRORS]
