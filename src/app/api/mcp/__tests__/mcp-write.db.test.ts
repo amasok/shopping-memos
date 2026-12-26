@@ -503,6 +503,23 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
       expect(await remainingOf(me.userId)).toEqual([])
     })
 
+    it("進行中のリストの商品が 5000 件までは確かめて消し、超えたら確かめられないので消さない", async () => {
+      const me = await connected(ALL)
+      const [egg, milk, soy] = [await addItem(me, "卵"), await addItem(me, "牛乳"), await addItem(me, "豆乳")]
+      const listId = await listed(me, [soy])
+      const [entry] = await entriesOf(me.userId)
+      const fill = (count: number) =>
+        db.insert(schema.listItems).values(Array.from({ length: count }, () => ({ ...entry, id: crypto.randomUUID() })))
+      for (const count of [2500, 2499]) await fill(count)
+      const atLimit = await call(me, "delete_items", { request_id: request(), items: [{ id: egg, name: "卵" }] })
+      expect(atLimit.isError).toBeFalsy()
+      await fill(1)
+      const over = await call(me, "delete_items", { request_id: request(), items: [{ id: milk, name: "牛乳" }] })
+      expect(over).toMatchObject({ isError: true, structuredContent: { error: { code: "active_lists_too_large" } } })
+      expect((await remainingOf(me.userId)).sort()).toEqual([milk, soy].sort())
+      await db.delete(schema.shoppingLists).where(eq(schema.shoppingLists.id, listId))
+    })
+
     it("ほかの人とグループの進行中のリストに同じ名前の商品があっても、消せる", async () => {
       const [me, other] = [await connected(ALL), await connected(ALL)]
       await listed(other, [await addItem(other, "卵")])
