@@ -568,6 +568,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
         "auth_accounts.user_id",
         "auth_record_views.user_id",
         "auth_sessions.user_id",
+        "dormant_purge_notices.user_id",
         "e2ee_group_key_wraps.user_id",
         "e2ee_identity_keys.user_id",
         "e2ee_key_sets.user_id",

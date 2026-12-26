@@ -203,7 +203,9 @@ describe.skipIf(!TEST_DB_URL)("掃除での退会の実行（実 DB）", () => {
     expect(await deletions.exists(stuck)).toBe(true)
 
     // 掃除が終わらなくても、同期は待たずに応答する。掃除は 1 日 1 回なので日付を進めるが、最初の文で
-    // 止めるので、進めた時刻で消える行はない
+    // 止めるので、進めた時刻で消える行はない。最後に使った日時の記録（#299）は掃除ではなく、同期が待つ。
+    // 一緒に止めないよう、もう記録した日にしておく
+    await db.update(schema.users).set({ lastSeenAt: new Date(Date.now() + DAY) }).where(drizzle.eq(schema.users.id, other))
     const { db: appDb } = await import("@/infrastructure/db/drizzle/client")
     const hang = vi.spyOn(appDb, "delete").mockImplementation((() => ({ where: () => new Promise(() => {}) })) as never)
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY })
