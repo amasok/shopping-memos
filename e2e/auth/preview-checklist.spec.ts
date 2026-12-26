@@ -200,6 +200,7 @@ test.describe("Preview 確認項目（ログイン中）", () => {
       const openSheet = async () => {
         await page.getByTestId("group-join-button").click()
         await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
+        await page.getByTestId("group-join-code-toggle").click()
       }
 
       // 停止中・期限切れのグループ（A が作ったもの）
