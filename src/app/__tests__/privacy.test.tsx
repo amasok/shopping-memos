@@ -108,7 +108,7 @@ describe("プライバシーの説明", () => {
     vi.stubEnv("DORMANT_PERSONAL_DATA_DAYS", "180")
     vi.stubEnv("DORMANT_PURGE_START", "2027-01-10")
     const { container } = render(<PrivacyPolicyPage />)
-    expect(container).toHaveTextContent("最後に使った日時：ログインしたときと、アプリがデータを同期したとき（1 日に 1 回まで）の日時")
+    expect(container).toHaveTextContent("最後に使った日時：ログインしたときと、ログインしたままアプリを開いたときやデータを同期したとき（1 日に 1 回まで）の日時")
     render(<TermsOfServicePage />)
     for (const section of [screen.getByTestId("privacy-dormant"), screen.getByTestId("terms-dormant")]) {
       expect(section).toHaveTextContent("アプリを使わないまま 180 日たつと、暗号化されていない個人のリスト・商品・タグを消します")

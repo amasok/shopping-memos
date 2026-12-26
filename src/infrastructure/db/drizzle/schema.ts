@@ -56,7 +56,7 @@ export const users = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
-    // 最後に使った日時（ログインと sync.pull。1 日に 1 回まで）。移行しない利用者のデータを期限で消すときの起点（#299 の段階 6）
+    // 最後に使った日時（ログインと、1 日に 1 回までの、セッションの延長・sync.pull・sync.push。断る古い版も含む）。移行しない利用者のデータを期限で消すときの起点（#299 の段階 6）
     lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("users_email_hash_idx").on(table.emailHash)]

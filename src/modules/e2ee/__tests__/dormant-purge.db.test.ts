@@ -281,17 +281,20 @@ describe.skipIf(!TEST_DB_URL)("期限で消す（実 DB、複数の接続）", (
     expect(await left(rows)).toEqual(ALL)
   })
 
-  it.each(["noKeys", "encrypting"] as const)("削除の前に同期の書き込みが割り込んだら、書いた値も前の行も消さない（%s）", async (state) => {
+  // 行に触る前に待たせ、書き込みを止めるロック（lockOutWrites）だけで待つことも確かめる
+  it.each(["noKeys", "encrypting"] as const)("削除の前に同期の書き込みが割り込んだら、足した行も前の行も消さない（%s）", async (state) => {
     const { user, rows } = await notified(state)
+    const added = crypto.randomUUID()
     let purging!: ReturnType<typeof purge>
     await db.transaction(async (tx) => {
       await lockKeySetForWrite(tx, user)
-      await tx.update(schema.items).set({ name: "卵", updatedAt: day(180) }).where(drizzle.eq(schema.items.id, rows.item))
       purging = purge(day(180))
       await waitUntilBlocked(purging)
+      await tx.insert(schema.items).values({ id: added, userId: user, name: "卵", updatedAt: day(180) })
     })
     expect(await purging).toMatchObject({ processed: 0, failed: 0 })
     expect(await left(rows)).toEqual(ALL)
+    expect(await db.$count(schema.items, drizzle.eq(schema.items.id, added))).toBe(1)
   })
 
   it("削除の前に移行が進んだら、暗号化された行を残す", async () => {
@@ -299,12 +302,33 @@ describe.skipIf(!TEST_DB_URL)("期限で消す（実 DB、複数の接続）", (
     let purging!: ReturnType<typeof purge>
     await db.transaction(async (tx) => {
       await lockKeySetForWrite(tx, user)
-      await tx.update(schema.items).set({ name: e1(), memo: e1() }).where(drizzle.eq(schema.items.id, rows.item))
       purging = purge(day(180))
       await waitUntilBlocked(purging)
+      await tx.update(schema.items).set({ name: e1(), memo: e1() }).where(drizzle.eq(schema.items.id, rows.item))
     })
     await purging
     expect(await left(rows)).toContain("item")
+  })
+
+  it("削除の前にグループが削除されて個人の行が増えたら、知らせ直すまで消さない", async () => {
+    const { user, rows } = await notified()
+    const group = await fixture.group(user)
+    const shared = await fixture.rows(user, group, PLAIN)
+    const { DrizzleGroupRepository } = await import("@/modules/identity/infrastructure/repositories/DrizzleGroupRepository")
+    let deleting!: Promise<void>
+    let purging!: ReturnType<typeof purge>
+    await db.transaction(async (tx) => {
+      await tx.select({ id: schema.groups.id }).from(schema.groups).where(drizzle.eq(schema.groups.id, group)).for("update")
+      // グループの削除が、書き込みを止めるロックを取り、グループの行を待つ
+      deleting = new DrizzleGroupRepository().delete(group)
+      await waitUntilBlocked(deleting)
+      purging = purge(day(180))
+      await waitUntilBlocked([deleting, purging])
+    })
+    await deleting
+    expect(await purging).toMatchObject({ processed: 0, failed: 0 })
+    expect(await db.$count(schema.groups, drizzle.eq(schema.groups.id, group))).toBe(0)
+    for (const kept of [rows, shared]) expect(await left(kept)).toEqual(ALL)
   })
 
   // Scenario: 期限の日数が決まっていなければ何もしない
@@ -334,6 +358,31 @@ describe.skipIf(!TEST_DB_URL)("期限で消す（実 DB、複数の接続）", (
     await addSession(user, USED)
     await addSession(user, day(174))
     expect(await purge(day(180))).toMatchObject({ processed: 0 })
+    expect(await status(day(180))).toMatchObject({ overdue: 0, dueWithin30Days: 0 })
+    expect(await left(rows)).toEqual(ALL)
+  })
+
+  // Scenario: 外部のエージェントだけで使っている利用者は消さない
+  it("最後に使った日時が古くても、外部のエージェントを使っていれば対象にしない", async () => {
+    const { user, rows } = await notified("encrypting")
+    const addToken = (lastUsedAt: Date | null) =>
+      db.insert(schema.mcpTokens).values({
+        id: crypto.randomUUID(),
+        userId: user,
+        name: "エージェント",
+        proofHash: "h",
+        wrappedDataKey: "w",
+        keyGeneration: 1,
+        scopes: ["read"],
+        environment: "local",
+        createdAt: USED,
+        expiresAt: day(1000),
+        lastUsedAt,
+      })
+    await addToken(null)
+    expect(await status(day(180))).toMatchObject({ purgeable: 1 })
+    await addToken(day(174))
+    expect(await purge(day(180))).toMatchObject({ processed: 0, failed: 0 })
     expect(await status(day(180))).toMatchObject({ overdue: 0, dueWithin30Days: 0 })
     expect(await left(rows)).toEqual(ALL)
   })

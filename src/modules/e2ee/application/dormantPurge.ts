@@ -1,6 +1,13 @@
 import { and, eq, isNull, lte, max, sql } from "drizzle-orm"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
-import { authSessions, dormantPurgeNotices, e2eeKeySets, syncOperations, users } from "@/infrastructure/db/drizzle/schema"
+import {
+  authSessions,
+  dormantPurgeNotices,
+  e2eeKeySets,
+  mcpTokens,
+  syncOperations,
+  users,
+} from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { DormantPurgeConfig } from "@/infrastructure/env/switches"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
@@ -85,8 +92,9 @@ interface DormantTarget {
 /**
  * 対象の判定（知らせ・削除・status で共通）。対象でなければ null
  * 1. 移行済みでない
- * 2. 期限の 30 日前を過ぎている。最後に使った日時は、last_seen_at と、残っているセッションの更新の遅いほう
- *    （鍵の準備を終えずに同期しない人や、last_seen_at の記録に失敗した人を、来なくなった人に数えない）
+ * 2. 期限の 30 日前を過ぎている。最後に使った日時は、last_seen_at と、残っているセッションの更新と、
+ *    外部のエージェントのトークンを最後に使った日時の、いちばん遅いもの（last_seen_at の記録に失敗した人や、
+ *    エージェントだけで使っている人を、来なくなった人に数えない）
  * 3. 消してよい平文の個人の行がある（findPlaintextOnlyRows）
  * lock は、利用者の書き込みを止めて users の行をロックしたトランザクションの中でだけ使う
  */
@@ -101,10 +109,17 @@ async function findTarget(
   const [user] = await executor.select({ lastSeenAt: users.lastSeenAt }).from(users).where(eq(users.id, userId))
   if (!user) return null
   const [session] = await executor
-    .select({ updatedAt: max(authSessions.updatedAt) })
+    .select({ at: max(authSessions.updatedAt) })
     .from(authSessions)
     .where(eq(authSessions.userId, userId))
-  const lastUsedAt = session?.updatedAt && session.updatedAt > user.lastSeenAt ? session.updatedAt : user.lastSeenAt
+  const [agent] = await executor
+    .select({ at: max(mcpTokens.lastUsedAt) })
+    .from(mcpTokens)
+    .where(eq(mcpTokens.userId, userId))
+  const lastUsedAt = [session?.at, agent?.at].reduce<Date>(
+    (latest, at) => (at && at > latest ? at : latest),
+    user.lastSeenAt
+  )
   if (now.getTime() < dormantDeadline(lastUsedAt, config).getTime() - FIRST_NOTICE_DAYS * DAY_MS) return null
 
   const rows = await findPlaintextOnlyRows(executor, userId, options)
