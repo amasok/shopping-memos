@@ -58,6 +58,11 @@ export function notificationFor(body: string | null): { title: string; options: 
   }
 }
 
+/** 通知に持たせる値。画面が、お知らせを読んだ後に出た通知を閉じないために見る */
+export interface ShownNotificationData {
+  shownAt: number
+}
+
 export interface AppWindow extends MessageTarget {
   focus(): Promise<unknown>
 }
@@ -84,7 +89,8 @@ export async function handlePush(scope: PushScope, readBody: () => string | null
     .then((windows) => windows.forEach((window) => window.postMessage({ type: NOTICES_CHANGED_MESSAGE }, [])))
     // 合図が届かなくても、画面は次に戻ったときに読み直す
     .catch(() => {})
-  await Promise.all([scope.showNotification(title, options), signal])
+  const data: ShownNotificationData = { shownAt: Date.now() }
+  await Promise.all([scope.showNotification(title, { ...options, data }), signal])
 }
 
 /**

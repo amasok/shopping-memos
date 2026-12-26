@@ -77,6 +77,8 @@ describe("プッシュを受けたとき", () => {
     const scope = scopeWith(windows)
     await handlePush(scope, () => body("invite"))
     expect(scope.showNotification).toHaveBeenCalledTimes(1)
+    // 画面が、読んだ後に出た通知を見分けるための時刻
+    expect(scope.showNotification.mock.calls[0][1].data).toEqual({ shownAt: expect.any(Number) })
     for (const { postMessage } of windows) {
       expect(postMessage).toHaveBeenCalledWith({ type: NOTICES_CHANGED_MESSAGE }, [])
     }

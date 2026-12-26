@@ -6,7 +6,13 @@ import { FakePushBrowser, fakePublicKey } from "@/test/fakePush"
 /** 設定の「通知」・ホームの案内・Service Worker からの合図（#376 の 3.4・3.6） */
 const h = vi.hoisted(() => ({
   auth: {} as { user: { id: string } | null; sessionCreatedAt: Date | null },
-  notifications: null as { canAsk: boolean; refetch: () => Promise<unknown> } | null,
+  notifications: null as {
+    canAsk: boolean
+    refetch: () => Promise<unknown>
+    notices?: unknown[]
+    unreadCount?: number
+    checkedAt?: number
+  } | null,
   isOffline: false,
   showError: vi.fn(),
   router: { push: vi.fn() },
@@ -232,6 +238,54 @@ describe("ホームの案内", () => {
     render(home())
     await inspected()
     expect(screen.queryByTestId("push-guide")).toBeNull()
+  })
+})
+
+describe("端末の通知欄に残った通知", () => {
+  const notices = (state: Partial<NonNullable<typeof h.notifications>>) => {
+    h.notifications = { canAsk: true, refetch, notices: [], unreadCount: 0, checkedAt: 1, ...state }
+  }
+  const close = () => browser.shown[0].close
+
+  it("まだ見ていないお知らせがなくなったら閉じ、読み直してもなければまた閉じる", async () => {
+    notices({ unreadCount: 1 })
+    const view = render(home())
+    await inspected()
+    expect(close()).not.toHaveBeenCalled()
+    notices({ unreadCount: 0 })
+    view.rerender(home())
+    await waitFor(() => expect(close()).toHaveBeenCalledTimes(1))
+    // ほかの端末で見た後に、この端末を開いた
+    notices({ checkedAt: 2 })
+    view.rerender(home())
+    await waitFor(() => expect(close()).toHaveBeenCalledTimes(2))
+  })
+
+  it("お知らせを最後に読んだ後に出た通知は、読み直すまで閉じない", async () => {
+    browser.shown[0].data = { shownAt: 5 }
+    notices({ checkedAt: 4 })
+    const view = render(home())
+    await inspected()
+    // 通信が切れて戻った直後は、前に読んだ答えのまま
+    notices({ checkedAt: 4, canAsk: false })
+    view.rerender(home())
+    notices({ checkedAt: 4 })
+    view.rerender(home())
+    await act(async () => {})
+    expect(close()).not.toHaveBeenCalled()
+    notices({ checkedAt: 6 })
+    view.rerender(home())
+    await waitFor(() => expect(close()).toHaveBeenCalledTimes(1))
+  })
+
+  it.each([
+    ["お知らせをまだ読めていない", { notices: undefined }],
+    ["サーバーに尋ねられない", { canAsk: false }],
+  ])("%s 間は閉じない", async (_name, state) => {
+    notices(state)
+    render(home())
+    await act(async () => {})
+    expect(close()).not.toHaveBeenCalled()
   })
 })
 
