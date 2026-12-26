@@ -1,9 +1,9 @@
 import { sealedKeyAad, type GroupKeyRef } from "./aad"
 import { open, seal } from "./aesGcm"
 import { E2eeCryptoError, assertKeyBytes, fromBase64Url, toBase64Url, utf8, type Bytes } from "./bytes"
-import type { GroupKey } from "./groupKey"
+import { groupKeyOf, type GroupKey } from "./groupKey"
 import { PUBLIC_KEY_BYTES, importPublicKey, type IdentityKey } from "./identityKey"
-import { hkdf, importAesKey } from "./keys"
+import { hkdf, importRawAesKey } from "./keys"
 
 /**
  * 相手の公開鍵で包んだグループの鍵（sealed。#300。design.md の D1）:
@@ -26,7 +26,7 @@ function concat(a: Bytes, b: Bytes): Bytes {
 async function deriveSealingKey(privateKey: CryptoKey, publicKey: CryptoKey, ephemeral: Bytes, recipient: Bytes) {
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, privateKey, 256))
   try {
-    return await importAesKey(await hkdf(shared, concat(ephemeral, recipient), utf8(SEALED_INFO)))
+    return await importRawAesKey(await hkdf(shared, concat(ephemeral, recipient), utf8(SEALED_INFO)))
   } finally {
     shared.fill(0)
   }
@@ -59,5 +59,5 @@ export async function openSealedGroupKey(
   const key = await deriveSealingKey(identity.privateKey, ephemeralKey, ephemeral, fromBase64Url(identity.publicKey))
   const raw = await open(key, body.slice(PUBLIC_KEY_BYTES), sealedKeyAad({ groupId, keyId, version }, userId))
   assertKeyBytes(raw)
-  return { groupId, keyId, version, raw }
+  return groupKeyOf({ groupId, keyId, version }, raw)
 }

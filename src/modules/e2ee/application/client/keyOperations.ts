@@ -11,7 +11,11 @@ import {
   importAesKey,
   unwrapKeyBytes,
   wrapKeyBytes,
-  type Bytes,
+  type AccountKeyBytes,
+  type DataKey,
+  type DataKeyBytes,
+  type SecretBytes,
+  type WrappingKey,
 } from "../../domain/crypto"
 import {
   ACCOUNT_SLOT,
@@ -28,7 +32,7 @@ import {
 /** パスキーと、その PRF の値 */
 export interface PasskeyPrf {
   credentialId: string
-  output: Bytes
+  output: SecretBytes
 }
 
 /** サーバーの鍵の組のうち、解除に使う分 */
@@ -40,9 +44,9 @@ export interface KeySetWraps {
 export interface OpenedKeys {
   generation: number
   /** アカウントの鍵。包みの変更と、パスキーで開けない端末に置くためだけに使い、メモリには残さない */
-  accountKey: Bytes
+  accountKey: AccountKeyBytes
   /** 個人のデータの鍵（取り出せない） */
-  dataKey: CryptoKey
+  dataKey: DataKey
 }
 
 function findWrap(keySet: KeySetWraps, slot: KeyWrapSlot) {
@@ -68,11 +72,11 @@ export function openablePasskeys(keySet: KeySetWraps): string[] {
 }
 
 async function wrapAccountKey(
-  kek: CryptoKey,
+  kek: WrappingKey<"account">,
   slot: KeyWrapSlot,
   userId: string,
   generation: number,
-  accountKey: Bytes
+  accountKey: AccountKeyBytes
 ): Promise<string> {
   return wrapKeyBytes(kek, { ...slot, userId, version: generation }, accountKey)
 }
@@ -81,8 +85,8 @@ async function wrapAccountKey(
 export async function createRecoveryWrap(params: {
   userId: string
   generation: number
-  accountKey: Bytes
-  recoverySecret: Bytes
+  accountKey: AccountKeyBytes
+  recoverySecret: SecretBytes
 }): Promise<string> {
   const kek = await deriveRecoveryKek(params.recoverySecret, params.userId)
   return wrapAccountKey(kek, RECOVERY_SLOT, params.userId, params.generation, params.accountKey)
@@ -92,7 +96,7 @@ export async function createRecoveryWrap(params: {
 export async function createPasskeyWrap(params: {
   userId: string
   generation: number
-  accountKey: Bytes
+  accountKey: AccountKeyBytes
   prf: PasskeyPrf
 }): Promise<string> {
   // 消した後の値（全部 0）で包むと、誰でも開ける包みになる
@@ -105,7 +109,7 @@ export async function createPasskeyWrap(params: {
 export async function createKeySet(params: {
   userId: string
   generation: number
-  recoverySecret: Bytes
+  recoverySecret: SecretBytes
   passkeys: readonly PasskeyPrf[]
 }): Promise<{ input: E2eeSetupInput; opened: OpenedKeys }> {
   const { userId, generation, recoverySecret, passkeys } = params
@@ -141,7 +145,11 @@ export async function createKeySet(params: {
  * アカウントの鍵で、個人のデータの鍵の生の値を得る。別の鍵で包み直すとき（外部のエージェントのトークン。#304）だけに使い、
  * 受け取った側が使い終わったら fill(0) で消す。鍵が合わなければ E2eeCryptoError
  */
-export async function unwrapDataKey(userId: string, keySet: KeySetWraps, accountKey: Bytes): Promise<Bytes> {
+export async function unwrapDataKey(
+  userId: string,
+  keySet: KeySetWraps,
+  accountKey: AccountKeyBytes
+): Promise<DataKeyBytes> {
   const wrap = findWrap(keySet, ACCOUNT_SLOT)
   if (!wrap) throw new E2eeCryptoError("version")
   return unwrapKeyBytes(
@@ -156,12 +164,12 @@ async function openWith(
   userId: string,
   keySet: KeySetWraps,
   slot: KeyWrapSlot,
-  deriveKek: () => Promise<CryptoKey>
+  deriveKek: () => Promise<WrappingKey<"account">>
 ): Promise<OpenedKeys | null> {
   const wrap = findWrap(keySet, slot)
   if (!wrap || !findWrap(keySet, ACCOUNT_SLOT)) return null
   const { generation } = keySet
-  let accountKey: Bytes | null = null
+  let accountKey: AccountKeyBytes | null = null
   try {
     accountKey = await unwrapKeyBytes(await deriveKek(), { ...slot, userId, version: generation }, wrap.wrapped)
     const rawDataKey = await unwrapDataKey(userId, keySet, accountKey)
@@ -181,6 +189,6 @@ export function openWithPasskey(userId: string, keySet: KeySetWraps, prf: Passke
 }
 
 /** 復旧キー（parseRecoveryKey の値）で開く。合わなければ null */
-export function openWithRecoveryKey(userId: string, keySet: KeySetWraps, secret: Bytes): Promise<OpenedKeys | null> {
+export function openWithRecoveryKey(userId: string, keySet: KeySetWraps, secret: SecretBytes): Promise<OpenedKeys | null> {
   return openWith(userId, keySet, RECOVERY_SLOT, () => deriveRecoveryKek(secret, userId))
 }

@@ -7,7 +7,9 @@ import {
   unwrapKeyBytes,
   wrapKeyBytes,
   type Bytes,
+  type DataKeyBytes,
 } from "@/modules/e2ee/domain/crypto"
+import { forceKind } from "@/test/forceKind"
 import { createNameMatcher } from "../itemSearch"
 import { createRequestIds } from "../requestIds"
 import { formatMcpToken, mcpTokenEnvironment, mcpTokenExpiresAt, mcpWrapContext, parseMcpToken } from "../token"
@@ -18,7 +20,7 @@ const ID = "55555555-5555-4555-8555-555555555555"
 const OTHER_ID = "66666666-6666-4666-8666-666666666666"
 const seq = (length: number, start: number): Bytes => Uint8Array.from({ length }, (_, i) => (i + start) & 255)
 const SECRET = seq(32, 10)
-const DK = seq(32, 64)
+const DK = forceKind<DataKeyBytes>(seq(32, 64))
 const TOKEN = `smm1.${ID}.CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk`
 const decryptFailure = { name: "E2eeCryptoError", reason: "decrypt" }
 
@@ -94,7 +96,7 @@ export function tokenSuite(environment: string) {
       const key = await deriveMcpRequestKey(DK, ID)
       const ids = await Promise.all([
         createRequestIds(key, base)("item", 1),
-        createRequestIds(await deriveMcpRequestKey(SECRET, ID), base)("item", 1),
+        createRequestIds(await deriveMcpRequestKey(forceKind(SECRET), ID), base)("item", 1),
         createRequestIds(await deriveMcpRequestKey(DK, OTHER_ID), base)("item", 1),
         createRequestIds(key, { ...base, tool: "update_item" })("item", 1),
         createRequestIds(key, { ...base, requestId: "request-2" })("item", 1),

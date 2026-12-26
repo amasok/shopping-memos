@@ -19,10 +19,27 @@ export {
   importAccountKey,
   importAesKey,
 } from "./keys"
+export type {
+  AccountKeyBytes,
+  DataKey,
+  DataKeyBytes,
+  DeviceCopyKey,
+  GroupDataKey,
+  GroupKeyBytes,
+  McpRequestKey,
+  OpenedValue,
+  PlainText,
+  SealedText,
+  SealedValue,
+  SecretBytes,
+  StoredAccountKey,
+  WrappingKey,
+} from "./kinds"
 export {
   connectsToHeldKey,
   deriveGroupAccessValue,
   generateGroupKey,
+  groupKeyOf,
   importGroupValueKey,
   memberProof,
   openPreviousKey,

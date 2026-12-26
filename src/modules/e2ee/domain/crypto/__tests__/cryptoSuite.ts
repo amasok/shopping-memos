@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { forceKind } from "@/test/forceKind"
 import type { E2eeCell } from "../../encryptedColumns"
 import { E2EE_COLUMNS } from "../../encryptedColumns"
 import {
@@ -21,7 +22,9 @@ import {
   toBase64Url,
   unwrapKeyBytes,
   wrapKeyBytes,
+  type AccountKeyBytes,
   type Bytes,
+  type DataKeyBytes,
   type WrapContext,
 } from ".."
 import { hkdf } from "../keys"
@@ -34,8 +37,8 @@ const OTHER_ROW = "44444444-4444-4444-8444-444444444444"
 
 const seq = (length: number, start: number): Bytes => Uint8Array.from({ length }, (_, i) => (i + start) & 255)
 const hex = (value: string): Bytes => Uint8Array.from(value.match(/../g)!, (b) => parseInt(b, 16))
-const AK = seq(32, 0)
-const DK = seq(32, 64)
+const AK = forceKind<AccountKeyBytes>(seq(32, 0))
+const DK = forceKind<DataKeyBytes>(seq(32, 64))
 const PRF = seq(32, 128)
 const RECOVERY = seq(16, 200)
 const RECOVERY_TEXT = "S34W-NJYC-SQ7C-ZM6H-TB9X-9NEP-TWTF-2"
@@ -185,10 +188,10 @@ export function cryptoSuite(environment: string) {
 
       it("用途ごと・利用者ごとに違う鍵を導く", async () => {
         // 同じ 32 バイトを PRF と AK の両方に使っても、互いの包みは解けない
-        const asPasskey = await derivePasskeyKek(AK, USER)
-        const wrapped = await wrapKeyBytes(asPasskey, recovery, DK)
+        const asPasskey = await derivePasskeyKek(forceKind(AK), USER)
+        const wrapped = await wrapKeyBytes(asPasskey, recovery, forceKind(DK))
         await expect(unwrapKeyBytes(await deriveWrapKey(AK, USER), recovery, wrapped)).rejects.toMatchObject(decryptFailure)
-        await expect(unwrapKeyBytes(await derivePasskeyKek(AK, OTHER_USER), recovery, wrapped)).rejects.toMatchObject(decryptFailure)
+        await expect(unwrapKeyBytes(await derivePasskeyKek(forceKind(AK), OTHER_USER), recovery, wrapped)).rejects.toMatchObject(decryptFailure)
         expect(await deriveAuthKey(AK, USER)).not.toBe(await deriveAuthKey(AK, OTHER_USER))
       })
 
@@ -202,10 +205,10 @@ export function cryptoSuite(environment: string) {
       it("32 バイトでない鍵・PRF の値と、形の違う包みは断る", async () => {
         const kek = await deriveWrapKey(AK, USER)
         await expect(derivePasskeyKek(seq(16, 0), USER)).rejects.toMatchObject({ reason: "format" })
-        await expect(importAesKey(seq(16, 0))).rejects.toMatchObject({ reason: "format" })
-        await expect(wrapKeyBytes(kek, recovery, seq(31, 0))).rejects.toMatchObject({ reason: "format" })
-        await expect(wrapKeyBytes(kek, { ...recovery, version: 0 }, AK)).rejects.toMatchObject({ reason: "format" })
-        await expect(wrapKeyBytes(kek, { ...recovery, ref: "a:b" }, AK)).rejects.toMatchObject({ reason: "format" })
+        await expect(importAesKey(forceKind(seq(16, 0)))).rejects.toMatchObject({ reason: "format" })
+        await expect(wrapKeyBytes(kek, recovery, forceKind(seq(31, 0)))).rejects.toMatchObject({ reason: "format" })
+        await expect(wrapKeyBytes(kek, { ...recovery, version: 0 }, forceKind(AK))).rejects.toMatchObject({ reason: "format" })
+        await expect(wrapKeyBytes(kek, { ...recovery, ref: "a:b" }, forceKind(AK))).rejects.toMatchObject({ reason: "format" })
         for (const wrapped of ["", "e1.AAAA", "w1.AAAA", "w1.A", "w1.あ"]) {
           await expect(unwrapKeyBytes(kek, recovery, wrapped)).rejects.toMatchObject({ reason: "format" })
         }

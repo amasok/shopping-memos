@@ -5,6 +5,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import { useSyncExternalStore } from "react"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import type { SyncQueueItem } from "@/lib/db"
+import type { DataKey } from "@/modules/e2ee/domain/crypto"
 
 /**
  * ログアウト・違うユーザー・セッション切れを壊しにいくテスト（#62 O9 段階 3）
@@ -298,7 +299,7 @@ describe("セッション切れの攻撃", () => {
   it("未送信の変更があるままセッションが切れたら、変更は残し、端末の鍵だけを消す（#299）", async () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     await getUserDb(A).keyStore.put({
-      id: "key", generation: 1, method: "prf", dataKey: {} as CryptoKey, lastUsedAt: Date.now(),
+      id: "key", generation: 1, method: "prf", dataKey: {} as DataKey, lastUsedAt: Date.now(),
     })
     storeKnown(A)
     renderProbe()

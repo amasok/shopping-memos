@@ -1,6 +1,7 @@
 import { memberProofMessage, previousKeyAad, selfWrapAad, type GroupKeyRef } from "./aad"
 import { E2eeCryptoError, KEY_BYTES, assertKeyBytes, fromBase64Url, randomBytes, toBase64Url, utf8, type Bytes } from "./bytes"
-import { hkdf, importAesKey } from "./keys"
+import { hkdf, importRawAesKey } from "./keys"
+import type { DataKey, GroupDataKey, GroupKeyBytes, SecretBytes } from "./kinds"
 import type { GroupValueKey } from "./value"
 import { unwrapBytes, wrapBytes } from "./wrap"
 
@@ -23,7 +24,12 @@ const KEY_ID_BYTES = 12
 
 /** 生のグループの鍵。使い終わったら raw を 0 で埋める */
 export interface GroupKey extends GroupKeyRef {
-  raw: Bytes
+  raw: GroupKeyBytes
+}
+
+/** 包みや写しを解いた 32 バイトを、グループの鍵にする。長さは、解いた側か、鍵を使う関数が確かめる */
+export function groupKeyOf({ groupId, keyId, version }: GroupKeyRef, raw: SecretBytes): GroupKey {
+  return { groupId, keyId, version, raw: raw as Bytes as GroupKeyBytes }
 }
 
 /** 前の鍵の包み。keyId は、包まれている前の鍵の ID */
@@ -39,12 +45,12 @@ const derive = ({ raw, groupId }: GroupKey, info: string) => {
 
 /** 新しいグループの鍵を、乱数の ID で作る。最初の鍵は版 1、入れ替えは今の版 + 1 */
 export function generateGroupKey(groupId: string, version: number): GroupKey {
-  return { groupId, keyId: toBase64Url(randomBytes(KEY_ID_BYTES)), version, raw: randomBytes(KEY_BYTES) }
+  return groupKeyOf({ groupId, keyId: toBase64Url(randomBytes(KEY_ID_BYTES)), version }, randomBytes(KEY_BYTES))
 }
 
 /** 行の値とグループの名前を暗号化する、取り出せない鍵 */
 export async function importGroupValueKey(groupKey: GroupKey): Promise<GroupValueKey> {
-  return { keyId: groupKey.keyId, key: await importAesKey(await derive(groupKey, INFO.value)) }
+  return { keyId: groupKey.keyId, key: (await importRawAesKey(await derive(groupKey, INFO.value))) as GroupDataKey }
 }
 
 /** 通行の値。今の鍵を持つことをサーバーに示す（サーバーは hashSecretValue だけを置く）。ログ・エラーに出さない */
@@ -55,21 +61,21 @@ export async function deriveGroupAccessValue(groupKey: GroupKey): Promise<string
 // ---- self（本人の DK で包んだもの） ----
 
 /** 受け取ったグループの鍵を、本人の DK で包み直す */
-export async function wrapForSelf(dataKey: CryptoKey, userId: string, groupKey: GroupKey): Promise<string> {
+export async function wrapForSelf(dataKey: DataKey, userId: string, groupKey: GroupKey): Promise<string> {
   assertKeyBytes(groupKey.raw)
   return wrapBytes(dataKey, selfWrapAad(groupKey, userId), groupKey.raw)
 }
 
 /** wrapForSelf の逆。鍵・利用者・グループ・鍵の ID・版のどれかが違えば E2eeCryptoError */
 export async function openSelfWrap(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
-  { groupId, keyId, version }: GroupKeyRef,
+  ref: GroupKeyRef,
   wrapped: string
 ): Promise<GroupKey> {
-  const raw = await unwrapBytes(dataKey, selfWrapAad({ groupId, keyId, version }, userId), wrapped)
+  const raw = await unwrapBytes(dataKey, selfWrapAad(ref, userId), wrapped)
   assertKeyBytes(raw)
-  return { groupId, keyId, version, raw }
+  return groupKeyOf(ref, raw)
 }
 
 // ---- 前の鍵の鎖 ----
@@ -78,17 +84,17 @@ export async function openSelfWrap(
 export async function wrapPreviousKey(current: GroupKey, previous: GroupKey): Promise<string> {
   if (previous.groupId !== current.groupId || previous.version !== current.version - 1) throw new E2eeCryptoError("version")
   assertKeyBytes(previous.raw)
-  const wrappingKey = await importAesKey(await derive(current, INFO.previous))
+  const wrappingKey = await importRawAesKey(await derive(current, INFO.previous))
   return wrapBytes(wrappingKey, previousKeyAad(current, previous.keyId), previous.raw)
 }
 
 /** 1 つ前の版の鍵を開く。新しい鍵を持たない人（サーバー・抜けた人）は、開くことも作ることもできない */
 export async function openPreviousKey(current: GroupKey, { keyId, wrapped }: PreviousKeyLink): Promise<GroupKey> {
   if (current.version <= 1) throw new E2eeCryptoError("version")
-  const wrappingKey = await importAesKey(await derive(current, INFO.previous))
+  const wrappingKey = await importRawAesKey(await derive(current, INFO.previous))
   const raw = await unwrapBytes(wrappingKey, previousKeyAad(current, keyId), wrapped)
   assertKeyBytes(raw)
-  return { groupId: current.groupId, keyId, version: current.version - 1, raw }
+  return groupKeyOf({ groupId: current.groupId, keyId, version: current.version - 1 }, raw)
 }
 
 const isSameBytes = (a: Bytes, b: Bytes) => a.length === b.length && a.every((byte, i) => byte === b[i])

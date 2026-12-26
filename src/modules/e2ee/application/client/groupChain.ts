@@ -5,6 +5,7 @@ import {
   openSealedGroupKey,
   openSelfWrap,
   wrapForSelf,
+  type DataKey,
   type GroupKey,
   type IdentityKey,
   type PreviousKeyLink,
@@ -44,7 +45,7 @@ const idOf = ({ keyId, version }: { keyId: string; version: number }) => `${vers
  * 呼んだ側が、使い終わったら wipe で消す
  */
 export async function openChain(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
   groupId: string,
   chain: readonly GroupChainLink[]
@@ -95,7 +96,7 @@ async function linksBelow(chain: readonly GroupChainLink[], from: GroupKey, to: 
  * 本人の包みが両方にあって違うとき（作り直しで DK が替わったなど）は、今の DK で開けるほうを残す
  */
 async function mergeChain(
-  dataKey: CryptoKey,
+  dataKey: DataKey,
   userId: string,
   groupId: string,
   local: readonly GroupChainLink[],
@@ -120,7 +121,7 @@ async function mergeChain(
 }
 
 export interface ReceiveOptions {
-  dataKey: CryptoKey
+  dataKey: DataKey
   userId: string
   groupId: string
   local: readonly GroupChainLink[]

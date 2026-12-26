@@ -1,4 +1,4 @@
-import { encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { encryptValue, type PlainText, type SealedValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { fieldError, type FieldKind } from "@/modules/e2ee/domain/fieldRules"
 import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
@@ -165,11 +165,11 @@ export class WriteRequest {
     return names.filter((name) => name !== null)
   }
 
-  seal(cell: E2eeCell, value: string): Promise<string> {
+  seal(cell: E2eeCell, value: PlainText): Promise<SealedValue> {
     return encryptValue(this.key, cell, value)
   }
 
-  sealOrNull(cell: E2eeCell, value: string | null): Promise<string> | null {
+  sealOrNull(cell: E2eeCell, value: PlainText | null): Promise<SealedValue> | null {
     return value === null ? null : this.seal(cell, value)
   }
 

@@ -16,6 +16,8 @@ import {
   wrapForSelf,
   type GroupKey,
   type IdentityKey,
+  type PlainText,
+  type SealedValue,
   type ValueKey,
 } from "../../domain/crypto"
 
@@ -57,7 +59,11 @@ export class GroupKeyWrapError extends LocalSyncError {
 }
 
 /** 値を包み、解いて元に戻ることを確かめる（対になっていないサロゲートは、UTF-8 にするときに置き換わる） */
-export async function sealChecked(key: ValueKey | GroupValueKey, cell: E2eeCell, plain: string): Promise<string> {
+export async function sealChecked(
+  key: ValueKey | GroupValueKey,
+  cell: E2eeCell,
+  plain: PlainText
+): Promise<SealedValue> {
   const sealed = await encryptValue(key, cell, plain)
   const asUtf8 = new TextDecoder("utf-8", { ignoreBOM: true }).decode(new TextEncoder().encode(plain))
   if ((await decryptValue(key, cell, sealed)) !== asUtf8) throw new GroupKeyWrapError()
@@ -65,7 +71,7 @@ export async function sealChecked(key: ValueKey | GroupValueKey, cell: E2eeCell,
 }
 
 /** グループの名前を包む。包むとサーバーは文字数を数えられないので、平文と同じ上限をここで確かめる */
-export async function sealNameOf(groupId: string, key: GroupValueKey, name: string): Promise<string> {
+export async function sealNameOf(groupId: string, key: GroupValueKey, name: PlainText): Promise<SealedValue> {
   if (name.length > TEXT_LIMITS.groupName) throw new GroupNameTooLongError()
   return sealChecked(key, { table: "groups", column: "name", rowId: groupId }, name)
 }

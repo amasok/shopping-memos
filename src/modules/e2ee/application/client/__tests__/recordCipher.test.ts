@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from "vitest"
-import { encryptValue, generateDataKey, importAesKey, type ValueKey } from "../../../domain/crypto"
+import { forceKind } from "@/test/forceKind"
+import { encryptValue, generateDataKey, importAesKey, type GroupDataKey, type ValueKey } from "../../../domain/crypto"
 import { hasPlaintext, openRecord, sealRecord, UNREADABLE_TEXT } from "../recordCipher"
 
 const ITEM = "00000000-0000-4000-8000-000000000001"
@@ -43,7 +44,7 @@ describe("openRecord", () => {
 
   it("個人の行に来たグループの鍵の値（e1.g）は、個人の鍵で解かずに「（読めない値）」にする（#300）", async () => {
     const cell = { table: "items", column: "name", rowId: ITEM } as const
-    const name = await encryptValue({ keyId: "AAAAAAAAAAAAAAA1", key: key.key }, cell, "薬")
+    const name = await encryptValue({ keyId: "AAAAAAAAAAAAAAA1", key: forceKind<GroupDataKey>(key.key) }, cell, "薬")
     expect(name).toMatch(/^e1\.g/)
     expect((await openRecord(key, "items", ITEM, { name }, false)).name).toBe(UNREADABLE_TEXT)
     expect((await openRecord(key, "items", ITEM, { name }, true)).name).toBe(UNREADABLE_TEXT)

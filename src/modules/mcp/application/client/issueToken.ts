@@ -5,7 +5,8 @@ import {
   deriveMcpProof,
   hashSecretValue,
   wrapKeyBytes,
-  type Bytes,
+  type AccountKeyBytes,
+  type DataKeyBytes,
 } from "@/modules/e2ee/domain/crypto"
 import type { IssueMcpTokenInput } from "@/shared/schemas/mcpTokens"
 import { formatMcpToken, mcpWrapContext } from "../../domain/token"
@@ -24,12 +25,12 @@ export interface PreparedMcpToken {
 export async function prepareMcpToken(
   userId: string,
   keySet: KeySetWraps,
-  accountKey: Bytes
+  accountKey: AccountKeyBytes
 ): Promise<PreparedMcpToken> {
   const { generation } = keySet
   const id = crypto.randomUUID()
   const secret = crypto.getRandomValues(new Uint8Array(32))
-  let dataKey: Bytes | null = null
+  let dataKey: DataKeyBytes | null = null
   try {
     dataKey = await unwrapDataKey(userId, keySet, accountKey)
     return {

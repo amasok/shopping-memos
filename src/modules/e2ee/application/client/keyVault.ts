@@ -1,3 +1,4 @@
+import type { DataKey } from "../../domain/crypto"
 import type { UnlockMethod } from "../../domain/deviceKey"
 import type { PasskeyPrf } from "./keyOperations"
 
@@ -12,7 +13,7 @@ export interface OpenVault {
   generation: number
   method: UnlockMethod
   /** 個人のデータの鍵（取り出せない CryptoKey） */
-  dataKey: CryptoKey
+  dataKey: DataKey
   lastUsedAt: number
 }
 

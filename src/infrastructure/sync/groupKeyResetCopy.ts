@@ -6,6 +6,7 @@ import {
   deriveGroupAccessValue,
   fromBase64Url,
   generateDeviceCopyKey,
+  groupKeyOf,
   importGroupValueKey,
   memberProof,
   openDeviceCopy,
@@ -40,12 +41,7 @@ interface SavedKey {
   generation: number
 }
 
-const toGroupKey = ({ groupId, keyId, version, raw }: SavedKey): GroupKey => ({
-  groupId,
-  keyId,
-  version,
-  raw: fromBase64Url(raw),
-})
+const toGroupKey = ({ raw, ...ref }: SavedKey): GroupKey => groupKeyOf(ref, fromBase64Url(raw))
 
 /** もうないグループの鍵を写しから開く（個人の行に残った `e1.g` を解くため） */
 export async function openGoneGroupKeys(
