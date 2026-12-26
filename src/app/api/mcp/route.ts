@@ -8,10 +8,11 @@ import { createShoppingListTool } from "@/modules/mcp/application/services/creat
 import { createDeleteItemsTool } from "@/modules/mcp/application/services/deleteItemsTool"
 import { createListItemsTool } from "@/modules/mcp/application/services/listItemsTool"
 import { createUpdateItemTool } from "@/modules/mcp/application/services/updateItemTool"
+import type { McpWriteDeps } from "@/modules/mcp/application/services/writeRequest"
 import { mcpTokenEnvironment } from "@/modules/mcp/domain/token"
 import { DrizzleMcpItemReader } from "@/modules/mcp/infrastructure/DrizzleMcpItemReader"
 import { DrizzleMcpTokenRepository } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
-import { noteMcpDeletion } from "@/modules/mcp/infrastructure/deletionNotice"
+import { noteMcpWrite } from "@/modules/mcp/infrastructure/writeNotice"
 import { syncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { createMcpEndpoint } from "./endpoint"
 
@@ -21,7 +22,11 @@ export const maxDuration = 60
 
 const environment = mcpTokenEnvironment(process.env.VERCEL_ENV)
 const reader = new DrizzleMcpItemReader(db)
-const writeDeps = { reader, writer: syncPushService }
+const writeDeps: McpWriteDeps = {
+  reader,
+  writer: syncPushService,
+  noteWrite: (userId, notice) => noteMcpWrite(db, userId, notice),
+}
 
 /** 外部のエージェントの入口（MCP。#304）。MCP_SERVER が on のときだけ開く */
 const handler = createMcpEndpoint({
@@ -36,7 +41,7 @@ const handler = createMcpEndpoint({
     createAddItemsTool(writeDeps),
     createUpdateItemTool(writeDeps),
     createShoppingListTool(writeDeps),
-    createDeleteItemsTool({ ...writeDeps, noteDeletion: (userId) => noteMcpDeletion(db, userId) }),
+    createDeleteItemsTool(writeDeps),
   ],
   log: (entry) => console.info(`[mcp] ${JSON.stringify(entry)}`),
 })

@@ -8,6 +8,7 @@ interface Row {
   id: string
   kind: string
   groupId: string | null
+  itemCount: number | null
   createdAt: Date
   readAt: Date | null
   isDone: boolean
@@ -69,6 +70,7 @@ const row = (id: string, overrides: Partial<Row> = {}): Row => ({
   id,
   kind: "join_approved",
   groupId: "g1",
+  itemCount: null,
   createdAt: at(1),
   readAt: null,
   isDone: false,
@@ -159,6 +161,42 @@ describe("ホーム", () => {
     ])
     expect(screen.getByRole("link", { name: "ほか 2 件を見る" })).toHaveAttribute("href", "/notifications")
     expect(bell()).toHaveAccessibleName("お知らせ 5 件")
+  })
+
+  // Scenario: 参加の申し込みがホームに残る
+  it("エージェントの追加・変更・リスト作成は、件数付きで、先に来た参加の申し込みの後ろに新しい順に並ぶ", async () => {
+    const byAgent = (id: string, kind: string, minute: number) =>
+      row(id, { kind, groupId: null, itemCount: minute, createdAt: at(minute) })
+    h.rows = [
+      byAgent("n4", "mcp_list_created", 4),
+      byAgent("n3", "mcp_items_updated", 3),
+      byAgent("n2", "mcp_items_added", 2),
+      row("n1", { kind: "join_requested", createdAt: at(1) }),
+    ]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    const [first, second, third, ...rest] = rowsIn("home-notices")
+    expect(first).toHaveTextContent("「見本の家族」に、参加の申し込みが届いています")
+    expect(second).toHaveTextContent("外部のエージェントが買い物リストを 4 件作りました")
+    expect(third).toHaveTextContent("外部のエージェントが商品を 3 回変更しました")
+    expect(rest).toEqual([])
+    expect(screen.getByTestId("home-notices-more")).toHaveTextContent("ほか 1 件を見る")
+  })
+
+  it("エージェントの削除は後ろに回さず、件数がなければ数のない文を出す", async () => {
+    h.rows = [
+      row("n3", { kind: "mcp_items_added", groupId: null, itemCount: 1, createdAt: at(3) }),
+      row("n2", { kind: "mcp_items_deleted", groupId: null, createdAt: at(2) }),
+      row("n1", { createdAt: at(1) }),
+    ]
+    renderWithQuery(inApp(<Home />))
+    await screen.findByTestId("home-notices")
+    expect(rowsIn("home-notices").map((each) => each.dataset.testid)).toEqual([
+      "notice-mcp_items_deleted",
+      "notice-join_approved",
+      "notice-mcp_items_added",
+    ])
+    expect(screen.getByTestId("notice-mcp_items_deleted")).toHaveTextContent("外部のエージェントが商品を消しました")
   })
 
   it("3 件までなら「ほか」を出さない", async () => {
@@ -291,6 +329,18 @@ describe("一覧", () => {
     view.rerender(inApp(<NotificationsPage />))
     expect(rowsIn("notice-list")).toHaveLength(2)
     expect(screen.queryByText("まだ見ていないお知らせ")).toBeNull()
+  })
+
+  it("一覧では、エージェントの操作も新しい順に並べ、設定へ移れる", async () => {
+    h.rows = [
+      row("n2", { kind: "mcp_items_added", groupId: null, itemCount: 12, createdAt: at(2) }),
+      row("n1", { kind: "join_requested", createdAt: at(1) }),
+    ]
+    renderWithQuery(inApp(<NotificationsPage />))
+    await screen.findByTestId("notice-list")
+    const [first] = rowsIn("notice-list")
+    expect(first).toHaveTextContent("外部のエージェントが商品を 12 件追加しました")
+    expect(within(first).getByRole("link")).toHaveAttribute("href", "/settings")
   })
 
   it("見たことにできなくても送り続けず、次に読んだときに送り直す", async () => {

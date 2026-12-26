@@ -124,15 +124,19 @@ export function createShoppingListTool(deps: McpWriteDeps): McpTool {
         const listOutcome =
           recorded.get(listOpId) ??
           (
-            await request.push([
-              {
-                opId: listOpId,
-                entity: "list",
-                entityId: listId,
-                type: "create",
-                patch: { name: await request.seal({ table: "shopping_lists", column: "name", rowId: listId }, input.name) },
-              },
-            ])
+            await request.push(
+              [
+                {
+                  opId: listOpId,
+                  entity: "list",
+                  entityId: listId,
+                  type: "create",
+                  patch: { name: await request.seal({ table: "shopping_lists", column: "name", rowId: listId }, input.name) },
+                },
+              ],
+              // 数えるのはリストだけ。中の商品を書くときは残さない
+              () => deps.noteWrite(context.userId, { kind: "mcp_list_created", itemCount: 1 })
+            )
           ).get(listOpId)!
         // リストができていなければ、商品は書かない
         if (!isWritten(listOutcome)) {

@@ -1,11 +1,12 @@
 import { encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import { fieldError, type FieldKind } from "@/modules/e2ee/domain/fieldRules"
+import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
 import type { SyncPushService } from "@/modules/sync/application/services/SyncPushService"
 import { REQUEST_LIMITS, TEXT_LIMITS } from "@/shared/schemas/limits"
 import { SYNC_PROTOCOL_VERSION, type SyncPushOperation } from "@/shared/schemas/sync"
 import { z } from "@/shared/schemas/z"
-import type { McpTargetItem, McpTargetReader, McpTargets } from "../../domain/repositories/McpTargetReader"
+import type { McpTargetItem, McpTargetQuery, McpTargetReader, McpTargets } from "../../domain/repositories/McpTargetReader"
 import { createRequestIds, type RequestIds } from "../../domain/requestIds"
 import { decryptOrNull, refuseKeyState } from "./personalData"
 import type { McpToolContext, McpToolRefusal, McpToolResult } from "./tool"
@@ -15,10 +16,14 @@ import type { McpToolContext, McpToolRefusal, McpToolResult } from "./tool"
  * - 書き込みは、端末と同じ sync.push を通す。表を直接書かない
  * - 操作と行の ID を request_id から作るので、同じ要求の呼び直しは二重にならない
  * - 呼び直しは、中身を確かめる前に、操作の記録で見分ける
+ * - 知らせずに書くことがないよう、書く前に、新しく書く操作の数をお知らせに残す（#433）。残せなければ書かない。
+ *   途中で止まった要求の続きや断られた操作があると、お知らせの件数は実際より多くなりうる
  */
 export interface McpWriteDeps {
   reader: McpTargetReader
   writer: Pick<SyncPushService, "push" | "recordedResults">
+  /** 本人のお知らせに、操作の種類と件数を残す。名前は渡さない */
+  noteWrite(userId: string, notice: CountedNotice): Promise<void>
 }
 
 // ---- 入力の部品 ----
@@ -150,6 +155,16 @@ export class WriteRequest {
     return memo === null ? null : { ...item, name, memo }
   }
 
+  /** 個人の進行中のリストにある商品の名前。読めないものは除く。多すぎて全部を確かめられなければ null */
+  async activeEntryNames(): Promise<string[] | null> {
+    const { activeEntries } = this.targets
+    if (activeEntries === null) return null
+    const names = await Promise.all(
+      activeEntries.map(({ id, name }) => decryptOrNull(this.key, { table: "list_items", column: "name", rowId: id }, name))
+    )
+    return names.filter((name) => name !== null)
+  }
+
   seal(cell: E2eeCell, value: string): Promise<string> {
     return encryptValue(this.key, cell, value)
   }
@@ -209,10 +224,11 @@ export async function withWriteRequest(
     input: { request_id: requestId, ...input },
     itemIds = [],
     tagIds = [],
-  }: { tool: string; input: { request_id: string }; itemIds?: readonly string[]; tagIds?: readonly string[] },
+    includeActiveEntries = false,
+  }: { tool: string; input: { request_id: string } } & Partial<McpTargetQuery>,
   work: (request: WriteRequest) => Promise<McpToolResult>
 ): Promise<McpToolResult> {
-  const targets = await reader.readTargets(context.userId, { itemIds, tagIds })
+  const targets = await reader.readTargets(context.userId, { itemIds, tagIds, includeActiveEntries })
   const refusal = refuseKeyState(targets, context)
   if (refusal) return refusal
   return context.withDataKey((key, requestKey) =>

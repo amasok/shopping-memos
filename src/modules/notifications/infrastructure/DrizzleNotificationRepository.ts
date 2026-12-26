@@ -17,6 +17,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         id: notifications.id,
         kind: notifications.kind,
         groupId: notifications.groupId,
+        itemCount: notifications.itemCount,
         createdAt: notifications.createdAt,
         readAt: notifications.readAt,
       })

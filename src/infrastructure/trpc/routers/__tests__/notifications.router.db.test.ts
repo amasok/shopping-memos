@@ -115,11 +115,17 @@ describe.skipIf(!TEST_DB_URL)("notifications ルーター（実 DB）", () => {
       const recent = await insert(user, { kind: "group_removed", groupId, createdAt: at(9) })
       expect(await list(user)).toEqual({
         notices: [
-          { id: recent.id, kind: "group_removed", groupId, createdAt: at(9), readAt: null, isDone: false },
-          { id: old.id, kind: "passkey_added", groupId: null, createdAt: at(1), readAt: at(5), isDone: false },
+          { id: recent.id, kind: "group_removed", groupId, itemCount: null, createdAt: at(9), readAt: null, isDone: false },
+          { id: old.id, kind: "passkey_added", groupId: null, itemCount: null, createdAt: at(1), readAt: at(5), isDone: false },
         ],
         unreadCount: 1,
       })
+    })
+
+    it("外部のエージェントの操作の件数を返す", async () => {
+      const user = await fixture.user()
+      await insert(user, { kind: "mcp_items_added", itemCount: 12 })
+      expect((await list(user)).notices).toMatchObject([{ kind: "mcp_items_added", groupId: null, itemCount: 12 }])
     })
 
     it("50 件まで返し、件数は一覧に入らない古いものも数える", async () => {

@@ -450,7 +450,69 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
         })
         expect(result.isError).toBeFalsy()
       }
-      expect(await notices.of(me.userId)).toMatchObject([{ kind: "mcp_items_deleted", groupId: "", readAt: null }])
+      const rows = await notices.of(me.userId)
+      expect(rows).toMatchObject([{ kind: "mcp_items_deleted", groupId: "", itemCount: 3, readAt: null }])
+      expect(JSON.stringify(rows)).not.toMatch(/卵|牛乳|豆乳/)
+    })
+
+    /** 商品を選んで、進行中のリストを作る */
+    async function listed(me: Person, itemIds: string[]) {
+      const { structuredContent } = await call(me, "create_shopping_list", {
+        request_id: request(),
+        name: "西友",
+        item_ids: itemIds,
+      })
+      const listId = structuredContent.list_id as string
+      expect(structuredContent).toMatchObject({ written_count: itemIds.length })
+      await db.delete(schema.notifications).where(eq(schema.notifications.userId, me.userId))
+      return listId
+    }
+
+    // Scenario: 進行中のリストに入っている商品は消せない
+    it("進行中のリストに入っている卵と、入っていない牛乳を一緒に消そうとしても、2 件とも残り、お知らせもできない", async () => {
+      const me = await connected(ALL)
+      const [egg, milk] = [await addItem(me, "卵"), await addItem(me, "牛乳")]
+      await listed(me, [egg])
+      const before = await snapshot(me.userId)
+      const result = await call(me, "delete_items", {
+        request_id: request(),
+        items: [
+          { id: egg, name: "卵" },
+          { id: milk, name: "牛乳" },
+        ],
+      })
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "in_active_list" }, in_active_list_ids: [egg] },
+      })
+      expect(await snapshot(me.userId)).toBe(before)
+      expect(await notices.of(me.userId)).toEqual([])
+    })
+
+    // Scenario: 買い終えたリストの商品は消せる
+    it.each<[string, Partial<typeof schema.shoppingLists.$inferInsert>]>([
+      ["買い終えた", { status: "completed", purchasedAt: new Date() }],
+      ["消した", { deletedAt: new Date() }],
+    ])("%sリストにだけある商品は消せる", async (_, values) => {
+      const me = await connected(ALL)
+      const egg = await addItem(me, "卵")
+      const listId = await listed(me, [egg])
+      await db.update(schema.shoppingLists).set(values).where(eq(schema.shoppingLists.id, listId))
+      const result = await call(me, "delete_items", { request_id: request(), items: [{ id: egg, name: "卵" }] })
+      expect(result.isError).toBeFalsy()
+      expect(await remainingOf(me.userId)).toEqual([])
+    })
+
+    it("ほかの人とグループの進行中のリストに同じ名前の商品があっても、消せる", async () => {
+      const [me, other] = [await connected(ALL), await connected(ALL)]
+      await listed(other, [await addItem(other, "卵")])
+      const group = await fixture.group(me.userId)
+      const listId = await listed(me, [await addItem(me, "卵")])
+      await db.update(schema.shoppingLists).set({ groupId: group }).where(eq(schema.shoppingLists.id, listId))
+      const egg = await addItem(me, "卵")
+      const result = await call(me, "delete_items", { request_id: request(), items: [{ id: egg, name: "卵" }] })
+      expect(result.isError).toBeFalsy()
+      expect(await remainingOf(me.userId)).not.toContain(egg)
     })
 
     it.each([[["read"]], [["read", "write"]]])("%j のトークンでは、一覧に出ず、呼んでも消えない", async (scopes) => {
@@ -464,6 +526,82 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp の書く道具（実 DB）", () => {
       expect((await response.json()).error).toEqual({ code: -32602, message: "Invalid params" })
       expect(await remainingOf(me.userId)).toEqual([egg])
       expect(await notices.of(me.userId)).toEqual([])
+    })
+  })
+
+  describe("書いたことのお知らせ（#433）", () => {
+    const countsOf = async (userId: string) =>
+      Object.fromEntries((await notices.of(userId)).map(({ kind, itemCount }) => [kind, itemCount]))
+
+    // Scenario: 操作の種類ごとに別の行になる
+    it("追加・変更・リストの作成を、種類ごとの行に、件数だけを付けて残す", async () => {
+      const me = await connected()
+      const ids = [await addItem(me, "卵"), await addItem(me, "牛乳"), await addItem(me, "豆乳")]
+      await call(me, "add_items", { request_id: request(), items: [{ name: "バナナ" }] })
+      await call(me, "update_item", { request_id: request(), id: ids[0], quantity: 5 })
+      await call(me, "create_shopping_list", { request_id: request(), name: "西友", item_ids: ids })
+      const rows = await notices.of(me.userId)
+      expect(rows).toHaveLength(3)
+      expect(await countsOf(me.userId)).toEqual({ mcp_items_added: 1, mcp_items_updated: 1, mcp_list_created: 1 })
+      expect(JSON.stringify(rows)).not.toMatch(/卵|牛乳|豆乳|バナナ|西友/)
+    })
+
+    // Scenario: 追加の件数がまとまる
+    it("見ない間に 10 件と 2 件を追加すると、1 行で 12 件になる", async () => {
+      const me = await connected()
+      for (const count of [10, 2]) {
+        const items = Array.from({ length: count }, (_, i) => ({ name: `商品${i}` }))
+        expect((await call(me, "add_items", { request_id: request(), items })).isError).toBeFalsy()
+      }
+      expect(await notices.of(me.userId)).toMatchObject([{ kind: "mcp_items_added", itemCount: 12, readAt: null }])
+    })
+
+    // Scenario: 見ただけと断られた入力では残らない
+    it("一覧を取ったときと、使えない商品のリストの作成を断ったときは残さない", async () => {
+      const me = await connected()
+      const egg = await addItem(me, "卵")
+      expect((await call(me, "list_items", {})).isError).toBeFalsy()
+      const refused = await call(me, "create_shopping_list", {
+        request_id: request(),
+        name: "西友",
+        item_ids: [egg, crypto.randomUUID()],
+      })
+      expect(refused.isError).toBe(true)
+      expect(await notices.of(me.userId)).toEqual([])
+    })
+
+    // Scenario: 呼び直しで件数は増えない
+    it("済んだ追加・変更・リストの作成を呼び直しても、行も件数も日時も変わらない", async () => {
+      const me = await connected()
+      const egg = await addItem(me, "卵")
+      const calls = [
+        ["add_items", { request_id: request(), items: [{ name: "バナナ" }, { name: "牛乳" }] }],
+        ["update_item", { request_id: request(), id: egg, quantity: 5 }],
+        ["create_shopping_list", { request_id: request(), name: "西友", item_ids: [egg] }],
+      ] as const
+      for (const [tool, args] of calls) await call(me, tool, args)
+      const before = await notices.of(me.userId)
+      expect(before).toHaveLength(3)
+      for (const [tool, args] of calls) expect((await call(me, tool, args)).isError).toBeFalsy()
+      expect(await notices.of(me.userId)).toEqual(before)
+    })
+
+    // Scenario: 残せなければ書かない
+    it("お知らせを残せなければ、商品は増えず、呼び直しを案内する。呼び直すと書ける", async () => {
+      const me = await connected()
+      const notice = await import("@/modules/notifications/infrastructure/runWithNotices")
+      const failing = vi.spyOn(notice, "runWithNotices").mockRejectedValueOnce(new Error("notifications"))
+      const args = { request_id: request(), items: [{ name: "卵" }] }
+      const first = await call(me, "add_items", args)
+      expect(failing).toHaveBeenCalledTimes(1)
+      expect(first).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "interrupted", message: expect.stringContaining("同じ request_id") } },
+      })
+      expect(await itemsOf(me.userId)).toEqual([])
+      expect(await notices.of(me.userId)).toEqual([])
+      expect((await call(me, "add_items", args)).isError).toBeFalsy()
+      expect(await itemsOf(me.userId)).toHaveLength(1)
     })
   })
 

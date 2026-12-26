@@ -41,17 +41,19 @@ describe("通知の文", () => {
     expect(notificationFor(body("group")).options.icon).toBe(icon)
   })
 
-  it.each([
+  it.each<[category: string, title: string, renotify?: boolean]>([
     ["join_request", "グループへの参加の申し込みが届いています"],
     ["rekey_request", "グループの鍵の渡し直しを頼まれています"],
     ["invite", "グループへの招待が届いています"],
     ["group", "グループについてのお知らせがあります"],
     // Scenario: 安全のお知らせは中身を書かない
-    ["safety", "アカウントについての大事なお知らせがあります"],
-  ])("区分 %s の文と、置き換えの印", (category, title) => {
+    ["safety", "アカウントについての大事なお知らせがあります", true],
+    // Scenario: 追加がすぐ届く（文の分）
+    ["agent", "外部のエージェントが買い物メモに書き込みました", true],
+  ])("区分 %s の文と、置き換えるときに鳴らし直すか", (category, title, renotify = false) => {
     expect(notificationFor(body(category))).toEqual({
       title,
-      options: { icon: expect.any(String), tag: category, renotify: category === "safety" },
+      options: { icon: expect.any(String), tag: category, renotify },
     })
   })
 

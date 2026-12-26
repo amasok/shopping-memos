@@ -27,6 +27,9 @@ it("どの種類も、決まった区分で送る", () => {
     deletion_postponed: "safety",
     mcp_token_created: "safety",
     mcp_token_revoked: "safety",
+    mcp_items_added: "agent",
+    mcp_items_updated: "agent",
+    mcp_list_created: "agent",
     mcp_items_deleted: "safety",
   })
 })
