@@ -145,9 +145,29 @@ export async function discardFailedOperation(db: ShoppingMemosDB, opId: string):
       }
     }
 
-    await deleteMeta(db, "cursor")
-    // 動いている pull（ほかのタブも）が古いカーソルを書き戻さないよう、印を変える
-    await setMeta(db, "cursorEpoch", crypto.randomUUID())
+    await restartPull(db)
     return true
+  })
+}
+
+/** 次の pull を最初から取らせる。動いている pull（ほかのタブも）が古いカーソルを書き戻さないよう、印も変える */
+async function restartPull(db: ShoppingMemosDB): Promise<void> {
+  await deleteMeta(db, "cursor")
+  await setMeta(db, "cursorEpoch", crypto.randomUUID())
+}
+
+/**
+ * キューの変更を、状態によらず全部捨てる（#345）。作成の変更の行（リストなら、その商品も）は端末からも消し、
+ * ほかの行は次の pull でサーバーの値に戻す。作り直しの写し（keyStore）には触れない
+ */
+export async function discardAllOperations(db: ShoppingMemosDB): Promise<void> {
+  await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems, db.meta], async () => {
+    const created = (await db.syncQueue.toArray()).filter((op) => op.type === "create")
+    for (const { entity, entityId } of created) {
+      await db.table(TABLE_OF[entity]).delete(entityId)
+      if (entity === "list") await db.listItems.where("listId").equals(entityId).delete()
+    }
+    await db.syncQueue.clear()
+    await restartPull(db)
   })
 }

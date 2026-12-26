@@ -349,7 +349,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!id) return
     // その人が入り直していたら（ほかのタブでも）、消さない。知らせを出している間の verifiedAt は 0（#354）
     const abortIf = () => loggingOut.current || sessionIdRef.current === id || isVerifiedAfter(id, 0)
-    await enqueue(() => cleanupUserDevice(id, { abortIf }))
+    await enqueue(() => cleanupUserDevice(id, { abortIf, discardUnsent: true }))
     setExpiredId(null)
   }, [expiredId, enqueue])
 

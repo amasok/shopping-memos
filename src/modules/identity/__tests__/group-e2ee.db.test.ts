@@ -219,6 +219,31 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
       expect(await findPlaintextRows(db, b.userId, 10)).toEqual([])
     })
 
+    it("受け取る人が決まった後の持ち主で比べて、持ち主の違うタグとの結び付きだけを外す（#330）", async () => {
+      const link = (rows: { ofA: Rows; ofB: Rows }) =>
+        db.insert(schema.itemTags).values([
+          { itemId: rows.ofA.item, tagId: rows.ofB.tag },
+          { itemId: rows.ofB.item, tagId: rows.ofA.tag },
+        ])
+      const tagIdsOf = async (itemId: string) =>
+        (await db.select().from(schema.itemTags).where(eq(schema.itemTags.itemId, itemId))).map((row) => row.tagId).sort()
+
+      const split = await groupWithRows()
+      await encrypted.openApp(split.b, split.key)
+      await link(split)
+      await caller(split.a.userId).deleteGroup({ id: split.groupId })
+      expect(await tagIdsOf(split.ofA.item)).toEqual([split.ofA.tag])
+      expect(await tagIdsOf(split.ofB.item)).toEqual([split.ofB.tag])
+
+      // B の行もオーナーのものになるので、どの結び付きも残る
+      const merged = await groupWithRows()
+      await link(merged)
+      await caller(merged.a.userId).deleteGroup({ id: merged.groupId })
+      const both = [merged.ofA.tag, merged.ofB.tag].sort()
+      expect(await tagIdsOf(merged.ofA.item)).toEqual(both)
+      expect(await tagIdsOf(merged.ofB.item)).toEqual(both)
+    })
+
     it("消えたグループの行の名前を変えると、個人の鍵の値になる", async () => {
       const { groupId, a, ofA } = await groupWithRows()
       await caller(a.userId).deleteGroup({ id: groupId })

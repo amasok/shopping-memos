@@ -781,6 +781,28 @@ describe("セッション切れ（セッションがないと確かめたとき�
     expect(deletedCaches).toHaveLength(3)
   })
 
+  it("作り直しの写しがあっても、消すを押すと未送信の変更は消え、入り直しても送られない。写しは残る（#345）", async () => {
+    await getUserDb(A).tags.add({ id: "t1", name: "食品", createdAt: new Date(), updatedAt: new Date() } as never)
+    await saveResetCopy(getUserDb(A), A, await newValueKey(1))
+    await getUserDb(A).syncQueue.add(op("q1"))
+    storeKnown(A)
+    const { unmount } = renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
+
+    await act(async () => screen.getByText("discard-expired").click())
+    await waitFor(() => expect(outcomes).toEqual(["discard:ok"]))
+    expect(screen.getByTestId("expired")).toHaveTextContent("none")
+    expect(knownId()).toBeNull()
+    unmount()
+
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    renderProbe()
+    await waitFor(() => expect(knownId()).toBe(A))
+    await settle()
+    expect(await getUserDb(A).syncQueue.count()).toBe(0)
+    expect(await readResetCopyView(A)).toMatchObject({ rowCount: 1 })
+  })
+
   it("同じユーザーで再ログインすると知らせが消え、残っていた変更を残す（同期が送る）", async () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     storeKnown(A)
