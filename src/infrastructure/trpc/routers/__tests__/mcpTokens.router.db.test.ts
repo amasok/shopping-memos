@@ -114,6 +114,13 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
       for (const secret of prepared.secrets) expect(JSON.stringify([rows, raw, result])).not.toContain(secret)
     })
 
+    it("「追加と変更」を付けたトークンも発行できる", async () => {
+      const userId = await newUser()
+      const { input } = await inputFor(userId)
+      await caller(userId).issue({ ...input, scopes: ["read", "write"] })
+      expect(await rowsOf(userId)).toMatchObject([{ scopes: ["read", "write"] }])
+    })
+
     it("ログインできるだけの人は発行できない", async () => {
       const userId = await newUser()
       const { input } = await inputFor(userId)
@@ -156,7 +163,9 @@ describe.skipIf(!TEST_DB_URL)("mcpTokens ルーター（実 DB）", () => {
       const { prepared, input } = await inputFor(userId)
       for (const extra of [
         { token: prepared.token },
-        { scopes: ["read", "write"] },
+        { scopes: ["write"] },
+        { scopes: ["read", "write", "write"] },
+        { scopes: ["read", "delete"] },
         { scopes: ["delete"] },
         { scopes: [] },
         { days: 365 },
