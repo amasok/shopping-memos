@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月26日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月27日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
