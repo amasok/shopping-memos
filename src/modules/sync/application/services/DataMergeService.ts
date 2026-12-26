@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import { DepartedUserError, describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
@@ -24,7 +24,8 @@ import {
   assertGroupClientVersion,
   rejectEncryptedColumns,
 } from "../e2eeRules"
-import { MergeTimedOutError } from "../errors"
+import { MergeTimedOutError, SyncWriteTimedOutError } from "../errors"
+import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "../../infrastructure/syncWriteWindow"
 import { CREATED_FIELDS } from "../pushPatches"
 import {
   items,
@@ -72,21 +73,6 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 type SavepointResult = { ok: true } | { ok: false; error: DbErrorKind }
 
-/**
- * 取り込みの時間の上限（#404）。sync.pull は 60 秒より前に始まった書き込みを確定済みと見なすので、それを超えて確定させない。
- * 確かめてから COMMIT が届くまでに止まっても、idleMs で接続ごと取り消され、合わせて 60 秒より短い
- */
-export interface MergeTimeLimits {
-  /** トランザクションが始まってから、確定してよい長さ */
-  totalMs: number
-  /** 1 つの SQL の長さ */
-  statementMs: number
-  /** 次の SQL を待つ長さ */
-  idleMs: number
-}
-
-const MERGE_TIME_LIMITS: MergeTimeLimits = { totalMs: 45_000, statementMs: 30_000, idleMs: 10_000 }
-
 /** statement_timeout で SQL が止められた（query_canceled） */
 const isStatementTimeout = (error: unknown) => describeDbError(error).code === "57014"
 
@@ -122,23 +108,7 @@ function logMergeFailure(label: string, error: DbErrorKind) {
  */
 export class DataMergeService {
   /** @param limits 時間の上限（テストで差し込む） */
-  constructor(private readonly limits: MergeTimeLimits = MERGE_TIME_LIMITS) {}
-
-  /** 1 つの SQL と、次の SQL を待つ長さの上限を、このトランザクションだけに付ける */
-  private async setTimeouts(tx: Tx): Promise<void> {
-    const { statementMs, idleMs } = this.limits
-    await tx.execute(
-      sql`SELECT set_config('statement_timeout', ${`${statementMs}ms`}, true), set_config('idle_in_transaction_session_timeout', ${`${idleMs}ms`}, true)`
-    )
-  }
-
-  /** 始まってから上限を超えていたら投げる（now() はトランザクションの開始時刻で、行の updated_at と同じ） */
-  private async assertWithinTime(tx: Tx): Promise<void> {
-    const [row] = await tx.execute<{ elapsedMs: number }>(
-      sql`SELECT (extract(epoch FROM clock_timestamp() - now()) * 1000)::float8 AS "elapsedMs"`
-    )
-    if (!(row.elapsedMs <= this.limits.totalMs)) throw new MergeTimedOutError()
-  }
+  constructor(private readonly limits: SyncWriteLimits = SYNC_WRITE_LIMITS) {}
 
   /**
    * ローカルデータをサーバーにマージ
@@ -324,8 +294,7 @@ export class DataMergeService {
 
     // トランザクションでまとめて実行
     try {
-      await db.transaction(async (tx) => {
-        await this.setTimeouts(tx)
+      await db.transaction((tx) => withinSyncWriteWindow(tx, async () => {
         // 同じ利用者の書き込みと移行済みの判定を順に並べる（sync.push と同じ）
         keySet = await lockKeySetForWrite(tx, userId)
         assertClientVersion(keySet, protocolVersion)
@@ -604,10 +573,7 @@ export class DataMergeService {
             recordFailure({ entity: "history", index }, `履歴のマージに失敗`)
           }
         }
-
-        // 確定の直前に確かめる。この後に SQL を足さない（#404）
-        await this.assertWithinTime(tx)
-      })
+      }, this.limits))
 
       return {
         success: errors.length === 0,
@@ -621,10 +587,10 @@ export class DataMergeService {
       }
     } catch (error) {
       if (error instanceof ClientTooOldError || error instanceof DepartedUserError) throw error
-      if (error instanceof MergeTimedOutError || isStatementTimeout(error)) {
+      if (error instanceof SyncWriteTimedOutError || isStatementTimeout(error)) {
         const count = Object.values(data).reduce((sum, records) => sum + records.length, 0)
         console.error(`[DataMerge] 時間の上限を超えたので取り消した (${count} 件)`)
-        throw error instanceof MergeTimedOutError ? error : new MergeTimedOutError()
+        throw new MergeTimedOutError()
       }
       // トランザクションごとロールバックされ、何も取り込まれていない
       return {
