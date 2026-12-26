@@ -119,6 +119,25 @@ describe("QR コードの読み取り（#300）", () => {
   })
 })
 
+describe("参加のシートの招待コード", () => {
+  it("最初は畳んであり、押すと開く。開き直すとまた畳んである", async () => {
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-join-button"))
+    const toggle = await screen.findByRole("button", { name: "招待コードをお持ちの方" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByTestId("group-join-code-input")).not.toBeVisible()
+    expect(screen.getByRole("button", { name: "QR コードを読み取る" })).toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId("group-join-code-input")).toBeVisible()
+
+    fireEvent.click(screen.getByTestId("bottom-sheet-close"))
+    fireEvent.click(screen.getByTestId("group-join-button"))
+    expect(await screen.findByTestId("group-join-code-input")).not.toBeVisible()
+  })
+})
+
 describe("グループの一覧の書き込みの失敗（#259）", () => {
   it("グループの作成に失敗するとシートは開いたまま", async () => {
     renderPage()
@@ -147,7 +166,8 @@ describe("グループの一覧の書き込みの失敗（#259）", () => {
   it("グループへの参加の失敗はシートの中に出す", async () => {
     renderPage()
     fireEvent.click(screen.getByTestId("group-join-button"))
-    fireEvent.change(await screen.findByTestId("group-join-code-input"), { target: { value: "ABCDEF" } })
+    fireEvent.click(await screen.findByTestId("group-join-code-toggle"))
+    fireEvent.change(screen.getByTestId("group-join-code-input"), { target: { value: "ABCDEF" } })
     fireEvent.click(screen.getByTestId("group-join-submit"))
 
     expect(await screen.findByTestId("group-join-error")).toHaveTextContent("招待コードが無効です")

@@ -61,6 +61,7 @@ test.describe("招待システム (G-6〜G-11)", () => {
     await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
 
     // 招待コードを入力
+    await page.getByTestId("group-join-code-toggle").click()
     await page.getByTestId("group-join-code-input").fill("G7JOIN")
 
     // 参加
@@ -135,6 +136,7 @@ test.describe("招待システム (G-6〜G-11)", () => {
     await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
 
     // 無効なコードを入力
+    await page.getByTestId("group-join-code-toggle").click()
     await page.getByTestId("group-join-code-input").fill("XXXXXX")
 
     // 参加
@@ -170,6 +172,7 @@ test.describe("招待システム (G-6〜G-11)", () => {
     await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
 
     // 招待コードを入力
+    await page.getByTestId("group-join-code-toggle").click()
     await page.getByTestId("group-join-code-input").fill("G11STP")
 
     // 参加
@@ -249,6 +252,7 @@ test.describe("招待コードの有効期限 (#67)", () => {
 
       await page.getByTestId("group-join-button").click()
       await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
+      await page.getByTestId("group-join-code-toggle").click()
       await page.getByTestId("group-join-code-input").fill(inviteCode)
       await page.getByTestId("group-join-submit").click()
 
