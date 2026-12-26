@@ -211,6 +211,27 @@ describe.skipIf(!TEST_DB_URL)("セッションと認証の route（実 DB）", (
     expect(Math.round((row.expiresAt.getTime() - Date.now()) / day)).toBe(30)
   })
 
+  // Scenario: 同期しない人も、セッションが延びると最後に使った日時が進む
+  it("セッションが延びると最後に使った日時が進み、その後にセッションの行が消えても残る", async () => {
+    const t = setup()
+    const { cookie, userId } = await t.login()
+    const day = 24 * 60 * 60 * 1000
+    const old = new Date(Date.now() - 2 * day)
+    const lastSeen = async () =>
+      (await db.select({ at: schema.users.lastSeenAt }).from(schema.users).where(drizzle.eq(schema.users.id, userId)))[0].at
+    const sessions = drizzle.eq(schema.authSessions.userId, userId)
+    await db.update(schema.users).set({ lastSeenAt: old }).where(drizzle.eq(schema.users.id, userId))
+
+    // 延ばす時期でなければ書かない
+    expect((await t.contextWith(cookie)).userId).toBe(userId)
+    expect(await lastSeen()).toEqual(old)
+
+    await db.update(schema.authSessions).set({ expiresAt: new Date(Date.now() + 28 * day), updatedAt: old }).where(sessions)
+    expect((await t.contextWith(cookie)).userId).toBe(userId)
+    await db.delete(schema.authSessions).where(sessions)
+    expect(Date.now() - (await lastSeen()).getTime()).toBeLessThan(day / 24)
+  })
+
   it("セッションの取得は rate limit をかけない（IP のヘッダがない画面のリクエストが共有の枠を使い切らない）", async () => {
     const t = setup()
     const { cookie } = await t.login()

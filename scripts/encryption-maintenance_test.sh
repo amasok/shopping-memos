@@ -165,4 +165,55 @@ for bad in 0 1001 abc; do
   [ "$code" -eq 2 ] || fail "LIMIT=$bad で止まらない"
 done
 
+# --- dormant-notify・dormant-purge（#299 の段階 6）
+dormant_status() { echo "200 {\"action\":\"status\",\"emailHashMissing\":0,\"columns\":[],\"dormant\":{\"enabled\":true,\"purgeable\":$1}}"; }
+
+# 続きがあっても 1 回しか呼ばない。既定の人数は 20
+reset '200 {"action":"dormant-notify","enabled":true,"processed":20,"failed":0,"more":true}'
+run "https://example.com" dormant-notify
+[ "$code" -eq 0 ] || fail "dormant-notify が失敗: $out"
+[ "$(calls)" = "1" ] || fail "dormant-notify を繰り返した: $(calls)"
+grep -qx '{"action":"dormant-notify","limit":20}' "$tmp/data.log" || fail "dormant-notify の本文が違う: $(cat "$tmp/data.log")"
+echo "$out" | grep -q "済んだ人数 20 / 失敗 0" || fail "dormant-notify の人数が出ていない: $out"
+echo "$out" | grep -q "まだ見ていない人がいます" || fail "続きがあることが出ていない: $out"
+
+# 失敗した人がいる・期限の設定がないときは、終了コードで分かる
+reset '200 {"action":"dormant-notify","enabled":true,"processed":1,"failed":2,"more":false}'
+run "https://example.com" dormant-notify
+[ "$code" -eq 1 ] || fail "失敗した人がいるのに成功になった"
+reset '200 {"action":"dormant-notify","enabled":false,"processed":0,"failed":0,"more":false}'
+run "https://example.com" dormant-notify
+[ "$code" -eq 1 ] || fail "期限の設定がないのに成功になった"
+echo "$out" | grep -q "DORMANT_PERSONAL_DATA_DAYS" || fail "期限の設定がないことが出ていない: $out"
+
+# dormant-purge は、確かめた人数がなければ API を呼ばない
+for bad in "" 0 abc -1 "1 2"; do
+  reset "$(dormant_status 1)"
+  CONFIRM_PURGEABLE="$bad" run "https://example.com" dormant-purge
+  [ "$code" -eq 2 ] || fail "CONFIRM_PURGEABLE='$bad' で止まらない"
+  [ "$(calls)" = "0" ] || fail "CONFIRM_PURGEABLE='$bad' で API を呼んだ"
+done
+# 確かめた人数と違えば、消さない
+reset "$(dormant_status 3)" '200 {"action":"dormant-purge","enabled":true,"processed":3,"failed":0,"more":false}'
+CONFIRM_PURGEABLE=2 run "https://example.com" dormant-purge
+[ "$code" -eq 1 ] || fail "人数が違うのに止まらない"
+[ "$(calls)" = "1" ] || fail "人数が違うのに dormant-purge を呼んだ"
+grep -q "dormant-purge" "$tmp/data.log" && fail "人数が違うのに dormant-purge を送った"
+# status に人数がなければ（古いデプロイ）、消さない
+reset '200 {"action":"status","emailHashMissing":0,"columns":[]}' '200 {}'
+CONFIRM_PURGEABLE=1 run "https://example.com" dormant-purge
+[ "$code" -eq 1 ] && [ "$(calls)" = "1" ] || fail "人数が読めないのに dormant-purge を呼んだ"
+# 合っていれば、1 回だけ消す
+reset "$(dormant_status 3)" '200 {"action":"dormant-purge","enabled":true,"processed":1,"failed":0,"more":true}'
+CONFIRM_PURGEABLE=3 LIMIT=1 run "https://example.com" dormant-purge
+[ "$code" -eq 0 ] || fail "dormant-purge が失敗: $out"
+[ "$(calls)" = "2" ] || fail "dormant-purge を呼んだ回数が違う: $(calls)"
+[ "$(sed -n 2p "$tmp/data.log")" = '{"action":"dormant-purge","limit":1}' ] || fail "dormant-purge の本文が違う"
+
+for bad in 0 101; do
+  reset '200 {}'
+  LIMIT="$bad" run "https://example.com" dormant-notify
+  [ "$code" -eq 2 ] || fail "dormant-notify の LIMIT=$bad で止まらない"
+done
+
 echo "encryption-maintenance_test.sh: OK"

@@ -2,12 +2,16 @@
 # 列の暗号化の書き戻し（#297 の design D6）を、保守用の API で残りが 0 になるまで流す。
 #
 # 使い方（トークンは引数で渡さない。シェルの履歴やプロセスの一覧に残さないため）:
-#   bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status>   # 端末から貼り付ける（画面には出ない）
+#   bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status|dormant-notify|dormant-purge>   # 端末から貼り付ける（画面には出ない）
 #   pbpaste | bash scripts/encryption-maintenance.sh https://example.com status
 #
 # - <base-url> は https:// だけ（http://localhost・http://127.0.0.1 は除く）。トークンを平文の通信で送らないため
 # - トークン（MAINTENANCE_TOKEN）は標準入力から読み、curl には -K -（設定を標準入力から読む）で渡す
-# - 1 回に書く件数は環境変数 LIMIT（既定 200、1〜1000）
+# - 1 回に書く件数は環境変数 LIMIT（既定 200、1〜1000）。dormant-* では人数（既定 20、1〜100）
+# - dormant-notify・dormant-purge（#299 の段階 6。来なくなった利用者の、暗号化されていない個人のデータを知らせる・消す）は、
+#   1 回だけ呼んで結果を出す。続きがあっても繰り返さない
+# - dormant-purge は消したら戻せないので、status で確かめた消せる人数（dormant.purgeable）を環境変数 CONFIRM_PURGEABLE に
+#   入れる。流すときの人数と違えば、消さずに止める
 # - encrypt の前に status を見て、email_hash が NULL のユーザーが残っていれば止める（段階 4 の migration の前の DB。
 #   email-hash は段階 4 で外したので、リリース A のコードで流すか DB を作り直す）
 # - 1 回の呼び出しで何も進まなければ止め、残りと飛ばした件数を出す
@@ -17,7 +21,7 @@
 set -euo pipefail
 
 usage() {
-  echo "使い方: bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status>（トークンは標準入力）" >&2
+  echo "使い方: bash scripts/encryption-maintenance.sh <base-url> <encrypt|rekey|status|dormant-notify|dormant-purge>（トークンは標準入力）" >&2
   exit 2
 }
 
@@ -25,7 +29,7 @@ usage() {
 base="${1%/}"
 action="$2"
 case "$action" in
-  encrypt | rekey | status) ;;
+  encrypt | rekey | status | dormant-notify | dormant-purge) ;;
   *) usage ;;
 esac
 
@@ -35,9 +39,21 @@ if [[ ! "$base" =~ ^https://[^/[:space:]]+(/[^[:space:]]*)?$ ]] &&
   exit 2
 fi
 
-limit="${LIMIT:-200}"
-if [[ ! "$limit" =~ ^[1-9][0-9]*$ ]] || [ "$limit" -gt 1000 ]; then
-  echo "encryption-maintenance.sh: LIMIT は 1〜1000 の整数にしてください" >&2
+default_limit=200
+max_limit=1000
+if [[ "$action" = dormant-* ]]; then
+  default_limit=20
+  max_limit=100
+fi
+limit="${LIMIT:-$default_limit}"
+if [[ ! "$limit" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$limit" -gt "$max_limit" ]; then
+  echo "encryption-maintenance.sh: LIMIT は 1〜${max_limit} の整数にしてください" >&2
+  exit 2
+fi
+
+confirm="${CONFIRM_PURGEABLE:-}"
+if [ "$action" = "dormant-purge" ] && [[ ! "$confirm" =~ ^[1-9][0-9]*$ ]]; then
+  echo "encryption-maintenance.sh: dormant-purge は消したら戻せません。先に status で dormant.purgeable を確かめ、その人数（1 以上）を CONFIRM_PURGEABLE に入れてください" >&2
   exit 2
 fi
 
@@ -117,8 +133,36 @@ if [ "$action" = "encrypt" ]; then
   fi
 fi
 
-total=0
+# 変数に入れてから渡す（macOS の bash 3.2 は、二重引用符の中の $(...) の {a,b} を 2 つの語に広げる）
 payload="{\"action\":\"${action}\",\"limit\":${limit}}"
+
+if [[ "$action" = dormant-* ]]; then
+  if [ "$action" = "dormant-purge" ]; then
+    check_status "$(call '{"action":"status"}')"
+    purgeable="$(json_field dormant.purgeable)"
+    if [ "$purgeable" != "$confirm" ]; then
+      echo "encryption-maintenance.sh: 消せる人数が違うので、消さずに止めます（今 ${purgeable:-?} 人、CONFIRM_PURGEABLE は ${confirm} 人）。status で確かめ直してください" >&2
+      exit 1
+    fi
+  fi
+  check_status "$(call "$payload")"
+  if [ "$(json_field enabled)" != "true" ]; then
+    echo "encryption-maintenance.sh: 何もしませんでした。DORMANT_PERSONAL_DATA_DAYS か DORMANT_PURGE_START が未設定か、正しくありません" >&2
+    exit 1
+  fi
+  failed="$(json_field failed)"
+  echo "${action}: 済んだ人数 $(json_field processed) / 失敗 ${failed}"
+  if [ "$(json_field more)" = "true" ]; then
+    echo "${action}: まだ見ていない人がいます。status で確かめてから、もう一度流してください"
+  fi
+  if [ "$failed" != "0" ]; then
+    echo "encryption-maintenance.sh: 失敗した人がいます。サーバーのログを見て、もう一度流してください" >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+total=0
 for _ in $(seq 1 100000); do
   check_status "$(call "$payload")"
   processed="$(json_field processed)"

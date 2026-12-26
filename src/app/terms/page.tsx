@@ -1,15 +1,19 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
+import { dormantPurgeMessages } from "@/components/features/e2ee/messages"
 import { PageContainer } from "@/components/ui"
+import { dormantPurgeConfig } from "@/infrastructure/env/switches"
 
 export default function TermsOfServicePage() {
+  const dormantDays = dormantPurgeConfig()?.days
+  const dormant = dormantDays && dormantPurgeMessages(dormantDays)
   return (
     <AppLayout showBottomNav={false}>
       <Header title="利用規約" showBackButton backHref="/settings" />
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月9日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月26日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -35,6 +39,11 @@ export default function TermsOfServicePage() {
                 メールアドレスまたはパスキーでログインすることで、データの同期やグループ機能が
                 利用できます。ユーザーは、自身のアカウント情報の管理に責任を持ちます。
               </p>
+              {dormant && (
+                <p className="text-gray-700 leading-relaxed mt-3" data-testid="terms-dormant">
+                  {dormant.rule}。{dormant.notice}。{dormant.kept}。
+                </p>
+              )}
             </section>
 
             <section className="mb-8">

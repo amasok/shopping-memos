@@ -56,7 +56,7 @@ export const users = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
-    // 最後に使った日時（ログインと sync.pull。1 日に 1 回まで）。移行しない利用者のデータを期限で消すときの起点（#299 の段階 6）
+    // 最後に使った日時（ログインと、1 日に 1 回までの、セッションの延長・sync.pull・sync.push。断る古い版も含む）。移行しない利用者のデータを期限で消すときの起点（#299 の段階 6）
     lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("users_email_hash_idx").on(table.emailHash)]
@@ -623,6 +623,27 @@ export const e2eeKeyWraps = pgTable(
     uniqueIndex("e2ee_key_wraps_active_idx")
       .on(table.userId, table.kind, table.ref, table.target, table.targetVersion)
       .where(sql`${table.deletedAt} is null`),
+  ]
+)
+
+/**
+ * 移行しない利用者の個人のデータを、期限で消す前の知らせの記録（#299 の段階 6。design-dormant.md）。
+ * 送れたと確かめてから入れる。宛先は残さない
+ * - kind: 30d（30 日前）・7d（7 日前）
+ * - sentAt: 送り始めた時刻。これより後に使った・個人の行が変わったときは、送っていないものとして扱う
+ */
+export const dormantPurgeNotices = pgTable(
+  "dormant_purge_notices",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"30d" | "7d">().notNull(),
+    sentAt: timestamp("sent_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.kind] }),
+    check("dormant_purge_notices_kind_check", sql`${table.kind} in ('30d', '7d')`),
   ]
 )
 

@@ -237,6 +237,7 @@ sequenceDiagram
 | auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
 | notifications | お知らせ（受け取る人・種類・グループの ID・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけ。#376） |
 | push_subscriptions | プッシュ通知の送り先（端末ごと。セッションに結び付き、一緒に消える。受けた環境と同じ環境からだけ送る。#376） |
+| dormant_purge_notices | 来なくなった利用者の、暗号化されていない個人のデータを期限で消す前の知らせ（30 日前・7 日前）を送った時刻。使うと消える（#299 の段階 6） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）と merge が書く |
 
 - 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`group_email_invites.email`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）と、プッシュの送り先（`push_subscriptions.endpoint`・`p256dh`・`auth`。#376）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）

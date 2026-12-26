@@ -175,6 +175,7 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 - **groups / groupMembers / inviteLinks / inviteCodeAttempts**: グループ、メンバー、招待コード
 - **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
 - **groupQrInvites / groupEmailInvites / groupJoinRequests**: 暗号化したグループの招待と申し込み
+- **dormantPurgeNotices**: 来なくなった利用者の平文の個人のデータを、期限で消す前の知らせの記録
 - **notifications / pushSubscriptions**: お知らせ、プッシュ通知の送り先
 - **mcpTokens**: 外部のエージェントのトークンの証しと、個人の鍵の包み（トークンそのものは置かない）
 - **items / tags / itemTags**: アイテム、タグ、その多対多

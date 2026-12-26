@@ -1,4 +1,4 @@
-import { formatJstDateTime } from "@/lib/format"
+import { formatJstDateTime, formatJstMonthDay } from "@/lib/format"
 import type { EmailNotice } from "../EmailSender"
 import { buildContent, type EmailContent } from "./layout"
 
@@ -93,6 +93,14 @@ export function renderNoticeEmail(notice: EmailNotice): EmailContent {
         "お使いの端末に残ったデータは、その端末でアプリを開くと消えます。「ログインの有効期限が切れました」と出たら、「消す」を押してください。",
         "端末に残ったパスキーは使えません。端末の設定から消せます。",
       ])
+    case "dormant-purge": {
+      const date = formatJstMonthDay(notice.purgeAfter)
+      return buildContent(`ログインしないと、個人のデータが${date}に消えます`, [
+        `しばらくご利用がないため、暗号化されていない個人のリスト・商品・タグを、${date}以降に消します。消したデータは元に戻せません。`,
+        "残したいときは、それまでにアプリを開いてログインし、画面の案内にそって暗号化を済ませてください。",
+        "グループのデータとアカウントは消えません。",
+      ])
+    }
     case "mcp-token-created":
       return buildContent("外部のエージェントのトークンが発行されました", [
         "あなたのアカウントで、外部のエージェントが買い物メモを使うためのトークンが発行されました。このトークンを持つエージェントは、あなたの個人の商品を読めます。",

@@ -2,9 +2,17 @@ import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm"
 import { items, listItems, shoppingLists, tags } from "@/infrastructure/db/drizzle/schema"
 import { scopeCondition, type DbTransaction } from "@/infrastructure/db/ownership"
 import { parseE1Envelope } from "@/shared/schemas/e2ee"
-import { E2EE_ROW_TABLES, type E2eeRowTable } from "../domain/encryptedColumns"
+import { E2EE_COLUMNS, E2EE_ROW_TABLES, type E2eeRowTable } from "../domain/encryptedColumns"
 import type { PlaintextRow, ReencryptedRow } from "../domain/repositories/KeySetRepository"
-import { TABLES, scanPlaintext, valueColumns, writeReencrypted, type Reader, type ValueRow } from "./encryptedRows"
+import {
+  TABLES,
+  scanPlaintext,
+  scanRows,
+  valueColumns,
+  writeReencrypted,
+  type Reader,
+  type ValueRow,
+} from "./encryptedRows"
 
 /**
  * 利用者の「個人の行」の、暗号化する列の読み書き（#299。design-migration.md の「移行の対象」）
@@ -72,6 +80,72 @@ export async function reencryptPersonalRows(
     updated += await writeReencrypted(tx, table, locked, targets, isPlaintext)
   }
   return updated
+}
+
+/** 平文だけの個人の行の ID と、その中でいちばん後の updated_at */
+export interface PlaintextOnlyRows {
+  ids: Record<E2eeRowTable, string[]>
+  changedAt: Date
+}
+
+/** updated_at の文字列（encryptedRows の updatedAtText。UTC）をミリ秒まで読む */
+const parseUpdatedAt = (text: string) => new Date(`${text.slice(0, 23).replace(" ", "T")}Z`)
+
+/**
+ * 期限で消してよい個人の行（#299 の段階 6）を探す。なければ null。
+ * 暗号化した値を 1 つも失わないように、次は含めない
+ * - 平文の値と `e1.` の値が混ざった行（暗号化の途中で、変えた列だけが `e1.` になった行）
+ * - `e1.` の値のある商品が入ったリスト（リストを消すと、中の商品も消えるため）
+ * 復号できない値があれば例外になる（中身が分からないものを消さない）
+ */
+export async function findPlaintextOnlyRows(
+  executor: Reader,
+  userId: string,
+  { lock = false }: { lock?: boolean } = {}
+): Promise<PlaintextOnlyRows | null> {
+  const plain = {} as Record<E2eeRowTable, ValueRow[]>
+  const keptListItems = new Set<string>()
+  for (const table of E2EE_ROW_TABLES) {
+    plain[table] = []
+    for await (const rows of scanRows(executor, table, personalCondition(executor, table, userId), { lock })) {
+      for (const row of rows) {
+        const values = E2EE_COLUMNS[table].map((column) => row[column]).filter((value) => typeof value === "string")
+        if (values.every(isPlaintext)) plain[table].push(row)
+        else if (table === "list_items") keptListItems.add(row.id)
+      }
+    }
+  }
+  if (plain.shopping_lists.length > 0 && keptListItems.size > 0) {
+    const parents = await executor
+      .select({ id: listItems.id, listId: listItems.listId })
+      .from(listItems)
+      .where(personalCondition(executor, "list_items", userId))
+    const keptLists = new Set(parents.filter(({ id }) => keptListItems.has(id)).map(({ listId }) => listId))
+    plain.shopping_lists = plain.shopping_lists.filter(({ id }) => !keptLists.has(id))
+  }
+  let changedAt: Date | null = null
+  const ids = {} as Record<E2eeRowTable, string[]>
+  for (const table of E2EE_ROW_TABLES) {
+    ids[table] = plain[table].map(({ id }) => id)
+    for (const row of plain[table]) {
+      const updatedAt = parseUpdatedAt(row.updatedAt)
+      if (changedAt === null || updatedAt > changedAt) changedAt = updatedAt
+    }
+  }
+  return changedAt && { ids, changedAt }
+}
+
+/** 1 つの DELETE に渡す ID の数 */
+const DELETE_BATCH = 1000
+
+/** findPlaintextOnlyRows を lock で読んだ行を、物理的に消す（item_tags は、親の削除で消える） */
+export async function deletePlaintextOnlyRows(tx: DbTransaction, { ids }: PlaintextOnlyRows): Promise<void> {
+  // リストの商品を先に消す（リストの削除で消えるのは、もう消した行だけになる）
+  for (const table of [...E2EE_ROW_TABLES].reverse()) {
+    for (let start = 0; start < ids[table].length; start += DELETE_BATCH) {
+      await tx.delete(TABLES[table]).where(inArray(TABLES[table].id, ids[table].slice(start, start + DELETE_BATCH)))
+    }
+  }
 }
 
 /** 本人の個人の行を物理的に消す（item_tags とリストの商品は、親の削除で消える）。グループの行は消さない */
