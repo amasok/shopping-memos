@@ -4,17 +4,17 @@
 
 ## 段階 1: 設定と許可
 
-触るファイル: `schema.ts`・`migrations/`、`src/modules/identity/`、`DrizzleGroupInviteRepository.ts`・`GroupInviteService.ts`・`GroupQrService.ts`・`encryptedGroup.ts`、`accountDeletionExecution.ts`、`src/modules/notifications/`、`src/components/features/groups/`、`src/app/groups/[id]/page.tsx`
+触るファイル: `schema.ts`・`migrations/`、`src/infrastructure/trpc/routers/`、`src/modules/e2ee/`、`src/modules/identity/`、`DrizzleGroupInviteRepository.ts`・`GroupInviteService.ts`・`GroupQrService.ts`・`encryptedGroup.ts`、`accountDeletionExecution.ts`、`src/modules/notifications/`、`src/components/features/groups/`、`src/app/groups/[id]/page.tsx`
 
 - [ ] 1.1 列 3 つの migration（expand）と、使えるかを決める条件（「全員が許可するまで使えない」「許可していない人が入ると止まる」）
-- [ ] 1.2 `groupAgents` のルーターと、使えるかの変化を求める純粋関数（「1 人だけのグループはすぐ使える」「取り消すとすぐ止まり、許可し直すと再開する」「オフにすると許可を取り直す」「メンバーは設定を変えられない」「鍵を持つことを示せない人は許可できない」「暗号化の済んでいないグループではオンにできない」「まだの人の名前はオーナーだけに出る」）
+- [ ] 1.2 `groupAgents` のルーターと、使えるかの変化を求める純粋関数（「1 人だけのグループはすぐ使える」「取り消すとすぐ止まり、許可し直すと再開する」「オフにすると許可を取り直す」「メンバーは設定を変えられない」「鍵を持つことを示せない人は許可できない」「暗号化の済んでいないグループではオンにできない」「まだの人の名前はオーナーだけに出る」「送り直したオンの要求は何も変えない」）
 - [ ] 1.3 参加・退出・退会との組み合わせ（「参加し直した人の許可は残っていない」「参加する前に見せて、参加で許可になる」「見せた後にオンになったグループでは許可にならない」「許可していない人が抜けるとオフに戻る」「許可の途中で加わった人にも許可を求める」「引き継いでも設定は変わらない」「まだ許可していない人が引き継いでも許可できる」「メンバーが QR を読み直しても許可は変わらない」）
 - [ ] 1.4 お知らせの種類 3 つと「済み」の判断（「許可の求めが届き、許可すると済みになる」「使えるようになったことが 1 回だけ届く」「取り下げただけでは止まった知らせを出さない」）
-- [ ] 1.5 グループの画面・招待・QR・承認の画面の文（「渡るものを見てから許可する」）
+- [ ] 1.5 グループの画面・招待・QR・承認の画面の文（「渡るものを見てから許可する」「抜ける前に商品が残ることを知らせる」）
 
 ## 段階 2: 見る
 
-触るファイル: `src/shared/schemas/mcpTokens.ts`、`src/modules/mcp/`、`groupChain.ts`、`src/app/api/mcp/route.ts`、`src/components/features/settings/`
+触るファイル: `src/shared/schemas/mcpTokens.ts`、`src/modules/mcp/`、`groupChain.ts`、`src/modules/e2ee/domain/crypto/groupKey.ts`、`src/app/api/mcp/route.ts`・`endpoint.ts`、`src/components/features/settings/`
 
 - [ ] 2.1 `openChain` を移し、グループの鍵を開く処理と、`no-group-keys.test.ts` の例外を作る（「選んでいないグループと使えないグループの鍵は開かない」「前の鍵で書かれた商品も読める」「届いただけの鍵は開かない」）
 - [ ] 2.2 許可 `groups` と発行の画面（「今あるトークンではグループを使えない」「グループを付けないトークンには欄も出ない」「発行の前に弱くなる点を知らせる」）
