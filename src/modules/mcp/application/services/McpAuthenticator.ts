@@ -6,6 +6,8 @@ import {
   importAesKey,
   unwrapKeyBytes,
   type Bytes,
+  type DataKey,
+  type McpRequestKey,
   type ValueKey,
 } from "@/modules/e2ee/domain/crypto"
 import type { McpTokenRecord, McpTokenRepository } from "../../domain/repositories/McpTokenRepository"
@@ -50,12 +52,12 @@ export class McpSession {
    * 生のバイト列はすぐ 0 で埋める。work は、鍵を外の変数やキャッシュに残さない。
    * requestKey は、書く道具が request_id から ID を作る鍵
    */
-  async withDataKey<T>(work: (key: ValueKey, requestKey: CryptoKey) => Promise<T>): Promise<T> {
+  async withDataKey<T>(work: (key: ValueKey, requestKey: McpRequestKey) => Promise<T>): Promise<T> {
     const { id, userId, keyGeneration, sealedWrap } = this.record
     const kek = await deriveMcpKek(this.secret, id)
     const raw = await unwrapKeyBytes(kek, mcpWrapContext(userId, id, keyGeneration), this.openWrap(sealedWrap))
-    let key: CryptoKey
-    let requestKey: CryptoKey
+    let key: DataKey
+    let requestKey: McpRequestKey
     try {
       key = await importAesKey(raw)
       requestKey = await deriveMcpRequestKey(raw, id)

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { decryptValue, encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { decryptValue, encryptValue, type McpRequestKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import type { CountedNotice } from "@/modules/notifications/domain/notificationKinds"
 import type { SyncPushOperation, SyncPushOutput } from "@/shared/schemas/sync"
@@ -19,7 +19,7 @@ const id = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")
 const UNKNOWN_TAG = id(999)
 
 let key: ValueKey
-let requestKey: CryptoKey
+let requestKey: McpRequestKey
 let generation: number
 let migrated: boolean
 let items: McpTargetItem[]

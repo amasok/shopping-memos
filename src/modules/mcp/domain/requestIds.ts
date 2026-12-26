@@ -1,3 +1,5 @@
+import type { McpRequestKey } from "@/modules/e2ee/domain/crypto"
+
 /** キーの順をそろえる（書き方の違いで、別の要求にならないように） */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
@@ -17,7 +19,7 @@ export type RequestIds = (purpose: string, index?: number) => Promise<string>
  * @param input 検証を通した後の値
  */
 export function createRequestIds(
-  key: CryptoKey,
+  key: McpRequestKey,
   { tool, requestId, input }: { tool: string; requestId: string; input: unknown }
 ): RequestIds {
   return async (purpose, index = 0) => {

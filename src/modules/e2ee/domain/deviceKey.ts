@@ -1,3 +1,4 @@
+import type { DataKey, StoredAccountKey } from "./crypto"
 import type { KeyWrapSlot } from "./repositories/KeySetRepository"
 
 /**
@@ -23,9 +24,9 @@ export interface DeviceKey {
   generation: number
   method: UnlockMethod
   /** 個人のデータの鍵（取り出せない） */
-  dataKey: CryptoKey
+  dataKey: DataKey
   /** アカウントの鍵（取り出せる）。`persistent` のときだけ */
-  accountKey?: CryptoKey
+  accountKey?: StoredAccountKey
   lastUsedAt: number
 }
 

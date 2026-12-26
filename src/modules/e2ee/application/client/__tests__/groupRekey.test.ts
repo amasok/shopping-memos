@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
 import { serverError } from "@/test/trpcErrors"
-import { generateGroupKey, sealGroupKey, type GroupKey } from "../../../domain/crypto"
+import { generateGroupKey, sealGroupKey, type GroupKey, type ValueKey } from "../../../domain/crypto"
 import { JOIN_REQUEST_TTL_MS } from "../../../domain/groupInvite"
 import { IdentityNotReadyError, requestRekey } from "../groupInvites"
 import { createGroupKeyring } from "../groupKeyring"
@@ -18,7 +18,7 @@ let device: TestDevice
 let server: ReturnType<typeof createFakeGroupServer>
 let memory: ReturnType<typeof createMemoryStore>
 let keyring: ReturnType<typeof createGroupKeyring>
-let vault: { key: { version: number; key: CryptoKey } | null }
+let vault: { key: ValueKey | null }
 let now: number
 const send = vi.fn<Parameters<typeof requestRekey>[1]["requestRekey"]>()
 

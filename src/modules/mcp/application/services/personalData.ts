@@ -1,4 +1,4 @@
-import { E2eeCryptoError, decryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { E2eeCryptoError, decryptValue, type OpenedValue, type SealedText, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
 import type { McpToolContext, McpToolRefusal } from "./tool"
 
@@ -23,7 +23,7 @@ export function refuseKeyState(
 }
 
 /** 解けない値（別の鍵・壊れた値・平文）は null */
-export async function decryptOrNull(key: ValueKey, cell: E2eeCell, value: string): Promise<string | null> {
+export async function decryptOrNull(key: ValueKey, cell: E2eeCell, value: SealedText): Promise<OpenedValue | null> {
   try {
     return await decryptValue(key, cell, value)
   } catch (error) {

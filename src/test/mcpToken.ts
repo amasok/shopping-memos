@@ -5,13 +5,13 @@ import {
   hashSecretValue,
   importAesKey,
   wrapKeyBytes,
-  type Bytes,
+  type DataKeyBytes,
   type ValueKey,
 } from "@/modules/e2ee/domain/crypto"
 import { formatMcpToken, mcpWrapContext } from "@/modules/mcp/domain/token"
 
 /** 端末がするトークンの準備（#304）。サーバーに送るのは id・proofHash・wrappedDataKey だけ */
-export async function prepareMcpToken(userId: string, options: { dataKey?: Bytes; generation?: number } = {}) {
+export async function prepareMcpToken(userId: string, options: { dataKey?: DataKeyBytes; generation?: number } = {}) {
   const { dataKey = generateDataKey(), generation = 1 } = options
   const id = crypto.randomUUID()
   const secret = crypto.getRandomValues(new Uint8Array(32))

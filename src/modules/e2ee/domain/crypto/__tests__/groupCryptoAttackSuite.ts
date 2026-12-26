@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest"
+import { forceKind } from "@/test/forceKind"
 import type { E2eeCell } from "../../encryptedColumns"
 import {
   confirmationNumber,
@@ -31,9 +32,11 @@ import {
   wrapForSelf,
   wrapPreviousKey,
   type Bytes,
+  type DataKey,
   type GroupKey,
   type IdentityKey,
   type PreviousKeyLink,
+  type WrappingKey,
 } from ".."
 
 /** グループの暗号の部品（#300 の 1.2）を、偽の鍵・壊れた値・用途の取り違えで壊しにいく */
@@ -48,7 +51,7 @@ const key = (version: number, groupId = GROUP): GroupKey => ({
   groupId,
   keyId: `KEYKEYKEYKEY${String(version).padStart(4, "0")}`,
   version,
-  raw: seq(32, version * 37 + (groupId === GROUP ? 0 : 101)),
+  raw: forceKind(seq(32, version * 37 + (groupId === GROUP ? 0 : 101))),
 })
 const link = async (current: GroupKey, previous: GroupKey): Promise<PreviousKeyLink> => ({
   keyId: previous.keyId,
@@ -78,11 +81,11 @@ async function captured(promise: Promise<unknown>): Promise<unknown> {
 
 export function groupCryptoAttackSuite(environment: string) {
   describe(`グループの暗号の部品への攻撃（#300。${environment}）`, () => {
-    let dataKey: CryptoKey
+    let dataKey: DataKey
     let me: IdentityKey & { wrappedPrivateKey: string }
 
     beforeAll(async () => {
-      dataKey = await importAesKey(seq(32, 64))
+      dataKey = await importAesKey(forceKind(seq(32, 64)))
       me = await generateIdentityKey(dataKey, USER, 1)
     })
 
@@ -157,8 +160,8 @@ export function groupCryptoAttackSuite(environment: string) {
 
       it("長さの違う鍵を包んだリンクは、本人の鍵で包んであっても受け取らない", async () => {
         const current = key(2)
-        await expect(wrapPreviousKey(current, { ...key(1), raw: seq(31, 1) })).rejects.toMatchObject({ reason: "format" })
-        await expect(wrapPreviousKey({ ...current, raw: seq(33, 1) }, key(1))).rejects.toMatchObject({ reason: "format" })
+        await expect(wrapPreviousKey(current, { ...key(1), raw: forceKind(seq(31, 1)) })).rejects.toMatchObject({ reason: "format" })
+        await expect(wrapPreviousKey({ ...current, raw: forceKind(seq(33, 1)) }, key(1))).rejects.toMatchObject({ reason: "format" })
       })
 
       it("サーバーが公開鍵で作った偽の鍵は、開けても鎖が行き着かないので受け取らない", async () => {
@@ -306,7 +309,7 @@ export function groupCryptoAttackSuite(environment: string) {
           previous: (w: string) => openPreviousKey(ref, { keyId: key(1).keyId, wrapped: w }),
           identity: (w: string) => openIdentityKey(dataKey, USER, 1, { publicKey: me.publicKey, wrappedPrivateKey: w }),
           account: (w: string) =>
-            unwrapKeyBytes(dataKey, { userId: USER, kind: "account", ref: "account", target: "data", version: 1 }, w),
+            unwrapKeyBytes(forceKind<WrappingKey<"data">>(dataKey), { userId: USER, kind: "account", ref: "account", target: "data", version: 1 }, w),
         }
         for (const [use, opener] of Object.entries(openers)) {
           for (const [made, wrapped] of Object.entries(all)) {
@@ -323,7 +326,10 @@ export function groupCryptoAttackSuite(environment: string) {
         const qr = (await wrapForQr(secret, ref)).slice(3)
         const raws = [ref.raw, secret, fromBase64Url(await deriveGroupAccessValue(ref))]
         raws.push(fromBase64Url(await deriveQrLookupValue(secret)))
-        const candidates = [(await importGroupValueKey(ref)).key, ...(await Promise.all(raws.map((r) => importAesKey(r))))]
+        const candidates = [
+          forceKind<DataKey>((await importGroupValueKey(ref)).key),
+          ...(await Promise.all(raws.map((r) => importAesKey(forceKind(r))))),
+        ]
         for (const candidate of candidates) {
           await expect(openSelfWrap(candidate, USER, ref, `w1.${previous}`)).rejects.toMatchObject({ reason: "decrypt" })
           await expect(openSelfWrap(candidate, USER, ref, `w1.${qr}`)).rejects.toMatchObject({ reason: "decrypt" })
@@ -336,7 +342,7 @@ export function groupCryptoAttackSuite(environment: string) {
         const valueKey = await importGroupValueKey(key(1))
         const value = await encryptValue(valueKey, NAME, "卵")
         const body = value.slice(value.lastIndexOf(".") + 1)
-        const personal = { version: 1, key: valueKey.key }
+        const personal = { version: 1, key: forceKind<DataKey>(valueKey.key) }
         for (const bad of [`e1.p1.${body}`, `e1.g${key(2).keyId}.${body}`, `e1.g${valueKey.keyId}x.${body}`]) {
           await expect(decryptValue(valueKey, NAME, bad)).rejects.toBeInstanceOf(E2eeCryptoError)
         }

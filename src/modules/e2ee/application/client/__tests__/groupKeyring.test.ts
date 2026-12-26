@@ -1,8 +1,17 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createDeviceKeys, groupValue, type TestDevice } from "@/test/groupKeyDevice"
+import { forceKind } from "@/test/forceKind"
 import { serverError } from "@/test/trpcErrors"
-import { decryptValue, generateDataKey, generateGroupKey, importAesKey, toBase64Url } from "../../../domain/crypto"
+import {
+  decryptValue,
+  generateDataKey,
+  generateGroupKey,
+  importAesKey,
+  toBase64Url,
+  type AccountKeyBytes,
+  type ValueKey,
+} from "../../../domain/crypto"
 import { createGroupKeyring } from "../groupKeyring"
 import { prepareIdentity, prepareIdentityInBackground } from "../identityRegistration"
 import { createFakeGroupServer, createMemoryStore } from "./fakeGroupServer"
@@ -15,7 +24,7 @@ const CELL = { table: "items", column: "name", rowId: "item-1" } as const
 let device: TestDevice
 let server: ReturnType<typeof createFakeGroupServer>
 let memory: ReturnType<typeof createMemoryStore>
-let vault: { key: { version: number; key: CryptoKey } | null }
+let vault: { key: ValueKey | null }
 
 beforeEach(async () => {
   device = await createDeviceKeys(USER)
@@ -372,7 +381,11 @@ describe("createGroupKeyring", () => {
 })
 
 describe("prepareIdentity", () => {
-  const opened = () => ({ generation: 1, dataKey: device.dataKey, accountKey: new Uint8Array(32).fill(7) })
+  const opened = () => ({
+    generation: 1,
+    dataKey: device.dataKey,
+    accountKey: forceKind<AccountKeyBytes>(new Uint8Array(32).fill(7)),
+  })
 
   it("登録がなければ、持っているグループの証しを付けて登録し、その後は何もしない", async () => {
     const v1 = generateGroupKey(GROUP, 1)

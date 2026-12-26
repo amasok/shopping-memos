@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { forceKind } from "@/test/forceKind"
 import type { E2eeCell } from "../../encryptedColumns"
 import {
   confirmationNumber,
@@ -30,6 +31,9 @@ import {
   wrapForSelf,
   wrapPreviousKey,
   type Bytes,
+  type DataKey,
+  type DataKeyBytes,
+  type GroupDataKey,
   type GroupKey,
   type IdentityKey,
 } from ".."
@@ -41,10 +45,10 @@ const OTHER_USER = "33333333-3333-4333-8333-333333333333"
 const NAME: E2eeCell = { table: "items", column: "name", rowId: "22222222-2222-4222-8222-222222222222" }
 
 const seq = (length: number, start: number): Bytes => Uint8Array.from({ length }, (_, i) => (i + start) & 255)
-const DK = seq(32, 64)
+const DK = forceKind<DataKeyBytes>(seq(32, 64))
 const SECRET = seq(32, 150)
-const V1: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA1", version: 1, raw: seq(32, 10) }
-const V2: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA2", version: 2, raw: seq(32, 90) }
+const V1: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA1", version: 1, raw: forceKind(seq(32, 10)) }
+const V2: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA2", version: 2, raw: forceKind(seq(32, 90)) }
 
 // 秘密鍵が 01 02 … 20 の公開鍵の組。期待値はどれも、この実装とは別に node:crypto で作った
 const PUBLIC_KEY = "BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q"
@@ -66,14 +70,14 @@ function tamper(value: string): string {
 /** 同じ試験を jsdom と Node の両方で流す */
 export function groupCryptoSuite(environment: string) {
   describe(`グループの E2EE の暗号の部品（#300。${environment}）`, () => {
-    let dataKey: CryptoKey
-    let otherDataKey: CryptoKey
+    let dataKey: DataKey
+    let otherDataKey: DataKey
     let me: IdentityKey & { wrappedPrivateKey: string }
     let other: IdentityKey & { wrappedPrivateKey: string }
 
     beforeAll(async () => {
       dataKey = await importAesKey(DK)
-      otherDataKey = await importAesKey(seq(32, 65))
+      otherDataKey = await importAesKey(forceKind(seq(32, 65)))
       me = await generateIdentityKey(dataKey, USER, 1)
       other = await generateIdentityKey(otherDataKey, OTHER_USER, 1)
     })
@@ -133,9 +137,9 @@ export function groupCryptoSuite(environment: string) {
         // 鍵の ID が同じでも、グループが違えば導く鍵が違う
         const otherGroup = await importGroupValueKey({ ...V1, groupId: OTHER_GROUP })
         await expect(decryptValue(otherGroup, NAME, value)).rejects.toMatchObject(decryptFailure)
-        await expect(decryptValue({ version: 1, key: key.key }, NAME, value)).rejects.toMatchObject(versionFailure)
+        await expect(decryptValue({ version: 1, key: forceKind<DataKey>(key.key) }, NAME, value)).rejects.toMatchObject(versionFailure)
         await expect(decryptValue(key, { ...NAME, rowId: "x" }, value)).rejects.toMatchObject(decryptFailure)
-        const personal = await encryptValue({ version: 1, key: key.key }, NAME, "薬")
+        const personal = await encryptValue({ version: 1, key: forceKind<DataKey>(key.key) }, NAME, "薬")
         await expect(decryptValue(key, NAME, personal)).rejects.toMatchObject(versionFailure)
       })
 
@@ -223,7 +227,7 @@ export function groupCryptoSuite(environment: string) {
     })
 
     describe("鎖と偽の鍵", () => {
-      const V3: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA3", version: 3, raw: seq(32, 170) }
+      const V3: GroupKey = { groupId: GROUP, keyId: "AAAAAAAAAAAAAAA3", version: 3, raw: forceKind(seq(32, 170)) }
       const link = async (current: GroupKey, previous: GroupKey) => ({
         keyId: previous.keyId,
         wrapped: await wrapPreviousKey(current, previous),
@@ -268,7 +272,7 @@ export function groupCryptoSuite(environment: string) {
 
       it("サーバーが作った偽の鍵は、どの鎖を付けても受け取らない", async () => {
         const fake: GroupKey = { ...generateGroupKey(GROUP, 2) }
-        const fakeOld: GroupKey = { ...V1, raw: seq(32, 200) }
+        const fakeOld: GroupKey = { ...V1, raw: forceKind(seq(32, 200)) }
         // 本物の鎖・偽の前の鍵を包んだ鎖・鎖なし・形の違う鎖
         expect(await connectsToHeldKey(fake, [await link(V2, V1)], V1)).toBe(false)
         expect(await connectsToHeldKey(fake, [await link(fake, fakeOld)], V1)).toBe(false)
@@ -345,7 +349,8 @@ export function groupCryptoSuite(environment: string) {
       expect(await deriveGroupAccessValue({ ...V1, groupId: OTHER_GROUP })).not.toBe(access)
       // 通行の値（サーバーに送る）を鍵にしても、グループの値は解けない
       const value = await encryptValue(await importGroupValueKey(V1), NAME, "卵")
-      const fromAccess = { keyId: V1.keyId, key: await importAesKey(fromBase64Url(access)) }
+      const accessKey = await importAesKey(forceKind(fromBase64Url(access)))
+      const fromAccess = { keyId: V1.keyId, key: forceKind<GroupDataKey>(accessKey) }
       await expect(decryptValue(fromAccess, NAME, value)).rejects.toMatchObject(decryptFailure)
     })
   })

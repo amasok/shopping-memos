@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
+import { generateDeviceCopyKey } from "@/modules/e2ee/domain/crypto"
 import { newValueKey } from "@/test/valueKey"
 
 /** 作り直しの待ちの写しがある端末のログアウト（#299 の 3.7） */
@@ -104,7 +105,7 @@ describe("作り直しの待ちの写しがある端末", () => {
   describe("グループの鍵の写しだけがあるとき（#300）", () => {
     const groupCopy = async () => ({
       id: "groupKeyResetCopy" as const, generation: 1, createdAt: new Date(), revision: "r1",
-      key: (await newValueKey(1)).key, sealed: new Uint8Array([1]),
+      key: await generateDeviceCopyKey(), sealed: new Uint8Array([1]),
     })
     beforeEach(async () => {
       const store = getUserDb(A).keyStore

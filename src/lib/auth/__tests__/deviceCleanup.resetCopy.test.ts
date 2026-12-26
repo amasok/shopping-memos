@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteUserDb, getUserDb } from "@/lib/db/userDb"
 import { readResetCopy, readResetCopyView, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
+import { generateDeviceCopyKey } from "@/modules/e2ee/domain/crypto"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { FakeLocks } from "@/test/fakeLocks"
 import { newValueKey } from "@/test/valueKey"
@@ -102,7 +103,7 @@ describe("作り直しの写しがある利用者の後始末", () => {
     await seed()
     const store = getUserDb(A).keyStore
     await store.delete("resetCopy")
-    const { key } = await newValueKey(1)
+    const key = await generateDeviceCopyKey()
     await store.put({
       id: "groupKeyResetCopy", generation: 1, createdAt: new Date(), revision: "r1", key, sealed: new Uint8Array([1]),
     })

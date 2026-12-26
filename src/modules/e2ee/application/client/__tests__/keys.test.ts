@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   decryptValue,
   encryptValue,
+  generateAccountKey,
   generateRecoveryKey,
   hashAuthKey,
   deriveAuthKey,
   matchesRecoveryKeyEnd,
   parseRecoveryKey,
+  type DataKey,
 } from "../../../domain/crypto"
 import type { E2eeCell } from "../../../domain/encryptedColumns"
 import { ACCOUNT_SLOT, passkeySlot, RECOVERY_SLOT } from "../../../domain/repositories/KeySetRepository"
@@ -30,7 +32,7 @@ const prf = (fill: number, credentialId = "AAAAAAAAAAAAAAAAAAAAAA"): PasskeyPrf 
   output: new Uint8Array(32).fill(fill),
 })
 
-const openVault = (dataKey: CryptoKey) =>
+const openVault = (dataKey: DataKey) =>
   ({ userId: USER, generation: 1, method: "prf", dataKey, lastUsedAt: Date.now() }) as const
 
 async function setup(passkeys: PasskeyPrf[] = [prf(1)]) {
@@ -61,7 +63,7 @@ async function setup(passkeys: PasskeyPrf[] = [prf(1)]) {
 }
 
 /** 2 つの鍵が同じデータの鍵か（片方で暗号化してもう片方で開ける） */
-async function sameKey(a: CryptoKey, b: CryptoKey): Promise<boolean> {
+async function sameKey(a: DataKey, b: DataKey): Promise<boolean> {
   const cell: E2eeCell = { table: "items", column: "name", rowId: "22222222-2222-4222-8222-222222222222" }
   const value = await encryptValue({ version: 1, key: a }, cell, "牛乳")
   return (await decryptValue({ version: 1, key: b }, cell, value).catch(() => null)) === "牛乳"
@@ -201,7 +203,7 @@ describe("使っている途中で捨てたとき", () => {
   })
 
   it("0 で消した PRF の値では、包みを作らない", async () => {
-    const accountKey = new Uint8Array(32).fill(1)
+    const accountKey = generateAccountKey()
     await expect(createPasskeyWrap({ userId: USER, generation: 1, accountKey, prf: prf(0) })).rejects.toThrow()
   })
 

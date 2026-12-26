@@ -3,6 +3,7 @@ import Dexie from "dexie"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ShoppingMemosDB } from "@/lib/db"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
+import { forceKind } from "@/test/forceKind"
 import { createDeviceKeys } from "../../application/client/deviceKeys"
 import type { OpenedKeys } from "../../application/client/keyOperations"
 import { keyVault } from "../../application/client/keyVault"
@@ -23,7 +24,7 @@ const keys = createDeviceKeys(deviceKeyStore, () => clock)
 async function opened(generation = 1): Promise<OpenedKeys> {
   return {
     generation,
-    accountKey: new Uint8Array(32).fill(7),
+    accountKey: forceKind(new Uint8Array(32).fill(7)),
     dataKey: await importAesKey(generateDataKey()),
   }
 }

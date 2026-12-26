@@ -5,7 +5,7 @@ import { queryItems } from "@/hooks/data/catalogQueries"
 import { queryHistory, queryList, queryListItems } from "@/hooks/data/shoppingQueries"
 import { ShoppingMemosDB } from "@/lib/db"
 import { KeyClosedError } from "@/modules/e2ee/application/client/e2eeSession"
-import { generateDataKey, importAesKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { generateDataKey, importAesKey, type DataKeyBytes, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { createItem, updateItem } from "../catalogRepository"
 import { createClock } from "../clock"
 import type { LocalStore } from "../repository"
@@ -15,7 +15,7 @@ import { checkItem, createList, deleteHistory, deleteList, finishShopping, rever
 const GROUP = "22222222-2222-4222-8222-222222222222"
 const NOW = Date.parse("2026-12-22T10:00:00.000Z")
 let database: ShoppingMemosDB
-let raw: Uint8Array<ArrayBuffer>
+let raw: DataKeyBytes
 let key: ValueKey
 
 /** 解いた値を覚えていない状態（ページを開き直した後）にする。同じ鍵の値で、別の CryptoKey を作る */

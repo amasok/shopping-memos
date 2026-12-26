@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
-import { generateGroupKey, sealGroupKey, type GroupKey } from "../../../domain/crypto"
+import { generateGroupKey, sealGroupKey, type GroupKey, type ValueKey } from "../../../domain/crypto"
 import { requestRekey } from "../groupInvites"
 import { createGroupKeyring } from "../groupKeyring"
 import { createFakeGroupServer, createMemoryStore } from "./fakeGroupServer"
@@ -15,7 +15,7 @@ let device: TestDevice
 let server: ReturnType<typeof createFakeGroupServer>
 let memory: ReturnType<typeof createMemoryStore>
 let keyring: ReturnType<typeof createGroupKeyring>
-let vault: { key: { version: number; key: CryptoKey } | null }
+let vault: { key: ValueKey | null }
 
 beforeEach(async () => {
   device = await createDeviceKeys(USER)

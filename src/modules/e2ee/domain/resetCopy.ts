@@ -1,4 +1,4 @@
-import type { Bytes } from "./crypto"
+import type { Bytes, DeviceCopyKey } from "./crypto"
 
 /**
  * 作り直しの写し（#299。design-recovery.md）: 鍵の世代が変わる前の個人のデータを、端末だけの鍵で暗号化して残したもの。
@@ -20,7 +20,7 @@ export interface ResetCopy {
   /** 書くたびに替わる印 */
   revision: string
   /** 端末だけの鍵（取り出せない） */
-  key: CryptoKey
+  key: DeviceCopyKey
   sealed: Bytes
   /** 写した行の数 */
   rowCount: number

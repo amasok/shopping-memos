@@ -1,4 +1,4 @@
-import { exportAccountKey, importAccountKey } from "../../domain/crypto"
+import { exportAccountKey, importAccountKey, type ValueKey } from "../../domain/crypto"
 import {
   isUnlockExpired,
   TOUCH_INTERVAL_MS,
@@ -105,7 +105,7 @@ export function createDeviceKeys(store: DeviceKeyStore, now: () => number = () =
     },
 
     /** 暗号の処理に使う鍵。閉じている・期限が切れているときは null */
-    currentKey(userId: string): { version: number; key: CryptoKey } | null {
+    currentKey(userId: string): ValueKey | null {
       const open = openOf(userId)
       if (!open || isUnlockExpired(open, now())) return null
       return { version: open.generation, key: open.dataKey }

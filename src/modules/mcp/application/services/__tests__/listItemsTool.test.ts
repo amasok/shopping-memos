@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { encryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
+import { encryptValue, type McpRequestKey, type ValueKey } from "@/modules/e2ee/domain/crypto"
 import { e1g } from "@/test/e2eeDb"
 import { newRequestKey, newValueKey } from "@/test/valueKey"
 import type { McpItemPage, McpItemQuery, McpItemRow } from "../../../domain/repositories/McpItemReader"
@@ -11,7 +11,7 @@ let key: ValueKey
 let page: McpItemPage
 const read = vi.fn(async (_userId: string, query: McpItemQuery) => ({ ...page, rows: page.rows.slice(0, query.limit) }))
 const opened = vi.fn()
-const withDataKey = async <T>(work: (key: ValueKey, requestKey: CryptoKey) => Promise<T>) => {
+const withDataKey = async <T>(work: (key: ValueKey, requestKey: McpRequestKey) => Promise<T>) => {
   opened()
   return work(key, await newRequestKey())
 }

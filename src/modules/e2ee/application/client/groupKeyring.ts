@@ -6,6 +6,7 @@ import {
   E2eeCryptoError,
   importGroupValueKey,
   openIdentityKey,
+  type DataKey,
   type GroupKey,
   type GroupValueKey,
   type IdentityKey,
@@ -106,7 +107,7 @@ interface HeldKey {
 
 interface Loaded {
   copies: GroupKeyCopies
-  dataKey: CryptoKey | null
+  dataKey: DataKey | null
   /** グループの ID → 鍵の ID → 値の鍵 */
   held: ReadonlyMap<string, ReadonlyMap<string, HeldKey>>
 }
@@ -243,7 +244,7 @@ export function createGroupKeyring(params: {
   }
 
   /** 写しから値の鍵を解く。同じ DK で前に解いた鍵は、同じ CryptoKey のまま使う（解いた値のメモが鍵ごとなので） */
-  async function openCopies(copies: GroupKeyCopies, dataKey: CryptoKey): Promise<Loaded["held"]> {
+  async function openCopies(copies: GroupKeyCopies, dataKey: DataKey): Promise<Loaded["held"]> {
     const before = loaded.dataKey === dataKey ? loaded : null
     const held = new Map<string, ReadonlyMap<string, HeldKey>>()
     for (const { groupId, chain } of copies.groups) {
