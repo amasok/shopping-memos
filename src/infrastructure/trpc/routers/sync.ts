@@ -24,6 +24,15 @@ function assertSupportedVersion(protocolVersion: number): void {
 }
 
 /**
+ * 最後に使った日時を記録する（1 日に 1 回まで。#299）。失敗しても同期は止めない。
+ * 古い版も使っている人なので、版の確かめ（CLIENT_TOO_OLD）より先に呼ぶ。送る変更のある端末は push で断られて
+ * pull まで進まないので、push でも呼ぶ
+ */
+function recordSyncSeen(userId: string): Promise<void> {
+  return recordUserSeen(db, userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
+}
+
+/**
  * Sync コンテキストのルーター
  * クライアント-サーバー間のデータ同期
  */
@@ -38,6 +47,7 @@ export const syncRouter = router({
     .use(rateLimit(policies.syncPush, "user")) // #239
     .input(syncPushInputSchema)
     .mutation(async ({ input, ctx }) => {
+      await recordSyncSeen(ctx.userId)
       assertSupportedVersion(input.protocolVersion)
       return syncPushService.push(ctx.userId, input.operations, input.protocolVersion)
     }),
@@ -50,9 +60,8 @@ export const syncRouter = router({
   pull: protectedProcedure
     .input(syncPullInputSchema)
     .query(async ({ input, ctx }) => {
+      await recordSyncSeen(ctx.userId)
       assertSupportedVersion(input.protocolVersion)
-      // 最後に使った日時（1 日に 1 回まで。#299）。失敗しても pull は止めない
-      await recordUserSeen(db, ctx.userId, new Date(), { minIntervalMs: SEEN_INTERVAL_MS })
       // 期限を過ぎた認証の記録の掃除（#306）。応答と切り離し、失敗しても pull は止めない
       purgeAuthRecordsInBackground(db, new Date())
       return syncPullService.pull(ctx.userId, input.cursor, input.protocolVersion)

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { ONBOARDING_PATH } from "@/components/auth/OnboardingGate"
 import { useAuth } from "@/contexts/AuthContext"
@@ -39,9 +39,10 @@ type Flow =
  * - 鍵が開いた端末に、作り直しの申し込みの知らせと、作り直しの前のデータを書き戻すかの確認を出す（3.7）
  * - ユーザーが替わったら（ログアウトを含む）、メモリの鍵を捨てる
  *
- * canStart は、ほかの案内（パスキーの登録の勧め）が片づいていて、新しく画面を出してよいか
+ * canStart は、ほかの案内（パスキーの登録の勧め）が片づいていて、新しく画面を出してよいか。
+ * children は、鍵が開いていて、ここで出すものがないときに出す案内
  */
-export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
+export function EncryptionGate({ canStart = true, children }: { canStart?: boolean; children?: ReactNode }) {
   const { user, status } = useAuth()
   const { isMergeCompleted, isWaitingForKey, error: mergeError } = useDataMerge()
   const pathname = usePathname()
@@ -209,7 +210,7 @@ export function EncryptionGate({ canStart = true }: { canStart?: boolean }) {
         )
       }
     }
-    return null
+    return children
   }
 
   if (flow.kind === "setup") {

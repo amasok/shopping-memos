@@ -4,6 +4,7 @@ import "./globals.css"
 import { Providers } from "./providers"
 import { PreviewBadge } from "@/components/layouts/PreviewBadge"
 import { AppServiceWorker } from "@/components/pwa/AppServiceWorker"
+import { dormantPurgeConfig } from "@/infrastructure/env/switches"
 import { getAppBranding } from "@/lib/appEnv"
 
 const geistSans = Geist({
@@ -65,7 +66,8 @@ export default function RootLayout({
         />
         <PreviewBadge />
         <AppServiceWorker>
-          <Providers>{children}</Providers>
+          {/* 静的なページではビルドのときの値になる（変えたら再デプロイする） */}
+          <Providers dormantDays={dormantPurgeConfig()?.days ?? null}>{children}</Providers>
         </AppServiceWorker>
       </body>
     </html>

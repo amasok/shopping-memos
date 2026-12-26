@@ -66,13 +66,37 @@ describe.skipIf(!TEST_DB_URL)("最後に使った日時（実 DB）", () => {
     await recordUserSeen(db, user, new Date(NOW.getTime() - HOUR))
     expect((await rowOf(user)).lastSeenAt).toEqual(NOW)
   })
+
+  // Scenario: 断られる古い版の同期でも最後に使った日時が進む
+  it.each(["pull", "push"] as const)("古い版の sync.%s は断られるが、最後に使った日時は進む", async (procedure) => {
+    await setSeen(new Date(Date.now() - 25 * HOUR))
+    const call = procedure === "pull" ? caller.pull({ protocolVersion: 2 }) : caller.push({ protocolVersion: 2, operations: [] })
+    await expect(call).rejects.toMatchObject({ message: "CLIENT_TOO_OLD" })
+    expect(Date.now() - (await rowOf(user)).lastSeenAt.getTime()).toBeLessThan(HOUR)
+  })
+
+  // Scenario: ログインすると知らせの記録が消える
+  it("日時が進んだら、期限で消す前の知らせの記録を本人の分だけ消す。進まなければ残す", async () => {
+    const notices = schema.dormantPurgeNotices
+    const left = async () => (await db.select().from(notices)).filter((row) => [user, other].includes(row.userId)).length
+    await setSeen(new Date(NOW.getTime() - 25 * HOUR))
+    await db.insert(notices).values([
+      { userId: user, kind: "30d", sentAt: NOW },
+      { userId: user, kind: "7d", sentAt: NOW },
+      { userId: other, kind: "30d", sentAt: NOW },
+    ])
+    await recordUserSeen(db, user, new Date(NOW.getTime() - 24.5 * HOUR), { minIntervalMs: SEEN_INTERVAL_MS })
+    expect(await left()).toBe(3)
+    await recordUserSeen(db, user, NOW)
+    expect(await left()).toBe(1)
+  })
 })
 
 describe("最後に使った日時の記録の失敗", () => {
   it("DB のエラーでも投げず、ログに値を出さない", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const error = Object.assign(new Error("Failed query: update users params: secret-user"), { params: ["secret-user"] })
-    const db = { update: () => ({ set: () => ({ where: () => Promise.reject(error) }) }) }
+    const db = { update: () => ({ set: () => ({ where: () => ({ returning: () => Promise.reject(error) }) }) }) }
     await expect(recordUserSeen(db as never, "secret-user", NOW)).resolves.toBeUndefined()
     expect(log).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(log.mock.calls)).not.toContain("secret-user")

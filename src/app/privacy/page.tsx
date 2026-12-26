@@ -1,16 +1,19 @@
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
-import { E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
+import { dormantPurgeMessages, E2EE_MESSAGES, NOT_PROTECTED, PROTECTED } from "@/components/features/e2ee/messages"
 import { PageContainer } from "@/components/ui"
+import { dormantPurgeConfig } from "@/infrastructure/env/switches"
 
 export default function PrivacyPolicyPage() {
+  const dormantDays = dormantPurgeConfig()?.days
+  const dormant = dormantDays && dormantPurgeMessages(dormantDays)
   return (
     <AppLayout showBottomNav={false}>
       <Header title="プライバシーポリシー" showBackButton backHref="/settings" />
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月25日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月26日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -46,6 +49,9 @@ export default function PrivacyPolicyPage() {
                   <strong>ログインの記録</strong>：ログインしたときの日時、ログインの方法、IP アドレス、ブラウザの情報（種類やバージョンなど）。ログインコードの送信と入力、パスキーの登録のときの日時と IP アドレス
                 </li>
                 <li>
+                  <strong>最後に使った日時</strong>：ログインしたときと、ログインしたままアプリを開いたときやデータを同期したとき（1 日に 1 回まで）の日時
+                </li>
+                <li>
                   <strong>お知らせの記録</strong>：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時
                 </li>
                 <li>
@@ -64,6 +70,7 @@ export default function PrivacyPolicyPage() {
                 <li>グループメンバー間でのデータ共有</li>
                 <li>ユーザー認証とアカウント管理</li>
                 <li>不正ログインの防止と調査</li>
+                <li>長く使われていないアカウントの、暗号化されていない個人のデータの削除（最後に使った日時）</li>
               </ul>
             </section>
 
@@ -114,6 +121,12 @@ export default function PrivacyPolicyPage() {
               <p className="text-gray-700 leading-relaxed mt-3">
                 不正ログインの調査のため、ログインの履歴は記録した日から 90 日、ログインコードの送信などの記録は 30 日、退会した後も残し、期限を過ぎたものは順に削除します。このとき、メールアドレスは、元に戻せない照合用の値に変えています。運営者がこの記録を見たときは、見たことの記録を、同じ照合用の値と一緒に 1 年残します。
               </p>
+              {dormant && (
+                <p className="text-gray-700 leading-relaxed mt-3" data-testid="privacy-dormant">
+                  {dormant.rule}（控えが残っている間だけは、運営が戻せることがあります）。{dormant.notice}。{dormant.kept}。
+                  お知らせを送った日時は記録し、またアプリを使ったときか、データを消したときに削除します。
+                </p>
+              )}
               <p className="text-gray-700 leading-relaxed mt-3">
                 削除したデータは、障害からの復旧のための控えに、一時的に残ることがあります。
               </p>

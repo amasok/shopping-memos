@@ -20,7 +20,7 @@ import { clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "@/infrastructure/ht
 import { encryptingAdapter } from "./encryptingAdapter"
 import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
-import { recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
+import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
@@ -275,6 +275,11 @@ export function createAuth(deps: AuthDeps) {
             // 期限を過ぎた認証の記録の掃除（#306 の D6）。expires_at は Better Auth が実際の時刻で書くので、now() は使わない
             await runDetached("認証の記録の掃除", () => purgeAuthRecordsDaily(deps.db, new Date()))
           },
+        },
+        update: {
+          // セッションの延長（使っている間、updateAge ごと）も、使った日に数える。鍵の準備を終えずに開いている人は
+          // 同期しないので、ここで残さないと、セッションの行が消えた後に、使った証拠がなくなる
+          after: (session) => recordUserSeen(deps.db, session.userId, now(), { minIntervalMs: SEEN_INTERVAL_MS }),
         },
       },
     },
