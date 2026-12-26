@@ -11,6 +11,7 @@ import { useToast } from "@/contexts/ToastContext"
 import { serverErrorCode } from "@/lib/trpcError"
 import { approveRequest, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { GroupKeyWaitingError } from "@/modules/e2ee/application/client/groupKeyring"
+import { AGENT_APPROVE_NOTICE } from "./agentMessages"
 import { ConfirmationNumber } from "./ConfirmationNumber"
 import { inviteErrorMessage } from "./inviteMessages"
 import { retryWithNewKey } from "./retryWithNewKey"
@@ -148,6 +149,11 @@ export function JoinRequests({
                     : "招待した人の申し込みか、名前とアドレスを確かめてから承認してください。電話などで番号を確かめると、より安全です"}
                 </p>
               </>
+            )}
+            {request.stopsAgents && (
+              <p className="mt-2 text-sm font-medium text-gray-900" data-testid="join-request-stops-agents">
+                {AGENT_APPROVE_NOTICE}
+              </p>
             )}
             <div className="mt-3 flex gap-2">
               <Button

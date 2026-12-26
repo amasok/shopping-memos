@@ -9,6 +9,7 @@ import type { AppRouter } from "@/infrastructure/trpc/routers"
 type Inputs = inferRouterInputs<AppRouter>["e2ee"]
 type GroupInputs = inferRouterInputs<AppRouter>["groupKeys"]
 type InviteInputs = inferRouterInputs<AppRouter>["groupInvites"]
+type AgentInputs = inferRouterInputs<AppRouter>["groupAgents"]
 
 /** サーバーの鍵の組（準備の前は null） */
 export type KeySet = NonNullable<inferRouterOutputs<AppRouter>["e2ee"]["getKeySet"]>
@@ -105,6 +106,15 @@ export function useE2eeApi(userId: string | null) {
         closeQr: (input: InviteInputs["closeQr"]) => client.groupInvites.closeQr.mutate({ ...input, expectedUserId }),
         openQr: (input: InviteInputs["openQr"]) => client.groupInvites.openQr.mutate({ ...input, expectedUserId }),
         joinByQr: (input: InviteInputs["joinByQr"]) => client.groupInvites.joinByQr.mutate({ ...input, expectedUserId }),
+      },
+      /** グループの商品を外部のエージェントに使わせる設定と許可（#428） */
+      groupAgents: {
+        get: (input: AgentInputs["get"]) => client.groupAgents.get.query({ ...input, expectedUserId }),
+        enable: (input: AgentInputs["enable"]) => client.groupAgents.enable.mutate({ ...input, expectedUserId }),
+        allow: (input: AgentInputs["allow"]) => client.groupAgents.allow.mutate({ ...input, expectedUserId }),
+        disable: (input: AgentInputs["disable"]) => client.groupAgents.disable.mutate({ ...input, expectedUserId }),
+        setDelete: (input: AgentInputs["setDelete"]) =>
+          client.groupAgents.setDelete.mutate({ ...input, expectedUserId }),
       },
     }
   }, [client, queryClient, userId])

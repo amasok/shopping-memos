@@ -101,6 +101,30 @@ describe("ReceivedInvites", () => {
     expect(screen.queryByTestId("received-invite-join")).toBeNull()
   })
 
+  // Scenario: 参加する前に見せて、参加で許可になる（#428）
+  it("外部のエージェントを使うグループなら、参加の前に説明を出し、見せた印を付けて申し込む", async () => {
+    received(invite({ agentsOn: true }))
+    show()
+    const notice = await screen.findByTestId("received-invite-agents")
+    for (const text of [
+      "エージェントの会社に渡ります", "自分では取り消せません", "止められるのはオーナーだけ", "消されることもあります",
+      "グループを抜けても、書いた商品は残って使われます",
+    ]) {
+      expect(notice).toHaveTextContent(text)
+    }
+    await click("received-invite-join")
+    await waitFor(() => expect(requestJoin).toHaveBeenCalledWith(expect.objectContaining({ agentsAcknowledged: true })))
+  })
+
+  it("使わないグループなら、説明も印も付けない", async () => {
+    received(invite({ agentsOn: false }))
+    show()
+    await click("received-invite-join")
+    await waitFor(() => expect(requestJoin).toHaveBeenCalled())
+    expect(screen.queryByTestId("received-invite-agents")).toBeNull()
+    expect(requestJoin.mock.calls[0][0].agentsAcknowledged).toBeUndefined()
+  })
+
   it("公開鍵の準備がまだなら、送らずに準備を求める", async () => {
     state.keyring = { openOwnIdentity: async () => null, noteJoinRequest: vi.fn() }
     received(invite())

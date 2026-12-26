@@ -75,6 +75,15 @@ describe("JoinRequests", () => {
     expect(state.toast).toHaveBeenCalledWith({ message: "じろうさんに鍵を渡しました" })
   })
 
+  // Scenario: 見せた後にオンになったグループでは許可にならない（#428）
+  it.each([true, false])("承認するとエージェントが止まるなら、承認の前に知らせる（%s）", async (stopsAgents) => {
+    requested(request({ stopsAgents }))
+    show()
+    expect(await screen.findByTestId("join-request-approve")).toBeInTheDocument()
+    const text = "承認すると、この人が許可するまで、エージェントからは使えなくなります"
+    expect(screen.queryAllByText(text)).toHaveLength(stopsAgents ? 1 : 0)
+  })
+
   it("鍵の渡し直しを断るときは、もう一度申し込めることを知らせる", async () => {
     requested(request({ kind: "rekey" }))
     show()

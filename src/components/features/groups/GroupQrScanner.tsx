@@ -10,6 +10,7 @@ import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupIn
 import { openScannedQr, type ScannedGroup } from "@/modules/e2ee/application/client/groupQr"
 import { parseQrInvite, type Bytes } from "@/modules/e2ee/domain/crypto"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
+import { AGENT_JOIN_NOTICE } from "./agentMessages"
 import { GroupEncryptionSetup } from "./GroupEncryptionSetup"
 import { joinErrorMessage } from "./inviteMessages"
 
@@ -112,7 +113,8 @@ export function GroupQrScanner({
     show({ kind: "confirm", group, isMember, error: null, isJoining: true })
     let failure: unknown = null
     try {
-      await group.join()
+      // 前からメンバーの人には説明を出していないので、印も付けない（#428）
+      await group.join({ agentsAcknowledged: group.agentsOn && !isMember })
     } catch (error) {
       failure = error
     }
@@ -192,6 +194,11 @@ export function GroupQrScanner({
               {state.isMember ? `「${state.group.name}」の鍵を受け取りますか？` : `「${state.group.name}」に参加しますか？`}
             </StepHeading>
           </div>
+          {state.group.agentsOn && !state.isMember && (
+            <p className="text-sm leading-relaxed text-gray-700" data-testid="qr-join-agents">
+              {AGENT_JOIN_NOTICE}
+            </p>
+          )}
           {state.error && (
             <p role="alert" className="text-sm font-medium text-red-600" data-testid="qr-join-error">
               {state.error}
