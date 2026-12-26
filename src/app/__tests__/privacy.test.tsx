@@ -65,10 +65,11 @@ describe("プライバシーの説明", () => {
   it("お知らせの記録の中身・残す期間・名前を入れないことが書いてある", () => {
     const { container } = render(<PrivacyPolicyPage />)
     expect(container).toHaveTextContent(
-      "お知らせの記録：グループへの参加の申し込みや、パスキーの追加などが起きたことと、その日時、見た日時"
+      "お知らせの記録：グループへの参加の申し込みや、パスキーの追加、外部のエージェントの操作などが起きたことと、その日時、見た日時"
     )
+    expect(container).toHaveTextContent("外部のエージェントの操作では、種類（追加・変更・リストの作成・削除）と件数も")
     expect(container).toHaveTextContent("お知らせの記録は 90 日残し、期限を過ぎたものは順に削除します")
-    expect(container).toHaveTextContent("グループや人の名前は入れません")
+    expect(container).toHaveTextContent("グループ・人・商品・リストの名前は入れません")
   })
 
   // Scenario: 配信のサービスを通ることが書いてある（#376）
@@ -95,6 +96,7 @@ describe("プライバシーの説明", () => {
     expect(section).toHaveTextContent("エージェントの会社：エージェントが見た商品の名前・数量・タグ・メモなどが渡ります")
     expect(section).toHaveTextContent("「追加と変更」を許すと、エージェントは個人の商品の追加と変更、買い物リストの作成もできます")
     expect(section).toHaveTextContent("「削除」を許すと、個人の商品を消すこともできます。消した商品は元に戻せません")
+    expect(section).toHaveTextContent("種類と件数をアプリの中のお知らせに残し、通知をオンにした端末にも知らせます")
     expect(section).toHaveTextContent("エージェントが書いた商品とリストは、サーバーがその鍵で暗号化して保存します")
     expect(section).toHaveTextContent("預ける鍵の仕組みではグループのデータも開けるため")
     expect(section).toHaveTextContent("設定画面の「外部のエージェント」でトークンを取り消してください")
