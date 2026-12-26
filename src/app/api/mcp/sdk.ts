@@ -43,7 +43,10 @@ export function rpcError(status: number, code: number, id: string | number | nul
 }
 
 function toCallToolResult(result: McpToolResult): CallToolResult {
-  const structuredContent = result.ok ? result.data : { error: { code: result.code, message: result.message } }
+  // cause は入れない（メッセージに入力の値が入ることがある）
+  const structuredContent = result.ok
+    ? result.data
+    : { ...result.data, error: { code: result.code, message: result.message } }
   return {
     content: [{ type: "text", text: JSON.stringify(structuredContent) }],
     structuredContent,

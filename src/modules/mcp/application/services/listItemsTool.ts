@@ -1,12 +1,12 @@
-import { E2eeCryptoError, decryptValue, type ValueKey } from "@/modules/e2ee/domain/crypto"
-import type { E2eeCell } from "@/modules/e2ee/domain/encryptedColumns"
+import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { excludeItemsInActiveLists } from "@/modules/shopping/domain/services/activeListExclusion"
 import { idSchema } from "@/shared/schemas/common"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { z } from "@/shared/schemas/z"
 import { createNameMatcher } from "../../domain/itemSearch"
 import type { McpItemPage, McpItemPosition, McpItemReader, McpItemRow } from "../../domain/repositories/McpItemReader"
-import { defineTool, type McpTool, type McpToolResult } from "./tool"
+import { decryptOrNull, refuseKeyState } from "./personalData"
+import { defineTool, type McpTool } from "./tool"
 
 const MAX_ITEMS = 100
 const DEFAULT_ITEMS = 50
@@ -53,27 +53,6 @@ const schema = z
     limit: z.number().int().min(1).max(MAX_ITEMS).default(DEFAULT_ITEMS).describe("1 回に返す数"),
   })
   .strict()
-
-const NOT_MIGRATED: McpToolResult = {
-  ok: false,
-  code: "migration_incomplete",
-  message: "買い物メモのアプリを開いて、暗号化を済ませてください。済むまで、この道具は使えません。",
-}
-const KEY_CHANGED: McpToolResult = {
-  ok: false,
-  code: "key_changed",
-  message: "暗号化の鍵が変わりました。買い物メモの設定で、トークンを発行し直してください。",
-}
-
-/** 解けない値（別の鍵・壊れた値・平文）は null */
-async function decryptOrNull(key: ValueKey, cell: E2eeCell, value: string): Promise<string | null> {
-  try {
-    return await decryptValue(key, cell, value)
-  } catch (error) {
-    if (error instanceof E2eeCryptoError) return null
-    throw error
-  }
-}
 
 /** 並べる商品と、読めなかった数、続きの位置を決める */
 async function selectRows(
@@ -151,9 +130,8 @@ export function createListItemsTool(reader: McpItemReader): McpTool {
         after: input.cursor ?? null,
         limit: scan + 1,
       })
-      if (!page.migrated) return NOT_MIGRATED
-      // トークンを確かめた後に、鍵が作り直された
-      if (page.generation !== context.keyGeneration) return KEY_CHANGED
+      const refusal = refuseKeyState(page, context)
+      if (refusal) return refusal
 
       return context.withDataKey(async (key) => {
         const { found, unreadable, nextCursor } = await selectRows(

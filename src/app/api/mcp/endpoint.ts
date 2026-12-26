@@ -28,6 +28,8 @@ export interface McpEndpointDeps {
   trustedOrigins(): readonly string[]
   perIp: Pick<Limiter, "check">
   perToken: Pick<Limiter, "check">
+  /** 書く道具の、利用者ごとの上限。前から順に数え、断ったら後は数えない（短い窓を先に置く） */
+  writeLimits: readonly Pick<Limiter, "check">[]
   authenticator: Pick<McpAuthenticator, "authenticate" | "recordUse">
   tools: readonly McpTool[]
   log(entry: McpLogEntry): void
@@ -46,11 +48,31 @@ function parseJson(bytes: Uint8Array): { value: unknown } | null {
   }
 }
 
+/** 書く道具の回数を数える。トークンを替えても、同じ人なら合わせて数える */
+async function refuseTooManyWrites(
+  { scope }: McpTool,
+  userId: string,
+  limits: McpEndpointDeps["writeLimits"]
+): Promise<McpToolResult | null> {
+  if (scope === "read") return null
+  for (const limit of limits) {
+    const { ok, retryAfterSec } = await limit.check(userId)
+    if (ok) continue
+    return {
+      ok: false,
+      code: "rate_limited",
+      message: `書く道具を呼びすぎています。何も書いていません。${retryAfterSec} 秒待ってから、もう一度呼んでください。`,
+      data: { retry_after_seconds: retryAfterSec },
+    }
+  }
+  return null
+}
+
 /** 確かめの済んだ人の要求に答える */
 async function serve(
   request: Request,
   session: McpSession,
-  { perToken, authenticator, tools }: McpEndpointDeps,
+  { perToken, writeLimits, authenticator, tools }: McpEndpointDeps,
   entry: McpLogEntry
 ): Promise<Response> {
   const noteError = (error: unknown) => {
@@ -85,8 +107,11 @@ async function serve(
       entry.tool = tool?.name ?? "unknown"
       if (!tool) return null
       try {
-        const result = await tool.run(input, session)
-        if (!result.ok) entry.result = result.code
+        const result = (await refuseTooManyWrites(tool, session.userId, writeLimits)) ?? (await tool.run(input, session))
+        if (!result.ok) {
+          entry.result = result.code
+          if (result.cause !== undefined) noteError(result.cause)
+        }
         return result
       } catch (error) {
         noteError(error)

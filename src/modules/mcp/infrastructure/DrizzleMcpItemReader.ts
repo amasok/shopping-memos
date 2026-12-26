@@ -7,6 +7,7 @@ import { rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizz
 import { scopeCondition } from "@/infrastructure/db/ownership"
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import type { McpItemPage, McpItemPosition, McpItemQuery, McpItemReader } from "../domain/repositories/McpItemReader"
+import type { McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
 
 /** 進行中のリストの商品を読む数。これより多いと、古いものは「進行中のリストにある」と分からない */
 const MAX_ACTIVE_ENTRIES = 5000
@@ -29,8 +30,63 @@ function openColumn(column: PgColumn, raw: string | null): string {
   }
 }
 
-export class DrizzleMcpItemReader implements McpItemReader {
+export class DrizzleMcpItemReader implements McpItemReader, McpTargetReader {
   constructor(private readonly db: PostgresJsDatabase<typeof schema>) {}
+
+  readTargets(
+    userId: string,
+    { itemIds, tagIds }: { itemIds: readonly string[]; tagIds: readonly string[] }
+  ): Promise<McpTargets> {
+    const scope = { userId, groupId: null }
+    return this.db.transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+        const [{ now }] = (await tx.execute(sql`SELECT now() AS now`)) as unknown as [{ now: Date | string }]
+        const keySet = await readKeySet(tx, userId)
+        const targets: McpTargets = {
+          generation: keySet?.generation ?? null,
+          migrated: Boolean(keySet?.migratedAt),
+          now: new Date(now),
+          items: [],
+          tagIds: [],
+        }
+        if (!targets.migrated) return targets
+
+        if (itemIds.length > 0) {
+          const rows = await tx
+            .select({
+              id: items.id,
+              name: rawEncryptedValue(items.name),
+              quantity: items.quantity,
+              memo: rawEncryptedValue(items.memo),
+            })
+            .from(items)
+            .where(and(inArray(items.id, [...itemIds]), scopeCondition(items, scope), isNull(items.deletedAt)))
+          const links = await tx
+            .select({ itemId: itemTags.itemId, tagId: itemTags.tagId })
+            .from(itemTags)
+            .innerJoin(tags, eq(tags.id, itemTags.tagId))
+            .where(and(inArray(itemTags.itemId, [...itemIds]), scopeCondition(tags, scope), isNull(tags.deletedAt)))
+            .orderBy(asc(itemTags.tagId))
+          targets.items = rows.map((row) => ({
+            ...row,
+            name: openColumn(items.name, row.name),
+            memo: row.memo === null ? null : openColumn(items.memo, row.memo),
+            tagIds: links.filter(({ itemId }) => itemId === row.id).map(({ tagId }) => tagId),
+          }))
+        }
+        if (tagIds.length > 0) {
+          const rows = await tx
+            .select({ id: tags.id })
+            .from(tags)
+            .where(and(inArray(tags.id, [...tagIds]), scopeCondition(tags, scope), isNull(tags.deletedAt)))
+          targets.tagIds = rows.map(({ id }) => id)
+        }
+        return targets
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" }
+    )
+  }
 
   read(userId: string, query: McpItemQuery): Promise<McpItemPage> {
     const scope = { userId, groupId: null }
