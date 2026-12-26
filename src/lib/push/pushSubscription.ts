@@ -1,5 +1,5 @@
 import { ask } from "@/lib/sw/ask"
-import { PUSH_SUPPORT_MESSAGE } from "@/lib/sw/pushMessages"
+import { PUSH_SUPPORT_MESSAGE, type ShownNotificationData } from "@/lib/sw/pushMessages"
 import { isTrpcCode } from "@/lib/trpcError"
 import { pushApi } from "./pushApi"
 
@@ -87,9 +87,23 @@ async function releaseFromServer(subscription: PushSubscription): Promise<void> 
   }
 }
 
-async function closeNotifications(registration: ServiceWorkerRegistration | null): Promise<void> {
+async function closeNotifications(
+  registration: ServiceWorkerRegistration | null,
+  isTarget: (notification: Notification) => boolean = () => true
+): Promise<void> {
   const shown = (await registration?.getNotifications?.()) ?? []
-  for (const notification of shown) notification.close()
+  for (const notification of shown.filter(isTarget)) notification.close()
+}
+
+/**
+ * 端末の通知欄に残った通知のうち、until より前に出たものを閉じる。ホーム画面のアイコンの印も、これで消える。
+ * 時刻を持たない、前の版の Service Worker が出した通知も閉じる
+ */
+export async function closeShownNotifications(until: number): Promise<void> {
+  await closeNotifications(
+    await currentRegistration(),
+    ({ data }) => ((data as Partial<ShownNotificationData> | null)?.shownAt ?? 0) < until
+  )
 }
 
 export interface ReleaseOptions {

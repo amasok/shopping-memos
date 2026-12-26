@@ -15,7 +15,7 @@ export class FakePushBrowser {
   isSupportedWorker = true
   isRegistered = true
   unsubscribeResult: () => Promise<boolean> = async () => true
-  readonly shown = [{ close: vi.fn() }]
+  readonly shown: { close: ReturnType<typeof vi.fn>; data: unknown }[] = [{ close: vi.fn(), data: null }]
   readonly container = new EventTarget()
   private count = 0
 
