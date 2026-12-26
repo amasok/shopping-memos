@@ -86,6 +86,32 @@ describe.skipIf(!TEST_DB_URL)("グループの削除と E2EE（実 DB）", () =>
     for (const row of await read(ids)) expect(row).toMatchObject({ groupId: null, userId: user, name: "牛乳" })
   })
 
+  it("持ち主の違うタグとの結び付きだけを外し、商品もタグも消さない（#330）", async () => {
+    const [owner, member] = [await fixture.user(), await fixture.user()]
+    const [group, otherGroup] = [await fixture.group(owner, member), await fixture.group(owner, member)]
+    const [ofOwner, ofMember] = [await fixture.rows(owner, group, "牛乳"), await fixture.rows(member, group, "卵")]
+    // 消さないグループの、作った人の違う結び付き
+    const [kept, keptOther] = [await fixture.rows(owner, otherGroup, "米"), await fixture.rows(member, otherGroup, "塩")]
+    await db.insert(schema.itemTags).values([
+      { itemId: ofOwner.item, tagId: ofMember.tag },
+      { itemId: ofMember.item, tagId: ofOwner.tag },
+      { itemId: kept.item, tagId: keptOther.tag },
+    ])
+    const tagIdsOf = async (itemId: string) =>
+      (await db.select().from(schema.itemTags).where(eq(schema.itemTags.itemId, itemId))).map((link) => link.tagId)
+
+    await groups.delete(group)
+
+    expect(await tagIdsOf(ofOwner.item)).toEqual([ofOwner.tag])
+    expect(await tagIdsOf(ofMember.item)).toEqual([ofMember.tag])
+    expect((await tagIdsOf(kept.item)).sort()).toEqual([kept.tag, keptOther.tag].sort())
+    for (const row of [...(await read(ofOwner)), ...(await read(ofMember))]) {
+      // updated_at が進むので、結び付きの変化も pull で端末に届く
+      expect(row).toMatchObject({ groupId: null, deletedAt: null })
+      expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
+    }
+  })
+
   it("ないグループを消してもエラーにならない", async () => {
     await expect(groups.delete(crypto.randomUUID())).resolves.toBeUndefined()
   })

@@ -1,6 +1,7 @@
 import Dexie from "dexie"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import { DB_OPEN_TIMEOUT_MS } from "@/lib/db/versionEvents"
+import { discardAllOperations } from "@/infrastructure/sync/failedOperations"
 import { saveGroupKeyResetCopy } from "@/infrastructure/sync/groupKeyResetCopy"
 import { ResetCopySaveError, retirePersonalData, saveResetCopy } from "@/infrastructure/sync/resetCopy"
 import { defaultLocks, requestLockWithin, syncLockName, withSyncLock, type LockManagerLike } from "@/lib/db/syncLock"
@@ -8,7 +9,12 @@ import { releaseDevicePush } from "@/lib/push/pushSubscription"
 import { clearRuntimeCaches } from "@/lib/sw/clearRuntimeCaches"
 import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
-import { deviceKeyStore, hasResetCopy, removeResetCopy } from "@/modules/e2ee/infrastructure/deviceKeyStore"
+import {
+  deviceKeyStore,
+  hasResetCopy,
+  removeResetCopy,
+  withOwnConnection,
+} from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { clearLastKnownUser, isValidUserId, markSessionEnded, readLastKnownUser } from "./lastKnownUser"
 
 export { hasResetCopy, syncLockName }
@@ -215,9 +221,21 @@ async function mayHaveUnsentChanges(userId: string, timeoutMs: number): Promise<
   return count !== 0
 }
 
+/**
+ * 写しのために残す DB から、送っていない変更だけを捨てる（#345）。捨てられなければ、lastKnownUser を残して、
+ * 次の起動でもう一度知らせる（黙って残すと、同じ人が入り直したときに送られる）
+ */
+async function discardUnsentChanges(userId: string, timeoutMs: number): Promise<CleanupOutcome> {
+  if (await finishedWithin(withOwnConnection(userId, discardAllOperations, undefined), timeoutMs)) return "done"
+  console.error("Failed to discard unsent changes")
+  return "sessionEnded"
+}
+
 export interface CleanupOptions {
   /** 作り直しの写しも消す（利用者が、消えると確かめたときだけ） */
   discardResetCopy?: boolean
+  /** 作り直しの写しのために DB を残すときも、送っていない変更は捨てる（利用者が、捨てると確かめたときだけ。#345） */
+  discardUnsent?: boolean
   /** 既定は navigator.locks（null で使わない） */
   locks?: LockManagerLike | null
   timeoutMs?: number
@@ -297,7 +315,7 @@ async function deleteLockedUserDb(
   userId: string,
   timeoutMs: number,
   isAborted: () => boolean,
-  { discardResetCopy = false, ifLeft = "delete" }: CleanupOptions
+  { discardResetCopy = false, discardUnsent = false, ifLeft = "delete" }: CleanupOptions
 ): Promise<CleanupOutcome> {
   if (isAborted()) return "aborted"
   // セッション切れで残すことになったら、包みの写しは要る（lockUserDevice）。DB を消せば一緒に消える
@@ -320,6 +338,8 @@ async function deleteLockedUserDb(
     return "done"
   }
   if (isAborted()) return "aborted"
+  if (keep && discardUnsent && (await discardUnsentChanges(userId, timeoutMs)) !== "done") return "sessionEnded"
+  if (isAborted()) return "aborted"
   // 破棄を選んでいなければ、次の起動までにほかのタブが積んだ変更を、数えずに消さない
   addPendingUserDbDeletion(userId, { recheck: ifLeft !== "delete" })
   return "done"
@@ -330,7 +350,7 @@ async function leaveUserDb(
   userId: string,
   timeoutMs: number,
   isAborted: () => boolean,
-  { discardResetCopy = false, ifLeft = "delete" }: CleanupOptions
+  { discardResetCopy = false, discardUnsent = false, ifLeft = "delete" }: CleanupOptions
 ): Promise<CleanupOutcome> {
   if (isAborted()) return "aborted"
   if (ifLeft === "sessionEnded") {
@@ -342,6 +362,12 @@ async function leaveUserDb(
   if (isAborted()) return "aborted"
   // 写しを残すと、消し直しで飛ばされて、いつまでも残る
   if (discardResetCopy) await finishedWithin(removeResetCopy(userId), timeoutMs)
+  // 写しのある DB は消し直しで飛ばされるので、送っていない変更はここで捨てる。1 つのトランザクションなので、
+  // ロックを持つほかのページの途中に入っても壊れない（送信中の変更は、送られることがある）
+  if (discardUnsent && (await mayHaveResetCopy(userId, timeoutMs))) {
+    if (isAborted()) return "aborted"
+    if ((await discardUnsentChanges(userId, timeoutMs)) !== "done") return "sessionEnded"
+  }
   if (isAborted()) return "aborted"
   addPendingUserDbDeletion(userId, { recheck: ifLeft === "recount" })
   return "done"
