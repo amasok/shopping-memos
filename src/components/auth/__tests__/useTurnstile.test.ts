@@ -159,9 +159,46 @@ describe("非表示の Turnstile（#61 A3a 4.3）", () => {
       await expect(next).resolves.toBe("fresh-token")
     })
 
-    it("ウィジェットができていなければ（スクリプトを読めない）getToken は null を返す", async () => {
-      const { result } = mountHook(REAL_SITE_KEY)
-      await expect(result.getToken!()).resolves.toBeNull()
+    // 読み込みの途中から始めるテスト。読み込めたスクリプトはモジュールに残るので、読み込めるものを最後に置く
+    describe("スクリプトを読み込んでいる間に getToken を呼ぶ（#425）", () => {
+      const script = () => document.head.querySelector<HTMLScriptElement>(`script[src="${TURNSTILE_SCRIPT_URL}"]`)!
+
+      it("読み込みに失敗したら null を返す", async () => {
+        const { result } = mountHook(REAL_SITE_KEY)
+        const token = result.getToken!()
+        script().onerror!(new Event("error"))
+        await expect(token).resolves.toBeNull()
+      })
+
+      it("読み込みも含めて 30 秒で null を返し、その後に読み込めても動かさない", async () => {
+        vi.useFakeTimers()
+        const { result } = mountHook(REAL_SITE_KEY)
+        const token = result.getToken!()
+        await vi.advanceTimersByTimeAsync(30_000)
+        await expect(token).resolves.toBeNull()
+        script().onerror!(new Event("error"))
+      })
+
+      it("待っている間に画面から外れたら null を返す", async () => {
+        const { api } = fakeTurnstile()
+        const { result, unmount } = mountHook(REAL_SITE_KEY)
+        const token = result.getToken!()
+        unmount()
+        script().onerror!(new Event("error"))
+        await expect(token).resolves.toBeNull()
+        expect(api.render).not.toHaveBeenCalled()
+      })
+
+      it("ウィジェットができるまで待ってから、トークンを取る", async () => {
+        const { api, calls } = fakeTurnstile()
+        const { result } = mountHook(REAL_SITE_KEY)
+        const token = result.getToken!()
+        window.turnstile = api
+        script().onload!(new Event("load"))
+        await vi.waitFor(() => expect(api.execute).toHaveBeenCalledWith("widget-1"))
+        calls.options!.callback("token-after-load")
+        await expect(token).resolves.toBe("token-after-load")
+      })
     })
 
     it("外したときにウィジェットを片付ける", async () => {
