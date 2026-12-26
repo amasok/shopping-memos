@@ -1,0 +1,28 @@
+# Tasks
+
+各タスクは RED → GREEN → REFACTOR の順。かっこ内は、そのタスクでテストを書く specs の Scenario。DB を通す確かめは `*.db.test.ts`。段階ごとに別のブランチと PR にする。始めるのは、#300 を本番で on にした後。
+
+## 段階 1: 設定と許可
+
+触るファイル: `schema.ts`・`migrations/`、`src/modules/identity/`、`DrizzleGroupInviteRepository.ts`・`GroupInviteService.ts`・`GroupQrService.ts`・`encryptedGroup.ts`、`accountDeletionExecution.ts`、`src/modules/notifications/`、`src/components/features/groups/`、`src/app/groups/[id]/page.tsx`
+
+- [ ] 1.1 列 4 つの migration（expand）と、使えるかを決める条件（「全員が許可するまで使えない」「許可していない人が入ると止まる」）
+- [ ] 1.2 `groupAgents` のルーターと `settleAgentAccess`（「1 人だけのグループはすぐ使える」「取り消すとすぐ止まり、許可し直すと再開する」「オフにすると許可を取り直す」「メンバーは設定を変えられない」「鍵を持つことを示せない人は許可できない」「暗号化の済んでいないグループではオンにできない」「まだの人の名前はオーナーだけに出る」）
+- [ ] 1.3 参加・退出・退会との組み合わせ（「参加し直した人の許可は残っていない」「参加する前に見せて、参加で許可になる」「見せた後にオンになったグループでは許可にならない」「最後のまだの人が抜けると使えるようになる」「引き継いでも設定は変わらない」）
+- [ ] 1.4 お知らせの種類 3 つと「済み」の判断（「許可の求めが届き、許可すると済みになる」「使えるようになったことが 1 回だけ届く」「取り下げただけでは止まった知らせを出さない」）
+- [ ] 1.5 グループの画面・招待・QR・承認の画面の文（「渡るものを見てから許可する」）
+
+## 段階 2: 見る
+
+触るファイル: `src/shared/schemas/mcpTokens.ts`、`src/modules/mcp/`、`groupChain.ts`、`src/app/api/mcp/route.ts`、`src/components/features/settings/`
+
+- [ ] 2.1 `openChain` を移し、グループの鍵を開く処理と、`no-group-keys.test.ts` の例外を作る（「グループの鍵は、選んだときだけ開く」「前の鍵で書かれた商品も読める」「届いただけの鍵は開かない」）
+- [ ] 2.2 許可 `groups` と発行の画面（「今あるトークンではグループを使えない」「グループを付けないトークンには欄も出ない」「発行の前に弱くなる点を知らせる」）
+- [ ] 2.3 `list_groups` と `list_items` の `group_id`（「省けば個人の商品だけが返る」「使えるグループだけが並ぶ」「選んだグループの商品だけが返る」「使えないグループは理由を分けずに断る」「許可の取り消しは次の呼び出しから効く」）
+
+## 段階 3: 書く
+
+- [ ] 3.1 `add_items`・`update_item`・`create_shopping_list` の `group_id`（「足した商品がメンバーの端末に届く」「グループと個人は混ぜられない」「グループの商品は消せない」「入れ替え待ちの間は読めるが書けない」「グループを省いた呼び直しは今と同じ ID になる」）
+- [ ] 3.2 プライバシーポリシー・`docs/ARCHITECTURE.md`・`AGENTS.md`・`rollback.md`・`encryption-keys.md`（「ポリシーでグループの扱いが分かる」）
+- [ ] 3.3 E2E を 1 本（オンにする → もう 1 人が許可する → グループの商品を足す → 取り消す → 断られる）。全体のセキュリティレビュー
+- [ ] 3.4 Preview で 2 人で確かめる → リリース（ユーザーの確認。本番の migrate が先）→ Muse でグループの商品を足す
