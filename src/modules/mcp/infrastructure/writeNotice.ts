@@ -22,7 +22,7 @@ const GROUP_KINDS: Partial<Record<McpWriteNote["kind"], GroupAgentNotificationKi
 export function noteMcpWrite(
   db: Pick<DrizzleDB, "transaction" | "select" | "delete">,
   by: AgentCaller,
-  { kind, itemCount, groupId, deletedNames }: McpWriteNote
+  { kind, itemCount, groupId, groupKeyId, deletedNames }: McpWriteNote
 ): Promise<string | null> {
   return runWithNotices(db, async (tx, notices) => {
     const now = new Date()
@@ -35,10 +35,12 @@ export function noteMcpWrite(
     if (typeof checked === "string") return checked
     if (!group) return GROUP_REASONS.unavailable
     if (group.rotationNeededAt) return GROUP_REASONS.keyChanging
+    // 包んだ後に鍵が替わった。前の鍵の値は、この後の sync.push で断られるので、書かないことを知らせない
+    if (!groupKeyId || groupKeyId !== group.currentKeyId) return GROUP_REASONS.keyChanging
     if (deletedNames) {
-      // 包んだ後に鍵が替わった。抜けた人の持つ前の鍵の値を、新しく残さない
+      // 名前はこのお知らせに残るので、値そのものも確かめる。抜けた人の持つ前の鍵の値や平文を、新しく残さない
       const envelope = parseE1Envelope(deletedNames.value)
-      if (envelope?.scope !== "group" || envelope.keyId !== group.currentKeyId) return GROUP_REASONS.keyChanging
+      if (envelope?.scope !== "group" || envelope.keyId !== groupKeyId) return GROUP_REASONS.keyChanging
     }
 
     const groupKind = GROUP_KINDS[kind]

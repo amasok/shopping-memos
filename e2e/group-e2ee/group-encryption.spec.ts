@@ -1,19 +1,13 @@
 import { addGroupMember, seedGroup, seedItems, testUUID } from "../auth/fixtures/db-helpers"
 import { expect, test } from "../auth/fixtures/test"
 import { E2E_GROUP_E2EE_ORIGIN as ORIGIN } from "../ports"
-import { createGroup, inviteByEmail, newcomer, openApp, prepareIfAsked, requestJoin, type Person } from "./people"
+import { createGroup, inviteByEmail, newcomer, openApp, openItems, prepareIfAsked, requestJoin, type Person } from "./people"
 
 /**
  * グループのデータの暗号化（#300）を、2 人の端末の画面から確かめる。
  * スイッチ（E2EE_GROUP_ENCRYPTION）を on にしたサーバーで動く（playwright.config.ts の group-e2ee）。
  * 利用者は実行ごとに新しく作るので、ほかのテストのデータに触らない
  */
-
-/** グループを選んで、ホームの一覧を開く */
-async function openItems({ page }: Person, groupId: string): Promise<void> {
-  await page.evaluate((id) => localStorage.setItem("selectedGroupId", id), groupId)
-  await page.goto("/")
-}
 
 /** サーバーが持っている、グループの商品の名前とグループの名前（解かずに、そのまま） */
 async function storedNames({ page }: Person, groupId: string): Promise<string[]> {

@@ -555,19 +555,44 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループに書く道具（実 DB�
       expect(await liveIn(groupId)).toEqual([id])
     })
 
-    it("書く直前に鍵が替わると、前の鍵の値では書かず、呼び直しても書かない。新しい request_id なら新しい鍵で書く", async () => {
-      const { owner, partner, groupId, key } = await home()
-      const next = generateGroupKey(groupId, 2)
-      const current = key.keyId
-      await groups.putKey(next, key, [owner, partner])
-      await setGroup(groupId, { currentKeyId: current })
-      const args = { group_id: groupId, items: [{ name: "卵" }] }
-      const request_id = crypto.randomUUID()
+    /** 次の鍵を配り終えて、今の鍵はまだ前のままのグループ */
+    async function homeBeforeKeyChange() {
+      const { key, ...rest } = await home()
+      const next = generateGroupKey(rest.groupId, 2)
+      await groups.putKey(next, key, [rest.owner, rest.partner])
+      await setGroup(rest.groupId, { currentKeyId: key.keyId })
+      return { ...rest, next }
+    }
+
+    it("足す直前に鍵が替わると、お知らせも操作の記録も残さずに断る。呼び直すと、新しい鍵で書いて 1 回だけ知らせる", async () => {
+      const { owner, partner, groupId, next } = await homeBeforeKeyChange()
+      const args = { group_id: groupId, request_id: crypto.randomUUID(), items: [{ name: "卵" }] }
       const [result] = await during(
         groupId,
-        () => call(partner, "add_items", { ...args, request_id }),
+        () => call(partner, "add_items", args),
         (tx) => tx.update(schema.groups).set({ currentKeyId: next.keyId }).where(eq(schema.groups.id, groupId))
       )
+      expect(codeOf(result)).toBe("group_key_changing")
+      expect(await itemsIn(groupId)).toEqual([])
+      expect(await operationsOf(partner)).toEqual([])
+      for (const { userId } of [owner, partner]) expect(await notices.of(userId)).toEqual([])
+
+      expect((await call(partner, "add_items", args)).isError).toBeFalsy()
+      const [item] = await itemsIn(groupId)
+      expect(await open(next, cell("items", item.id), item.name)).toBe("卵")
+      expect(await notices.of(owner.userId)).toMatchObject([{ kind: "group_agent_items_added", itemCount: 1 }])
+    })
+
+    it("お知らせを残した後に鍵が替わると、前の鍵の値では書かず、呼び直しても書かない。新しい request_id なら新しい鍵で書く", async () => {
+      const { partner, groupId, next } = await homeBeforeKeyChange()
+      const original = sync.push.bind(sync)
+      vi.spyOn(sync, "push").mockImplementationOnce(async (...input) => {
+        await setGroup(groupId, { currentKeyId: next.keyId })
+        return original(...input)
+      })
+      const args = { group_id: groupId, items: [{ name: "卵" }] }
+      const request_id = crypto.randomUUID()
+      const result = await call(partner, "add_items", { ...args, request_id })
       expect(codeOf(result)).toBe("group_key_changing")
       expect(await call(partner, "add_items", { ...args, request_id })).toEqual(result)
       expect(await itemsIn(groupId)).toEqual([])

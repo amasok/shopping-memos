@@ -4,6 +4,12 @@ import type { NotificationKind } from "@/modules/notifications/domain/notificati
 
 /** お知らせの文と、押した先（#376。design-ui.md の承認済みの文） */
 
+/**
+ * 文の部分。人が付けた名前は name に分け、画面が 1 つずつ <bdi> で囲む。
+ * 文字の向きを変える書式の文字が入っていても、隣の文の並びを崩さないため
+ */
+export type NoticePart = string | { name: string }
+
 interface NoticeMessage {
   text: string
   /** グループの名前を引けたときの文。name は「」付き */
@@ -12,7 +18,7 @@ interface NoticeMessage {
   counted?: (count: number) => string
   /** グループの商品への、だれかのエージェントの操作（#428） */
   agentWork?: {
-    sentence: (group: string, agent: string, count: number | null) => string
+    sentence: (groupName: string | null, agent: readonly NoticePart[], count: number | null) => NoticePart[]
     unit: string
   }
   /** 2 行目。今のメールの案内と中身をそろえる */
@@ -30,11 +36,17 @@ const REVOKE_WRITE_TOKEN =
 const ANY_AGENT = "外部のエージェント"
 
 function agentWorkMessage(verb: string, unit: string): NoticeMessage {
-  const sentence = (group: string, agent: string, count: number | null) =>
-    `${group}の商品を、${agent}が${count ? ` ${count} ${unit}` : ""}${verb}`
   return {
-    text: sentence("グループ", ANY_AGENT, null),
-    agentWork: { sentence, unit },
+    text: `グループの商品を、${ANY_AGENT}が${verb}`,
+    agentWork: {
+      sentence: (groupName, agent, count) => [
+        ...(groupName ? ["「", { name: groupName }, "」"] : ["グループ"]),
+        "の商品を、",
+        ...agent,
+        `が${count ? ` ${count} ${unit}` : ""}${verb}`,
+      ],
+      unit,
+    },
     // トークンのないメンバーにも届くので、個人の分の「トークンを取り消してください」とは変える
     detail:
       "止めたいときは、オーナーがグループの画面でオフにできます。自分のエージェントなら、設定でトークンを取り消せます。",
@@ -201,7 +213,7 @@ export function findGroupName(groups: readonly { id: string; name: string }[], g
 /** グループの商品を操作したエージェント（useNoticeActors） */
 export interface NoticeActor {
   /** 「花子さんのエージェント」など */
-  label: string
+  label: readonly NoticePart[]
   itemCount: number
   /** 消した商品の名前。新しい順で、読めないものと、上限を超えた古いものは入らない */
   deletedNames: readonly string[]
@@ -219,35 +231,34 @@ function soleActor({ itemCount, actors }: NoticeFacts): NoticeActor | null {
   return actors?.length === 1 && actors[0].itemCount === itemCount ? actors[0] : null
 }
 
-/** 「卵、牛乳 ほか 1 件」。読める名前がなければ null */
-function deletedText({ itemCount, deletedNames }: NoticeActor): string | null {
-  if (deletedNames.length === 0) return null
+/** 「卵、牛乳 ほか 1 件」。読める名前がなければ空 */
+function deletedParts({ itemCount, deletedNames }: NoticeActor): NoticePart[] {
+  if (deletedNames.length === 0) return []
   const rest = itemCount - deletedNames.length
-  return deletedNames.join("、") + (rest > 0 ? ` ほか ${rest} 件` : "")
+  const names = deletedNames.flatMap((name, i): NoticePart[] => (i > 0 ? ["、", { name }] : [{ name }]))
+  return rest > 0 ? [...names, ` ほか ${rest} 件`] : names
 }
 
 /** グループの名前や件数が分かれば入れた文、なければ入れない文 */
-export function noticeText(kind: NotificationKind, facts: NoticeFacts): string {
+export function noticeText(kind: NotificationKind, facts: NoticeFacts): NoticePart[] {
   const { text, named, counted, agentWork } = NOTICE_MESSAGES[kind]
   const { groupName, itemCount } = facts
-  if (agentWork) {
-    const group = groupName ? `「${groupName}」` : "グループ"
-    return agentWork.sentence(group, soleActor(facts)?.label ?? ANY_AGENT, itemCount)
-  }
-  if (named && groupName) return named(`「${groupName}」`)
-  if (counted && itemCount) return counted(itemCount)
-  return text
+  if (agentWork) return agentWork.sentence(groupName, soleActor(facts)?.label ?? [ANY_AGENT], itemCount)
+  if (named && groupName) return [named(`「${groupName}」`)]
+  if (counted && itemCount) return [counted(itemCount)]
+  return [text]
 }
 
 /** 文の下に並べる内訳。1 人の分なら消した商品の名前だけ、2 人以上なら人ごとの件数と名前 */
-export function noticeBreakdown(kind: NotificationKind, facts: NoticeFacts): string[] {
+export function noticeBreakdown(kind: NotificationKind, facts: NoticeFacts): NoticePart[][] {
   const { agentWork } = NOTICE_MESSAGES[kind]
   if (!agentWork || !facts.actors) return []
   const sole = soleActor(facts)
-  if (sole) return [deletedText(sole) ?? []].flat()
+  if (sole) return [deletedParts(sole)].filter((names) => names.length > 0)
   return facts.actors.map((actor) => {
-    const names = deletedText(actor)
-    return `${actor.label}が ${actor.itemCount} ${agentWork.unit}${names ? `（${names}）` : ""}`
+    const names = deletedParts(actor)
+    const count = `が ${actor.itemCount} ${agentWork.unit}`
+    return [...actor.label, count, ...(names.length > 0 ? ["（", ...names, "）"] : [])]
   })
 }
 

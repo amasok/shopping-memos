@@ -350,6 +350,35 @@ describe("グループの商品への、エージェントの操作（#428）", 
     expect(h.getGroupMembers).toHaveBeenCalledExactlyOnceWith({ groupId: "g1" })
   })
 
+  it("人・グループ・商品の名前を 1 つずつ <bdi> で囲み、間の文は囲まない", async () => {
+    const [person, item1] = ["花\u202e子", "牛\u202e乳"]
+    h.getGroupMembers.mockResolvedValue([member("u1", "太郎"), member("u2", person)])
+    h.rows = [
+      work("deleted", [byUser("u2", 2, await deleted(item1, "卵")), byUser("u1", 1)]),
+      work("added", [byUser("u2", 1)]),
+    ]
+    renderWithQuery(inApp(<Home />))
+    const isolated = (element: HTMLElement) => [...element.querySelectorAll("bdi")].map((each) => each.textContent)
+    const item = await shown("deleted")
+    await waitFor(() => expect(isolated(item)).toEqual(["見本の家族", person, item1, "卵"]))
+    expect(isolated(await shown("added"))).toEqual(["見本の家族", person])
+  })
+
+  it("長い内訳は、ホームでは 2 行で切り、一覧では切らない。どちらも全部の名前を持つ", async () => {
+    const names = Array.from({ length: 50 }, (_, i) => `${i}`.padEnd(100, "あ"))
+    h.rows = [work("deleted", [byUser("u2", 50, await deleted(...names))])]
+    for (const [screenOf, isCut] of [
+      [() => <Home />, true],
+      [() => <NotificationsPage />, false],
+    ] as const) {
+      renderWithQuery(inApp(screenOf()))
+      const item = await shown("deleted")
+      await waitFor(() => expect(breakdown(item)).toEqual([names.join("、")]))
+      expect(within(item).getByTestId("notice-breakdown").classList.contains("line-clamp-2")).toBe(isCut)
+      cleanup()
+    }
+  })
+
   it("1 人の分なら、その人を文に入れる。一覧を読めていて、いない人は「前のメンバー」にする", async () => {
     h.rows = [work("added", [byUser("u2", 3)]), work("updated", [byUser("gone", 2)])]
     h.getGroupMembers.mockResolvedValue([member("u1", "太郎"), member("u2", null)])

@@ -66,3 +66,15 @@ export async function requestJoin({ page }: Person): Promise<void> {
     await expect(page.getByTestId("received-invite-waiting")).toBeVisible({ timeout: 5_000 })
   }).toPass({ timeout: 30_000 })
 }
+
+/** 開いているグループの画面で、届いた申し込みを承認する */
+export async function approveJoin({ page }: Person): Promise<void> {
+  await page.getByTestId("join-request-approve").click()
+  await expect(page.getByTestId("join-request")).toHaveCount(0)
+}
+
+/** グループを選んで、ホームの一覧を開く */
+export async function openItems({ page }: Person, groupId: string): Promise<void> {
+  await page.evaluate((id) => localStorage.setItem("selectedGroupId", id), groupId)
+  await page.goto("/")
+}
