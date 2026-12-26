@@ -12,7 +12,13 @@ import {
   noticeHref,
   noticeText,
   type NoticeActor,
+  type NoticePart,
 } from "./messages"
+
+/** 名前を 1 つずつ囲み、名前の中の書式の文字で、隣の文の向きが変わらないようにする */
+function Parts({ parts }: { parts: readonly NoticePart[] }) {
+  return parts.map((part, i) => (typeof part === "string" ? part : <bdi key={i}>{part.name}</bdi>))
+}
 
 interface NoticeRowProps {
   notice: NoticeItem
@@ -22,6 +28,8 @@ interface NoticeRowProps {
   actors: readonly NoticeActor[] | null
   /** まだ見ていない印を付ける */
   isMarked?: boolean
+  /** 長い内訳を 2 行で切る。ホームが消した商品の名前で埋まらないようにし、全部は一覧で読む */
+  isCompact?: boolean
   /** 開く先へ移るとき */
   onOpen?: () => void
   /** 渡すと「閉じる」を出す */
@@ -29,7 +37,15 @@ interface NoticeRowProps {
 }
 
 /** お知らせの 1 件（#376）。ホームと一覧で使う。対応が済んだものは薄くして、押せなくする */
-export function NoticeRow({ notice, groupName, actors, isMarked = false, onOpen, onClose }: NoticeRowProps) {
+export function NoticeRow({
+  notice,
+  groupName,
+  actors,
+  isMarked = false,
+  isCompact = false,
+  onOpen,
+  onClose,
+}: NoticeRowProps) {
   const { id, kind, groupId, itemCount, createdAt, isDone } = notice
   const text = noticeText(kind, { groupName, itemCount, actors })
   const breakdown = noticeBreakdown(kind, { groupName, itemCount, actors })
@@ -47,11 +63,15 @@ export function NoticeRow({ notice, groupName, actors, isMarked = false, onOpen,
       )}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <span id={textId} className={cn("block font-semibold", isDone ? "text-gray-500" : "text-gray-900")}>
-          {text}
+          <Parts parts={text} />
         </span>
         {breakdown.map((line, i) => (
-          <span key={i} className="mt-1 block text-sm leading-relaxed text-gray-900" data-testid="notice-breakdown">
-            {line}
+          <span
+            key={i}
+            className={cn("mt-1 block text-sm leading-relaxed text-gray-900", isCompact && "line-clamp-2")}
+            data-testid="notice-breakdown"
+          >
+            <Parts parts={line} />
           </span>
         ))}
         {detail && <span className="mt-1 block text-sm leading-relaxed text-gray-600">{detail}</span>}

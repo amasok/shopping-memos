@@ -4,15 +4,15 @@ import { useQuery } from "@tanstack/react-query"
 import { useAuth } from "@/contexts/AuthContext"
 import { noticeMembersKey, useNotifications, type NoticeItem } from "@/contexts/NotificationsContext"
 import { trpc } from "@/infrastructure/trpc/client"
-import type { NoticeActor } from "./messages"
+import type { NoticeActor, NoticePart } from "./messages"
 
 /** グループの ID → 人の ID → 名前。読めなかったグループは入らない */
 type MemberNames = ReadonlyMap<string, ReadonlyMap<string, string>>
 
-function agentLabel(name: string | undefined, isMe: boolean): string {
-  if (isMe) return "あなたのエージェント"
-  if (name === undefined) return "前のメンバーのエージェント"
-  return name ? `${name}さんのエージェント` : "名前のないメンバーのエージェント"
+function agentLabel(name: string | undefined, isMe: boolean): NoticePart[] {
+  if (isMe) return ["あなたのエージェント"]
+  if (name === undefined) return ["前のメンバーのエージェント"]
+  return name ? [{ name }, "さんのエージェント"] : ["名前のないメンバーのエージェント"]
 }
 
 /**

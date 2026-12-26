@@ -9,9 +9,12 @@ import {
   noticeDetail,
   noticeHref,
   noticeText,
+  type NoticePart,
 } from "../messages"
 
 const GROUP_ID = "11111111-1111-4111-8111-111111111111"
+/** 画面に出る文 */
+const joined = (parts: readonly NoticePart[]) => parts.map((part) => (typeof part === "string" ? part : part.name)).join("")
 
 /** design-ui.md の表。種類・名前を引けたときの文・引けないときの文・押した先 */
 const TABLE: [NotificationKind, string, string, string | null][] = [
@@ -102,8 +105,8 @@ describe("お知らせの文（#376）", () => {
   })
 
   it.each(TABLE)("%s の文と押した先", (kind, named, unnamed, href) => {
-    expect(noticeText(kind, { groupName: "見本の家族", itemCount: null })).toBe(named)
-    expect(noticeText(kind, { groupName: null, itemCount: null })).toBe(unnamed)
+    expect(joined(noticeText(kind, { groupName: "見本の家族", itemCount: null }))).toBe(named)
+    expect(joined(noticeText(kind, { groupName: null, itemCount: null }))).toBe(unnamed)
     expect(noticeHref(kind, GROUP_ID)).toBe(href)
   })
 
@@ -113,7 +116,7 @@ describe("お知らせの文（#376）", () => {
     ["mcp_list_created", "外部のエージェントが買い物リストを 12 件作りました"],
     ["mcp_items_deleted", "外部のエージェントが商品を 12 件消しました"],
   ])("%s は、件数があれば数を入れる", (kind, text) => {
-    expect(noticeText(kind, { groupName: null, itemCount: 12 })).toBe(text)
+    expect(joined(noticeText(kind, { groupName: null, itemCount: 12 }))).toBe(text)
   })
 
   it("追加・変更・リスト作成は「追加と変更」の、削除は「削除」の許可のあるトークンの取り消しを案内する", () => {
@@ -159,11 +162,11 @@ describe("お知らせの文（#376）", () => {
 })
 
 describe("グループの商品への、エージェントの操作の文（#428）", () => {
-  const actor = (label: string, itemCount: number, deletedNames: string[] = []) => ({ label, itemCount, deletedNames })
+  const actor = (label: string, itemCount: number, deletedNames: string[] = []) => ({ label: [label], itemCount, deletedNames })
   const HANAKO = "花子さんのエージェント"
   const read = (kind: NotificationKind, itemCount: number | null, actors: ReturnType<typeof actor>[] | null) => {
     const facts = { groupName: "わが家", itemCount, actors }
-    return [noticeText(kind, facts), ...noticeBreakdown(kind, facts)]
+    return [noticeText(kind, facts), ...noticeBreakdown(kind, facts)].map(joined)
   }
 
   it.each<[NotificationKind, string]>([

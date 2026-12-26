@@ -31,6 +31,7 @@ function ShownNotices({ notices, groups, onOpen, onClose }: ShownNoticesProps) {
           notice={notice}
           groupName={findGroupName(groups, notice.groupId)}
           actors={actorsOf(notice)}
+          isCompact
           onOpen={() => onOpen(notice)}
           onClose={() => onClose(notice)}
         />
