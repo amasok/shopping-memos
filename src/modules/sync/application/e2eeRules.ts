@@ -1,4 +1,4 @@
-import { E2EE_SYNC_PROTOCOL_VERSION, GROUP_E2EE_SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
+import { GROUP_E2EE_SYNC_PROTOCOL_VERSION } from "@/shared/schemas/sync"
 import { E2EE_WRITE_REJECTIONS, parseE1Envelope, type E2eeWriteRejection } from "@/shared/schemas/e2ee"
 import { E2EE_COLUMNS, type E2eeColumnValues, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
@@ -19,14 +19,13 @@ export class ClientTooOldError extends Error {
 }
 
 /**
- * 暗号化を始めた利用者の、`e1.` を知らない版の同期を断る（鍵を準備しただけなら通す）。
- * 暗号化したグループに一度でも入った利用者には、`e1.g` を知らない版も断る（グループが消えた後も、個人の行に残るため）
+ * 暗号化したグループに一度でも入った利用者の、`e1.g` を知らない版の同期を断る（グループが消えた後も、個人の行に
+ * 残るため）。`e1.` を知らない版 2 以下は、だれの同期でもルーターが先に断る（SUPPORTED_SYNC_PROTOCOL_VERSIONS）
  */
 export function assertClientVersion(
-  keySet: Pick<KeySet, "encryptionStartedAt" | "groupEncryptedAt"> | null,
+  keySet: Pick<KeySet, "groupEncryptedAt"> | null,
   protocolVersion: number
 ): void {
-  if (keySet?.encryptionStartedAt && protocolVersion < E2EE_SYNC_PROTOCOL_VERSION) throw new ClientTooOldError()
   if (keySet?.groupEncryptedAt && protocolVersion < GROUP_E2EE_SYNC_PROTOCOL_VERSION) throw new ClientTooOldError()
 }
 

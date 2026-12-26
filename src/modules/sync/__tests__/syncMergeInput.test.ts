@@ -13,7 +13,7 @@ import { syncRouter } from "@/infrastructure/trpc/routers/sync"
 
 const empty = { items: [], tags: [], lists: [], listItems: [], history: [] }
 const call = (data: unknown) =>
-  syncRouter.createCaller({ userId: "user-me" }).merge({ data } as never)
+  syncRouter.createCaller({ userId: "user-me" }).merge({ protocolVersion: 4, data } as never)
 
 describe("sync.merge の入力検証 (#86)", () => {
   beforeEach(() => {

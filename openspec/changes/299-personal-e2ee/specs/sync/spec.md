@@ -36,25 +36,34 @@
 - **WHEN** `failed` の理由が `E2EE_KEY_OUTDATED` のとき
 - **THEN** 理由は「暗号化の鍵が新しくなりました。この変更は送れません」と出る
 
+## REMOVED Requirements
+
 ### Requirement: 同期のプロトコルの版
 
-端末は、sync.push・sync.pull・sync.merge に、プロトコルの版 3 を付けて送らなければならない（MUST。#299 の段階 2 までの端末は版 2）。版 3 の操作の形は版 2 と同じ（`finishShopping`・`revertHistory` の patch に `itemIds` を持つ）で、名前・メモ・購入場所に `e1.` の値を送れる。サーバーは、版 2 と 3 だけを受け付け（段階 5 からは版 3 だけ）、ほかの版は `CLIENT_TOO_OLD` で断る。sync.merge で版を省略したら版 2 とみなす。暗号化を始めた利用者の版 2 以下は、どれも `CLIENT_TOO_OLD` で断る（e2ee「利用者ごとの移行の状態と同期の版」）。端末は `CLIENT_TOO_OLD` を受けたら、同期を止めて更新を促し、キューは消さない。
+**Reason**: 版 2 の端末を断るようにしたため（#299 の段階 5）。版 2 で同期する Scenario を残せないので、下の「同期のプロトコルの版と古い端末」に書き直した。
+**Migration**: 古い端末は、アプリを更新すると版 4 で同期し、キューに残った変更を送る。
 
-#### Scenario: 端末は版 2 で同期する
-- **WHEN** #299 の段階 2 までの端末で同期する
-- **THEN** sync.push と sync.pull の `protocolVersion` は 2 で、暗号化を始めていない利用者の同期は今までどおり通る
+## ADDED Requirements
 
-#### Scenario: 端末は版 3 で同期する
-- **WHEN** #299 の段階 3 からの端末で、鍵の開いた利用者が同期する
-- **THEN** sync.push と sync.pull の `protocolVersion` は 3
+### Requirement: 同期のプロトコルの版と古い端末
 
-#### Scenario: 版 1 の同期は CLIENT_TOO_OLD で断る
-- **WHEN** `protocolVersion` を 1 にして sync.push か sync.pull を呼ぶ
-- **THEN** `CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
+端末は、sync.push・sync.pull・sync.merge に、プロトコルの版 4 を付けて送らなければならない（MUST）。版 3 は #299 の段階 3 からの端末、版 4 は #300 のグループの値（`e1.g`）を読み書きできる端末が送る。どちらも操作の形は版 2 と同じ（`finishShopping`・`revertHistory` の patch に `itemIds` を持つ）で、名前・メモ・購入場所に `e1.` の値を送れる。サーバーは、版 3 と 4 だけを受け付け、ほかの版は、利用者の鍵の状態によらず `CLIENT_TOO_OLD` で断る。sync.merge で版を省略したら版 2 とみなし、同じく断る（版を付けないのは `e1.` を知らない端末だけのため）。端末は `CLIENT_TOO_OLD` を受けたら、同期を止めて更新を促し、キューは消さない。
 
-#### Scenario: 暗号化を始めた利用者の版 2 の取り込みは断る
-- **WHEN** `encryption_started_at` のある利用者が、`protocolVersion` を付けずに sync.merge を呼ぶ
-- **THEN** `CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
+#### Scenario: 端末は版 4 で同期する
+- **WHEN** 今の端末で同期する
+- **THEN** sync.push と sync.pull の `protocolVersion` は 4
+
+#### Scenario: 版 3 の同期を受け付ける
+- **WHEN** 暗号化したグループに入ったことのない利用者が、`protocolVersion` を 3 にして sync.push・sync.pull・sync.merge を呼ぶ
+- **THEN** 今までどおり通る
+
+#### Scenario: 版 2 以下の同期は CLIENT_TOO_OLD で断る
+- **WHEN** `protocolVersion` を 1 か 2 にして、sync.push・sync.pull・sync.merge のどれかを呼ぶ
+- **THEN** 鍵のない利用者でも `CLIENT_TOO_OLD` のエラーになり、サーバーの行も操作の記録も変わらない
+
+#### Scenario: 版を省略した取り込みは断る
+- **WHEN** `protocolVersion` を付けずに sync.merge を呼ぶ
+- **THEN** 版 3 とは取り違えず、`CLIENT_TOO_OLD` のエラーになり、サーバーの行は変わらない
 
 #### Scenario: CLIENT_TOO_OLD を受けてもキューは残る
 - **WHEN** キューに未送信の操作がある状態で、sync.push が `CLIENT_TOO_OLD` で断られる

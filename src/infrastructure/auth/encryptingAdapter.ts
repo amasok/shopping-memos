@@ -1,6 +1,7 @@
 import type { BetterAuthOptions, DBAdapter, DBAdapterInstance, Where } from "better-auth/types"
 import { registerSchemaCheck, runtimeSchemaCheckFor, schemaCheckFor } from "@better-auth/core/db/internal"
 import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
+import { EncryptedValueError } from "@/infrastructure/db/drizzle/encryptedText"
 
 /**
  * Better Auth の DB の adapter を包む層（#297 の design D5b）
@@ -13,6 +14,7 @@ import { emailLookupHash } from "@/infrastructure/crypto/emailLookup"
  * - rateLimit の key（IP とパス）は、書き込みと where の等号の両方で HMAC に置き換える（#306 の design D4）。
  *   等号以外や並びに使う呼び出しは、email と同じく例外にする
  * - それ以外のモデル・where はそのまま内側に渡す
+ * - session・verification の findMany で復号できない行があれば、暗号化した列を除いて読み直す（findManyReadable）
  *
  * 2026-12 の Better Auth（1.7）で、メールの OTP・パスキー・セッションが email を where の等号にだけ使うことを
  * adapter-calls.db.test.ts で確かめている
@@ -43,6 +45,31 @@ class UnsupportedRateLimitQueryError extends Error {
   constructor(message: string) {
     super(message)
     this.name = "UnsupportedRateLimitQueryError"
+  }
+}
+
+/** 暗号化した列（session の ipAddress・userAgent、verification の value）を除いた列 */
+const PLAIN_FIELDS = new Map<string, string[]>([
+  ["session", ["id", "userId", "token", "expiresAt", "createdAt", "updatedAt"]],
+  ["verification", ["id", "identifier", "expiresAt", "createdAt", "updatedAt"]],
+])
+
+/**
+ * 行の一覧を読む。復号できない行が 1 つでもあると全体が失敗するので、そのときは暗号化した列を除いて読み直す。
+ * Better Auth は 1.7.31 から、消す前の読み取りの失敗を無視しない。読み直さないと、読めない行が 1 つあるだけで
+ * 「すべての端末からログアウト」と、期限切れの検証の掃除（ほかの利用者のログインの途中で走る）が失敗する。
+ *
+ * 空の一覧にはしない。Better Auth には一覧の行だけを消す API（`/revoke-other-sessions`。今は公開していない）があり、
+ * 何も消さずに成功を返してしまう。
+ * 並べて読むのはコードの照合（値が要る）なので、読み直さずに失敗させる
+ */
+async function findManyReadable<T>(inner: DBAdapter, args: Parameters<DBAdapter["findMany"]>[0]): Promise<T[]> {
+  try {
+    return await inner.findMany<T>(args)
+  } catch (error) {
+    const plain = PLAIN_FIELDS.get(args.model)
+    if (!(error instanceof EncryptedValueError) || !plain || args.sortBy || args.select || args.join) throw error
+    return inner.findMany<T>({ ...args, select: plain })
   }
 }
 
@@ -126,7 +153,7 @@ function wrap<A extends DBAdapter>(inner: A, deps: EncryptingAdapterDeps): A {
       assertSortable(args.model, args.sortBy)
       const where = await rewriteWhere(deps, args.model, args.where)
       if (where === NOT_FOUND) return []
-      return inner.findMany({ ...args, where })
+      return findManyReadable(inner, { ...args, where })
     },
     async count(args) {
       const where = await rewriteWhere(deps, args.model, args.where)

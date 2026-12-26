@@ -38,7 +38,7 @@ import {
   Users,
 } from "lucide-react"
 import { useParams, useRouter } from "next/navigation"
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 /** オフラインで押せない操作に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "group-online-only-hint"
@@ -58,6 +58,12 @@ export default function GroupDetailPage() {
   const groupId = params.id as string
 
   const [showMenu, setShowMenu] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  /** メニューの項目は閉じると消えるので、開いたシートを閉じたときに戻れるよう、フォーカスを「⋮」に戻しておく */
+  const closeMenu = () => {
+    setShowMenu(false)
+    menuButtonRef.current?.focus()
+  }
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   /** 消すと読めなくなるものがあると、サーバーに断られた */
   const [losesData, setLosesData] = useState(false)
@@ -272,6 +278,7 @@ export default function GroupDetailPage() {
 
           <div className="relative">
             <button
+              ref={menuButtonRef}
               type="button"
               onClick={() => setShowMenu(!showMenu)}
               className={headerIconButtonClass}
@@ -284,14 +291,14 @@ export default function GroupDetailPage() {
               <>
                 <div
                   className="fixed inset-0 z-10"
-                  onClick={() => setShowMenu(false)}
+                  onClick={closeMenu}
                 />
                 <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-lg bg-white py-1 shadow-lg ring-1 ring-black/5">
                   {canInvite && (
                     <button
                       type="button"
                       onClick={() => {
-                        setShowMenu(false)
+                        closeMenu()
                         setShowInviteSheet(true)
                       }}
                       className="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
@@ -305,7 +312,7 @@ export default function GroupDetailPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setShowMenu(false)
+                        closeMenu()
                         setHandover("open")
                       }}
                       className="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
@@ -319,7 +326,7 @@ export default function GroupDetailPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setShowMenu(false)
+                        closeMenu()
                         setShowDeleteConfirm(true)
                       }}
                       disabled={offlineDisabled}
@@ -334,7 +341,7 @@ export default function GroupDetailPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setShowMenu(false)
+                        closeMenu()
                         setShowLeaveConfirm(true)
                       }}
                       disabled={offlineDisabled}

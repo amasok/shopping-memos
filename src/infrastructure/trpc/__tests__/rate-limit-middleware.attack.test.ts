@@ -51,15 +51,11 @@ describe("rateLimit ミドルウェア (attack)", () => {
     await r.createCaller({ userId: "u", clientIp: "2.2.2.2" } as never).run();
     expect(l.check.mock.calls.map((c) => c[0])).toEqual(["u", "u"]);
   });
-  it("by=ip は別ユーザーでも同じ IP なら同じキー、IPv6 は /64", async () => {
+  it("by=ip は別ユーザーでも同じ IP なら同じキー", async () => {
     const l = limiter(true);
     const { r } = caller(l, "ip");
-    await r
-      .createCaller({ userId: "a", clientIp: "2001:db8:1:2::1" } as never)
-      .run();
-    await r
-      .createCaller({ userId: "b", clientIp: "2001:DB8:1:2:ffff::9" } as never)
-      .run();
+    await r.createCaller({ userId: "a", clientIp: "1.1.1.1" } as never).run();
+    await r.createCaller({ userId: "b", clientIp: "1.1.1.1" } as never).run();
     expect(l.check.mock.calls[0][0]).toBe(l.check.mock.calls[1][0]);
   });
   it("断るときは TOO_MANY_REQUESTS で、メッセージに内部情報を入れない", async () => {

@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server"
 import { LOGIN_REQUIRED_MESSAGE } from "../error-format"
 import { middleware } from "../server"
 import type { Limiter } from "@/infrastructure/rate-limit/limiter"
-import { toRateLimitKey } from "@/infrastructure/rate-limit/client-ip"
+import { UNKNOWN_IP } from "@/infrastructure/http/clientIp"
 
 export const RATE_LIMITED_MESSAGE = "リクエストが多すぎます。しばらくしてからお試しください"
 
@@ -19,7 +19,7 @@ export function rateLimit(limiter: Limiter, by: "user" | "ip") {
     if (!ctx.userId) {
       throw new TRPCError({ code: "UNAUTHORIZED", message: LOGIN_REQUIRED_MESSAGE })
     }
-    const id = by === "user" ? ctx.userId : toRateLimitKey(ctx.clientIp ?? "unknown")
+    const id = by === "user" ? ctx.userId : (ctx.clientIp ?? UNKNOWN_IP)
     const result = await limiter.check(id)
     if (!result.ok) {
       throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: RATE_LIMITED_MESSAGE })

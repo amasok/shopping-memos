@@ -50,6 +50,12 @@ function ShoppingListContent() {
   const [isCompleting, setIsCompleting] = useState(false)
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  /** メニューの項目は閉じると消えるので、開いたシートを閉じたときに戻れるよう、フォーカスを「⋮」に戻しておく */
+  const closeMenu = () => {
+    setShowMenu(false)
+    menuButtonRef.current?.focus()
+  }
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // メニューの「リストを削除」のダイアログ（#191）。開くたびに「リストだけ削除」に戻す
   const [deleteItemHandling, setDeleteItemHandling] = useState<"return" | "delete">("return")
@@ -267,6 +273,7 @@ function ShoppingListContent() {
 
           <div className="relative">
             <button
+              ref={menuButtonRef}
               type="button"
               onClick={() => setShowMenu(!showMenu)}
               className={headerIconButtonClass}
@@ -279,13 +286,13 @@ function ShoppingListContent() {
               <>
                 <div
                   className="fixed inset-0 z-10"
-                  onClick={() => setShowMenu(false)}
+                  onClick={closeMenu}
                 />
                 <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-lg bg-white py-1 shadow-lg ring-1 ring-black/5">
                   <button
                     type="button"
                     onClick={() => {
-                      setShowMenu(false)
+                      closeMenu()
                       void openDeleteConfirm()
                     }}
                     className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"

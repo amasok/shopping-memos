@@ -58,23 +58,6 @@ tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあ
 - **WHEN** tRPC の呼び出しが回数の上限で断られる
 - **THEN** エラーのコードは `TOO_MANY_REQUESTS`、メッセージは「リクエストが多すぎます。しばらくしてからお試しください」
 
-### Requirement: 送信元 IP の取り方
-
-送信元 IP は、Vercel が設定する `x-real-ip` から取り、無ければ `x-vercel-forwarded-for` の先頭、どちらも無ければ `unknown` とする SHALL。クライアントが送れる `x-forwarded-for` は使わない SHALL。回数のキーにするときは、IPv4 はそのまま、IPv6 は先頭の 64 ビット（/64）にそろえる SHALL。
-
-#### Scenario: x-forwarded-for を偽っても数え先は変わらない
-- **WHEN** `x-real-ip` が同じで、`x-forwarded-for` だけが違う 2 つのリクエストから IP を取る
-- **THEN** 2 つは同じ IP として数えられる
-
-#### Scenario: x-real-ip が無ければ x-vercel-forwarded-for の先頭を使う
-- **WHEN** `x-real-ip` が無く、`x-vercel-forwarded-for` が `203.0.113.5, 10.0.0.1` のリクエストから IP を取る
-- **THEN** IP は `203.0.113.5` になる
-
-#### Scenario: 同じ /64 の IPv6 アドレスは同じ回数として数える
-- **WHEN** `2001:db8:1:2::1` と `2001:db8:1:2:ffff::9` から、それぞれ `identity.joinByInviteCode` を呼ぶ
-- **THEN** 2 つは同じキーで数えられる
-- **AND** `2001:db8:1:3::1` は別のキーで数えられる
-
 ### Requirement: 回数を数える場所
 
 `identity.joinByInviteCode`・`sync.merge`・`sync.push` の回数は、環境変数 `UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の両方があるときは Upstash Redis で数え、どちらかが無いときはプロセスのメモリで数える SHALL。`GET /api/ogp` は環境変数に関わらずメモリで数え、Redis を使わない SHALL。Redis のキーは、環境の前置き（`VERCEL_ENV` の値。無ければ `local`）と対象の名前を含み、本番と Preview の回数が混ざらない SHALL。
@@ -128,3 +111,24 @@ Redis への問い合わせがエラーになったとき、または決めた�
 #### Scenario: マージが回数の上限で断られてもゲストのデータは残る
 - **WHEN** ログインしたあとの `sync.merge` が `TOO_MANY_REQUESTS` で断られる
 - **THEN** マージのエラーとして「リクエストが多すぎます。しばらくしてからお試しください」が出て、端末のゲストのデータは消えない
+
+### Requirement: 送信元 IP は x-real-ip だけから取る
+
+送信元 IP は、Vercel が設定する `x-real-ip` だけから取る SHALL。無いとき、または 1 つの IP として読めないときは `unknown` とし、制限を外さない SHALL。クライアントが送れる `x-forwarded-for` と、`x-vercel-forwarded-for` は使わない SHALL。回数のキーにするときは、IPv4 はそのまま、IPv6 は先頭の 64 ビット（/64）にそろえる SHALL。認証の上限と記録も、同じ取り方を使う SHALL。
+
+#### Scenario: x-forwarded-for を偽っても数え先は変わらない
+- **WHEN** `x-real-ip` が同じで、`x-forwarded-for` だけが違う 2 つのリクエストから IP を取る
+- **THEN** 2 つは同じ IP として数えられる
+
+#### Scenario: x-real-ip が無ければ unknown として数える
+- **WHEN** `x-real-ip` が無く、`x-vercel-forwarded-for` が `203.0.113.5, 10.0.0.1` のリクエストから IP を取る
+- **THEN** IP は `unknown` になり、回数の制限はかかる
+
+#### Scenario: IP として読めない値は unknown として数える
+- **WHEN** `x-real-ip` が `203.0.113.5, 10.0.0.1` のリクエストと、`abc` のリクエストから IP を取る
+- **THEN** どちらも `unknown` になり、同じ 1 つの枠で数えられる
+
+#### Scenario: 同じ /64 の IPv6 アドレスは同じ回数として数える
+- **WHEN** `2001:db8:1:2::1` と `2001:db8:1:2:ffff::9` から、それぞれ `identity.joinByInviteCode` を呼ぶ
+- **THEN** 2 つは同じキーで数えられる
+- **AND** `2001:db8:1:3::1` は別のキーで数えられる
