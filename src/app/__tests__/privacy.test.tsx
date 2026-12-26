@@ -41,7 +41,16 @@ describe("プライバシーの説明", () => {
     const section = screen.getByTestId("privacy-processors")
     for (const name of ["Vercel", "Neon", "Resend", "Cloudflare", "Upstash"]) expect(section).toHaveTextContent(name)
     expect(section).toHaveTextContent("宛先のメールアドレスと、メールの中身")
+    expect(section).toHaveTextContent("本アプリとの通信の内容、IP アドレス、ブラウザの情報")
+    expect(section).toHaveTextContent("サーバーに保存するデータ")
+    expect(section).toHaveTextContent("長くても 1 日ほどで消えます")
     expect(section).toHaveTextContent("Turnstile）：IP アドレスとブラウザの情報")
+  })
+
+  it("プレビューの画像を置いているサイトに、IP アドレスとブラウザの情報が渡ることが書いてある（#333）", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent("画像を置いているサイトから直接読み込みます。このとき、そのサイトに、IP アドレスとブラウザの情報が渡ります")
+    expect(container).toHaveTextContent("設定を切ると、画像も読み込みません")
   })
 
   it("ログインのときに記録する情報・目的・残す期間・暗号化して保存することが書いてある（#306）", () => {

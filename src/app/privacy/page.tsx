@@ -83,6 +83,7 @@ export default function PrivacyPolicyPage() {
               <ul className="list-disc list-inside text-gray-700 space-y-2 mt-3">
                 <li>ユーザーが参加するグループのメンバーへの共有データ</li>
                 <li>ユーザーが外部のエージェントをつないだ場合の、エージェントが見た商品（「9. 外部のエージェント」）</li>
+                <li>URL のプレビューの画像を読み込んだ場合の、画像を置いているサイト（「10. URL のプレビュー」）</li>
                 <li>本アプリを動かすために使っている、下の外部のサービス</li>
                 <li>法令に基づく開示要請があった場合</li>
               </ul>
@@ -232,6 +233,9 @@ export default function PrivacyPolicyPage() {
               <p className="text-gray-700 leading-relaxed">
                 メモに URL を書くと、ページの題名や画像を表示するために、その URL をサーバーに送ります。
                 サーバーは URL を記録しません。設定画面の「URL のプレビューを表示する」を切ると、URL を送りません。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3">
+                プレビューの画像は、お使いのブラウザが、画像を置いているサイトから直接読み込みます。このとき、そのサイトに、IP アドレスとブラウザの情報が渡ります。グループのほかのメンバーが書いた URL でも同じです。設定を切ると、画像も読み込みません。
               </p>
             </section>
 
