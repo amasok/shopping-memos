@@ -70,11 +70,11 @@ test("新しいアドレスでログインすると表示名の設定に進み�
   await page.waitForURL(`${E2E_ORIGIN}/`)
   expect((await sessionUser(page))?.name).toBe("はなこ")
 
-  // 設定画面に表示名とメールアドレスが出る（メールアドレスを変える操作はない）
+  // 設定画面に表示名とメールアドレスと、「メールアドレスを変更」が出る
   await page.goto("/settings")
   await expect(page.getByTestId("account-name")).toHaveText("はなこ")
   await expect(page.getByTestId("account-email")).toHaveText(email)
-  await expect(page.getByRole("button", { name: /メールアドレスを変更/ })).toHaveCount(0)
+  await expect(page.getByTestId("change-email-button")).toBeEnabled()
 })
 
 test("表示名を入れると、ログインの前にいた画面に移る", async ({ page }) => {
