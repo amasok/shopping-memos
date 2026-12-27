@@ -2,7 +2,7 @@
 import { readFileSync } from "fs"
 import { spawnSync } from "child_process"
 import { createHash } from "crypto"
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, readdirSync } from "fs"
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, readdirSync } from "fs"
 import { tmpdir } from "os"
 import path from "path"
 import { parse } from "yaml"
@@ -41,15 +41,10 @@ type Workflow = {
   jobs: Record<string, Job>
 }
 
-const workflow = parse(
-  readFileSync(
-    path.resolve(__dirname, "../../.github/workflows/ci.yml"),
-    "utf-8"
-  )
-) as Workflow
-// PR・main への push・リリースのタグ（release.yml から呼ばれたとき。#460）で動く
-const RUNS_ON =
-  "github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')"
+const readWorkflow = (file: string) =>
+  parse(readFileSync(path.resolve(__dirname, "../../.github/workflows", file), "utf-8")) as Workflow
+const workflow = readWorkflow("ci.yml")
+const preview = readWorkflow("preview.yml")
 // E2E の本体。組に分けて同時に流し、結果は e2e ジョブ（必須チェックの「E2E Tests」）がまとめる
 const e2e = workflow.jobs["e2e-shard"]
 
@@ -189,15 +184,6 @@ describe("CI ワークフローの E2E ジョブ", () => {
     expect(config).toContain("npx next start -p ${E2E_OFFLINE_PORT}")
   })
 
-  it("本番DBマイグレーション（migrate ジョブ）に依存しない", () => {
-    const needs = [e2e.needs ?? []].flat()
-    expect(needs).not.toContain("migrate")
-  })
-
-  it("PR（develop 向けも main 向けも）と main への push で実行する", () => {
-    expect(e2e.if).toBe(RUNS_ON)
-  })
-
   describe("組に分けて同時に流す", () => {
     const shards = e2e.strategy?.matrix?.include ?? []
 
@@ -243,7 +229,7 @@ describe("CI ワークフローの E2E ジョブ", () => {
       expect(summary.name).toBe("E2E Tests")
       expect([summary.needs ?? []].flat()).toEqual(["e2e-shard"])
       // always() がないと、組が落ちたときに skipped になり、必須チェックを通ったことになる
-      expect(summary.if).toBe(`\${{ always() && (${e2e.if}) }}`)
+      expect(summary.if).toBe("always()")
     })
 
     it.each([
@@ -290,7 +276,7 @@ describe("CI ワークフローの E2E ジョブ", () => {
       expect(runStep().run ?? "").not.toContain("${{")
     })
 
-    it.each([["refs/pull/2/merge"], ["refs/heads/main"]])(
+    it.each([["refs/pull/2/merge"], ["refs/tags/v1.0.0"]])(
       "E2E ジョブが動くときは、Mobile Chrome も含めて全部流す（%s）",
       (ref) => {
         const shards = e2e.strategy?.matrix?.include ?? []
@@ -336,63 +322,91 @@ describe("CI ワークフローの E2E ジョブ", () => {
   })
 })
 
-describe("本番DBマイグレーション（migrate ジョブ）(#94)", () => {
-  const migrate = workflow.jobs.migrate
-  const migrateStep = () => migrate.steps.find((s) => s.run?.includes("db:migrate"))
+describe("Preview への反映（preview.yml）(#460)", () => {
+  const advance = preview.jobs["advance-develop"]
 
-  it("main への push だけで、production 環境のシークレットを使って実行する", () => {
-    expect(migrate.if).toContain("github.ref == 'refs/heads/main'")
-    expect(migrate.if).toContain("needs.build.result == 'success'")
-    expect(migrate.environment).toBe("production")
-    expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
+  it("main への push だけで動く（PR・タグ・手動・ほかのワークフローからは動かない）", () => {
+    expect(preview.on).toEqual({ push: { branches: ["main"] } })
   })
 
-  it("マイグレーションの変更がないと判定されたときだけ動かない（判断がつかないときは動かす）", () => {
-    expect(migrate.needs).toEqual(expect.arrayContaining(["build", "migrate-check"]))
-    // 'false' のときだけ止める。判定の job が失敗して出力が空でも動く（!cancelled() がないと、
-    // needs の job が失敗したときに migrate が飛ばされ、安全側に倒れなくなる）
-    expect(migrate.if).toContain("needs.migrate-check.outputs.needed != 'false'")
-    expect(migrate.if).toContain("!cancelled()")
+  it("1 本ずつ動かし、migrate の途中で取り消さない（#94 #134）", () => {
+    // github.ref や github.sha を含めると、別の group になり直列にならないので、固定の名前にする
+    expect(preview.concurrency).toEqual({ group: "preview", "cancel-in-progress": false })
   })
 
-  it("判定の job は main への push だけで動き、本番の環境とシークレットに触れない", () => {
-    const check = workflow.jobs["migrate-check"]
-    expect(check.if).toContain("github.event_name == 'push'")
-    expect(check.if).toContain("github.ref == 'refs/heads/main'")
-    expect(check.environment).toBeUndefined()
-    expect(check.permissions).toEqual({ contents: "read", actions: "read" })
-    expect(JSON.stringify(check)).not.toContain("secrets.")
+  it("migrate が成功したときだけ、develop を進める", () => {
+    expect(Object.keys(preview.jobs)).toEqual(["migrate-develop", "advance-develop"])
+    expect(advance.needs).toBe("migrate-develop")
+    for (const job of Object.values(preview.jobs)) expect(job.if).toBeUndefined()
   })
 
-  it("本番DBへの migrate は、job 単位の concurrency で常に 1 本ずつ実行し、実行中のものは取り消さない", () => {
-    expect(migrate.concurrency?.group).toBe("migrate-production")
-    // github.ref や github.sha を含めると、commit・ブランチごとに別 group になり直列にならない
-    expect(migrate.concurrency?.group).not.toContain("${{")
-    expect(migrate.concurrency?.["cancel-in-progress"]).toBe(false)
+  it("書き込みの権限は、パッケージを入れず secret も読まない advance-develop だけに渡す", () => {
+    expect(preview.permissions).toEqual({ contents: "read" })
+    expect(preview.jobs["migrate-develop"].permissions).toBeUndefined()
+    expect(advance.permissions).toEqual({ contents: "write" })
+    expect(advance.steps.some((s) => s.uses || /npm|npx/.test(s.run ?? ""))).toBe(false)
+    expect(JSON.stringify(advance)).not.toContain("secrets.")
   })
 
-  it("変更の有無（paths-filter）で判定せず、毎回 db:migrate を実行する（取り消された実行の分も次で適用される）", () => {
-    expect(migrate.steps.some((s) => s.uses?.startsWith("dorny/paths-filter"))).toBe(false)
-    const step = migrateStep()
-    expect(step).toBeDefined()
-    expect(step?.if).toBeUndefined()
-    for (const s of migrate.steps) expect(s.if ?? "").not.toContain("steps.changes")
+  it("式を run に直接埋め込まない", () => {
+    for (const job of Object.values(preview.jobs)) {
+      for (const step of job.steps) expect(step.run ?? "").not.toContain("${{")
+    }
   })
 
-  it("ビルドが通ってから実行する", () => {
-    expect([migrate.needs ?? []].flat()).toContain("build")
+  describe("develop を進める", () => {
+    /** gh を偽物に差し替えて run を実行する。patch は進める API の成否、compare は比べた結果（null は失敗） */
+    function exec(patch: boolean, compare: string | null) {
+      const bin = mkdtempSync(path.join(tmpdir(), "fake-gh-"))
+      const log = path.join(bin, "log")
+      writeFileSync(
+        path.join(bin, "gh"),
+        `#!/bin/bash
+echo "$*" >> "${log}"
+case "$*" in
+  *"-X PATCH"*) ${patch ? "echo abc" : "echo '{\"message\":\"Update is not a fast forward\"}'; exit 1"} ;;
+  *) ${compare === null ? "echo '{\"message\":\"Not Found\"}'; exit 1" : `echo ${compare}`} ;;
+esac
+`,
+      )
+      chmodSync(path.join(bin, "gh"), 0o755)
+      try {
+        const result = spawnSync("bash", ["-e", "-c", advance.steps[0].run ?? ""], {
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "abc" },
+          encoding: "utf-8",
+        })
+        return { ...result, calls: readFileSync(log, "utf-8").trim().split("\n") }
+      } finally {
+        rmSync(bin, { recursive: true, force: true })
+      }
+    }
+
+    it("main に入ったコミットへ、前にだけ進める", () => {
+      expect(advance.steps).toHaveLength(1)
+      const result = exec(true, null)
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.calls).toEqual([
+        "api -X PATCH repos/o/r/git/refs/heads/develop -f sha=abc -F force=false --jq .object.sha",
+      ])
+    })
+
+    it.each(["ahead", "identical"])("進められなくても、develop がもうそのコミットを含む（%s）なら成功にする", (status) => {
+      const result = exec(false, status)
+      expect(result.status, result.stdout).toBe(0)
+      expect(result.calls[1]).toBe("api repos/o/r/compare/abc...develop --jq .status")
+    })
+
+    it.each(["diverged", "behind", null])("進められず、develop がそのコミットを含まない（%s）なら失敗にする", (status) => {
+      const result = exec(false, status)
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("::error title=Cannot advance develop::")
+    })
   })
 })
 
-describe("develop 用 DB のマイグレーション（migrate-develop ジョブ）(#134)", () => {
-  const job = workflow.jobs["migrate-develop"]
+describe("develop 用 DB のマイグレーション（preview.yml の migrate-develop ジョブ）(#134)", () => {
+  const job = preview.jobs["migrate-develop"]
   const migrateStep = () => job.steps.find((s) => s.run?.includes("db:migrate"))
-
-  it("develop への push のときだけ実行する（PR や main では動かない）", () => {
-    expect(job).toBeDefined()
-    expect(job.if).toContain("github.ref == 'refs/heads/develop'")
-    expect(job.if).toContain("github.event_name == 'push'")
-  })
 
   it("DEVELOP_DATABASE_URL を使い、本番の接続文字列（NEON_DATABASE_URL）は読まない", () => {
     expect(migrateStep()?.env?.DATABASE_URL).toBe("${{ secrets.DEVELOP_DATABASE_URL }}")
@@ -485,17 +499,11 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
       }
     })
 
-    it.each([["空", ""], ["空白だけ", "  \n"]])("本番の fingerprint の変数が%sなら、警告を出して先に進む（migrate 自体は止めない）", (_label, fp) => {
+    it.each([["空", ""], ["空白だけ", "  \n"]])("本番の fingerprint の変数が%sなら、確かめられないので ::error で止まる", (_label, fp) => {
       const result = exec(DEV, fp)
-      expect(result.status).toBe(0)
-      expect(result.stdout).toContain("::warning title=PRODUCTION_DB_FINGERPRINT is not set::")
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("::error title=PRODUCTION_DB_FINGERPRINT is not set::")
     })
-  })
-
-  it("本番と同じく、job 単位の concurrency で 1 本ずつ実行し、実行中のものは取り消さない", () => {
-    expect(job.concurrency?.group).toBe("migrate-develop")
-    expect(job.concurrency?.["cancel-in-progress"]).toBe(false)
-    expect(job.concurrency?.group).not.toBe(workflow.jobs.migrate.concurrency?.group)
   })
 
   it("secret が未設定なら、migrate の前に明確なメッセージで失敗する", () => {
@@ -523,8 +531,7 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
     expect(migrateStep()?.if).toBeUndefined()
   })
 
-  it("develop への push では Build を動かさないので、build に依存せず、npm ci と db:migrate だけを行う（Actions の使用量削減）", () => {
-    expect(job.needs).toBeUndefined()
+  it("npm ci と db:migrate だけを行う（Test・Build は PR で確認済み）", () => {
     const runs = job.steps.map((s) => s.run ?? "").join("\n")
     expect(runs).toContain("npm ci")
     expect(runs).toContain("npm run db:migrate")
@@ -534,22 +541,22 @@ describe("develop 用 DB のマイグレーション（migrate-develop ジョブ
 })
 
 describe("CI の起動条件", () => {
-  it.each([["push"], ["pull_request"]] as const)(
-    "%s は paths で絞らない（docs だけの PR にもブランチ保護の必須チェックが付くように）",
-    (event) => {
-      const trigger = workflow.on[event]
-      expect(trigger?.branches).toEqual(["main", "develop"])
-      expect(trigger?.paths).toBeUndefined()
-      expect(trigger?.["paths-ignore"]).toBeUndefined()
-    },
-  )
-
-  it.each([["test"], ["build"]])("%s は PR と main への push だけで動く（develop への push では動かさない）", (name) => {
-    expect(workflow.jobs[name].if).toBe(RUNS_ON)
+  it("main 向けの PR と、release.yml からの呼び出しだけで動く（main に入ったときは動かさない）。paths では絞らない（docs だけの PR にも必須チェックが付くように）", () => {
+    expect(workflow.on).toEqual({ pull_request: { branches: ["main"] }, workflow_call: null })
   })
 
-  it("本番の migrate は今のまま build の後に動く", () => {
-    expect([workflow.jobs.migrate.needs ?? []].flat()).toContain("build")
+  it("動くときは、必須のチェックを飛ばさずに全部流す", () => {
+    expect(Object.keys(workflow.jobs)).toEqual(["test", "build", "scripts", "e2e-shard", "e2e"])
+    // 条件を付けると、飛ばされたチェックが通ったことになる
+    for (const name of ["test", "build", "scripts", "e2e-shard"]) expect(workflow.jobs[name].if, name).toBeUndefined()
+  })
+
+  it.each(["sw-e2e.yml", "trivy.yml"])("%s も main だけを対象にする", (file) => {
+    const { on } = readWorkflow(file)
+    for (const trigger of [on.push, on.pull_request]) {
+      if (trigger) expect(trigger.branches).toEqual(["main"])
+    }
+    expect(on.pull_request).toBeDefined()
   })
 })
 
@@ -558,14 +565,19 @@ describe("CI ワークフロー全体の設定", () => {
     expect(workflow.permissions).toEqual({ contents: "read" })
   })
 
-  it("古い実行を止めるが、main と develop では止めない（migrate の途中で取り消さない。#134）", () => {
-    expect(workflow.concurrency?.group).toContain("github.ref")
-    // main と develop は commit ごとに別 group にし、待機中の実行が置き換えで取り消されないようにする
-    expect(workflow.concurrency?.group).toContain("github.sha")
-    const cancel = String(workflow.concurrency?.["cancel-in-progress"])
-    expect(cancel).toContain("github.ref != 'refs/heads/main'")
-    expect(cancel).toContain("github.ref != 'refs/heads/develop'")
-    expect(workflow.concurrency?.group).toContain("refs/heads/develop")
+  it("secret も書き込みの権限も持たない（release.yml の ci の権限を超えると、リリースが起動しない）", () => {
+    expect(JSON.stringify(workflow)).not.toContain("secrets.")
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      for (const [scope, access] of Object.entries(job.permissions ?? {})) {
+        expect(`${scope}: ${access}`, name).toBe("contents: read")
+      }
+    }
+  })
+
+  it("同じ PR の古い実行を止める（取り消してはいけない migrate は、ここに置かない）", () => {
+    expect(workflow.concurrency).toEqual({ group: "ci-${{ github.ref }}", "cancel-in-progress": true })
+    const migrates = Object.values(workflow.jobs).flatMap((j) => j.steps).filter((s) => s.run?.includes("db:migrate"))
+    for (const step of migrates) expect(step.env?.DATABASE_URL ?? "@localhost").toMatch(/@(127\.0\.0\.1|localhost)/)
   })
 })
 
@@ -618,313 +630,6 @@ describe("SW ライフサイクル E2E のワークフロー（sw-e2e.yml）", (
   })
 })
 
-describe("本番 DB への手動 migrate（migrate-production.yml）(#164)", () => {
-  type ManualWorkflow = {
-    on: Record<string, { inputs?: Record<string, { required?: boolean; type?: string }> } | null>
-    permissions?: Record<string, string>
-    jobs: Record<string, Job>
-  }
-  const manual = parse(
-    readFileSync(path.resolve(__dirname, "../../.github/workflows/migrate-production.yml"), "utf-8")
-  ) as ManualWorkflow
-  const check = manual.jobs.check
-  const migrate = manual.jobs.migrate
-  const stepNamed = (job: Job, name: string) => job.steps.find((s) => s.name === name)
-  /** shell を指定しない step の既定（bash -e {0}）と同じく、bash -e で run を実行する */
-  const runBash = (run: string, env: Record<string, string>, cwd?: string) =>
-    spawnSync("bash", ["-e", "-c", run], { env: { ...process.env, ...env }, cwd, encoding: "utf-8" })
-
-  it("手動実行（workflow_dispatch）だけで動き、確認の入力が必須", () => {
-    expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"])
-    const confirm = manual.on.workflow_dispatch?.inputs?.confirm
-    expect(confirm?.required).toBe(true)
-    expect(confirm?.type).toBe("string")
-  })
-
-  it("GITHUB_TOKEN の権限を contents: read に絞る", () => {
-    expect(manual.permissions).toEqual({ contents: "read" })
-  })
-
-  it("確認の job は production 環境と secret を使わず、migrate は確認が通ってから production 環境で動く", () => {
-    expect(check.environment).toBeUndefined()
-    expect(JSON.stringify(check)).not.toContain("secrets.")
-    expect([migrate.needs ?? []].flat()).toEqual(["check"])
-    expect(migrate.environment).toBe("production")
-  })
-
-  it("ci.yml の本番 migrate と同じ concurrency group で、本番 DB への migrate を 1 本ずつにする（実行中は取り消さない）", () => {
-    expect(migrate.concurrency?.group).toBe(workflow.jobs.migrate.concurrency?.group)
-    expect(migrate.concurrency?.group).toBe("migrate-production")
-    expect(migrate.concurrency?.["cancel-in-progress"]).toBe(false)
-  })
-
-  it("ci.yml と同じく、本番の secret で毎回 db:migrate を実行する（適用済みの分は飛ばされる）", () => {
-    const step = migrate.steps.find((s) => s.run?.includes("db:migrate"))
-    expect(step?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
-    expect(step?.if).toBeUndefined()
-  })
-
-  it("main への push で動く ci.yml の本番 migrate は残っている", () => {
-    expect(workflow.jobs.migrate.if).toContain("github.ref == 'refs/heads/main'")
-    expect(workflow.jobs.migrate.steps.some((s) => s.run?.includes("db:migrate"))).toBe(true)
-  })
-
-  it("checkout は認証情報を残さない（後の step で git の資格情報を使わない）", () => {
-    for (const job of [check, migrate]) {
-      const checkout = job.steps.find((s) => s.uses?.startsWith("actions/checkout")) as (Step & { with?: Record<string, unknown> }) | undefined
-      expect(checkout?.with?.["persist-credentials"]).toBe(false)
-    }
-  })
-
-  it("式を run に直接埋め込まない（入力や secret は env で受け取る）", () => {
-    for (const job of [check, migrate]) {
-      for (const s of job.steps) expect(s.run ?? "").not.toContain("${{")
-    }
-  })
-
-  describe("ref と確認の入力のチェック", () => {
-    const exec = (ref: string, confirm: string) =>
-      runBash(stepNamed(check, "Check ref and confirmation")?.run ?? "", { REF: ref, CONFIRM: confirm })
-
-    it("env で ref と入力を受け取る", () => {
-      expect(stepNamed(check, "Check ref and confirmation")?.env).toEqual({
-        REF: "${{ github.ref }}",
-        CONFIRM: "${{ inputs.confirm }}",
-      })
-    })
-
-    it.each([["refs/heads/develop"], ["refs/heads/main"]])("%s で \"migrate production\" と入力すれば通る", (ref) => {
-      expect(exec(ref, "migrate production").status).toBe(0)
-    })
-
-    it.each([["refs/heads/feature/x"], ["refs/tags/v1"], ["refs/heads/develop2"]])(
-      "develop・main 以外の ref（%s）では止まる",
-      (ref) => {
-        const result = exec(ref, "migrate production")
-        expect(result.status).toBe(1)
-        expect(result.stdout).toContain("::error title=Unsupported ref::")
-      }
-    )
-
-    it.each([[""], ["migrate"], ["Migrate Production"], ["migrate production "]])(
-      "入力が \"migrate production\" と一致しない（%j）と止まる",
-      (confirm) => {
-        const result = exec("refs/heads/develop", confirm)
-        expect(result.status).toBe(1)
-        expect(result.stdout).toContain("::error title=Confirmation mismatch::")
-      }
-    )
-  })
-
-  describe("expand のマイグレーションだけかのチェック", () => {
-    const step = () => stepNamed(check, "Check migrations are expand-only")
-    const dir = "src/infrastructure/db/drizzle/migrations"
-    const gitEnv = {
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_AUTHOR_NAME: "test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    }
-
-    /** main に base のファイルを置き、develop で changes を足した（null は削除）一時リポジトリでチェックを流す */
-    function execWith(base: Record<string, string>, changes: Record<string, string | null>) {
-      const repo = mkdtempSync(path.join(tmpdir(), "migrate-check-"))
-      const git = (...args: string[]) => {
-        const r = spawnSync("git", args, { cwd: repo, env: { ...process.env, ...gitEnv }, encoding: "utf-8" })
-        expect(r.status, r.stderr).toBe(0)
-      }
-      const write = (files: Record<string, string | null>) => {
-        for (const [name, content] of Object.entries(files)) {
-          const file = path.join(repo, dir, name)
-          if (content === null) rmSync(file)
-          else writeFileSync(file, content)
-        }
-      }
-      try {
-        git("init", "-q", "-b", "main")
-        mkdirSync(path.join(repo, dir), { recursive: true })
-        write({ "0000_init.sql": 'CREATE TABLE "items" ("id" text);', ...base })
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        git("checkout", "-q", "-b", "develop")
-        write(changes)
-        git("add", "-A")
-        git("commit", "-q", "--allow-empty", "-m", "change")
-        return runBash(step()?.run ?? "", { ...gitEnv, BASE_REF: "main" }, repo)
-      } finally {
-        rmSync(repo, { recursive: true, force: true })
-      }
-    }
-
-    it("main との差分を取るため、全履歴を取得してから、origin/main と比べる", () => {
-      const checkout = check.steps.find((s) => s.uses?.startsWith("actions/checkout"))
-      expect((checkout as Step & { with?: Record<string, unknown> })?.with?.["fetch-depth"]).toBe(0)
-      expect(step()?.env?.BASE_REF).toBe("origin/main")
-      expect(check.steps.indexOf(checkout!)).toBeLessThan(check.steps.indexOf(step()!))
-    })
-
-    it("main にない migration がなければ、notice を出して通る", () => {
-      const result = execWith({}, {})
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout).toContain("::notice title=No new migrations::")
-    })
-
-    it("O3 の migration（列・インデックスの追加と、埋めてからの SET NOT NULL）は通る", () => {
-      const o3 = readFileSync(path.resolve(__dirname, `../../${dir}/0005_sync_columns.sql`), "utf-8")
-      const result = execWith({}, { "0005_sync_columns.sql": o3 })
-      expect(result.status, result.stdout + result.stderr).toBe(0)
-      expect(result.stdout).toContain("0005_sync_columns.sql")
-    })
-
-    it.each([
-      ["列の削除", 'ALTER TABLE "items" DROP COLUMN "memo";'],
-      ["テーブルの削除", 'DROP TABLE "purchase_history" CASCADE;'],
-      ["小文字の drop table", 'drop table if exists "purchase_history";'],
-      ["列の名前の変更", 'ALTER TABLE "items" RENAME COLUMN "memo" TO "note";'],
-      ["テーブルの名前の変更", 'ALTER TABLE "items" RENAME TO "products";'],
-      ["drizzle の型の変更", 'ALTER TABLE "items" ALTER COLUMN "quantity" SET DATA TYPE integer;'],
-      ["型の変更（TYPE）", 'ALTER TABLE "items" ALTER COLUMN "quantity" TYPE integer;'],
-      ["enum 型の削除", 'DROP TYPE "public"."status";'],
-      ["制約の削除", 'ALTER TABLE "items" DROP CONSTRAINT "items_user_id_users_id_fk";'],
-      ["インデックスの削除", 'DROP INDEX IF EXISTS "items_user_updated_idx";'],
-      ["行の削除", 'DELETE FROM "items" WHERE "deleted_at" IS NOT NULL;'],
-      ["TRUNCATE", 'TRUNCATE TABLE "items";'],
-    ])("contract の変更（%s）があれば ::error で止まる", (_label, sql) => {
-      const result = execWith({}, { "0006_contract.sql": `ALTER TABLE "items" ADD COLUMN "x" text;--> statement-breakpoint\n${sql}` })
-      expect(result.status).toBe(1)
-      expect(result.stdout).toContain(`::error file=${dir}/0006_contract.sql,title=Not an expand migration::`)
-    })
-
-    describe("CHECK の値の一覧の作り直し", () => {
-      const drop = 'ALTER TABLE "events" DROP CONSTRAINT "events_kind_check";'
-      const add = (values: string, table = "events") =>
-        `ALTER TABLE "${table}" ADD CONSTRAINT "events_kind_check" CHECK ("events"."kind" in (${values}));`
-      const lines = (...sql: string[]) => sql.join("--> statement-breakpoint\n")
-      const base = {
-        "0001_events.sql": `CREATE TABLE "events" (\n\t"kind" text,\n\tCONSTRAINT "events_kind_check" CHECK ("events"."kind" in ('a'))\n);`,
-        "0002_kinds.sql": lines(drop, add("'a', 'b'")),
-      }
-
-      it("本物の 0015（otp_events の kind を増やす）は通る", () => {
-        const read = (name: string) => readFileSync(path.resolve(__dirname, `../../${dir}/${name}`), "utf-8")
-        const names = ["0006_auth_tables_expand.sql", "0007_otp_events_passkey_kinds.sql"]
-        const result = execWith(Object.fromEntries(names.map((name) => [name, read(name)])), {
-          "0015_300_group_e2ee_expand.sql": read("0015_300_group_e2ee_expand.sql"),
-        })
-        expect(result.status, result.stdout + result.stderr).toBe(0)
-      })
-
-      it("CREATE TABLE の中の一覧に値を足すだけでも通る", () => {
-        const result = execWith({ "0001_events.sql": base["0001_events.sql"] }, { "0003_x.sql": lines(drop, add("'a', 'b'")) })
-        expect(result.status, result.stdout + result.stderr).toBe(0)
-      })
-
-      it.each([
-        ["値を減らす", lines(drop, add("'a', 'c'"))],
-        ["前の版の値まで減らす", lines(drop, add("'a'"))],
-        ["似た名前の値に替える", lines(drop, add("'a', 'bb'"))],
-        ["作り直さない", drop],
-        ["ほかの表に作る", lines(drop, add("'a', 'b', 'c'", "others"))],
-        ["作ってから消す", lines(add("'a', 'b', 'c'"), drop)],
-        ["作り直した後にもう一度消す", lines(drop, add("'a', 'b', 'c'"), drop)],
-        ["ほかの条件を足す", lines(drop, `${add("'a', 'b', 'c'").slice(0, -2)} and "events"."x" is not null);`)],
-        ["ほかの列の一覧にする", lines(drop, add("'a', 'b', 'c'").replace('"kind" in', '"type" in'))],
-        ["作り直しの行をコメントにする", lines(drop, `-- ${add("'a', 'b', 'c'")}`)],
-        ["同じファイルに列の削除もある", lines(drop, add("'a', 'b', 'c'"), 'ALTER TABLE "events" DROP COLUMN "x";')],
-        ["同じ行に列の削除もある", `${drop} ALTER TABLE "events" DROP COLUMN "x";\n${add("'a', 'b', 'c'")}`],
-        ["作り直しがブロックコメントの中にある", `${drop}\n/*\n${add("'a', 'b', 'c'")}\n*/`],
-        ["作り直しが $$ の中にある", `${drop}\nSELECT $$\n${add("'a', 'b', 'c'")}\n$$;`],
-        ["改行と引用符なしの名前でもう一度消す", `${lines(drop, add("'a', 'b', 'c'"))}\nALTER TABLE events DROP\nCONSTRAINT events_kind_check;`],
-        ["作り直しの文を閉じずに次の行へ続ける", `${drop}\n${add("'a', 'b', 'c'").slice(0, -1)}\n, DROP "x";`],
-        ["作り直しの行に列の削除を続ける", lines(drop, `${add("'a', 'b', 'c'")} ALTER TABLE "events" DROP COLUMN "x";`)],
-      ])("%s ものは止まる", (_label, sql) => {
-        const result = execWith(base, { "0003_x.sql": sql })
-        expect(result.status, result.stdout + result.stderr).toBe(1)
-        expect(result.stdout).toContain("0003_x.sql,title=Not an expand migration::")
-      })
-
-      it.each([
-        ["名前の後で改行している", add("'a', 'b'").replace(" CHECK", "\n CHECK")],
-        ["小文字で引用符がない", "alter table events add constraint events_kind_check check (kind in ('a', 'b'));"],
-        ["後ろに古い一覧のコメントがある", `${add("'a', 'b'")}\n-- ${add("'a'")}`],
-      ])("main の一番新しい一覧が読めない形（%s）なら、古い一覧と比べずに止まる", (_label, latest) => {
-        const main = { ...base, "0002_kinds.sql": `${drop}\n${latest}` }
-        expect(execWith(main, { "0003_x.sql": lines(drop, add("'a', 'c'")) }).status).toBe(1)
-      })
-
-      it("ASCII でない名前のファイルも調べる", () => {
-        const result = execWith({}, { "0003_列の削除.sql": 'ALTER TABLE "items" DROP COLUMN "y";' })
-        expect(result.status, result.stdout + result.stderr).toBe(1)
-      })
-
-      it("main に元の制約がなければ止まる", () => {
-        expect(execWith({}, { "0003_x.sql": lines(drop, add("'a'")) }).status).toBe(1)
-      })
-    })
-
-    it("複数の migration のうち 1 つでも contract があれば止まる", () => {
-      const result = execWith({}, {
-        "0006_a.sql": 'ALTER TABLE "items" ADD COLUMN "x" text;',
-        "0007_b.sql": 'ALTER TABLE "items" DROP COLUMN "y";',
-      })
-      expect(result.status).toBe(1)
-      expect(result.stdout).toContain("0007_b.sql,title=Not an expand migration")
-      expect(result.stdout).not.toContain("0006_a.sql,title=")
-    })
-
-    it("コメントの中の DROP や、名前に rename を含む列は止めない", () => {
-      const result = execWith({}, {
-        "0006_expand.sql": [
-          '-- 古い列は DROP COLUMN せず残す（contract は後のリリースで）',
-          '  -- DROP TABLE "x" はしない',
-          'ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "renamed_at" timestamp;',
-          'ALTER TABLE "items" ALTER COLUMN "memo" DROP NOT NULL;',
-          'ALTER TABLE "items" ALTER COLUMN "memo" DROP DEFAULT;',
-        ].join("\n"),
-      })
-      expect(result.status, result.stdout).toBe(0)
-    })
-
-    it("main に既にある migration（適用済み）の DROP は対象にしない", () => {
-      const result = execWith({ "0002_drop.sql": 'DROP TABLE "purchase_history" CASCADE;' }, { "0003_add.sql": 'ALTER TABLE "items" ADD COLUMN "x" text;' })
-      expect(result.status, result.stdout).toBe(0)
-    })
-
-    it("develop で消した migration は対象にしない", () => {
-      const result = execWith({ "0002_drop.sql": 'DROP TABLE "purchase_history" CASCADE;' }, { "0002_drop.sql": null })
-      expect(result.status, result.stdout).toBe(0)
-    })
-  })
-
-  describe("secret のチェック", () => {
-    const run = () => stepNamed(migrate, "Check NEON_DATABASE_URL")?.run ?? ""
-
-    it("migrate の前に、secret が空なら明確なメッセージで止まり、設定されていれば通る", () => {
-      const index = migrate.steps.findIndex((s) => s.name === "Check NEON_DATABASE_URL")
-      expect(index).toBeGreaterThanOrEqual(0)
-      expect(index).toBeLessThan(migrate.steps.findIndex((s) => s.run?.includes("db:migrate")))
-      const missing = runBash(run(), { DATABASE_URL: "" })
-      expect(missing.status).toBe(1)
-      expect(missing.stdout).toContain("::error title=NEON_DATABASE_URL is not set::")
-      expect(runBash(run(), { DATABASE_URL: "postgresql://u:p@host/db" }).status).toBe(0)
-    })
-  })
-
-  it("設計書とチームのルールに、main への PR をマージする前に流す手順が書かれている", () => {
-    for (const doc of ["../../docs/features/offline-support.md", "../../.claude/rules/team-operation.md"]) {
-      const text = readFileSync(path.resolve(__dirname, doc), "utf-8")
-      expect(text).toContain("gh workflow run migrate-production.yml --ref develop")
-      // 守りにしている environment の設定と、残る危険（リポジトリの secret）を書いている
-      expect(text).toContain("Deployment branches を `main` と `develop` に絞る")
-      expect(text).toContain("Required reviewers に amasok を付け")
-      expect(text).toContain("リポジトリの secret の `NEON_DATABASE_URL` は消す")
-      expect(text).toContain("`PRODUCTION_DB_FINGERPRINT`")
-    }
-  })
-})
-
 describe("本番の接続文字列を読めるジョブ（#139 #164）", () => {
   const dir = path.resolve(__dirname, "../../.github/workflows")
   const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))
@@ -944,7 +649,25 @@ describe("本番の接続文字列を読めるジョブ（#139 #164）", () => {
       // secrets: inherit で、呼び出す先のワークフローに丸ごと渡さない
       expect(text).not.toMatch(/secrets:\s*inherit/)
     }
-    expect(readers.sort()).toEqual(["ci.yml:migrate", "migrate-production.yml:migrate", "release.yml:migrate"])
+    expect(readers.sort()).toEqual(["release.yml:migrate"])
+  })
+
+  it("checkout は認証情報を残さない（後の step で git の資格情報を使わない）", () => {
+    for (const file of files) {
+      const checkouts = Object.values(readWorkflow(file).jobs)
+        .flatMap((job) => job.steps ?? [])
+        .filter((s) => s.uses?.startsWith("actions/checkout@")) as (Step & { with?: Record<string, unknown> })[]
+      for (const step of checkouts) expect(step.with?.["persist-credentials"], file).toBe(false)
+    }
+  })
+
+  it("production 環境を使うのも、リリースの migrate だけ", () => {
+    const users = files.flatMap((file) =>
+      Object.entries(readWorkflow(file).jobs)
+        .filter(([, job]) => job.environment)
+        .map(([name]) => `${file}:${name}`),
+    )
+    expect(users).toEqual(["release.yml:migrate"])
   })
 })
 
@@ -979,22 +702,47 @@ describe("タグでのリリース（release.yml）(#460)", () => {
     expect(check.steps.at(-1)?.run).toBe('bash scripts/release_check.sh "$GITHUB_REF_NAME" HEAD')
   })
 
-  it("Vercel は production ブランチをデプロイする（進めても本番に出ない、を防ぐ）", () => {
+  it("Vercel は production と develop だけをデプロイする（main を出すと、本番ブランチを替えたときに本番の DB につながるおそれがある）", () => {
     const vercel = JSON.parse(readFileSync(path.resolve(__dirname, "../../vercel.json"), "utf-8"))
-    expect(vercel.git.deploymentEnabled.production).toBe(true)
+    expect(vercel.git.deploymentEnabled).toEqual({ "**": false, production: true, develop: true })
   })
 
-  it("ci.yml を呼び、secret は渡さない。タグでは ci.yml の migrate は動かない", () => {
+  it("ci.yml を呼び、secret は渡さない", () => {
     expect(ci.uses).toBe("./.github/workflows/ci.yml")
     expect(ci).not.toHaveProperty("secrets")
     expect(workflow.on).toHaveProperty("workflow_call")
-    expect(workflow.jobs.migrate.if).toContain("github.ref == 'refs/heads/main'")
-    expect(workflow.jobs["migrate-develop"].if).toContain("github.ref == 'refs/heads/develop'")
   })
 
-  it("タグのときも、必須のチェックが全部動く", () => {
-    for (const name of ["test", "build", "scripts", "e2e-shard", "e2e"]) {
-      expect(workflow.jobs[name].if, name).toContain("startsWith(github.ref, 'refs/tags/v')")
+  it("migrate の前に、secret が空なら明確なメッセージで止まり、設定されていれば通る", () => {
+    const index = migrate.steps.findIndex((s) => s.name === "Check NEON_DATABASE_URL")
+    expect(index).toBe(0)
+    const exec = (value: string) =>
+      spawnSync("bash", ["-e", "-c", migrate.steps[index].run ?? ""], {
+        env: { ...process.env, DATABASE_URL: value },
+        encoding: "utf-8",
+      })
+    const missing = exec("")
+    expect(missing.status).toBe(1)
+    expect(missing.stdout).toContain("::error title=NEON_DATABASE_URL is not set::")
+    expect(exec("postgresql://u:p@host/db").status).toBe(0)
+  })
+
+  it("変更の有無で判定せず、毎回 db:migrate を実行する（適用済みの分は飛ばされる）", () => {
+    const step = migrate.steps.find((s) => s.run?.includes("db:migrate"))
+    expect(step?.env?.DATABASE_URL).toBe("${{ secrets.NEON_DATABASE_URL }}")
+    expect(step?.if).toBeUndefined()
+  })
+
+  it("リリースの手順の文書に、守りにしているリポジトリの設定が書かれている", () => {
+    const text = readFileSync(path.resolve(__dirname, "../../docs/operations/release.md"), "utf-8")
+    for (const word of [
+      "gh release create",
+      "Required reviewers に amasok を付け",
+      "使える ref を `v*` のタグだけに絞る",
+      "リポジトリの secret に `NEON_DATABASE_URL` を置かない",
+      "`PRODUCTION_DB_FINGERPRINT`",
+    ]) {
+      expect(text).toContain(word)
     }
   })
 

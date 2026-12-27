@@ -5,6 +5,7 @@ name: Release
 # Vercel は production ブランチを本番としてデプロイする。production は「いま本番に出ているコミット」を指すだけで、人は触らない。
 # migrate はデプロイより先に当たり、しばらく 1 つ前のコードが新しい表の形で動く。
 # 列や表を消す migration は、それを使わないコードを出した後の、別のリリースに分ける。
+# 手順は docs/operations/release.md
 on:
   push:
     tags: ["v*"]
@@ -39,10 +40,6 @@ jobs:
   ci:
     name: CI
     needs: check
-    # ci.yml の migrate-check が actions: read を宣言している（タグでは動かないが、呼ぶ側にも要る）
-    permissions:
-      contents: read
-      actions: read
     uses: ./.github/workflows/ci.yml
 
   migrate:
@@ -51,7 +48,7 @@ jobs:
     needs: ci
     environment: production
     timeout-minutes: 15
-    # 本番 DB への migrate は、ほかのワークフローの分も含めて常に 1 本ずつ（#94）
+    # 本番 DB への migrate は常に 1 本ずつ（#94）
     concurrency:
       group: migrate-production
       cancel-in-progress: false

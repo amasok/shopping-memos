@@ -21,9 +21,9 @@ name: Trivy
 #     (スキャンの結果はジョブのログと artifact で見られる)
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
   schedule:
     # 毎週月曜 03:17 (UTC)。新しく公開された脆弱性を、コードが変わらなくても拾うため
     - cron: "17 3 * * 1"

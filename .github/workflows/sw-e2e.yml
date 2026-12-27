@@ -5,7 +5,7 @@ name: SW Lifecycle E2E
 # package.json・package-lock.json は依存の更新のたびに動いてしまうため対象にしない（Serwist などを更新したら手動で実行する）
 on:
   pull_request:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - "src/app/sw*.ts"
       - "src/lib/sw/**"

@@ -1,12 +1,12 @@
 # 依存パッケージと GitHub Actions の更新（#73-6）
 # - 月 1 回、マイナー・パッチの更新はエコシステムごとに 1 本の PR にまとめる（Vercel のデプロイ数を増やさないため）
 # - メジャーの更新は、壊れたときに切り分けて戻せるよう、パッケージごとに個別の PR にする（数は少ない）
-# - develop に向けて作る（main へは通常のリリースで入る）
+# - main に向けて作る（本番に出るのは、次に v* のタグを付けたとき。#460）
 version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
-    target-branch: "develop"
+    target-branch: "main"
     schedule:
       interval: "monthly"
     groups:
@@ -31,7 +31,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "develop"
+    target-branch: "main"
     schedule:
       interval: "monthly"
     groups:
