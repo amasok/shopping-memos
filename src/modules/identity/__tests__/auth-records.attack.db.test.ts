@@ -18,7 +18,7 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 const DB_NAME = `sm_authrec_attack_${Date.now()}_${process.pid}`
 const TOKEN = "investigation-token-for-tests-0123456789"
 const DAY = 24 * 60 * 60 * 1000
-const SECTIONS = ["logins", "sessions", "otpEvents", "views"] as const
+const SECTIONS = ["logins", "sessions", "otpEvents", "views", "emailChanges"] as const
 type Section = (typeof SECTIONS)[number]
 
 describe.skipIf(!TEST_DB_URL)("調査用の API への攻撃（実 DB）", () => {
@@ -120,6 +120,10 @@ describe.skipIf(!TEST_DB_URL)("調査用の API への攻撃（実 DB）", () =>
             createdAt: r.at,
           }))
         )
+    } else if (section === "emailChanges") {
+      await db.insert(schema.emailChanges).values(
+        rows.map((r) => ({ id: r.id, userId: user.id, previousEmailHash: `before-${user.id}`, ip: r.label, createdAt: r.at }))
+      )
     } else {
       await db
         .insert(schema.authRecordViews)
@@ -128,7 +132,7 @@ describe.skipIf(!TEST_DB_URL)("調査用の API への攻撃（実 DB）", () =>
   }
 
   const labelOf = (section: Section, item: Record<string, string>) =>
-    section === "otpEvents" ? item.ip : section === "views" ? item.reason : item.userAgent
+    section === "otpEvents" || section === "emailChanges" ? item.ip : section === "views" ? item.reason : item.userAgent
 
   async function readAll(section: Section, user: User) {
     const labels: string[] = []
@@ -182,6 +186,7 @@ describe.skipIf(!TEST_DB_URL)("調査用の API への攻撃（実 DB）", () =>
       sessions: "auth_sessions",
       otpEvents: "otp_events",
       views: "auth_record_views",
+      emailChanges: "email_changes",
     }[section]
     await db.execute(sql`DELETE FROM ${sql.identifier(table)} WHERE id = ${`${section}-2`}`)
     const second = await call({ email: user.email, section, cursor: first.json[section].nextCursor })

@@ -200,6 +200,24 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       expect(others).toMatchObject([{ emailHash: null }])
     })
 
+    it("アドレスを変えた記録も、利用者から切り離され、退会したときのアドレスの HMAC を持って残る（#462）", async () => {
+      const [user, other] = [await fixture.user(), await fixture.user()]
+      const hash = await hashOf(user)
+      const change = (userId: string) => ({
+        id: crypto.randomUUID(), userId, previousEmailHash: `before-${userId}`, ip: "203.0.113.5", createdAt: OLD,
+      })
+      const [mine, others] = [change(user), change(other)]
+      await db.insert(schema.emailChanges).values([mine, others])
+      await deletions.request(user)
+
+      await deletions.execute(user)
+
+      const read = (id: string) => db.select().from(schema.emailChanges).where(eq(schema.emailChanges.id, id))
+      expect(await read(mine.id)).toEqual([{ ...mine, userId: null, emailHash: hash }])
+      expect(await read(others.id)).toEqual([{ ...others, emailHash: null }])
+      await db.delete(schema.emailChanges).where(eq(schema.emailChanges.id, mine.id))
+    })
+
     it("退会した人の履歴も、90 日で消える", async () => {
       const { purgeAuthRecords } = await import("../infrastructure/authRecordPurge")
       const user = await fixture.user()
@@ -573,6 +591,8 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
         "e2ee_identity_keys.user_id",
         "e2ee_key_sets.user_id",
         "e2ee_key_wraps.user_id",
+        // 消す前に利用者から切り離す（#462）
+        "email_changes.user_id",
         "group_email_invites.created_by",
         "group_join_requests.user_id",
         "group_members.user_id",

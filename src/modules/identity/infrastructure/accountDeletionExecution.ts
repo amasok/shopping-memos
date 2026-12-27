@@ -3,6 +3,7 @@ import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import { EncryptedValueError, rawEncryptedValue, readEncryptedValue } from "@/infrastructure/db/drizzle/encryptedText"
 import {
   accountDeletions,
+  emailChanges,
   groupMembers,
   groups,
   inviteLinks,
@@ -339,15 +340,17 @@ async function alignListItemOwners(tx: DbTransaction, userId: string): Promise<v
     )
 }
 
-/** ログイン履歴を、利用者の ID を外し、アドレスの HMAC に替えて残す（D7）。CHECK があるので 1 文で替える */
+/**
+ * ログイン履歴と、アドレスを変えた記録（#462）を、利用者の ID を外し、今のアドレスの HMAC に替えて残す（D7）。
+ * CHECK があるので 1 文で替える
+ */
 async function detachLoginHistory(tx: DbTransaction, userId: string): Promise<void> {
-  await tx
-    .update(loginEvents)
-    .set({
-      userId: null,
-      emailHash: sql`(SELECT ${users.emailHash} FROM ${users} WHERE ${users.id} = ${userId})`,
-    })
-    .where(eq(loginEvents.userId, userId))
+  const owner = {
+    userId: null,
+    emailHash: sql`(SELECT ${users.emailHash} FROM ${users} WHERE ${users.id} = ${userId})`,
+  }
+  await tx.update(loginEvents).set(owner).where(eq(loginEvents.userId, userId))
+  await tx.update(emailChanges).set(owner).where(eq(emailChanges.userId, userId))
 }
 
 /**

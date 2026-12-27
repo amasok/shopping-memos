@@ -133,7 +133,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
   - 送ったばかりで、まだ入れていないコードは使えなくなる（送り直してもらう）。途中のパスキーの登録やログインもやり直しになる
   - `email_hash` も変わるので、入れ替えの前の `otp_events` は調査用の API（`docs/operations/auth-investigation.md`）で引けなくなる。調査の途中なら、先に見ておく
   - プッシュの登録（#376）の照合の値が合わなくなり、同じ端末が 2 件になって、オフにしても古い登録が残る。Redeploy の直後に `DELETE FROM push_subscriptions;` を流す（オンにした端末は、次にアプリを開いたときに登録し直される）
-- `EMAIL_LOOKUP_KEY` は入れ替えを予定しない（入れ替えるには、新旧の鍵で引くコードと `email_hash` の計算し直しが別に要る）。退会した人のログイン履歴（90 日）とその閲覧の記録（365 日）は、アドレスを持たずにこの HMAC だけで残しているので計算し直せず、入れ替えの前に退会した人の分は調査用の API で引けなくなる（#360）
+- `EMAIL_LOOKUP_KEY` は入れ替えを予定しない（入れ替えるには、新旧の鍵で引くコードと `email_hash` の計算し直しが別に要る）。退会した人のログイン履歴（90 日）とその閲覧の記録（365 日）は、アドレスを持たずにこの HMAC だけで残しているので計算し直せず、入れ替えの前に退会した人の分は調査用の API で引けなくなる（#360）。アドレスを変えた記録（`email_changes`。90 日）も、前のアドレスをこの HMAC だけで持つので、入れ替えの前に変えた人を、前のアドレスから引けなくなる（#462）
 
 ## 7. 後始末
 
@@ -198,6 +198,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 | `otp_events` | `ip` | 同じ（30 日で消える） |
 | `login_events` | `ip`・`user_agent` | なし（新しい表） |
 | `auth_record_views` | `ip`・`reason` | なし（新しい表） |
+| `email_changes` | `ip` | なし（新しい表。#462） |
 
 `auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key` は暗号文ではなく HMAC なので、`status` には出ない。
 

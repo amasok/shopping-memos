@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月27日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月28日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -46,7 +46,7 @@ export default function PrivacyPolicyPage() {
                   <strong>招待先のメールアドレス</strong>：暗号化したグループにメールで招待したときの、相手のメールアドレスと、招待のメールを送った日時、送った人の IP アドレス
                 </li>
                 <li>
-                  <strong>ログインの記録</strong>：ログインしたときの日時、ログインの方法、IP アドレス、ブラウザの情報（種類やバージョンなど）。ログインコードの送信と入力、パスキーの登録のときの日時と IP アドレス
+                  <strong>ログインの記録</strong>：ログインしたときの日時、ログインの方法、IP アドレス、ブラウザの情報（種類やバージョンなど）。ログインコードの送信と入力、パスキーの登録のときの日時と IP アドレス。ログインに使うメールアドレスを変えたときの日時、IP アドレスと、前のメールアドレスを元に戻せない照合用の値に変えたもの
                 </li>
                 <li>
                   <strong>最後に使った日時</strong>：ログインしたときと、ログインしたままアプリを開いたときやデータを同期したとき（1 日に 1 回まで）の日時
@@ -105,7 +105,7 @@ export default function PrivacyPolicyPage() {
                     <strong>Cloudflare</strong>（ログインの画面で、人の操作かを確かめる Turnstile）：IP アドレスとブラウザの情報
                   </li>
                   <li>
-                    <strong>Upstash</strong>（短い時間に使いすぎていないかを数える）：IP アドレスか、利用者・グループなどを表す番号と、使った回数。長くても 1 日ほどで消えます
+                    <strong>Upstash</strong>（短い時間に使いすぎていないかを数える）：IP アドレスか、利用者・グループ・メールの宛先などを表す番号と、使った回数。長くても 1 日ほどで消えます
                   </li>
                 </ul>
               </div>
@@ -122,6 +122,9 @@ export default function PrivacyPolicyPage() {
               </p>
               <p className="text-gray-700 leading-relaxed mt-3">
                 ログインの記録のうち、IP アドレスとブラウザの情報は、暗号化して保存します。ログインの履歴は 90 日、ログインコードの送信と入力・パスキーの登録の記録は 30 日、ログイン中の端末の情報は、ログアウトするか期限が切れるまで残し、期限を過ぎたものは順に削除します。運営者がこれらの内容を見るのは、不正ログインの調査に必要なときだけです。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3" data-testid="privacy-email-change">
+                ログインに使うメールアドレスを変えると、変えた日時と IP アドレス（暗号化して保存します）と、前のメールアドレスを元に戻せない照合用の値に変えたものを、不正ログインの調査のために、退会した後も含めて 90 日残します。期限を過ぎたものは順に削除します。
               </p>
               <p className="text-gray-700 leading-relaxed mt-3">
                 招待先のメールアドレスは、暗号化して保存し、招待のメールを送ること、招待された人かを確かめること、招待した人の画面に出すことだけに使います。招待は 7 日で期限が切れ、期限を過ぎたものは順に削除します。相手が参加するか、招待を取り消すか断ったときは、その時点で削除します。メールを送りすぎないように、送った記録を 30 日残しますが、そこではメールアドレスを、元に戻せない照合用の値に変えています。
@@ -148,7 +151,7 @@ export default function PrivacyPolicyPage() {
                 グループに追加した商品・タグ・リストは、ほかのメンバーが使い続けられるように、退会した後もグループに残ります。
               </p>
               <p className="text-gray-700 leading-relaxed mt-3">
-                不正ログインの調査のため、ログインの履歴は記録した日から 90 日、ログインコードの送信などの記録は 30 日、退会した後も残し、期限を過ぎたものは順に削除します。このとき、メールアドレスは、元に戻せない照合用の値に変えています。運営者がこの記録を見たときは、見たことの記録を、同じ照合用の値と一緒に 1 年残します。
+                不正ログインの調査のため、ログインの履歴と、メールアドレスを変えた記録は記録した日から 90 日、ログインコードの送信などの記録は 30 日、退会した後も残し、期限を過ぎたものは順に削除します。このとき、メールアドレスは、元に戻せない照合用の値に変えています。運営者がこの記録を見たときは、見たことの記録を、同じ照合用の値と一緒に 1 年残します。
               </p>
               {dormant && (
                 <p className="text-gray-700 leading-relaxed mt-3" data-testid="privacy-dormant">

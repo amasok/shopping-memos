@@ -86,12 +86,17 @@ show() {
     const safe = (v) => v.replace(/\\|[\p{C}\p{Zl}\p{Zp}]/gu, (c) =>
       c === "\\" ? "\\\\" : `\\u{${c.codePointAt(0).toString(16)}}`)
     const text = (v) => (v === null ? "（なし）" : typeof v === "string" ? safe(v) : v?.unreadable === true ? "（読めない）" : "（不明）")
+    // 印は、他人が決められる User-Agent より前に置く（User-Agent に同じ文字を入れても見分けられる）
+    const marks = (r) => [
+      ...(r.departed === true ? ["（退会した人の記録）"] : []),
+      ...(r.formerAddress === true ? ["（前にこのアドレスだった人の記録）"] : []),
+    ]
     const columns = {
-      // 退会した人の印は、他人が決められる User-Agent より前に置く（User-Agent に同じ文字を入れても見分けられる）
-      logins: (r) => [text(r.at), ...(r.departed === true ? ["（退会した人の記録）"] : []), text(r.method), text(r.ip), text(r.userAgent)],
-      sessions: (r) => [text(r.at), `期限 ${text(r.expiresAt)}`, text(r.ip), text(r.userAgent)],
+      logins: (r) => [text(r.at), ...marks(r), text(r.method), text(r.ip), text(r.userAgent)],
+      sessions: (r) => [text(r.at), ...marks(r), `期限 ${text(r.expiresAt)}`, text(r.ip), text(r.userAgent)],
       otpEvents: (r) => [text(r.at), text(r.kind), text(r.ip)],
-      views: (r) => [text(r.at), text(r.ip), text(r.reason)],
+      views: (r) => [text(r.at), ...marks(r), text(r.ip), text(r.reason)],
+      emailChanges: (r) => [text(r.at), ...marks(r), text(r.ip)],
     }
     let page
     try {
@@ -157,7 +162,7 @@ print_section() {
 call "" ""
 first="$body"
 summary
-for entry in "logins:ログイン履歴" "sessions:今のセッション" "otpEvents:コードの送信と照合・パスキーの登録" "views:過去の閲覧"; do
+for entry in "logins:ログイン履歴" "sessions:今のセッション" "otpEvents:コードの送信と照合・パスキーの登録" "views:過去の閲覧" "emailChanges:アドレスを変えた記録"; do
   body="$first"
   print_section "${entry%%:*}" "${entry#*:}"
 done

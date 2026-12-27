@@ -380,11 +380,18 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       await db.insert(schema.otpEvents).values(
         ids.map(({ id, days }) => ({ id, emailHash: hash, ip: "x", ipHash: "h", kind: "sent", createdAt: ago(days) }))
       )
+      // アドレスを変えた記録（#462）
+      await db.insert(schema.emailChanges).values(
+        [91, 89].map((days) => ({ id: crypto.randomUUID(), userId: user, previousEmailHash: hash, ip: "x", createdAt: ago(days) }))
+      )
       await purge.purgeAuthRecords(db, new Date())
 
       const days = (rows: { createdAt: Date }[]) =>
         rows.map((r) => Math.round((Date.now() - r.createdAt.getTime()) / DAY))
       expect(days(await historyOf(user))).toEqual([89])
+      expect(
+        days(await db.select().from(schema.emailChanges).where(drizzle.eq(schema.emailChanges.userId, user)))
+      ).toEqual([89])
       expect(
         days(await db.select().from(schema.authRecordViews).where(drizzle.eq(schema.authRecordViews.userId, user)))
       ).toEqual([364])

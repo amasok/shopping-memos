@@ -65,6 +65,20 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("ログアウトするか期限が切れるまで残し")
   })
 
+  // Scenario: 変えた記録がプライバシーポリシーに出る（#462）
+  it("メールアドレスを変えた日時と IP と、前のアドレスを照合用の値にしたものを、退会した後も 90 日残すことが書いてある", () => {
+    const { container } = render(<PrivacyPolicyPage />)
+    expect(container).toHaveTextContent(
+      "ログインに使うメールアドレスを変えたときの日時、IP アドレスと、前のメールアドレスを元に戻せない照合用の値に変えたもの"
+    )
+    const saved = screen.getByTestId("privacy-email-change")
+    expect(saved).toHaveTextContent("変えた日時と IP アドレス（暗号化して保存します）と、前のメールアドレスを元に戻せない照合用の値に変えたもの")
+    expect(saved).toHaveTextContent("退会した後も含めて 90 日残します")
+    expect(screen.getByTestId("privacy-deletion")).toHaveTextContent("メールアドレスを変えた記録は記録した日から 90 日")
+    // 宛先ごとの回数の上限の番号も、数えるサービスに渡る
+    expect(screen.getByTestId("privacy-processors")).toHaveTextContent("メールの宛先などを表す番号")
+  })
+
   // Scenario: 退会で残るものがプライバシーポリシーに出る（#360）
   it("データの削除に、退会の期限・取り消し・グループに残るもの・記録の期間・控えが書いてあり、完全に削除とは書かない", () => {
     const { container } = render(<PrivacyPolicyPage />)

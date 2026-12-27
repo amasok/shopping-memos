@@ -61,6 +61,7 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
     if (departedHashes.length) {
       await db.delete(schema.loginEvents).where(drizzle.inArray(schema.loginEvents.emailHash, departedHashes))
       await db.delete(schema.authRecordViews).where(drizzle.inArray(schema.authRecordViews.emailHash, departedHashes))
+      await db.delete(schema.emailChanges).where(drizzle.inArray(schema.emailChanges.emailHash, departedHashes))
     }
     await db.$client.end()
   })
@@ -516,6 +517,128 @@ describe.skipIf(!TEST_DB_URL)("調査用の API（実 DB）", () => {
       } finally {
         await db.execute(drizzle.sql.raw(`DROP TRIGGER ${name} ON auth_record_views; DROP FUNCTION ${name}();`))
       }
+    })
+  })
+
+  describe("アドレスを変えた人（#462）", () => {
+    const hashOf = (email: string) => withEmailHash({ email }).emailHash
+    const former = { formerAddress: true }
+
+    /** 変更の前と後に 1 回ずつログインし、A から B に変えた人 */
+    async function moved(now: number) {
+      const user = await newUser()
+      const newEmail = `moved-${user.id}@example.com`
+      emailHashes.push(otp.hashEmail(newEmail))
+      await db.insert(schema.loginEvents).values([
+        login(user.id, new Date(now - 5000), "10.4.0.1"),
+        login(user.id, new Date(now - 1000), "10.4.0.2"),
+      ])
+      await db.insert(schema.authSessions).values({
+        id: crypto.randomUUID(),
+        token: crypto.randomUUID(),
+        userId: user.id,
+        expiresAt: new Date(now + DAY),
+        ipAddress: "10.4.0.2",
+      })
+      await db
+        .update(schema.users)
+        .set({ email: newEmail, emailHash: hashOf(newEmail) })
+        .where(drizzle.eq(schema.users.id, user.id))
+      await db.insert(schema.emailChanges).values({
+        id: crypto.randomUUID(),
+        userId: user.id,
+        previousEmailHash: hashOf(user.email),
+        ip: "10.4.0.9",
+        createdAt: new Date(now - 3000),
+      })
+      return { ...user, newEmail }
+    }
+    type Row = { ip: string }
+    const ips = (page: { items: Row[] }) => page.items.map(({ ip }) => ip)
+
+    it("前のアドレスで見ると、変更の前と後の記録が印付きで返り、変えた先のアドレスは返らない", async () => {
+      const now = Date.now()
+      const user = await moved(now)
+      const other = await moved(now)
+      const { json, text } = await call({ email: user.email, reason: "1 回目" })
+      expect(json.found).toBe(true)
+      expect(json.logins.items).toMatchObject([
+        { ip: "10.4.0.2", ...former },
+        { ip: "10.4.0.1", ...former },
+      ])
+      expect(json.sessions.items).toMatchObject([{ ip: "10.4.0.2", ...former }])
+      expect(json.emailChanges).toEqual({
+        items: [{ at: new Date(now - 3000).toISOString(), ip: "10.4.0.9", ...former }],
+        nextCursor: null,
+      })
+      for (const value of [user.newEmail, hashOf(user.newEmail), hashOf(user.email), user.id, other.id]) {
+        expect(text).not.toContain(value)
+      }
+      expect(await viewsOf(user.id)).toHaveLength(1)
+
+      const second = await call({ email: user.email })
+      expect(second.json.views.items).toMatchObject([{ reason: "1 回目", ...former }])
+    })
+
+    it("変えた後のアドレスで見ると、変更の前からの履歴が印なしで続く", async () => {
+      const now = Date.now()
+      const user = await moved(now)
+      const { json, text } = await call({ email: user.newEmail })
+      expect(ips(json.logins)).toEqual(["10.4.0.2", "10.4.0.1"])
+      expect(json.emailChanges.items).toEqual([{ at: new Date(now - 3000).toISOString(), ip: "10.4.0.9" }])
+      expect(text).not.toContain("formerAddress")
+      expect(text).not.toContain(user.email)
+    })
+
+    it("前のアドレスで登録し直した人がいれば、変えた人の分にだけ印が付き、閲覧は 2 人に 1 行ずつ残る", async () => {
+      const now = Date.now()
+      const user = await moved(now)
+      const again = crypto.randomUUID()
+      userIds.push(again)
+      await db.insert(schema.users).values(withEmailHash({ id: again, email: user.email }))
+      await db.insert(schema.loginEvents).values(login(again, new Date(now - 500), "10.4.0.3"))
+
+      const { json } = await call({ email: user.email })
+      expect(json.logins.items.map((row: Row & { formerAddress?: true }) => [row.ip, row.formerAddress])).toEqual([
+        ["10.4.0.3", undefined],
+        ["10.4.0.2", true],
+        ["10.4.0.1", true],
+      ])
+      expect(await viewsOf(user.id)).toHaveLength(1)
+      expect(await viewsOf(again)).toHaveLength(1)
+    })
+
+    it("変えた人が退会した後も、前のアドレスから履歴をたどれ、両方の印が付く", async () => {
+      const user = await moved(Date.now())
+      const hash = hashOf(user.newEmail)
+      departedHashes.push(hash)
+      for (const table of [schema.loginEvents, schema.emailChanges]) {
+        await db.update(table).set({ userId: null, emailHash: hash }).where(drizzle.eq(table.userId, user.id))
+      }
+      await db.delete(schema.users).where(drizzle.eq(schema.users.id, user.id))
+
+      const marks = { departed: true, ...former }
+      const { json, text } = await call({ email: user.email })
+      expect(json.logins.items).toMatchObject([
+        { ip: "10.4.0.2", ...marks },
+        { ip: "10.4.0.1", ...marks },
+      ])
+      expect(json.emailChanges.items).toMatchObject([{ ip: "10.4.0.9", ...marks }])
+      expect(json.sessions.items).toEqual([])
+      expect(text).not.toContain(hash)
+      const views = await db.select().from(schema.authRecordViews).where(drizzle.eq(schema.authRecordViews.emailHash, hash))
+      expect(views).toHaveLength(1)
+    })
+
+    it("91 日前に変えた人は、前のアドレスからは見つからない", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      const user = await moved(Date.now())
+      await db
+        .update(schema.emailChanges)
+        .set({ createdAt: new Date(Date.now() - 91 * DAY) })
+        .where(drizzle.eq(schema.emailChanges.userId, user.id))
+      expect((await call({ email: user.email })).json).toEqual({ found: false })
+      expect(await viewsOf(user.id)).toHaveLength(0)
     })
   })
 

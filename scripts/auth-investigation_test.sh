@@ -59,8 +59,10 @@ body_of() {
 }
 
 EMPTY='{"items":[],"nextCursor":null}'
+# 種類ごとの中身（ログイン履歴・セッション・コード・閲覧・アドレスを変えた記録）。5 つ目は省ける
 page() {
-  printf '200 {"found":true,"logins":%s,"sessions":%s,"otpEvents":%s,"views":%s,"recentViews":{"count":2,"lastAt":"2026-12-01T00:00:00.000Z"}}' "$@"
+  printf '200 {"found":true,"logins":%s,"sessions":%s,"otpEvents":%s,"views":%s,"emailChanges":%s,"recentViews":{"count":2,"lastAt":"2026-12-01T00:00:00.000Z"}}' \
+    "$1" "$2" "$3" "$4" "${5-$EMPTY}"
 }
 OK="$(page "$EMPTY" "$EMPTY" "$EMPTY" "$EMPTY")"
 
@@ -185,6 +187,23 @@ run "https://example.com"
 [ "$code" -eq 0 ] || fail "退会した人の記録で失敗: $out"
 echo "$out" | grep -qxF '2026-12-03  passkey  203.0.113.3  （退会した人の記録）' || fail "今の利用者の記録の形が違う: $out"
 echo "$out" | grep -qxF '2026-12-02  （退会した人の記録）  email-otp  203.0.113.2  UA' || fail "退会した人の印が出ていない: $out"
+
+# --- 前にこのアドレスだった人の記録（#462）には、日時のすぐ後に印を出す。退会していれば両方の印を出す
+former_logins='{"items":[{"at":"2026-12-04","method":"passkey","ip":"203.0.113.4","userAgent":"（前にこのアドレスだった人の記録）"},{"at":"2026-12-03","method":"passkey","ip":"203.0.113.3","userAgent":"UA","formerAddress":true},{"at":"2026-12-02","method":"email-otp","ip":"203.0.113.2","userAgent":"UA","departed":true,"formerAddress":true}],"nextCursor":null}'
+former_sessions='{"items":[{"at":"2026-12-03","expiresAt":"2026-12-31","ip":"203.0.113.3","userAgent":"UA","formerAddress":true}],"nextCursor":null}'
+former_views='{"items":[{"at":"2026-12-05","reason":"前の理由","ip":"198.51.100.1","formerAddress":true}],"nextCursor":null}'
+former_changes='{"items":[{"at":"2026-12-06","ip":"203.0.113.6","formerAddress":true},{"at":"2026-12-01","ip":"203.0.113.1"}],"nextCursor":null}'
+reset "$(page "$former_logins" "$former_sessions" "$EMPTY" "$former_views" "$former_changes")"
+run "https://example.com"
+[ "$code" -eq 0 ] || fail "前にこのアドレスだった人の記録で失敗: $out"
+for line in '2026-12-04  passkey  203.0.113.4  （前にこのアドレスだった人の記録）' \
+  '2026-12-03  （前にこのアドレスだった人の記録）  passkey  203.0.113.3  UA' \
+  '2026-12-02  （退会した人の記録）  （前にこのアドレスだった人の記録）  email-otp  203.0.113.2  UA' \
+  '2026-12-03  （前にこのアドレスだった人の記録）  期限 2026-12-31  203.0.113.3  UA' \
+  '2026-12-05  （前にこのアドレスだった人の記録）  198.51.100.1  前の理由' \
+  '== アドレスを変えた記録 ==' '2026-12-06  （前にこのアドレスだった人の記録）  203.0.113.6' '2026-12-01  203.0.113.1'; do
+  echo "$out" | grep -qxF "$line" || fail "次の行が出ていない: $line: $out"
+done
 
 # --- いない利用者・失敗・壊れた応答は、理由を出して止まる。応答の本文は出さない
 reset '200 {"found":false}'
