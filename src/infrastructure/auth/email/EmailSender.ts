@@ -5,8 +5,8 @@
  * 実装: ResendEmailSender / ConsoleEmailSender / TestMailboxEmailSender。選び方は createEmailSender（index.ts）
  */
 
-/** Better Auth の emailOTP の sendVerificationOTP が渡す type */
-export type OtpType = "sign-in" | "email-verification" | "forget-password"
+/** Better Auth の emailOTP の sendVerificationOTP が渡す type。change-email は、設定でアドレスを変えるコード（#462）にも使う */
+export type OtpType = "sign-in" | "email-verification" | "forget-password" | "change-email"
 
 /** OTP 以外の通知 */
 export type EmailNotice =
@@ -35,6 +35,8 @@ export type EmailNotice =
   | { kind: "dormant-purge"; purgeAfter: Date }
   /** 外部のエージェントのトークンが発行された（#304）。利用者が付けた名前は入れない */
   | { kind: "mcp-token-created" }
+  /** ログイン用のアドレスが変わった（#462）。変える前のアドレスに送る。新しいアドレスは入れない */
+  | { kind: "email-changed"; changedAt: Date }
   /** グループに招待された（#300）。登録していない人にも送る。inviterName は inviterDisplayName を通したもの */
   | { kind: "group-invite"; inviterName: string; appUrl: string }
   /** OTP のログインを一時的に制限した（ロック・チャレンジ必須の段階に入った） */

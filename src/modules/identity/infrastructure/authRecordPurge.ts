@@ -2,7 +2,13 @@ import { lt } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import { after } from "next/server"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
-import { authRecordViews, authSessions, authVerifications, loginEvents } from "@/infrastructure/db/drizzle/schema"
+import {
+  authRecordViews,
+  authSessions,
+  authVerifications,
+  emailChanges,
+  loginEvents,
+} from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { purgeExpiredEmailInvites, purgeExpiredQrInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
 import { clearExpiredMcpWraps, purgeExpiredMcpTokens } from "@/modules/mcp/infrastructure/DrizzleMcpTokenRepository"
@@ -29,6 +35,10 @@ export async function purgeAuthRecords(db: Db, now: Date): Promise<void> {
     [
       "ログイン履歴",
       () => db.delete(loginEvents).where(lt(loginEvents.createdAt, before(LOGIN_HISTORY_POLICY.retentionMs))),
+    ],
+    [
+      "アドレスを変えた記録",
+      () => db.delete(emailChanges).where(lt(emailChanges.createdAt, before(LOGIN_HISTORY_POLICY.retentionMs))),
     ],
     ["otp_events", () => purgeExpiredOtpEvents(db, now)],
     [

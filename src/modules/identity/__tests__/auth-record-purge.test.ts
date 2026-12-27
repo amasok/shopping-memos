@@ -16,6 +16,8 @@ const NOW = new Date("2026-12-22T03:00:00.000Z")
 const HOUR = 60 * 60 * 1000
 const TABLES = [
   "login_events",
+  // アドレスを変えた記録（#462）
+  "email_changes",
   "otp_events",
   "auth_record_views",
   "auth_sessions",
@@ -59,7 +61,7 @@ beforeEach(() => {
 afterEach(() => log.mockRestore())
 
 describe("認証の記録の掃除", () => {
-  it("9 つの表を 1 つずつ掃除する", async () => {
+  it("10 の表を 1 つずつ掃除する", async () => {
     const { db, deleted } = fakeDb()
     await purgeAuthRecords(db, NOW)
     expect(deleted).toEqual(TABLES)

@@ -1,7 +1,7 @@
 import { OTP_POLICY } from "@/modules/identity/domain/services/otpAbusePolicy"
 import type { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
-import type { EmailNotice, EmailSender } from "./email"
+import type { EmailNotice, EmailSender, SendOtpInput } from "./email"
 
 export interface UserNotifierDeps {
   emailSender: EmailSender
@@ -41,17 +41,32 @@ export function createUserNotifier(deps: UserNotifierDeps) {
     )
   }
 
-  async function send(label: string, findEmail: () => Promise<string | null>, notice: EmailNotice): Promise<void> {
-    const email = await findEmail()
-    if (!email) return
-    // 本人への通知を、送信数の記録・監視より優先する（記録か確認が DB のエラーで失敗しても送る。#250）
+  /** 送信数の監視に数える。本人への通知を優先するので、DB のエラーで失敗しても投げない（#250） */
+  async function countSend(label: string, email: string): Promise<void> {
     try {
       await deps.otpEvents.recordPasskeyNotified(email, now())
       await checkSendVolume()
     } catch (error) {
       console.error(`[auth] ${label}の記録か送信数の確認に失敗しました: ${safeErrorSummary(error)}`)
     }
+  }
+
+  async function send(label: string, findEmail: () => Promise<string | null>, notice: EmailNotice): Promise<void> {
+    const email = await findEmail()
+    if (!email) return
+    await countSend(label, email)
     await deps.emailSender.sendNotice({ to: email, notice })
+  }
+
+  /**
+   * ログイン以外のコードを送る（#462）。送信数の監視には、通知と同じように数える
+   * （ログインのコードの送信に数えると、ログインのコードを試せる回数が増えてしまう）
+   */
+  async function sendCode(label: string, email: string, code: Omit<SendOtpInput, "to">): Promise<void> {
+    await runDetached(`${label}の送信`, async () => {
+      await countSend(label, email)
+      await deps.emailSender.sendOtp({ to: email, ...code })
+    })
   }
 
   /** 本人への通知。送信数の監視に数える。宛先は送るときに引く（なければ送らない） */
@@ -79,5 +94,5 @@ export function createUserNotifier(deps: UserNotifierDeps) {
     })
   }
 
-  return { runDetached, checkSendVolume, notifyUser, notifyUsers }
+  return { runDetached, checkSendVolume, notifyUser, notifyUsers, sendCode }
 }

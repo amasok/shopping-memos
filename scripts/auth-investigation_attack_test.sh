@@ -46,7 +46,7 @@ run() {
 calls() { cat "$tmp/count"; }
 
 E='{"items":[],"nextCursor":null}'
-first() { printf '200 {"found":true,"logins":%s,"sessions":%s,"otpEvents":%s,"views":%s,"recentViews":{"count":0,"lastAt":null}}' "$@"; }
+first() { printf '200 {"found":true,"logins":%s,"sessions":%s,"otpEvents":%s,"views":%s,"emailChanges":{"items":[],"nextCursor":null},"recentViews":{"count":0,"lastAt":null}}' "$@"; }
 MORE='{"items":[],"nextCursor":"c1~a"}'
 
 # --- 失敗する応答（最初と続きの両方）は、止まって本文を出さない
@@ -98,7 +98,7 @@ node -e '
   const items = Array.from({ length: 500 }, (_, i) => ({ at: "2026-12-01", method: "passkey", ip: "x", userAgent: "あ😀".repeat(100) + i }))
   process.stdout.write(JSON.stringify({ found: true, logins: { items, nextCursor: null },
     sessions: { items: [], nextCursor: null }, otpEvents: { items: [], nextCursor: null },
-    views: { items: [], nextCursor: null }, recentViews: { count: 0, lastAt: null } }))
+    views: { items: [], nextCursor: null }, emailChanges: { items: [], nextCursor: null }, recentViews: { count: 0, lastAt: null } }))
 ' >"$tmp/big.json"
 for locale in C en_US.UTF-8 ja_JP.UTF-8; do
   reset "200 @big.json"

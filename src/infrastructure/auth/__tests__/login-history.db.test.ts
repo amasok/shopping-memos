@@ -380,11 +380,18 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       await db.insert(schema.otpEvents).values(
         ids.map(({ id, days }) => ({ id, emailHash: hash, ip: "x", ipHash: "h", kind: "sent", createdAt: ago(days) }))
       )
+      // アドレスを変えた記録（#462）
+      await db.insert(schema.emailChanges).values(
+        [91, 89].map((days) => ({ id: crypto.randomUUID(), userId: user, previousEmailHash: hash, ip: "x", createdAt: ago(days) }))
+      )
       await purge.purgeAuthRecords(db, new Date())
 
       const days = (rows: { createdAt: Date }[]) =>
         rows.map((r) => Math.round((Date.now() - r.createdAt.getTime()) / DAY))
       expect(days(await historyOf(user))).toEqual([89])
+      expect(
+        days(await db.select().from(schema.emailChanges).where(drizzle.eq(schema.emailChanges.userId, user)))
+      ).toEqual([89])
       expect(
         days(await db.select().from(schema.authRecordViews).where(drizzle.eq(schema.authRecordViews.userId, user)))
       ).toEqual([364])
@@ -439,9 +446,9 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const remove = vi.spyOn(appDb, "delete")
       const page = await caller.pull({ protocolVersion: 4 })
       await vi.waitFor(async () => expect(await historyOf(user)).toHaveLength(0), { timeout: 10_000 })
-      // 8 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように。
+      // 9 つの表の削除をすべて呼び終わるまで待つ（残りが、下の失敗する削除の回数に混ざらないように。
       // メールの招待は、対になる申し込みと一緒にトランザクションの中で消すので数えない）
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(8), { timeout: 10_000 })
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(9), { timeout: 10_000 })
 
       // 次の日。削除がすべて DB のエラーになる
       await addHistory(user, ago(91))
@@ -456,7 +463,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       })) as never)
       const next = await caller.pull({ protocolVersion: 4 })
       // 1 日たって最後に使った日時が進むので、期限で消す前の知らせの記録の削除（#299）が 1 つ加わる
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(9), { timeout: 10_000 })
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(10), { timeout: 10_000 })
       expect(next.changes).toEqual(page.changes)
       expect(next.memberships).toEqual(page.memberships)
       expect(logs()).toContain("の削除に失敗しました")

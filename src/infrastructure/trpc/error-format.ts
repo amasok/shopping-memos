@@ -1,11 +1,17 @@
 import { TRPCError } from "@trpc/server"
 import { DepartedUserError, DuplicateIdError, RowNotFoundError } from "@/infrastructure/db/errors"
 import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
-import { AccountDeletionRequestError, GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
+import {
+  AccountDeletionRequestError,
+  EmailChangeError,
+  GroupNameRejectedError,
+  GroupOwnerRemovalError,
+} from "@/modules/identity/domain/errors"
 import { McpTokenError } from "@/modules/mcp/domain/errors"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { InvalidCursorError, MergeTimedOutError } from "@/modules/sync/application/errors"
 import { E2EE_ERRORS, type E2eeErrorCode } from "@/shared/schemas/e2ee"
+import { EMAIL_CHANGE_ERRORS, type EmailChangeErrorCode } from "@/shared/schemas/emailChange"
 import { CLIENT_TOO_OLD, MERGE_TIMED_OUT } from "@/shared/schemas/sync"
 
 /** ログインしていない呼び出しに返す文言 */
@@ -89,6 +95,15 @@ const E2EE_CODES: Record<E2eeErrorCode, Code> = {
   [E2EE_ERRORS.agentsServerOff]: "PRECONDITION_FAILED",
 }
 
+/** EmailChangeError の符号ごとの code（#462） */
+const EMAIL_CHANGE_CODES: Record<EmailChangeErrorCode, Code> = {
+  [EMAIL_CHANGE_ERRORS.same]: "BAD_REQUEST",
+  [EMAIL_CHANGE_ERRORS.tooSoon]: "TOO_MANY_REQUESTS",
+  [EMAIL_CHANGE_ERRORS.expired]: "PRECONDITION_FAILED",
+  [EMAIL_CHANGE_ERRORS.invalidCode]: "BAD_REQUEST",
+  [EMAIL_CHANGE_ERRORS.inUse]: "CONFLICT",
+}
+
 type ClientError = { code: Code; message: string }
 type Rule = (error: unknown) => ClientError | null
 
@@ -121,6 +136,7 @@ const CLIENT_ERRORS: readonly Rule[] = [
   rule(GroupOwnerRemovalError, "BAD_REQUEST"),
   // 退会の申し込みの内容の誤り（#360）
   rule(AccountDeletionRequestError, "PRECONDITION_FAILED"),
+  rule(EmailChangeError, (error) => EMAIL_CHANGE_CODES[error.code]),
   // 対応外の版と、暗号化したグループに入った利用者の版 3（#299・#300）。端末は同期を止め、キューを残す
   rule(ClientTooOldError, "PRECONDITION_FAILED", CLIENT_TOO_OLD),
   // 退会の実行と重なった同期の書き込み（#360）。端末ではセッション切れと同じ扱いになる

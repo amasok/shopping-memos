@@ -91,6 +91,25 @@ export async function clearDepartingUserInvites(tx: DbTransaction, userId: strin
   await tx.delete(groupJoinRequests).where(eq(groupJoinRequests.userId, userId))
 }
 
+/**
+ * アドレスを変えた人の、前のアドレスあての招待と、それに対する本人の参加の申し込みを消す（#462 の design D6）。
+ * users.email_hash はもう新しい値なので、前の値を受け取る。新しいアドレスあての招待と、本人が出した招待は残す
+ */
+export async function clearInvitesToUser(tx: DbTransaction, userId: string, previousEmailHash: string): Promise<void> {
+  const invites = await tx
+    .delete(groupEmailInvites)
+    .where(eq(groupEmailInvites.emailHash, previousEmailHash))
+    .returning({ groupId: groupEmailInvites.groupId })
+  if (invites.length === 0) return
+  await tx.delete(groupJoinRequests).where(
+    and(
+      eq(groupJoinRequests.userId, userId),
+      eq(groupJoinRequests.kind, "join"),
+      inArray(groupJoinRequests.groupId, invites.map((invite) => invite.groupId))
+    )
+  )
+}
+
 /** 期限の切れたメールの招待と、対になる参加の申し込みを消す（登録していない人のアドレスを残さない） */
 export async function purgeExpiredEmailInvites(db: Db, now: Date): Promise<void> {
   await db.transaction(async (tx) => {

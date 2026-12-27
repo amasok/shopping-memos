@@ -72,6 +72,7 @@ const TABLE: [NotificationKind, string, string, string | null][] = [
   ["deletion_requested", "退会が申し込まれました", "退会が申し込まれました", "/settings"],
   ["deletion_cancelled", "退会の申し込みが取り消されました", "退会の申し込みが取り消されました", "/settings"],
   ["deletion_postponed", "退会の日が延びました", "退会の日が延びました", "/settings"],
+  ["email_changed", "ログイン用のメールアドレスが変わりました", "ログイン用のメールアドレスが変わりました", "/settings"],
   ["mcp_token_created", "外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
   ["mcp_token_revoked", "外部のエージェントのトークンが取り消されました", "外部のエージェントのトークンが取り消されました", "/settings"],
   ["mcp_items_added", "外部のエージェントが商品を追加しました", "外部のエージェントが商品を追加しました", "/settings"],
@@ -155,7 +156,7 @@ describe("お知らせの文（#376）", () => {
   it("2 行目は、設定を開く種類（安全とエージェントの操作）と、読めなくなるおそれと、グループの商品の操作にだけある", () => {
     const withDetail = NOTIFICATION_KINDS.filter((kind) => noticeDetail(kind) !== null)
     const opensSettings = NOTIFICATION_KINDS.filter((kind) => noticeHref(kind, null) === "/settings")
-    expect(opensSettings).toHaveLength(17)
+    expect(opensSettings).toHaveLength(18)
     const groupWork = ["group_agent_items_added", "group_agent_items_updated", "group_agent_items_deleted"]
     expect(withDetail.sort()).toEqual([...opensSettings, "group_key_loss", ...groupWork].sort())
   })

@@ -138,6 +138,9 @@ describe("不正な本文は 500 にせず 400 にする", () => {
 describe("閲覧の記録と読み出しの順番", () => {
   const request = { email: EMAIL, emailHash: "h", reason: "r", ip: "unknown" }
 
+  /** 記録の前に見てよいのは「だれの記録か」だけ。そのアドレスから変えた人（#462）はいない */
+  const selectDistinct = () => ({ from: () => ({ where: async () => [] }) })
+
   async function actualReader() {
     return vi.importActual<typeof import("@/modules/identity/infrastructure/authRecordReader")>(
       "@/modules/identity/infrastructure/authRecordReader"
@@ -153,6 +156,7 @@ describe("閲覧の記録と読み出しの順番", () => {
     const fake = {
       execute: vi.fn().mockResolvedValue([{ id: "u1" }]),
       insert: () => ({ values }),
+      selectDistinct,
       select,
     }
     const result = actual(fake as never, request, new Date())
@@ -170,6 +174,7 @@ describe("閲覧の記録と読み出しの順番", () => {
     const fake = {
       execute: vi.fn().mockResolvedValue([{ id: "u1" }]),
       insert: () => ({ values: () => Promise.resolve() }),
+      selectDistinct,
       select: () => {
         throw new Error("select failed")
       },

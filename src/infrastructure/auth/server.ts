@@ -18,16 +18,20 @@ import { createEmailSender, resolveEmailConfig, type EmailSender } from "./email
 import { resolveAuthEnv, type AuthEnv } from "./env"
 import { clientIpKey, IPV6_SUBNET, CLIENT_IP_HEADERS } from "@/infrastructure/http/clientIp"
 import { encryptingAdapter } from "./encryptingAdapter"
-import { findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
+import { emailLookupHash, findUserIdByEmail } from "@/infrastructure/crypto/emailLookup"
 import { createKeyedHasher } from "@/infrastructure/crypto/keyedHash"
 import { SEEN_INTERVAL_MS, recordUserSeen } from "@/modules/identity/infrastructure/repositories/userActivity"
 import { passkeySlot } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 import { createDailyWrapPurge, lockKeySet, softDeleteWraps } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { runWithNotices } from "@/modules/notifications/infrastructure/runWithNotices"
 import { createUserNotifier } from "./userNotifier"
+import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { writeAuthLog } from "./safeLogger"
 import { authRateLimitRules, SEND_OTP_PATH, SIGN_IN_OTP_PATH } from "./authPaths"
+import { badRequest } from "./hookRequest"
+import { readOtpEmail } from "./otpEmail"
 import { createOtpHooks, IP_LIMITS, type TurnstileCheck } from "./otpHooks"
+import { createOtpIdentifiers } from "./otpIdentifier"
 import { createPasskeyHooks, type PasskeyHookContext } from "./passkeyHooks"
 
 /**
@@ -94,7 +98,7 @@ export function createAuth(deps: AuthDeps) {
   const now = deps.now ?? (() => new Date())
   const { env } = deps
   /** auth_verifications.identifier に入れる値（#306 の D3） */
-  const hashIdentifier = createKeyedHasher(env.otpEventHmacKey, "authVerificationIdentifier")
+  const identifiers = createOtpIdentifiers(env.otpEventHmacKey)
 
   /**
    * そのアドレスに期限内のコードがあるか。Better Auth は期限切れの検証の行を、ほかのリクエストのついでに全体から消すので、
@@ -107,12 +111,28 @@ export function createAuth(deps: AuthDeps) {
       .from(schema.authVerifications)
       .where(
         and(
-          eq(schema.authVerifications.identifier, hashIdentifier(`sign-in-otp-${email}`)),
+          eq(schema.authVerifications.identifier, identifiers.signIn(email)),
           gt(schema.authVerifications.expiresAt, new Date())
         )
       )
       .limit(1)
     return rows.length > 0
+  }
+
+  /** その利用者の今のアドレスか（#462）。確かめられなければ false（通す側に倒さない） */
+  async function isCurrentEmail(userId: string, email: string | null): Promise<boolean> {
+    const emailHash = email && emailLookupHash(email)
+    if (!emailHash) return false
+    try {
+      const rows = await deps.db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(and(eq(schema.users.id, userId), eq(schema.users.emailHash, emailHash)))
+      return rows.length > 0
+    } catch (error) {
+      console.error(`[auth] ログインしたアドレスを確かめられませんでした: ${safeErrorSummary(error)}`)
+      return false
+    }
   }
 
   const { runDetached, checkSendVolume, notifyUser } = createUserNotifier({ ...deps, now })
@@ -264,6 +284,11 @@ export function createAuth(deps: AuthDeps) {
         create: {
           // ログイン（コードでもパスキーでも）のたびに、最後に使った日時を進める（#299 の段階 6 の起点）
           after: async (session, ctx) => {
+            // アドレスの変更（#462）と重なって、前のアドレスのコードで作られたセッションは残さない。応答は期限切れのコードと同じ
+            if (ctx?.path === SIGN_IN_OTP_PATH && !(await isCurrentEmail(session.userId, readOtpEmail(ctx.body)))) {
+              await deps.db.delete(schema.authSessions).where(eq(schema.authSessions.id, session.id))
+              badRequest("OTP_EXPIRED", "OTP expired")
+            }
             await recordUserSeen(deps.db, session.userId, now())
             // ログイン履歴（#306 の D5）。IP と User-Agent は、作ったセッションの値を使う
             await loginEvents.record(
@@ -288,7 +313,7 @@ export function createAuth(deps: AuthDeps) {
       modelName: "authVerifications",
       // 識別子（sign-in-otp-<メールアドレス>・パスキーのチャレンジ）は HMAC で持つ（#306 の D4）。
       // 標準の "hashed" は鍵のない SHA-256 で、メールアドレスを総当たりで当てられるので使わない
-      storeIdentifier: { hash: async (identifier) => hashIdentifier(identifier) },
+      storeIdentifier: { hash: async (identifier) => identifiers.hash(identifier) },
     },
     session: {
       modelName: "authSessions",

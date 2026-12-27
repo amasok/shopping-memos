@@ -289,6 +289,31 @@ export const authRecordViews = pgTable(
 )
 
 /**
+ * ログイン用のメールアドレスを変えた記録（#462）。乗っ取りの調査で、前のアドレスから今の利用者をたどる
+ * - previous_email_hash: 変える前のアドレス。users.email_hash と同じ計算（平文は残さない）
+ * - user_id か email_hash のどちらか 1 つだけを持つ。退会すると user_id を外し、そのときのアドレスの email_hash に替える（login_events と同じ）
+ * 保持は 90 日（loginHistoryPolicy.ts）
+ */
+export const emailChanges = pgTable(
+  "email_changes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    emailHash: text("email_hash"),
+    previousEmailHash: text("previous_email_hash").notNull(),
+    ip: encryptedText("email_changes", "ip").notNull(),
+    createdAt: timestamp("created_at").notNull(),
+  },
+  (table) => [
+    index("email_changes_previous_idx").on(table.previousEmailHash),
+    index("email_changes_user_idx").on(table.userId),
+    index("email_changes_email_hash_idx").on(table.emailHash),
+    index("email_changes_created_idx").on(table.createdAt),
+    check("email_changes_subject_check", sql`(${table.userId} is null) <> (${table.emailHash} is null)`),
+  ]
+)
+
+/**
  * 退会の申し込み（#360 の D2）。1 人に 1 つ。取り消すと行を消し、実行すると利用者と一緒に消える
  * - executeAfter: 実行してよい時刻（申し込みの 7 日後。延びることがある）
  * - groupChoices: オーナーのグループの行き先。読み書きのときに zod で確かめる（中の ID に外部キーはない）
