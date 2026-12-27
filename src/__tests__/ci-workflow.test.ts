@@ -971,6 +971,19 @@ describe("タグでのリリース（release.yml）(#460)", () => {
     for (const job of [check, ci, migrate, deploy]) expect(job.if).toBeUndefined()
   })
 
+  it("タグの確認は、main と production を比べられるよう全履歴を取り、タグの名前を渡して行う", () => {
+    const checkout = check.steps.find((s) => s.uses?.startsWith("actions/checkout@")) as Step & {
+      with?: Record<string, unknown>
+    }
+    expect(checkout.with).toEqual({ "fetch-depth": 0, "persist-credentials": false })
+    expect(check.steps.at(-1)?.run).toBe('bash scripts/release_check.sh "$GITHUB_REF_NAME" HEAD')
+  })
+
+  it("Vercel は production ブランチをデプロイする（進めても本番に出ない、を防ぐ）", () => {
+    const vercel = JSON.parse(readFileSync(path.resolve(__dirname, "../../vercel.json"), "utf-8"))
+    expect(vercel.git.deploymentEnabled.production).toBe(true)
+  })
+
   it("ci.yml を呼び、secret は渡さない。タグでは ci.yml の migrate は動かない", () => {
     expect(ci.uses).toBe("./.github/workflows/ci.yml")
     expect(ci).not.toHaveProperty("secrets")

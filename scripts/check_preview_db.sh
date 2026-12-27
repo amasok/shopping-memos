@@ -14,7 +14,10 @@ die() { printf 'check_preview_db.sh: %s\n' "$*" >&2; exit 1; }
 
 want="$(printf '%s' "${PRODUCTION_DB_FINGERPRINT:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
 [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "Preview の環境変数 PRODUCTION_DB_FINGERPRINT がないか、SHA-256 の形ではないため、DB の接続先を確かめられません (#460)"
-[ -n "${DATABASE_URL:-}" ] || die "DATABASE_URL が空です (#460)"
+# 形が違うと指紋が一致せず、本番を指していても通ってしまうので、読める形のものだけを比べる
+url="${DATABASE_URL:-}"
+url="${url//[[:space:]]/}"
+[[ "${url%%[?#]*}" =~ ^postgres(ql)?://.+@[^/@]+/[A-Za-z0-9_-]+/?$ ]] || die "DATABASE_URL が postgresql://<認証情報>@<host>/<DB 名> の形ではありません (#460)"
 
 got="$(printf '%s' "$DATABASE_URL" | bash "$(dirname "$0")/db_fingerprint.sh")" || die "DATABASE_URL を読み取れません (#460)"
 [ "$got" != "$want" ] || die "Preview の DATABASE_URL が本番の DB を指しています。開発用の DB の接続文字列に直してください (#460)"
