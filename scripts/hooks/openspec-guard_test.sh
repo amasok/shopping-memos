@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 repo="$tmp/repo"
-git init -q -b develop "$repo"
+git init -q -b main "$repo"
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
 mkdir -p "$repo/openspec" "$repo/src/app" "$repo/src/components/ui" "$repo/src/modules/catalog/domain"
 git -C "$repo" checkout -q -b feature/x
@@ -41,21 +41,21 @@ touch "$repo/openspec/changes/c/APPROVED"
 [ "$(decide "$repo/src/app/page.tsx")" = allow ] || fail "APPROVED があるのに止まった"
 rm "$repo/openspec/changes/c/APPROVED"
 
-# develop に取り込み済みの APPROVED: 変更の名前のブランチ (<種類>/ が付いてもよい) だけ通す。
-git -C "$repo" checkout -q develop
+# main に取り込み済みの APPROVED: 変更の名前のブランチ (<種類>/ が付いてもよい) だけ通す。
+git -C "$repo" checkout -q main
 mkdir -p "$repo/openspec/changes/62-o9-sync" "$repo/openspec/changes/archive"
 touch "$repo/openspec/changes/62-o9-sync/APPROVED" "$repo/openspec/changes/archive/APPROVED"
 git -C "$repo" add openspec
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m approve
 git -C "$repo" checkout -q -b feature/62-o9-sync-1
 [ "$(decide "$repo/src/app/page.tsx")" = allow ] || fail "承認済みの変更のブランチ (feature/<変更>-1) で止まった"
-git -C "$repo" checkout -q -b 62-o9-sync develop
+git -C "$repo" checkout -q -b 62-o9-sync main
 [ "$(decide "$repo/src/app/page.tsx")" = allow ] || fail "承認済みの変更と同じ名前のブランチで止まった"
-git -C "$repo" checkout -q -b feature/other develop
+git -C "$repo" checkout -q -b feature/other main
 [ "$(decide "$repo/src/app/page.tsx")" = deny ] || fail "承認済みの変更と関係のないブランチが通った"
-git -C "$repo" checkout -q -b feature/62-o9-syncx develop
+git -C "$repo" checkout -q -b feature/62-o9-syncx main
 [ "$(decide "$repo/src/app/page.tsx")" = deny ] || fail "変更の名前を前に含むだけのブランチが通った"
-git -C "$repo" checkout -q -b feature/archive develop
+git -C "$repo" checkout -q -b feature/archive main
 [ "$(decide "$repo/src/app/page.tsx")" = deny ] || fail "archive の名前のブランチが通った"
 git -C "$repo" checkout -q feature/x
 
@@ -96,7 +96,7 @@ atk_want() { # atk_want <deny|allow> <name> <path>
 
 arepo="$(cd "$tmp" && pwd -P)/atk"
 agit() { git -C "$arepo" -c user.name=t -c user.email=t@example.com "$@"; }
-git init -q -b develop "$arepo"
+git init -q -b main "$arepo"
 agit commit -q --allow-empty -m init
 mkdir -p "$arepo/openspec/changes" "$arepo/src/app" "$arepo/docs" "$arepo/.worktrees"
 touch "$arepo/openspec/.keep"
@@ -213,48 +213,48 @@ touch "$arepo/openspec/APPROVED"
 atk_want deny "openspec の直下の APPROVED" "$arepo/src/app/x.ts"
 rm "$arepo/openspec/APPROVED"
 
-# develop に APPROVED があり、ブランチが古いだけ (消したものとして出る) では通さない。
-agit checkout -q develop
+# main に APPROVED があり、ブランチが古いだけ (消したものとして出る) では通さない。
+agit checkout -q main
 mkdir -p "$ap/zz"
 touch "$ap/zz/APPROVED"
 agit add openspec
 agit commit -q -m "approve zz"
 agit checkout -q feature
-atk_want deny "develop だけにある APPROVED (ブランチは古い)" "$arepo/src/app/x.ts"
-# develop を取り込んだあとも、ほかの変更の APPROVED を自分の承認としない。
-agit merge -q --no-edit develop
-atk_want deny "develop を取り込んで入った、ほかの変更の APPROVED" "$arepo/src/app/x.ts"
-# 手元の develop が古くても、origin/develop があればそちらとの分かれ目で比べる。
-agit checkout -q -b stale develop
-agit update-ref refs/remotes/origin/develop develop
-agit branch -q -f develop develop~1
-atk_want deny "手元の develop が古い (origin/develop に zz の承認がある)" "$arepo/src/app/x.ts"
-agit branch -q -f develop origin/develop
-agit update-ref -d refs/remotes/origin/develop
-agit checkout -q -b zz-1 develop
+atk_want deny "main だけにある APPROVED (ブランチは古い)" "$arepo/src/app/x.ts"
+# main を取り込んだあとも、ほかの変更の APPROVED を自分の承認としない。
+agit merge -q --no-edit main
+atk_want deny "main を取り込んで入った、ほかの変更の APPROVED" "$arepo/src/app/x.ts"
+# 手元の main が古くても、origin/main があればそちらとの分かれ目で比べる。
+agit checkout -q -b stale main
+agit update-ref refs/remotes/origin/main main
+agit branch -q -f main main~1
+atk_want deny "手元の main が古い (origin/main に zz の承認がある)" "$arepo/src/app/x.ts"
+agit branch -q -f main origin/main
+agit update-ref -d refs/remotes/origin/main
+agit checkout -q -b zz-1 main
 atk_want allow "取り込み済みの変更 zz のブランチ zz-1" "$arepo/src/app/x.ts"
-agit checkout -q -b feat/zz-2 develop
+agit checkout -q -b feat/zz-2 main
 atk_want allow "取り込み済みの変更 zz のブランチ feat/zz-2" "$arepo/src/app/x.ts"
-agit checkout -q -b zz develop
+agit checkout -q -b zz main
 atk_want allow "取り込み済みの変更 zz と同名のブランチ" "$arepo/src/app/x.ts"
-agit checkout -q -b z-1 develop
+agit checkout -q -b z-1 main
 atk_want deny "変更名の一部だけ (z-1)" "$arepo/src/app/x.ts"
-agit checkout -q -b zzz develop
+agit checkout -q -b zzz main
 atk_want deny "変更名を前に含むだけ (zzz)" "$arepo/src/app/x.ts"
-agit checkout -q -b zz_x develop
+agit checkout -q -b zz_x main
 atk_want deny "区切りが - でない (zz_x)" "$arepo/src/app/x.ts"
-agit checkout -q -b feat/xzz develop
+agit checkout -q -b feat/xzz main
 atk_want deny "/ のあとが変更名で始まらない (feat/xzz)" "$arepo/src/app/x.ts"
-agit checkout -q -b archive develop
+agit checkout -q -b archive main
 atk_want deny "archive という名前のブランチ" "$arepo/src/app/x.ts"
 
 # worktree の中のパス
-agit checkout -q -b w0 develop~1 # zz を承認する前 (openspec/ はある)
+agit checkout -q -b w0 main~1 # zz を承認する前 (openspec/ はある)
 agit worktree add -q "$arepo/.worktrees/w1" -b w1 w0
 atk_want deny "worktree の中 (承認なしのブランチ)" "$arepo/.worktrees/w1/src/app/x.ts"
 atk_want deny "worktree の中 (まだ無いディレクトリ)" "$arepo/.worktrees/w1/src/new/x.ts"
 atk_want deny "本体から見て worktree 経由の .." "$arepo/src/../.worktrees/w1/src/app/x.ts"
-agit worktree add -q "$arepo/.worktrees/zz-3" -b zz-3 develop
+agit worktree add -q "$arepo/.worktrees/zz-3" -b zz-3 main
 atk_want allow "worktree の名前でなくブランチ名で見る (zz-3)" "$arepo/.worktrees/zz-3/src/app/x.ts"
 # worktree の MERGE_HEAD は、その worktree の git-dir にある。本体の MERGE_HEAD では通らない。
 touch "$arepo/.git/MERGE_HEAD"
@@ -272,17 +272,17 @@ atk_want deny "detach (承認済みの変更のブランチと同じコミット
 
 # openspec/ が無いリポジトリでは何もしない。リポジトリでない場所も通す。
 nospec="$(cd "$tmp" && pwd -P)/nospec"
-git init -q -b develop "$nospec"
+git init -q -b main "$nospec"
 mkdir -p "$nospec/src/app"
 atk_want allow "openspec の無いリポジトリ" "$nospec/src/app/x.ts"
 mkdir -p "$tmp/plain/src/app"
 atk_want allow "git リポジトリでない場所" "$tmp/plain/src/app/x.ts"
 
-# develop が無いリポジトリでも、落ちずに判断する (承認なしなら止める)。
+# main が無いリポジトリでも、落ちずに判断する (承認なしなら止める)。
 agit checkout -q w0
-agit branch -q -m develop trunk
-atk_want deny "develop が無い (trunk)" "$arepo/src/app/x.ts"
-agit branch -q -m trunk develop
+agit branch -q -m main trunk
+atk_want deny "main が無い (trunk)" "$arepo/src/app/x.ts"
+agit branch -q -m trunk main
 
 # 大文字の拡張子も同じファイルとして止める。APPROVED は Edit / Write では置かせない (fix- のブランチでも)。
 atk_want deny "大文字の拡張子 (.TS)" "$arepo/src/app/x.TS"
