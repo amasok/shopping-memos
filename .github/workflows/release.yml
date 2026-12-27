@@ -1,0 +1,119 @@
+name: Release
+
+# v* のタグで本番に出す（#460）。
+#   タグの確認 → CI を全部 → 承認（production 環境）→ 本番 DB の migrate → production ブランチを進める → 版の確認
+# Vercel は production ブランチを本番としてデプロイする。production は「いま本番に出ているコミット」を指すだけで、人は触らない。
+# migrate はデプロイより先に当たり、しばらく 1 つ前のコードが新しい表の形で動く。
+# 列や表を消す migration は、それを使わないコードを出した後の、別のリリースに分ける。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# リリースは 1 本ずつ。途中で取り消さない
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        id: check
+        run: bash scripts/release_check.sh "$GITHUB_REF_NAME" HEAD
+
+  ci:
+    name: CI
+    needs: check
+    # ci.yml の migrate-check が actions: read を宣言している（タグでは動かないが、呼ぶ側にも要る）
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci.yml
+
+  migrate:
+    name: Migrate Production DB
+    runs-on: ubuntu-latest
+    needs: ci
+    environment: production
+    timeout-minutes: 15
+    # 本番 DB への migrate は、ほかのワークフローの分も含めて常に 1 本ずつ（#94）
+    concurrency:
+      group: migrate-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Check NEON_DATABASE_URL
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error title=NEON_DATABASE_URL is not set::production 環境の secret に本番の接続文字列を登録してください（#164）"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # 適用済みの分は飛ばされ、未適用の分がすべて当たる
+      - name: Run migrations
+        run: npm run db:migrate
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+
+  # 書き込みの権限は、依存のパッケージを動かさないこのジョブにだけ渡す
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: [check, migrate]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      COMMIT: ${{ needs.check.outputs.commit }}
+
+    steps:
+      # force=false なので、前に進むときだけ成功する。Vercel がこれを受けて本番をビルドする
+      - name: Advance the production branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/production" -f sha="$COMMIT" -F force=false --jq .object.sha
+
+      - name: Wait for the new version
+        run: |
+          deadline=$((SECONDS + 15 * 60))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            live="$(curl --silent --fail --max-time 10 https://list.kounoco.net/api/version | jq -r '.commit // empty' || true)"
+            if [ -n "$live" ] && [ "$live" = "$COMMIT" ]; then
+              echo "::notice title=Released::${GITHUB_REF_NAME} が本番で動いています"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error title=Not released::15 分待っても ${GITHUB_REF_NAME} が本番に出ていません。Vercel のデプロイを確かめてください"
+          exit 1

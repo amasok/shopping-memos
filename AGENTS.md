@@ -79,7 +79,7 @@ CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typec
 
 | secret | 中身 | 使う job |
 |--------|------|----------|
-| `NEON_DATABASE_URL` | 本番の DB（Neon の本番ブランチ）。production 環境の secret にだけ置く（リポジトリの secret には置かない） | `migrate`（main への push）、`migrate-production.yml` |
+| `NEON_DATABASE_URL` | 本番の DB（Neon の本番ブランチ）。production 環境の secret にだけ置く（リポジトリの secret には置かない） | `migrate`（main への push）、`migrate-production.yml`、`release.yml`（`v*` のタグ。#460 で移行中） |
 | `DEVELOP_DATABASE_URL` | Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ） | `migrate-develop`（develop への push） |
 
 - Preview（develop のデプロイ）は、Neon の develop ブランチにつながっている（実測。develop ブランチに migrate すると Preview のエラーが消えた）
