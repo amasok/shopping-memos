@@ -10,8 +10,8 @@ context: |
   - 新しいコードでは、domain から infrastructure・Drizzle・Dexie・tRPC を import しない。業務規則は domain の純粋関数に置き、サーバーとクライアントで共用する。既存のコードには守れていない import が残っている（docs/design-doc.md の「現状の課題」）ので、手本にしない
   - タスク管理の正は GitHub Issues。change は Issue に着手するときに作り、名前に Issue 番号を入れる（例: 62-o7-catalog-local-first）
   - テスト: Vitest（src/**/__tests__/）、実 DB は npm run test:db（*.db.test.ts）、E2E は Playwright（e2e/。全部は PR の CI が流す。手元では関係する spec だけ npm run test:e2e:local -- <spec>）。カバレッジ 80% 以上
-  - DB の migration は expand（足すだけ）を先に出し、contract（削除・名前の変更・型の変更）は別のリリースに分ける
-  - main（本番）へのリリースはユーザーの確認が要る。push・PR・マージはリーダーが行う
+  - DB の migration は expand（足すだけ）を先に出し、contract（削除・名前の変更・型の変更）は別のリリースに分け、出す直前まで main に入れない（docs/operations/release.md）
+  - PR は main 向けに作り、本番には v* のタグで出す（docs/operations/release.md）。タグを付ける前にユーザーの確認が要る。push・PR・マージはリーダーが行う
 
 rules:
   proposal:
@@ -38,4 +38,4 @@ operations:
     guidance:
       - archive は tester の結果と reviewer の LGTM がそろった後に、実装の担当が同じブランチで行ってコミットする。手順は .claude/rules/feature-design.md の「archive の手順」
       - 未完了のタスクがあれば archive しない。openspec list --json で確かめてから openspec archive <change> -y を流す（-y は未完了があっても警告だけで続き、-y なしは端末で答えられないと失敗する）
-      - archive の前に develop を取り込む。同じ capability を別の change が先に変えていると、MODIFIED が Requirement ごと置き換えて先の変更を消すことがあるので、specs/ への取り込み結果を差分で確かめる
+      - archive の前に main を取り込む。同じ capability を別の change が先に変えていると、MODIFIED が Requirement ごと置き換えて先の変更を消すことがあるので、specs/ への取り込み結果を差分で確かめる

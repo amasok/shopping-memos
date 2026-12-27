@@ -66,13 +66,13 @@ flowchart LR
 
 | 環境 | ブランチ | Vercel | DB | migrate |
 |------|---------|--------|----|---------|
-| 本番 | main | Production | Neon の本番ブランチ | main への push（ci.yml `migrate`）。DB の変更を含むリリースは、マージ前に `migrate-production.yml` を手動で流す（#164） |
-| Preview | develop | Preview | Neon の develop ブランチ | develop への push（ci.yml `migrate-develop`） |
+| 本番 | production（Actions が進める） | Production | Neon の本番ブランチ | `v*` のタグ（release.yml `migrate`。承認の後、デプロイの前） |
+| Preview | develop（Actions が進める） | Preview | Neon の develop ブランチ | main への push（preview.yml `migrate-develop`。デプロイの前） |
 | ローカル | 作業ブランチ | — | Docker の postgres | `npm run db:migrate`。E2E は実行ごとの DB（`npm run test:e2e:local`） |
 
-- Vercel は main と develop だけデプロイする（`vercel.json`）
+- 作業は main に集め、本番には `v*` のタグで出す（`docs/operations/release.md`）。Vercel は production と develop だけデプロイする（`vercel.json`）
 - 列の暗号化の鍵（`FIELD_ENCRYPTION_KEYS`・`EMAIL_LOOKUP_KEY` など。#297）は Vercel の Sensitive の環境変数に置き、Production と Preview は同じ値にする（Preview がつながる Neon の develop ブランチは本番から作られ、`DATABASE_URL` の項目も共通のため）。ローカル・テストは固定のテスト用の鍵。既存の値の書き戻しと鍵の入れ替えは保守用の API（`/api/maintenance/encryption`。`MAINTENANCE_TOKEN` が無ければ 404）と `scripts/encryption-maintenance.sh` で行う。手順は `docs/operations/encryption-keys.md`
-- CI: PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）
+- CI: main 向けの PR と `v*` のタグで lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）
 - 運用の細かい規則は `.claude/rules/team-operation.md`
 
 ## 3. 境界づけられたコンテキストと層
@@ -246,7 +246,7 @@ sequenceDiagram
 - 期限を過ぎた認証の記録と、期限の切れたセッション・検証の行は、ログインと `sync.pull` のついでに消す（`authRecordPurge.ts`。プロセスごとに 1 日 1 回まで）。運営者が中身を見るのは調査用の API（`/api/maintenance/auth-records`。`AUTH_INVESTIGATION_TOKEN` が無ければ 404）で、手順は `docs/operations/auth-investigation.md`
 - メールでユーザーを探すときは `users.email_hash`（正規化したアドレスの HMAC-SHA256、NOT NULL・一意のインデックス）だけで引く（`findUserIdByEmail`）。`users.email` は暗号文なので一意の制約を持たない。鍵の入れ替えと状態の確かめは、保守用の API（`src/infrastructure/crypto/backfill.ts` の rekey・status）で流す
 - items・tags・shopping_lists・list_items には同期用の列 `updated_at`（pull のカーソル）・`field_modified_at`（LWW）・`deleted_at`（論理削除・tombstone）がある
-- migration は expand（足すだけ）を先に出し、contract は別のリリースにする（team-operation.md「DB の変更を含むリリース」）
+- migration は expand（足すだけ）を先に出し、contract は別のリリースにする（`docs/operations/release.md`「DB の変更」）
 
 ローカル（`src/lib/db/index.ts`、Dexie）: `tags`, `items`, `lists`, `listItems`, `groups`, `groupMembers`, `syncQueue`, `pendingMerge`, `meta`（cursor・serverTimeOffset・lastSyncAt・groupIds など）, `keyStore`（この端末の暗号化の鍵。ユーザー DB だけで使う）。同じスキーマをゲスト DB とユーザー DB の両方に使う。スキーマの変更は `this.version(n)` を足す（既存は書き換えない）。
 

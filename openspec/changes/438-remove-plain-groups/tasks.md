@@ -6,7 +6,7 @@
 
 触るファイル: `e2e/auth/`（`account-deletion`・`group-crud`・`group-data-isolation`・`group-invite`・`group-members`・`group-multi-user`・`multi-select-move`・`preview-checklist`・`fixtures/db-helpers.ts`）、`e2e/group-e2ee/`、`.github/workflows/ci.yml`・`src/__tests__/ci-workflow.test.ts`（分けて流すとき）
 
-- [ ] 1.1 最新の develop の `openspec/specs/` と、この change の MODIFIED の本文を全部突き合わせ、#428 などで変わった所を差分に取り込む。`npm run spec:validate`。振る舞いが変わるなら、承認を取り直す
+- [ ] 1.1 最新の main の `openspec/specs/` と、この change の MODIFIED の本文を全部突き合わせ、#428 などで変わった所を差分に取り込む。`npm run spec:validate`。振る舞いが変わるなら、承認を取り直す
 - [ ] 1.2 グループを使う spec を、スイッチが on のサーバーの `e2e/group-e2ee/` に移し、画面からの作成とメールの招待・承認に替える（design.md の D9）。ふだんのサーバーは off のまま。確かめる中身（ほかの人・ほかのグループのデータが見えないこと、外す・抜ける・消すの後の見え方）は減らさない。コードそのものと、平文からの切り替えの spec は残す
 - [ ] 1.3 lint と、移した spec の `E2E_GROUP_E2EE=true npm run test:e2e:local -- --project=group-e2ee <spec>`。残りは PR の CI。CI の `group-e2ee` は 1 つの job で分けずに流しているので、かかった時間を見て、上限（30 分）に近ければ分けて流す
 
@@ -21,7 +21,7 @@
 - [ ] 2.5 E2E: コードの spec を消し、準備がまだの人がシートで準備して作る spec を 1 本足す。E2E 用の入り口から、招待の項目を外す
 - [ ] 2.6 文書: `rollback.md` の先頭の表のグループの行（切れないスイッチを案内しない）と 1.7（A の行・スイッチがなくなること・A は revert しないこと）、`encryption-keys.md` の状態の表と 9（スイッチの節を、変数を B の後まで残すことだけにする）、`docs/PRD.md`・`docs/LEARNING_GUIDE.md`・`docs/sync-implementation-status.md`・`docs/features/offline-support.md`・`.claude/agents/database-reviewer.md` と、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` のコードの説明
 - [ ] 2.7 lint・build・関係するテスト。レビューに、段階の順・消しすぎ・セキュリティの観点を入れる
-- [ ] 2.8 出す前に、本番と develop の DB で `invite_links.used_by` の行が 0 なのを確かめる → Preview で、作成・メールと QR の招待・参加・退会を確かめる → リリース（ユーザーの確認。本番の migrate が先）→ 本番の `/api/version` の `buildTime` を Issue に控える
+- [ ] 2.8 出す前に、本番と develop の DB で `invite_links.used_by` の行が 0 なのを確かめる → Preview で、作成・メールと QR の招待・参加・退会を確かめる → リリース（ユーザーの確認の後にタグ。`docs/operations/release.md`）→ 本番の `/api/version` の `buildTime` を Issue に控える
 
 ## 段階 3: リリース B（消す）
 
@@ -34,4 +34,4 @@
 - [ ] 3.5 `drizzle-kit generate --custom` で、表 2 つと列 3 つを消す migration を書く（design.md の D3）。当てた DB で、作成・名前の変更・退会・同期が通ることを確かめる。当てた DB で A のコードが動くことも、手元で確かめて PR に書く
 - [ ] 3.6 プライバシーポリシーの「8. データの暗号化」から、順に切り替えることと、暗号化されるまでの説明を消す。`rollback.md` の 1.7（B の行）、`encryption-keys.md` の平文のグループの説明（11 と 12）、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` の表の説明。archive のときに、`group-e2ee` の Purpose の「今あるグループの切り替え」も直す
 - [ ] 3.7 lint・build・関係するテストと、関係する spec の `test:e2e:local`。レビューは 2.7 と同じ観点
-- [ ] 3.8 develop に main にない expand の migration がないのを確かめて、develop に入れる → Preview で確かめる → 本番の `status` をもう一度見る（0 と 0）→ `MIN_CLIENT_RELEASE` を A の `buildTime` にする（ユーザーの確認）→ リリース（ユーザーの確認。migrate は main への push のもの）→ `status` と作成・参加を確かめる → 落ち着いたら Vercel の `E2EE_GROUP_ENCRYPTION` を消す
+- [ ] 3.8 出す直前に main に入れる → Preview で確かめる → 本番の `status` をもう一度見る（0 と 0）→ `MIN_CLIENT_RELEASE` を A の `buildTime` にする（ユーザーの確認）→ リリース（ユーザーの確認の後にタグ。承認の前に、本番で動いているのが A 以降なのを確かめる）→ `status` と作成・参加を確かめる → 落ち着いたら Vercel の `E2EE_GROUP_ENCRYPTION` を消す

@@ -29,7 +29,8 @@ resource "vercel_project_domain" "vercel_app" {
   }
 }
 
-# Preview (develop) の固定のドメイン (#347)。Preview でもパスキーを使えるようにする。
+# Preview の固定のドメイン (#347)。git_branch の develop は、main に入ると Actions が進める印 (#460)。
+# Preview でもパスキーを使えるようにする。
 # 本番のドメインの下の名前 (*.list.kounoco.net) にはしない。本番のパスキーを Preview の画面から求められるため。
 # 足すときはここが先で、DNS (amasok/infra の CNAME) が後。外すときは CNAME が先 (list と同じ理由)。
 resource "vercel_project_domain" "list_dev" {

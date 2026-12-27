@@ -1,20 +1,20 @@
 ---
 name: land
-description: shopping-memos の作業ブランチ (.worktrees/<branch>) を develop に取り込む前に、npm の lint / typecheck / test:run で確かめ、セキュリティレビューを記録して scripts/pr.sh pr で develop 向けの PR を出し、CI を待つ。マージのあとに worktree とブランチを片付ける。「develop に取り込んで」「PR 作って」のとき使う。
+description: shopping-memos の作業ブランチ (.worktrees/<branch>) を main に取り込む前に、npm の lint / typecheck / test:run で確かめ、セキュリティレビューを記録して scripts/pr.sh pr で main 向けの PR を出し、CI を待つ。マージのあとに worktree とブランチを片付ける。「main に取り込んで」「PR 作って」のとき使う。
 ---
 
 # land
 
-develop へは、必ず PR で取り込みます (ブランチ保護で develop への直の push はできません)。push と PR の作成は `scripts/pr.sh` だけで行います (`scripts/hooks/pr-guard.sh` が直の `git push`・`gh pr create` を止めます)。
+main へは、必ず PR で取り込みます (ブランチ保護で main への直の push はできません)。push と PR の作成は `scripts/pr.sh` だけで行います (`scripts/hooks/pr-guard.sh` が直の `git push`・`gh pr create` を止めます)。
 
 前提: 取り込むブランチが、レビューで承認され、テスト担当の確認も済んでいること。change を実装したブランチなら、archive が済んでいること (`openspec/changes/archive/` に移り、`openspec/specs/` に取り込まれている)。済んでいなければ、取り込む前に実装担当に頼みます (`.claude/rules/feature-design.md` の「archive の手順」)。
 
 ## 1. 確かめる
 
-worktree の中で、develop の最新を取り込んでから回します。
+worktree の中で、main の最新を取り込んでから回します。
 
 ```sh
-cd .worktrees/<branch> && git fetch -q origin && git merge --no-edit origin/develop
+cd .worktrees/<branch> && git fetch -q origin && git merge --no-edit origin/main
 cd .worktrees/<branch> && npm ci && npm run lint && npm run typecheck && npm run test:run
 ```
 
@@ -26,7 +26,7 @@ cd .worktrees/<branch> && npm ci && npm run lint && npm run typecheck && npm run
 
 `CLAUDE.md` の「PR の前のセキュリティレビュー」のとおりです。
 
-1. `git rev-parse HEAD` で完全な sha を取り、名前を付けないレビューのサブエージェント 1 人 (`.claude/agents/security-reviewer.md` の観点) に、`origin/develop...HEAD` をセキュリティの観点だけで見てもらいます。依頼には要件と差分の場所と sha だけを渡し、結果に `REVIEWED: <sha>` の行と、最後の行の `VERDICT: PASS` / `VERDICT: FAIL` を入れてもらいます。
+1. `git rev-parse HEAD` で完全な sha を取り、名前を付けないレビューのサブエージェント 1 人 (`.claude/agents/security-reviewer.md` の観点) に、`origin/main...HEAD` をセキュリティの観点だけで見てもらいます。依頼には要件と差分の場所と sha だけを渡し、結果に `REVIEWED: <sha>` の行と、最後の行の `VERDICT: PASS` / `VERDICT: FAIL` を入れてもらいます。
 2. high・medium があれば直してコミットし、直したところだけを同じ担当に確かめてもらいます。
 3. 結果をスクラッチパッドに置いて `scripts/pr.sh security-ok <report-file>` を実行します。**記録のあとにコミットしたら、レビューからやり直します。**
 
@@ -56,5 +56,5 @@ git fetch -q origin --prune
 ```
 
 - worktree に未コミットの変更があると `worktree remove` は止まります。`--force` で消す前に、それがだれの変更か確かめます。
-- Dependabot など pr.sh を通らない develop 向けの PR は、マージの前に CLAUDE.md の「pr.sh を通らずに develop に入る PR も、マージの前にセキュリティレビューを通す」に従う (リリースでレビューを省く前提のため)。
-- develop → main のリリースは、develop にいて HEAD を origin/develop にそろえ、`scripts/pr.sh pr --base main "<タイトル>" <本文のファイル>` で作ります (push はしない。レビューの記録は要りません)。DB の変更を含むリリースは `.claude/rules/team-operation.md` の「DB の変更を含むリリース」に従います。
+- main に入ると Preview に出ます。本番に出すのは、ユーザーの確認の後に付ける `v*` のタグです (`docs/operations/release.md`)。
+- Dependabot など pr.sh を通らない PR は、マージの前に CLAUDE.md の「pr.sh を通らずに main に入る PR も、マージの前にセキュリティレビューを通す」に従います。

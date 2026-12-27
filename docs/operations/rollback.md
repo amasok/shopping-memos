@@ -1,6 +1,6 @@
 # 本番で問題が起きたときの戻し方
 
-本番 (main のデプロイ) で不具合が出たときの手順。基本は **コードだけを先に戻し、DB は戻さない**。
+本番で不具合が出たときの手順。基本は **コードだけを先に戻し、DB は戻さない**。
 
 ## 0. まず決めること
 
@@ -29,9 +29,9 @@
 
 注意:
 
-- Rollback のあと、Vercel は新しい本番デプロイを本番のドメインに自動で割り当てなくなる。1.2 で直したコードが main に入ったら、プロジェクトの Overview の production のタイルの Manage から、そのデプロイを Promote する (これで自動の割り当ても戻る)
+- Rollback のあと、Vercel は新しい本番デプロイを本番のドメインに自動で割り当てなくなる。1.2 で直したコードのタグを付けたら、できたデプロイが Ready になるのを待ち、プロジェクトの Overview の production のタイルの Manage から、そのデプロイを Promote する (これで自動の割り当ても戻る)
 - 戻した先のデプロイは、そのデプロイのときの環境変数で動く。環境変数を変えて効かせたいときは 3 の手順で再デプロイする。Rollback 中は、再デプロイでできたデプロイも本番に自動では出ないので、Promote する
-- 戻した先のコードは、今の DB で動く必要がある。migration は、1.5 と 1.6 の例外を除いて expand (足すだけ) なので、古いコードは新しい列・テーブルを無視してそのまま動く (`.claude/rules/team-operation.md` の「DB の変更を含むリリース」)
+- 戻した先のコードは、今の DB で動く必要がある。migration は、1.5 と 1.6 の例外を除いて expand (足すだけ) なので、古いコードは新しい列・テーブルを無視してそのまま動く (`release.md` の「DB の変更」)。消す・変える migration を含むリリースの後は、戻せるのは、消したものを使わないコード (その 1 つ前のリリース) まで
 
 - **個人のデータの暗号化 (#299 の段階 3、リリース C) が本番に出た後は、それより前のデプロイに戻さない。** 1.3 の手順にする
 - **端末の DB の暗号化 (#299 の段階 4、リリース D) が本番に出た後は、リリース C にも戻さない。** 1.4 の手順にする
@@ -40,15 +40,15 @@
 - **グループの暗号化 (#300) で、グループが 1 つでも切り替わった後は、#300 のリリース B より前のデプロイに戻さない。** 1.7 の手順にする
 - **退会 (#360) が本番に出た後は、出る前のデプロイにも戻せる。ただし、もう一度出す前に、申し込みの期限を延ばす。** 1.8 の手順にする
 
-### 1.2 main を revert して揃える
+### 1.2 main で revert して、新しいタグで出す
 
-Rollback は一時しのぎ。main のコードと本番を揃えるため、問題のコミットを revert する。
+Rollback は一時しのぎ。そのまま次のタグを付けると、問題のコードがまた出る。main で問題のコミットを revert して出し直す。前のタグの出し直しや付け替えはしない (`release.yml` が、本番より古いコミットを断る)。
 
-1. develop から `fix/revert-<対象>` を切り、問題のコミットを `git revert` する (main への直接 push はしない。問題のコミットが merge commit なら `git revert -m 1 <sha>`)
+1. main から `fix/revert-<対象>` を切り、問題のコミットを `git revert` する (main への直接 push はしない。問題のコミットが merge commit なら `git revert -m 1 <sha>`)
    - **戻すのはアプリのコードだけ。DB の定義 (`src/infrastructure/db/drizzle/schema.ts`) と `src/infrastructure/db/drizzle/migrations/` の全部 (SQL・`meta/_journal.json`・`meta/*_snapshot.json`) は revert に含めない** (`git revert --no-commit` のあと、これらを `git checkout HEAD -- <path>` で戻してからコミットする)。本番の DB には当たったままなので、ファイルを戻すと DB と記録がずれる。schema.ts だけが古くなると、次の `npm run db:generate` で DROP の migration ができ、別のリリースに紛れて本番のデータを消す。列やテーブルを消したいときは、別のリリースで contract として扱う
-2. develop 向けの PR → develop → main のリリースの PR (merge commit) の順で取り込む
-3. main への push で、前に CI が成功した main の commit からマイグレーションの変更があれば、CI の `Migrate Production DB` が **承認待ち** になる (production 環境の Required reviewers)。Actions の画面で承認する。変更が無ければ `migrate` job は skipped になり、承認は要らない
-4. main のデプロイが Ready になったら、1.1 の注意のとおり Promote する
+2. main 向けの PR で取り込み、Preview で確かめる
+3. ユーザーの確認を取り、新しいタグを付ける (`release.md` の「出す」)。migration の変更がなくても、`Migrate Production DB` は承認を待つ
+4. 1.1 で Rollback していたら、本番のデプロイが Ready になった後に、1.1 の注意のとおり Promote する。`Release` の `Deploy` は、新しい版が本番に出るのを 15 分だけ待つ。間に合わずに失敗したら、Promote の後に `gh run rerun <run id> --failed` で確かめ直す
 
 ### 1.3 個人のデータの暗号化 (リリース C) の後の戻し方
 
@@ -78,7 +78,7 @@ Rollback は一時しのぎ。main のコードと本番を揃えるため、問
 
 ### 1.5 認証の記録の暗号化 (#306) のリリース B の後の戻し方
 
-リリース B の migration (0013) は `otp_events.ip_hash` を NOT NULL にする。リリース A より前のコードはこの列を書かないので、**migration を当てた時点から (`migrate-production.yml` で先に当て、B のコードがまだ出ていない間も)、A より前に戻すと、コードの送信が失敗し、メールのコードでログインできなくなる**。
+リリース B の migration (0013) は `otp_events.ip_hash` を NOT NULL にする。リリース A より前のコードはこの列を書かないので、**migration を当てた時点から (B のコードがまだ出ていない間も)、A より前に戻すと、コードの送信が失敗し、メールのコードでログインできなくなる**。
 
 - 戻してよいのは、リリース A 以降のデプロイだけ。B から A への Instant Rollback は、そのままできる (データの直しは要らない)
 - 1.1 の 2 の前に、戻す先のデプロイの commit に `src/infrastructure/db/drizzle/migrations/0011_306_auth_pii_expand.sql` があるのを確かめる。なければ A より前
@@ -285,16 +285,24 @@ Neon の history window (この範囲の任意の時刻に戻せる):
    - ブランチの全データベースが、その時刻の内容に **上書き** される (マージではない)
    - 接続は一時的に切れる
    - 戻す前の状態は `production_old_<時刻>` のようなバックアップのブランチとして残る。そこから必要なデータを拾える
-6. 戻した時刻より後の migration は DB から消えている。main のコードがその migration を前提にしているなら、手動の `gh workflow run migrate-production.yml --ref main -f confirm="migrate production"` で流し直す (承認が要る。手順は team-operation.md)。CI の `migrate` は、前に CI が成功した main の commit からマイグレーションの変更があるときだけ動き、DB が戻ったことは知らないので、当て直しには使えない (main の CI の run を再実行しても skipped のまま)
+6. 戻した時刻より後の migration は DB から消えている。いま本番で動いているコードがその migration を前提にしているなら、流し直す。`Release` の最後に成功した実行 (いま本番に出ているタグのもの) の `Migrate Production DB` だけをやり直す (承認が要る。未適用の分がすべて当たる)
+
+   ```sh
+   gh run list --workflow=release.yml --status success -L 1     # headBranch が、いま本番に出ているタグなのを確かめる
+   gh run view <run id> --json jobs --jq '.jobs[] | select(.name == "Migrate Production DB") | .databaseId'
+   gh run rerun --job <job の id>
+   ```
+
+   - 実行から 30 日を過ぎるとやり直せない。そのときは、いま本番に出ているコミットに次の番号のタグを付ける (`release.md` の「出す」)。同じコードのまま、migrate だけが当たる
 7. 必要なデータを拾い終え、動きを確かめたら、4 で作ったブランチと 5 の `production_old_<時刻>` を Neon Console で消す。残すと、退会した人のデータも残り続ける。消すと戻せないので、名前と中身を見てから消す
 
 ### 2.3 Preview の DB に残る、退会した人のデータ (#360)
 
 Preview の DB (Neon の develop ブランチ) は本番の写しなので、作り直すまで、本番で退会した人のデータが残る。退会のコードを本番に出した後に 1 回、その後は必要なときに作り直す。
 
-1. develop へのマージを止める
+1. main へのマージを止める
 2. Neon Console で develop ブランチを開き、**Reset from parent** を実行する。ブランチの中身は、本番の今の中身になる (develop だけにあったデータは消える。接続文字列は変わらない)
-3. 本番にまだない migration が develop にあれば、develop の最新の CI を Re-run して `migrate-develop` を流し直す
+3. 本番にまだない migration が main にあれば、Actions の `Preview` の最新の実行を Re-run して `migrate-develop` を流し直す
 4. Preview を開き、ログインと同期ができるのを確かめる
 
 本番の申し込みの行も写しに入るが、行に環境 (`environment`) が入っているので、Preview は本番の申し込みを実行しない。
@@ -314,5 +322,5 @@ Preview の DB (Neon の develop ブランチ) は本番の写しなので、作
 
 ## 4. 承認
 
-- 戻すときも、本番の DB に触る job (main への push の `Migrate Production DB`〈マイグレーションの変更があるときだけ動く〉、手動の `migrate-production.yml`) は GitHub の production 環境の承認が要る。承認できるのは Required reviewers に入っている人だけ
+- 戻すときも、本番の DB に触る job (`release.yml` の `Migrate Production DB`) は GitHub の production 環境の承認が要る。承認できるのは Required reviewers に入っている人だけ
 - Vercel の Promote・環境変数の変更・Neon の Restore は、それぞれの Dashboard の権限で行う。行ったら、何をいつ戻したかを Issue に残す

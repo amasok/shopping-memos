@@ -145,7 +145,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 `VACUUM FULL` はテーブルを書き直し、死んだ行を物理的に消す。流している間、そのテーブルは読み書きできない（排他ロック）。どのテーブルも小さいので数秒で終わる見込みだが、利用の少ない時間に流す。
 
-1. リリース B（段階 4）が本番に出て、migrate が済んだのを確かめる（GitHub Actions の main への push のジョブ）
+1. リリース B（段階 4）が本番に出て、migrate が済んだのを確かめる（GitHub Actions の `Release` の `Migrate Production DB`）
 2. 3 の `status` で、全部の列の `plaintext`・`undecryptable` が 0 なのを確かめる
 3. Neon の画面の SQL Editor で、本番のブランチ（production）・データベースを選び、次を 1 文ずつ流す（`VACUUM` はトランザクションの中では流せない。`BEGIN` で囲まず、まとめて流して失敗したら 1 文ずつにする）
 
@@ -179,7 +179,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 3. 使い続けるブランチ（develop ブランチ）は、次のどちらかにする
    - 書き戻しの後の本番から作り直す（Neon の画面のそのブランチの「Reset from parent」。ブランチの中身は本番の今の中身になり、そのブランチだけの変更は消える。つないでいる接続文字列は変わらない）
      - **本番の `VACUUM FULL` が済んでから** Reset する。ブランチは親のページをそのまま引き継ぐので、先に Reset すると本番の死んだ行（古い平文）も引き継ぐ。先に Reset してしまったら、そのブランチにも `VACUUM FULL` を流す
-     - Reset すると、develop ブランチにしかない migration の記録とデータも消える。Reset の後に develop の migrate を流し直す（develop の最新の CI を Re-run する）
+     - Reset すると、develop ブランチにしかない migration の記録とデータも消える。Reset の後に開発用の migrate を流し直す（Actions の `Preview` の最新の実行を Re-run する）
    - 作り直さないなら、そのブランチにも書き戻し（3 の 3〜5）と `VACUUM FULL` を流す（Preview は 2026-12-21 に書き戻し済み。`VACUUM FULL` は上の手順で流す）
 4. Reset from parent をしたブランチは、ブランチの履歴（PITR）にも古い平文を持たなくなるまで、保持の期間を待つ（本番と同じ）
 5. 済んだら、この文書の 1 の「今の状況」の表を直す

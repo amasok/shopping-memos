@@ -47,11 +47,11 @@ npm run lint                  # ESLint
 # DB（Drizzle）
 npm run db:generate           # schema.ts からマイグレーション SQL を生成
 npm run db:migrate            # マイグレーション適用
-npm run db:push               # スキーマを直接反映（ローカル DB 専用。develop・本番の DB には使わない。記録が残らず migrate が失敗する）
+npm run db:push               # スキーマを直接反映（ローカル DB 専用。開発用・本番の DB には使わない。記録が残らず migrate が失敗する）
 npm run db:studio             # Drizzle Studio
 npm run db:reset              # ローカル DB の public スキーマを作り直して db:push
 # migration は _journal.json の when の順に当たる。ブランチ間で migration が衝突したら、
-# 手で解消せず develop を取り込んでから db:generate で作り直す（古い when が残ると本番で飛ばされる。#122）
+# 手で解消せず main を取り込んでから db:generate で作り直す（古い when が残ると本番で飛ばされる。#122）
 
 # テスト
 npm test                      # Vitest（watch）
@@ -73,19 +73,19 @@ docker compose down           # 停止
 npm run lint && npm run test:run && npm run build
 ```
 
-CI（`.github/workflows/ci.yml`）は、PR と main への push で lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）を実行する。develop への push では develop 用 DB の migrate だけを行う。本番 DB の migrate は main への push だけで、前に CI が成功した main の commit からマイグレーション（`src/infrastructure/db/drizzle/migrations/`・`drizzle.config.ts`）の変更があるときだけ動く（production 環境の承認もそのときだけ。変更がなければ `migrate` は skipped。判定は `migrate-check` ジョブと `scripts/migrate_check.sh` で、判断がつかなければ動かす）。docs だけの変更でも動く（ブランチ保護の必須チェックを付けるため）。
+CI（`.github/workflows/ci.yml`）は、main 向けの PR と `v*` のタグで、lint・typecheck・unit test（カバレッジ付き）・build・E2E（分けて同時に流す）を実行する。docs だけの変更でも動く（ブランチ保護の必須チェックを付けるため）。main に入ると `preview.yml` が開発用 DB に migrate して `develop` を進め（Preview に出る）、`v*` のタグで `release.yml` が CI・承認・本番の migrate・`production` を進めるところまで行う（本番に出る）。流れと決まりは `docs/operations/release.md`。
 
 ### CI が使う DB の接続先（GitHub Actions の secret）
 
 | secret | 中身 | 使う job |
 |--------|------|----------|
-| `NEON_DATABASE_URL` | 本番の DB（Neon の本番ブランチ）。production 環境の secret にだけ置く（リポジトリの secret には置かない） | `migrate`（main への push）、`migrate-production.yml`、`release.yml`（`v*` のタグ。#460 で移行中） |
-| `DEVELOP_DATABASE_URL` | Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ） | `migrate-develop`（develop への push） |
+| `NEON_DATABASE_URL` | 本番の DB（Neon の本番ブランチ）。production 環境の secret にだけ置く（リポジトリの secret には置かない） | `release.yml` の `migrate`（`v*` のタグ。承認つき） |
+| `DEVELOP_DATABASE_URL` | Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ） | `preview.yml` の `migrate-develop`（main への push） |
 
 - Preview（develop のデプロイ）は、Neon の develop ブランチにつながっている（実測。develop ブランチに migrate すると Preview のエラーが消えた）
-- Vercel の画面の `DATABASE_URL` は Production と Preview で共通の 1 つで、値は本番なので、`DEVELOP_DATABASE_URL` には使わない（コピーすると、develop の migration が本番に当たる）
+- Vercel の画面の `DATABASE_URL` は Production と Preview で共通の 1 つで、値は本番なので、`DEVELOP_DATABASE_URL` には使わない（コピーすると、main に入った migration が、承認なしで本番に当たる）
 - Preview が develop ブランチにつながる仕組みは未確認。Neon の Vercel 連携が、git ブランチ develop 向けの値を別に入れていると推測している
-- `migrate-develop` は、`DEVELOP_DATABASE_URL` が本番と同じ DB（host と DB 名）を指していたら止まる（#139）。本番の URL は読まず、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。秘密ではない）と比べる。値は `pbpaste | bash scripts/db_fingerprint.sh` で求め、Settings → Secrets and variables → Actions → Variables に登録する（変数の値は公開のログに出るので、URL ではなくスクリプトが出した 64 文字だけを入れる）。未登録なら警告だけ出して先に進み、形が違えば止まる
+- `migrate-develop` は、`DEVELOP_DATABASE_URL` が本番と同じ DB（host と DB 名）を指していたら止まる（#139）。本番の URL は読まず、リポジトリの変数 `PRODUCTION_DB_FINGERPRINT`（本番の「host/DB 名」の SHA-256。秘密ではない）と比べる。値は `pbpaste | bash scripts/db_fingerprint.sh` で求め、Settings → Secrets and variables → Actions → Variables に登録する（変数の値は公開のログに出るので、URL ではなくスクリプトが出した 64 文字だけを入れる）。未登録でも、形が違っても止まる
 
 ## アーキテクチャ
 
@@ -148,7 +148,7 @@ src/
 e2e/                        # Playwright（fixtures/, auth/ はログイン必須のグループ系テスト）
 docs/design-doc.md          # 全体の設計書（構成・コンテキスト・同期・現状の課題と目指す構造）
 docs/adr/                   # ADR 001〜005（実装とのずれは design-doc.md に記載）
-docs/operations/            # 運用の手順: rollback.md（本番の戻し方）・encryption-keys.md（暗号化の鍵）・auth-investigation.md（不正ログインの調査）
+docs/operations/            # 運用の手順: release.md（リリース）・rollback.md（本番の戻し方）・encryption-keys.md（暗号化の鍵）・auth-investigation.md（不正ログインの調査）
 docs/features/              # 以前の機能設計書（新しくは作らない。参照用。sync.push / pull の細部は offline-support.md）
 openspec/                   # OpenSpec。specs/ は今の振る舞いの正、changes/ は進行中の変更（feature-design.md）
 .agents/skills/openspec-*   # OpenSpec のスキル（.claude/skills/openspec-* はそこへのリンク）
@@ -201,8 +201,9 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 - **タスク管理は GitHub Issues**（`gh issue ...`）。Claude Code の Task ツールやマークダウンでの管理はしない（`task-management.md`）
 - **振る舞いを変える実装の前に OpenSpec の change（proposal・specs）を作り、ユーザーの承認を得てから実装**する。Issue は何を・なぜ・優先度、change は振る舞いの仕様・設計・手順（`feature-design.md`）
 - **プロダクトコードの変更にはテストを付ける**。カバレッジ 80% 以上（`testing.md`）
-- ブランチは develop から `feature/` `fix/` `refactor/` `docs/` `chore/` を切り、develop 向けに PR を作る。コミットは Conventional Commits（`git-workflow.md`）
-- **develop 向けの PR を作る前に、必ずセキュリティレビューを通す**（文書だけの PR も。develop → main のリリースには要らない）。push と PR の作成は `scripts/pr.sh` だけで行う。手順は `CLAUDE.md` の「PR の前のセキュリティレビュー」
+- ブランチは main から `feature/` `fix/` `refactor/` `docs/` `chore/` を切り、main 向けに PR を作る（worktree は `git worktree add .worktrees/<branch> -b <branch> origin/main`）。`develop` と `production` は Actions が進める印なので触らない。コミットは Conventional Commits（`git-workflow.md`）
+- **本番には `v*` のタグで出す**。手順と DB の変更の分け方は `docs/operations/release.md`。`.claude/` の古い記述（develop 向けの PR、develop → main のリリース、`migrate-production.yml` など）と食い違うときは、`docs/operations/release.md` が正
+- **PR を作る前に、必ずセキュリティレビューを通す**（文書だけの PR も）。push と PR の作成は `scripts/pr.sh` だけで行う。手順は `CLAUDE.md` の「PR の前のセキュリティレビュー」
 - **承認済みの OpenSpec の change が無いと、`src/` の `.ts`・`.tsx`（テストを除く）は書き換えられない**（`scripts/hooks/openspec-guard.sh`。`feature-design.md` の「承認の置き方」）
 - 体制は、実装担当 `shopping-memos-coder` が、テスト担当 `shopping-memos-tester` とレビュー担当 `shopping-memos-reviewer` を名前なしのサブエージェントとして呼ぶ形（`.claude/agents/`、`team-operation.md`）。スキルは `/land`（PR と CI まで）・`/issue`・`/mutation`
 - 開発の仕組みのテストは `npm run test:scripts`、OpenSpec の書式の確認は `npm run spec:validate`（どちらも CI で動く）
