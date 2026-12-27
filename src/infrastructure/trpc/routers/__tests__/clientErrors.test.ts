@@ -18,8 +18,14 @@ import { E2eeError } from "@/modules/e2ee/application/services/keySetGuards"
 import { GroupInviteService } from "@/modules/e2ee/application/services/GroupInviteService"
 import { GroupKeyService } from "@/modules/e2ee/application/services/GroupKeyService"
 import { KeySetService } from "@/modules/e2ee/application/services/KeySetService"
-import { AccountDeletionRequestError, GroupNameRejectedError, GroupOwnerRemovalError } from "@/modules/identity/domain/errors"
+import {
+  AccountDeletionRequestError,
+  EmailChangeError,
+  GroupNameRejectedError,
+  GroupOwnerRemovalError,
+} from "@/modules/identity/domain/errors"
 import { DrizzleAccountDeletionRepository } from "@/modules/identity/infrastructure/repositories/DrizzleAccountDeletionRepository"
+import { DrizzleEmailChangeRepository } from "@/modules/identity/infrastructure/repositories/DrizzleEmailChangeRepository"
 import { InvalidCursorError, MergeTimedOutError } from "@/modules/sync/application/errors"
 import { ClientTooOldError } from "@/modules/sync/application/e2eeRules"
 import { dataMergeService } from "@/modules/sync/application/services/DataMergeService"
@@ -76,7 +82,7 @@ const E2EE_CODES: Record<keyof typeof E2EE_ERRORS, string> = {
 
 const G = "22222222-2222-4222-8222-222222222222"
 const me = "user-1"
-const caller = appRouter.createCaller({ userId: me, sessionCreatedAt: new Date() })
+const caller = appRouter.createCaller({ userId: me, sessionId: "session-1", sessionCreatedAt: new Date() })
 
 beforeEach(() => {
   vi.restoreAllMocks()
@@ -116,6 +122,10 @@ const calls = {
     vi.spyOn(DrizzleAccountDeletionRepository.prototype, "request").mockRejectedValue(error)
     return caller.accountDeletion.request({ choices: [], confirmedKeyLossGroupIds: [], expectedUserId: me })
   },
+  "emailChange.confirm": (error: Error) => {
+    vi.spyOn(DrizzleEmailChangeRepository.prototype, "confirm").mockRejectedValue(error)
+    return caller.emailChange.confirm({ expectedUserId: me, newEmail: "new@example.com", code: "123456" })
+  },
   "sync.push": (error: Error) => {
     vi.spyOn(syncPushService, "push").mockRejectedValue(error)
     return caller.sync.push({ protocolVersion: 3, operations: [] })
@@ -142,6 +152,17 @@ describe("domain のエラーと、端末に返る code・message（#388）", ()
   it.each(Object.values(ACCOUNT_DELETION_ERRORS))("退会の内容の誤り %s", async (message) => {
     const work = calls["accountDeletion.request"](new AccountDeletionRequestError(message))
     await expect(work).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message })
+  })
+
+  it.each([
+    ["EMAIL_CHANGE_SAME", "BAD_REQUEST"],
+    ["EMAIL_CHANGE_RESEND_TOO_SOON", "TOO_MANY_REQUESTS"],
+    ["EMAIL_CHANGE_EXPIRED", "PRECONDITION_FAILED"],
+    ["EMAIL_CHANGE_INVALID_CODE", "BAD_REQUEST"],
+    ["EMAIL_CHANGE_IN_USE", "CONFLICT"],
+  ] as const)("アドレスを変えられない %s は %s（#462）", async (message, code) => {
+    const work = calls["emailChange.confirm"](new EmailChangeError(message))
+    await expect(work).rejects.toMatchObject({ code, message })
   })
 
   it.each(Object.values(E2EE_WRITE_REJECTIONS))("グループの状態に合わない名前 %s", async (message) => {

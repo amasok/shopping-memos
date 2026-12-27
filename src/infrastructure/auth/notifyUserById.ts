@@ -5,7 +5,7 @@ import { users } from "@/infrastructure/db/drizzle/schema"
 import { safeErrorSummary } from "@/infrastructure/logging/safeErrorSummary"
 import { OtpEventRepository } from "@/modules/identity/infrastructure/OtpEventRepository"
 import { normalizeEmail } from "@/shared/schemas/email"
-import { createEmailSender, resolveEmailConfig, type EmailNotice } from "./email"
+import { createEmailSender, resolveEmailConfig, type EmailNotice, type SendOtpInput } from "./email"
 import { resolveAuthEnv } from "./env"
 import { createUserNotifier } from "./userNotifier"
 
@@ -53,7 +53,12 @@ export async function notifyUsersById(userIds: readonly string[], label: string,
   await withoutThrowing(label, () => getNotifier().notifyUsers(label, findEmails, notice))
 }
 
-/** もういない利用者に、消す前に読んでおいたアドレスで通知を送る（退会の完了。#360）。失敗しても投げない */
+/** 変える・消す前に読んでおいたアドレスに通知を送る（退会の完了。#360、アドレスの変更。#462）。失敗しても投げない */
 export async function notifyByEmail(email: string, label: string, notice: EmailNotice): Promise<void> {
   await withoutThrowing(label, () => getNotifier().notifyUser(label, async () => normalizeEmail(email), notice))
+}
+
+/** ログイン中の利用者が入れたアドレスにコードを送る（#462）。失敗しても投げない */
+export async function sendCodeByEmail(email: string, label: string, code: Omit<SendOtpInput, "to">): Promise<void> {
+  await withoutThrowing(label, () => getNotifier().sendCode(label, email, code))
 }

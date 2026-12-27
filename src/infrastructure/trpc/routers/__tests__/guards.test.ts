@@ -23,6 +23,7 @@ import { z } from "@/shared/schemas/z"
  * 処理の中で数えるものは、この表には出ない。確かめているテスト:
  * - e2ee.addWrap・replaceRecovery（authKey を確かめた後）: e2ee.router.db.test.ts
  * - accountDeletion.request（内容を確かめた後）: accountDeletion.router.db.test.ts
+ * - emailChange.start（60 秒の間隔を確かめた後）: emailChange.router.db.test.ts・emailChange.router.test.ts
  * - mcpTokens.issue（authKey を確かめた後）: mcpTokens.router.db.test.ts
  * - groupAgents.setDelete（許すときだけ）: groupAgents.router.db.test.ts
  * - identity.joinByInviteCode の利用者ごとの試行: identity.router.test.ts
@@ -99,6 +100,9 @@ const GUARDS: Record<string, Guards> = {
   "accountDeletion.request": ["fresh", "required", null],
   "accountDeletion.cancel": ["login", "required", null],
   "accountDeletion.groupNotice": ["login", null, null],
+
+  "emailChange.start": ["fresh", "required", null],
+  "emailChange.confirm": ["login", "required", null],
 
   "notifications.list": ["login", "optional", null],
   "notifications.markRead": ["login", "required", null],

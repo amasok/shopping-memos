@@ -1,5 +1,14 @@
 import type { AccountDeletionErrorCode } from "@/shared/schemas/accountDeletion"
 import type { E2eeWriteRejection } from "@/shared/schemas/e2ee"
+import type { EmailChangeErrorCode } from "@/shared/schemas/emailChange"
+
+/** ログイン用のメールアドレスを変えられない（#462）。code だけを画面に返す。アドレスは含めない */
+export class EmailChangeError extends Error {
+  constructor(readonly code: EmailChangeErrorCode) {
+    super(code)
+    this.name = "EmailChangeError"
+  }
+}
 
 /** 退会の申し込みの内容の誤り。code だけを画面に返す（#360） */
 export class AccountDeletionRequestError extends Error {

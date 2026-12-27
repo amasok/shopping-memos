@@ -45,6 +45,13 @@ export const policies = {
    */
   accountDeletion: createLimiter({ name: "accountDeletion", limit: 3, windowSec: 86400, store: "redis-or-memory" }),
   /**
+   * emailChange.start（#462）: ユーザーごとに 24 時間 5 回、送信元 IP ごとに 24 時間 10 回、宛先ごとに 24 時間 5 回。
+   * 宛先のキーは用途を分けた HMAC。宛先の上限を超えても断らず、メールだけ送らない（応答から、ほかの人の要求が分からないように）
+   */
+  emailChangePerUser: createLimiter({ name: "emailChangeUser", limit: 5, windowSec: 86400, store: "redis-or-memory" }),
+  emailChangePerIp: createLimiter({ name: "emailChangeIp", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
+  emailChangePerRecipient: createLimiter({ name: "emailChangeTo", limit: 5, windowSec: 86400, store: "redis-or-memory" }),
+  /**
    * 退会でグループを読めなくなりうることを、残るメンバーに知らせるメール（#360 の design D5）: グループごとに 24 時間に 1 回、
    * 申し込む人ごとに 24 時間 20 通。申し込みと取り消しのくり返しで、送信サービスの 1 日の上限（ログインのコードと共用）を使い切らせない
    */

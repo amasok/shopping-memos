@@ -49,6 +49,8 @@ const KIND_SPECS = {
   deletion_requested: { hasGroup: false, needsAction: false, push: "safety" },
   deletion_cancelled: { hasGroup: false, needsAction: false, push: "safety" },
   deletion_postponed: { hasGroup: false, needsAction: false, push: "safety" },
+  /** ログイン用のメールアドレスが変わった（#462） */
+  email_changed: { hasGroup: false, needsAction: false, push: "safety" },
   /** 外部のエージェントのトークン（#304） */
   mcp_token_created: { hasGroup: false, needsAction: false, push: "safety" },
   mcp_token_revoked: { hasGroup: false, needsAction: false, push: "safety" },

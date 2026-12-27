@@ -158,6 +158,11 @@ const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
     detail: "グループの鍵を持つのがあなただけです。ほかのメンバーに鍵を渡してください。",
     opens: "/settings",
   },
+  email_changed: {
+    text: "ログイン用のメールアドレスが変わりました",
+    detail: "心当たりがなければ、すべての端末からログアウトし、メールアドレスを変え直してください。",
+    opens: "/settings",
+  },
   mcp_token_created: {
     text: "外部のエージェントのトークンが発行されました",
     detail:

@@ -1,12 +1,14 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { flushPromises } from "@/test/settle"
+import { withRecipientAllowlist } from "../email/allowlist"
 import { createUserNotifier } from "../userNotifier"
 
 /** 本人への通知（#61 A5・#299）。認証の hooks を通した確かめは passkey.db.test.ts */
 const NOW = new Date("2026-12-22T03:00:00.000Z")
 
 describe("本人への通知", () => {
+  const sendOtp = vi.fn(async () => {})
   const sendNotice = vi.fn(async () => {})
   const otpEvents = { recordPasskeyNotified: vi.fn(async () => {}), checkAlert: vi.fn() }
   let log: ReturnType<typeof vi.spyOn>
@@ -20,7 +22,7 @@ describe("本人への通知", () => {
   afterEach(() => log.mockRestore())
 
   const notifier = (runInBackground?: (task: Promise<unknown>) => void) =>
-    createUserNotifier({ emailSender: { sendOtp: vi.fn(), sendNotice }, otpEvents: otpEvents as never, runInBackground, now: () => NOW })
+    createUserNotifier({ emailSender: { sendOtp, sendNotice }, otpEvents: otpEvents as never, runInBackground, now: () => NOW })
 
   it("宛先を引いて、送信数に数えてから送る", async () => {
     await notifier().notifyUser("通知", async () => "a@example.com", { kind: "e2ee-recovery-replaced" })
@@ -49,6 +51,32 @@ describe("本人への通知", () => {
     sendNotice.mockRejectedValueOnce(new Error("send failed"))
     await notifier().notifyUser("通知", async () => "a@example.com", { kind: "e2ee-passkey-added" })
     expect(log).toHaveBeenCalledTimes(2)
+  })
+
+  it("ログイン以外のコードは、通知と同じように数えてから送る。失敗しても投げず、宛先とコードをログに出さない（#462）", async () => {
+    const code = { otp: "123456", type: "change-email" } as const
+    await notifier().sendCode("コード", "a@example.com", code)
+    expect(otpEvents.recordPasskeyNotified).toHaveBeenCalledExactlyOnceWith("a@example.com", NOW)
+    expect(sendOtp).toHaveBeenCalledExactlyOnceWith({ to: "a@example.com", ...code })
+
+    otpEvents.recordPasskeyNotified.mockRejectedValueOnce(
+      Object.assign(new Error("Failed query: insert params: a@example.com"), { params: ["a@example.com"] })
+    )
+    sendOtp.mockRejectedValueOnce(new Error("Failed query: params: a@example.com,123456"))
+    await notifier().sendCode("コード", "a@example.com", code)
+    expect(sendOtp).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(log.mock.calls.flat().map(String).join()).not.toMatch(/a@example\.com|123456/)
+  })
+
+  it("Preview の許可リストにない宛先でも、呼ぶ側には送ったのと同じに見える（#462）", async () => {
+    const emailSender = withRecipientAllowlist({ sendOtp, sendNotice }, new Set(["a@example.com"]), () => {})
+    const { sendCode } = createUserNotifier({ emailSender, otpEvents: otpEvents as never, now: () => NOW })
+    const code = { otp: "123456", type: "change-email" } as const
+    const results = [await sendCode("コード", "a@example.com", code), await sendCode("コード", "b@example.com", code)]
+    expect(results).toEqual([undefined, undefined])
+    expect(sendOtp.mock.calls).toEqual([[{ to: "a@example.com", ...code }]])
+    expect(log).not.toHaveBeenCalled()
   })
 
   it("runInBackground があれば、送り終わるのを待たない", async () => {

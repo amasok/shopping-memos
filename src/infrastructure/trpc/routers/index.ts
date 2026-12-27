@@ -7,6 +7,7 @@ import { groupKeysRouter } from "./groupKeys"
 import { groupInvitesRouter } from "./groupInvites"
 import { groupAgentsRouter } from "./groupAgents"
 import { accountDeletionRouter } from "./accountDeletion"
+import { emailChangeRouter } from "./emailChange"
 import { notificationsRouter } from "./notifications"
 import { mcpTokensRouter } from "./mcpTokens"
 
@@ -23,6 +24,7 @@ export const appRouter = router({
   groupInvites: groupInvitesRouter,
   groupAgents: groupAgentsRouter,
   accountDeletion: accountDeletionRouter,
+  emailChange: emailChangeRouter,
   notifications: notificationsRouter,
   mcpTokens: mcpTokensRouter,
 })

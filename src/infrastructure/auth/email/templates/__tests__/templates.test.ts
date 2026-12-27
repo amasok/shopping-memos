@@ -28,7 +28,17 @@ describe("OTP のメール", () => {
     expect(renderOtpEmail({ otp: "123456", type: "sign-in" }).subject).not.toContain("123456")
   })
 
-  it.each(["sign-in", "email-verification", "forget-password"] as const)(
+  it("アドレスを変えるコードは、変更の画面に入れるコードだと書き、頼んでいない人に教えないよう案内する（#462）", () => {
+    const mail = renderOtpEmail({ otp: "123456", type: "change-email" })
+    expect(mail.subject).toBe("【買い物メモ】確認コード")
+    expect(mail.text).toContain("「メールアドレスを変更」の画面")
+    expect(mail.text).toContain("123456")
+    expect(mail.text).toContain(`${OTP_EXPIRES_MINUTES} 分`)
+    expect(mail.text).toContain("あなたが頼んだものでなければ、コードをだれにも教えないでください")
+    expect(mail.text).not.toContain("ログイン画面")
+  })
+
+  it.each(["sign-in", "email-verification", "forget-password", "change-email"] as const)(
     "type が %s でも URL を含まない",
     (type) => {
       const mail = renderOtpEmail({ otp: "000000", type })
@@ -71,6 +81,7 @@ describe("通知のメール", () => {
     { kind: "account-deletion-executed" },
     { kind: "group-key-loss", executeAfter: new Date("2026-12-28T15:30:00Z") },
     { kind: "mcp-token-created" },
+    { kind: "email-changed", changedAt: new Date("2026-12-28T15:30:00Z") },
     { kind: "dormant-purge", purgeAfter: new Date("2026-12-28T15:30:00Z") },
   ]
 
@@ -79,6 +90,18 @@ describe("通知のメール", () => {
     expect(mail.subject).toBe("【買い物メモ】ログインしないと、個人のデータが12月29日に消えます")
     expect(mail.text.replace(/\n/g, "")).toContain(
       "しばらくご利用がないため、暗号化されていない個人のリスト・商品・タグを、12月29日以降に消します。消したデータは元に戻せません。残したいときは、それまでにアプリを開いてログインし、画面の案内にそって暗号化を済ませてください。グループのデータとアカウントは消えません。"
+    )
+  })
+
+  it("アドレスが変わった知らせは、日時と、前のアドレスでログインするとどうなるかと、心当たりがないときの対処を書く（#462）", () => {
+    const mail = renderNoticeEmail({ kind: "email-changed", changedAt: new Date("2026-12-28T15:30:00Z") })
+    expect(mail.subject).toBe("【買い物メモ】ログイン用のメールアドレスが変わりました")
+    expect(mail.text).toMatch(/2026年12月29日 0?0:30 に/)
+    expect(mail.text).toContain(
+      "このアドレスでログインすると、別の新しいアカウントになり、その端末のまだ送っていない変更は消えます"
+    )
+    expect(mail.text).toContain(
+      "心当たりがなければ、このアドレスではログインせずに、パスキーでログインし、設定画面の［すべての端末からログアウト］を押して、メールアドレスを変え直してください"
     )
   })
 
