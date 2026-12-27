@@ -237,10 +237,10 @@
 
 | 項目 | 要件 | 優先度 |
 |------|------|--------|
-| CI | lint, test, build の自動実行 + mainマージ時DBマイグレーション自動実行 | MVP（実装済み） |
-| CD | Vercel自動デプロイ（develop→Preview, main→Production） | MVP |
+| CI | lint, test, build の自動実行 + mainマージ時（開発用）とタグ（本番）のDBマイグレーション自動実行 | MVP（実装済み） |
+| CD | Vercel自動デプロイ（main→Preview, `v*` のタグ→Production） | MVP |
 | 環境変数管理 | Vercel環境変数 + GitHub Environment Secrets で管理 | MVP |
-| Preview環境 | PR/developブランチでプレビューURL生成 | MVP |
+| Preview環境 | mainに入った内容を固定のURLに出す | MVP |
 
 ### 4.7 エラーハンドリング
 

@@ -39,13 +39,13 @@
 - Drizzle の insert は、値を渡さない列も `default` として SQL に並べる。**A の `schema.ts` から列 3 つと表 2 つを外さないと、列を消したとたんに A の作成が失敗する**
 - `schema.ts` から外して `npm run db:generate` を流すと、DROP の migration ができる。A の SQL は手で `DROP NOT NULL` だけに直し、snapshot は生成したまま（列・表のない形）にする。SQL の頭に、DB にはまだ残っていて B で消すことを書く
 - B の DROP は、snapshot に差がないので `npx drizzle-kit generate --custom` で空の migration を作って書く
-- A の migration は、本番のデプロイより先に手動で流す（team-operation.md の「DB の変更を含むリリース」）。先に当てても、前の版のコードは `invite_code` を書き続けるだけ
+- A の migration は、`release.yml` がデプロイより先に当てる（`docs/operations/release.md`）。当たってから A が出るまでの間も、前の版のコードは `invite_code` を書き続けるだけ
 
 **リリース B（contract）**: 表 `invite_links`・`invite_code_attempts` と、列 `groups.invite_code`・`invite_enabled`・`invite_code_expires_at` を消す（列の UNIQUE とインデックスは一緒に消える）。
 
 - 0014 と同じく `SET LOCAL lock_timeout = '5s'` を頭に置き、`CASCADE` は付けない。`IF EXISTS` も付けない（想定と違えば失敗させる）
-- main への push の migrate で流す。手動の `Check request` は contract を止める
-- **B は、出す直前まで develop に入れない。** develop に DROP があると、ほかの change の expand を先に当てる手動の migrate も止まるため。入れるときに、main にない expand の migration が develop に残っていないのも確かめる
+- `v*` のタグの `release.yml` で流す。承認の前に、migration の一覧に「要確認」の印が付くので、本番で動いているのが A 以降なのを確かめる
+- **B は、出す直前まで main に入れない。** main に DROP があると、急ぎの直しなど、ほかのリリースのタグでも一緒に当たるため
 - 消したデータは戻さない。コードは 7 日で切れるもので、`invite_links` に書くコードは前からない
 
 **A を出す前の確かめ**: `invite_links.used_by` は `users` を参照し、cascade がない。退会の実行（`accountDeletionExecution.ts`）が今はこれを NULL にしているが、A では消す。行が残っていると、A と B の間の退会が失敗するので、本番と develop の DB で `SELECT count(*) FROM invite_links WHERE used_by IS NOT NULL` が 0 なのを見る。0 でなければ止めて相談する。
@@ -104,11 +104,11 @@
 
 - 応答から招待の 3 項目がなくなっても、古い画面は、暗号化したグループではこれを使わない
 - `startAllowed` は、A では `true` を返し続ける（A とその前の端末が、切り替えを始めるかと、準備の案内を出すかに使う）
-- **B を出すときに、`MIN_CLIENT_RELEASE` を A の本番の `/api/version` の `buildTime` に上げる**（proposal の「決めたこと」3）。main へのマージの前に Vercel の Production に入れると、B のデプロイから効く。A のアプリは対象にならない。A に戻しても、A は強制更新にならない
+- **B を出すときに、`MIN_CLIENT_RELEASE` を A の本番の `/api/version` の `buildTime` に上げる**（proposal の「決めたこと」3）。タグを付ける前に Vercel の Production に入れると、B のデプロイから効く。A のアプリは対象にならない。A に戻しても、A は強制更新にならない
 
 ## D8: #428 との関係
 
-- #428 の実装・リリース・archive の後に、最新の develop から始める。`groups/[id]/page.tsx`・`DrizzleGroupRepository.ts`・`encryptedGroup.ts`・`accountDeletionExecution.ts`・`schema.ts`・`privacy/page.tsx`・`rollback.md` が重なる
+- #428 の実装・リリース・archive の後に、最新の main から始める。`groups/[id]/page.tsx`・`DrizzleGroupRepository.ts`・`encryptedGroup.ts`・`accountDeletionExecution.ts`・`schema.ts`・`privacy/page.tsx`・`rollback.md` が重なる
 - #428 が「使えるか」に使う `groups.migrated_at` の確かめは残す（暗号化の済んでいないグループを断る守り）。`group-agents` の仕様は変えない
 - この change の `notifications` の差分は、#428 の差分の本文から作ってある。始めるときに、archive された本文と全部の MODIFIED を突き合わせる（tasks の 1.1）
 

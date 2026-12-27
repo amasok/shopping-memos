@@ -63,8 +63,8 @@ npx openspec show <change>
 
 - ユーザーが proposal と specs を確かめて承認したら、**リーダーが** `touch openspec/changes/<change>/APPROVED` で置き、change と同じブランチでコミットする。実装担当は自分で置かない（フックも Edit・Write で APPROVED を置くのを止める）
 - フックが通すのは次のどれか
-  - そのブランチが develop との分かれ目から `openspec/changes/**/APPROVED` を足している（未コミット・コミット済み・archive の後のどれでもよい。develop を取り込んで入ったほかの change の APPROVED は数えない）
-  - 仕様を先に develop に取り込み、段階ごとのブランチで実装するとき: ブランチ名が `<change>` か `<change>-…`（前に `feature/` などの `<種類>/` が付いてもよい。例: `feature/62-o9-sync-1`）で、develop の `openspec/changes/<change>/APPROVED` がある
+  - そのブランチが main との分かれ目から `openspec/changes/**/APPROVED` を足している（未コミット・コミット済み・archive の後のどれでもよい。main を取り込んで入ったほかの change の APPROVED は数えない）
+  - 仕様を先に main に取り込み、段階ごとのブランチで実装するとき: ブランチ名が `<change>` か `<change>-…`（前に `feature/` などの `<種類>/` が付いてもよい。例: `feature/62-o9-sync-1`）で、main の `openspec/changes/<change>/APPROVED` がある
   - change が要らない作業のブランチ: `fix/`・`fix-`（自明なバグ修正）、`refactor/`・`refactor-`（振る舞いを変えないリファクタ）、`chore/`・`chore-`（依存の更新）
   - `mut-` のブランチ（`/mutation` スキルの一時 worktree）、マージの途中（ぶつかったところの解決）
 - テストのファイル（`*.test.ts`・`*.test.tsx`）、`src/` の外（`e2e/`・`scripts/`・設定ファイル）、`.ts`・`.tsx` 以外は、承認の前でも書ける（テストを先に書くため）
@@ -74,7 +74,7 @@ npx openspec show <change>
 ### archive の手順
 
 ```bash
-git merge develop    # 先に develop を取り込む
+git fetch origin && git merge origin/main    # 先に main を取り込む
 C=<change>
 # 未完了のタスクがあれば止める（0 件のときも止める）
 openspec list --json | jq -e --arg c "$C" '.changes[] | select(.name == $c) | .totalTasks > 0 and .completedTasks == .totalTasks' \
@@ -83,7 +83,7 @@ openspec list --json | jq -e --arg c "$C" '.changes[] | select(.name == $c) | .t
 ```
 
 - 未完了のタスクがあれば archive しない（tasks.md を直すか、残りを Issue にしてから流す）
-- `git merge develop` でコードが変わったら、`npm run test:run` を流し直す（tester が確かめた HEAD からずれるため。E2E に関わる変更なら tester に再確認を頼む）
+- main を取り込んでコードが変わったら、`npm run test:run` を流し直す（tester が確かめた HEAD からずれるため。E2E に関わる変更なら tester に再確認を頼む）
 - `-y` を付けない `openspec archive` は、端末で答えられないと spec を更新する確認で止まって失敗する（2.1.0 で確かめた）。エージェントは端末で答えられないので、上のように未完了がないことを確かめてから `-y` で流す
 - 仕様の差分がない change（`skip_specs: true`）は `openspec archive "$C" -y --skip-specs`
 - 同じ capability を別の change が先に変えていないか、`openspec/specs/` の差分で確かめる（MODIFIED は Requirement ごと置き換えるので、git で衝突しなくても先の変更を消すことがある）

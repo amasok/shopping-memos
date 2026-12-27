@@ -56,7 +56,7 @@ npx vercel env ls | grep MAINTENANCE_TOKEN                 # Production と Prev
 `<url>` は本番のドメイン（`https://...`）。スクリプトはトークンを標準入力から読む（端末に貼り付けるか、`pbpaste |` で渡す）。
 
 1. `MAINTENANCE_TOKEN` を Production と Preview に置く（2 の手順。環境ごとに別の値でよい）。`FIELD_ENCRYPTION_WRITE` は置かない（＝off）
-2. リリース A（段階 1〜3）を出す。`users.email_hash` を足す migration があるので、マージの前に `migrate-production.yml` を手動で流す（`.claude/rules/team-operation.md`「DB の変更を含むリリース」）
+2. リリース A（段階 1〜3）を出す。`users.email_hash` を足す migration があるので、マージの前に `migrate-production.yml` を手動で流す（当時の手順。このワークフローは #460 で消した。今の出し方は `release.md`）
 3. メールの HMAC を埋める
 
    ```bash
@@ -145,7 +145,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 
 `VACUUM FULL` はテーブルを書き直し、死んだ行を物理的に消す。流している間、そのテーブルは読み書きできない（排他ロック）。どのテーブルも小さいので数秒で終わる見込みだが、利用の少ない時間に流す。
 
-1. リリース B（段階 4）が本番に出て、migrate が済んだのを確かめる（GitHub Actions の main への push のジョブ）
+1. リリース B（段階 4）が本番に出て、migrate が済んだのを確かめる（GitHub Actions の `Release` の `Migrate Production DB`）
 2. 3 の `status` で、全部の列の `plaintext`・`undecryptable` が 0 なのを確かめる
 3. Neon の画面の SQL Editor で、本番のブランチ（production）・データベースを選び、次を 1 文ずつ流す（`VACUUM` はトランザクションの中では流せない。`BEGIN` で囲まず、まとめて流して失敗したら 1 文ずつにする）
 
@@ -179,7 +179,7 @@ bash scripts/encryption-maintenance.sh http://localhost:3000 status
 3. 使い続けるブランチ（develop ブランチ）は、次のどちらかにする
    - 書き戻しの後の本番から作り直す（Neon の画面のそのブランチの「Reset from parent」。ブランチの中身は本番の今の中身になり、そのブランチだけの変更は消える。つないでいる接続文字列は変わらない）
      - **本番の `VACUUM FULL` が済んでから** Reset する。ブランチは親のページをそのまま引き継ぐので、先に Reset すると本番の死んだ行（古い平文）も引き継ぐ。先に Reset してしまったら、そのブランチにも `VACUUM FULL` を流す
-     - Reset すると、develop ブランチにしかない migration の記録とデータも消える。Reset の後に develop の migrate を流し直す（develop の最新の CI を Re-run する）
+     - Reset すると、develop ブランチにしかない migration の記録とデータも消える。Reset の後に開発用の migrate を流し直す（Actions の `Preview` の最新の実行を Re-run する。実行から 30 日を過ぎていたら、次に main に入れたときに当たる）
    - 作り直さないなら、そのブランチにも書き戻し（3 の 3〜5）と `VACUUM FULL` を流す（Preview は 2026-12-21 に書き戻し済み。`VACUUM FULL` は上の手順で流す）
 4. Reset from parent をしたブランチは、ブランチの履歴（PITR）にも古い平文を持たなくなるまで、保持の期間を待つ（本番と同じ）
 5. 済んだら、この文書の 1 の「今の状況」の表を直す
@@ -236,7 +236,7 @@ User-Agent は利用者が決められる文字列なので、暗号文の形の
      AND NOT EXISTS (SELECT 1 FROM otp_events WHERE ip_hash IS NOT NULL);
    ```
 
-4. 続けてリリース A を出す（migration は、この手順の前に `migrate-production.yml` で当てておく）
+4. 続けてリリース A を出す（migration は、この手順の前に `migrate-production.yml` で当てておく。当時の手順。今の出し方は `release.md`）
 
 ### 8.2 リリース A の後: 24 時間以上待ってから書き戻す
 

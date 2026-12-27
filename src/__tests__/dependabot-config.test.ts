@@ -22,11 +22,11 @@ describe("Dependabot の設定 (#73-6)", () => {
     expect(config.updates.map((u) => u["package-ecosystem"]).sort()).toEqual(["github-actions", "npm"])
   })
 
-  it.each(["npm", "github-actions"])("%s は月 1 回、develop に向けて、マイナー・パッチの更新を 1 本の PR にまとめる", (ecosystem) => {
+  it.each(["npm", "github-actions"])("%s は月 1 回、main に向けて、マイナー・パッチの更新を 1 本の PR にまとめる", (ecosystem) => {
     const update = config.updates.find((u) => u["package-ecosystem"] === ecosystem)!
     expect(update.directory).toBe("/")
     expect(update.schedule.interval).toBe("monthly")
-    expect(update["target-branch"]).toBe("develop")
+    expect(update["target-branch"]).toBe("main")
     const catchAll = Object.values(update.groups ?? {}).filter((g) => g.patterns?.includes("*"))
     expect(catchAll).toHaveLength(1)
     expect(catchAll[0].patterns).toEqual(["*"])

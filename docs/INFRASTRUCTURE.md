@@ -114,10 +114,10 @@ Neon Project (1つ)
 
 | 環境 | ブランチ | URL | 用途 |
 |------|---------|-----|------|
-| Production | main | list.kounoco.net（shopping-memos.vercel.app は 308 でここへ移る） | 本番環境 |
+| Production | production | list.kounoco.net（shopping-memos.vercel.app は 308 でここへ移る） | 本番環境 |
 | Preview | develop | list-dev.kounoco.net（#347。前からの vercel.app の URL も開けるが、ログインはできない） | 開発検証 |
 
-Vercel がデプロイするのは main と develop だけ（`vercel.json`）。
+Vercel がデプロイするのは production と develop だけ（`vercel.json`）。どちらも Actions が進める印で、作業は main で行う（`docs/operations/release.md`）。
 
 ### 3.2 環境変数
 
@@ -168,7 +168,7 @@ Vercel Dashboard > Project > Settings > Environment Variables で、3.2 の環�
 
 ### Phase 4: DBマイグレーション
 
-develop・本番の DB の migration は CI が当てる（`AGENTS.md` の「CI が使う DB の接続先」）。`drizzle-kit push`（`npm run db:push`）はローカルの DB 専用で、develop・本番には使わない（記録が残らず、次の migrate が失敗する）。
+開発用・本番の DB の migration は Actions が当てる（`AGENTS.md` の「CI が使う DB の接続先」）。`drizzle-kit push`（`npm run db:push`）はローカルの DB 専用で、開発用・本番には使わない（記録が残らず、次の migrate が失敗する）。
 
 ---
 
@@ -229,11 +229,12 @@ Auth.js と Google ログインの環境変数（`AUTH_SECRET`・`NEXTAUTH_SECRE
 | `NEXT_PUBLIC_PASSKEY_ENABLED` | `true` でパスキーを有効にする（A5。ビルド時にも埋め込まれる）。`true`・`false`・空以外の値は起動時に止まる | `true` | `true`（#347。`BETTER_AUTH_URL` が `vercel.app` の URL のままなら起動時に止まる） |
 | `PASSKEY_RP_ID` | WebAuthn の RP ID。`list.kounoco.net`（`BETTER_AUTH_URL` のホスト名と完全に同じ。親のドメイン `kounoco.net` は不可）。Preview は `list-dev.kounoco.net` | パスキーを有効にするとき必須 | パスキーを有効にするとき必須 |
 | `VAPID_PUBLIC_KEY`・`VAPID_PRIVATE_KEY` | プッシュ通知の送り主の鍵の組（#376）。秘密鍵は Sensitive。なくてもサイトは動き、プッシュ通知だけが使えない。作り方は `docs/operations/encryption-keys.md` の 10 | 任意 | 任意（**本番と必ず別の組**） |
+| `PRODUCTION_DB_FINGERPRINT` | 本番の DB の「host/DB 名」の SHA-256（秘密ではない。GitHub のリポジトリの変数と同じ値）。Preview のビルドが、`DATABASE_URL` が本番を指していないかを確かめるのに使う（`scripts/check_preview_db.sh`。#460）。ないと Preview のビルドが失敗する | — | ○（必須） |
 
 - 欠けていると、サーバーの起動時（`src/instrumentation.ts`）に AuthConfigError / EmailConfigError で止まり、**ゲストの画面も含めてサイト全体が 500 になる**。Vercel の環境変数を入れてからデプロイする。落ちたら、前のデプロイに Promote で戻してから値を直す
 - Vercel（Production・Preview）では、`BETTER_AUTH_URL`・`BETTER_AUTH_TRUSTED_ORIGINS` は https だけ、`BETTER_AUTH_SECRET`・`OTP_EVENT_HMAC_KEY` に CI・開発用のダミー（`not-for-production`・`dev-only` などを含む値）は使えない
 - `E2E_BUILD`・`E2E_TEST`・`E2E_SEED_TOKEN` は Vercel に設定しない
-- パスキー（#61 A5・#347）: Preview では、固定のドメイン `list-dev.kounoco.net` でだけ有効にできる（`vercel.app` の URL はデプロイごとに変わり、登録したパスキーが使えなくなるため、起動時に止める）。Preview の 3 つ（`BETTER_AUTH_URL`・`PASSKEY_RP_ID`・`NEXT_PUBLIC_PASSKEY_ENABLED`）は一緒に入れ、一緒に戻す。本番のドメインの下の名前（`*.list.kounoco.net`）は使わない（本番のパスキーを Preview の画面から求められるため）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、main へのマージ（デプロイ）の前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
+- パスキー（#61 A5・#347）: Preview では、固定のドメイン `list-dev.kounoco.net` でだけ有効にできる（`vercel.app` の URL はデプロイごとに変わり、登録したパスキーが使えなくなるため、起動時に止める）。Preview の 3 つ（`BETTER_AUTH_URL`・`PASSKEY_RP_ID`・`NEXT_PUBLIC_PASSKEY_ENABLED`）は一緒に入れ、一緒に戻す。本番のドメインの下の名前（`*.list.kounoco.net`）は使わない（本番のパスキーを Preview の画面から求められるため）。Production に入れるときは、`PASSKEY_RP_ID=list.kounoco.net` と一緒に、リリースのタグを付ける前に入れる。戻すときは `NEXT_PUBLIC_PASSKEY_ENABLED` を消して再デプロイする（`passkeys` の行は残っても害はない）
 - Preview の確認（#347）: ドメインを割り当てたら、環境変数を替える前に、`https://list-dev.kounoco.net` をログインしていないブラウザで開くと Vercel のログイン画面が出ることを確かめる（出なければ環境変数を替えない）。替えて再デプロイした後に、パスキーの登録とログインができること
 
 ### 外のサービスの設定

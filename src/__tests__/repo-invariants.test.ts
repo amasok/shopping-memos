@@ -26,7 +26,7 @@ describe("migration の _journal.json (#122)", () => {
     for (let i = 1; i < entries.length; i++) {
       expect(
         entries[i].when,
-        `${entries[i].tag} の when が ${entries[i - 1].tag} 以前。develop を取り込んでから db:generate で作り直す`
+        `${entries[i].tag} の when が ${entries[i - 1].tag} 以前。main を取り込んでから db:generate で作り直す`
       ).toBeGreaterThan(entries[i - 1].when)
     }
   })

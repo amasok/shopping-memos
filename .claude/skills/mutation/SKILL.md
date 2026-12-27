@@ -10,7 +10,7 @@ Stryker などの道具は入れず、手で 1 か所ずつ壊します。
 ## 守ること
 
 - **壊すのは、専用の一時 worktree の中だけです。** 共有の worktree (`.worktrees/<branch>`) やリポジトリのルートでは、絶対に書き換えも `git checkout -- .` もしません。
-- **対象は、今回変わった関数だけです** (`git diff origin/develop...<branch> --stat` で見ます)。1 回につき 5〜10 か所までにします。
+- **対象は、今回変わった関数だけです** (`git diff origin/main...<branch> --stat` で見ます)。1 回につき 5〜10 か所までにします。
 
 ## 手順
 

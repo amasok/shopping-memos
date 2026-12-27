@@ -4,7 +4,7 @@
 # 振る舞いを変える作業で、仕様 (OpenSpec の change) をユーザーが承認する前にコードを
 # 書き始めないようにする (.claude/rules/feature-design.md)。src/ の下の .ts・.tsx
 # (テストのファイル *.test.ts・*.test.tsx は除く) を書き換えようとしたとき、そのブランチが
-# develop から分かれたあとに openspec/changes の下に APPROVED を足していなければ止める。
+# main から分かれたあとに openspec/changes の下に APPROVED を足していなければ止める。
 #
 # 通すもの:
 #   - src/ の外のファイル、.ts・.tsx 以外のファイル、テストのファイル (*.test.ts・*.test.tsx)
@@ -13,11 +13,11 @@
 #     (振る舞いを変えないリファクタ、依存の更新。change は要らない)
 #   - ブランチ名が mut- で始まる (/mutation スキルの一時の worktree。わざと壊して、捨てる)
 #   - マージの途中 (MERGE_HEAD がある。ぶつかったところの解決)
-#   - develop (origin/develop があればそちら) との分かれ目と比べて openspec/changes/**/APPROVED が足されている
+#   - main (origin/main があればそちら) との分かれ目と比べて openspec/changes/**/APPROVED が足されている
 #     (コミット済み・未コミット・アーカイブ後の archive/ の下のどれでもよい)
 #   - ブランチ名が <変更> か <変更>-… (前に feature/ などの <種類>/ が付いてもよい) で、
-#     develop に取り込み済みの openspec/changes/<変更>/APPROVED がある
-#     (仕様を先に develop に取り込み、段階ごとのブランチで実装するとき。例: feature/62-o9-sync-1)
+#     main に取り込み済みの openspec/changes/<変更>/APPROVED がある
+#     (仕様を先に main に取り込み、段階ごとのブランチで実装するとき。例: feature/62-o9-sync-1)
 #
 # APPROVED は、ユーザーが仕様を確かめたあとにリーダーが置く。実装担当は自分で置かない。
 set -u
@@ -95,10 +95,10 @@ gitdir=$(git -C "$top" rev-parse --git-dir 2>/dev/null)
 case "$gitdir" in /*) ;; *) gitdir="$top/$gitdir" ;; esac
 [ -f "$gitdir/MERGE_HEAD" ] && exit 0
 
-# 比べる相手は develop との分かれ目。手元の develop が古くても、ほかの変更の APPROVED を
-# このブランチで足したものと取り違えない。分かれ目が無ければ (develop が無いなど)、何も足していないとみなす。
+# 比べる相手は main との分かれ目。手元の main が古くても、ほかの変更の APPROVED を
+# このブランチで足したものと取り違えない。分かれ目が無ければ (main が無いなど)、何も足していないとみなす。
 base=""
-for ref in origin/develop develop; do
+for ref in origin/main main; do
 	git -C "$top" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || continue
 	base=$(git -C "$top" merge-base HEAD "$ref" 2>/dev/null) && break
 	base=""
@@ -107,7 +107,7 @@ done
 # 数えるのは change のフォルダの直下 (archive の後は archive/<日付>-<change>/) の APPROVED だけ。
 approved=$(
 	{
-		# 足したものだけを見る (develop にあってこのブランチに無い APPROVED は、消したものとして出るので除く)。
+		# 足したものだけを見る (main にあってこのブランチに無い APPROVED は、消したものとして出るので除く)。
 		[ -n "$base" ] && git -C "$top" diff --name-only --diff-filter=ACMR "$base" -- openspec/changes 2>/dev/null
 		git -C "$top" ls-files --others --exclude-standard -- openspec/changes 2>/dev/null
 	} | grep -E '^openspec/changes/(archive/)?[^/]+/APPROVED$' | grep -vx 'openspec/changes/archive/APPROVED' | head -1
@@ -122,6 +122,6 @@ for f in "$top"/openspec/changes/*/APPROVED; do
 	case "$branch" in "$change" | "$change"-* | */"$change" | */"$change"-*) exit 0 ;; esac
 done
 
-reason="openspec-guard: ブランチ ${branch:-(不明)} には、承認済みの仕様 (openspec/changes/<変更>/APPROVED) がありません。振る舞いを変える作業は、OpenSpec の change (proposal・specs) を書いてレビューし、ユーザーが確かめてリーダーが APPROVED を置いてから実装します (.claude/rules/feature-design.md)。develop に取り込み済みの承認済みの変更を実装するなら、ブランチ名を <種類>/<変更>-… (例: feature/62-o9-sync-1) にしてください。自明な不具合の修正なら fix/…、振る舞いを変えないリファクタなら refactor/…、依存の更新なら chore/… のブランチにしてください。/mutation の一時の worktree なら、--detach ではなく -b mut-<元のブランチ> で作ってください。止まった理由が分からなければ、リーダーに SendMessage で聞いてください。"
+reason="openspec-guard: ブランチ ${branch:-(不明)} には、承認済みの仕様 (openspec/changes/<変更>/APPROVED) がありません。振る舞いを変える作業は、OpenSpec の change (proposal・specs) を書いてレビューし、ユーザーが確かめてリーダーが APPROVED を置いてから実装します (.claude/rules/feature-design.md)。main に取り込み済みの承認済みの変更を実装するなら、ブランチ名を <種類>/<変更>-… (例: feature/62-o9-sync-1) にしてください。自明な不具合の修正なら fix/…、振る舞いを変えないリファクタなら refactor/…、依存の更新なら chore/… のブランチにしてください。/mutation の一時の worktree なら、--detach ではなく -b mut-<元のブランチ> で作ってください。止まった理由が分からなければ、リーダーに SendMessage で聞いてください。"
 
 deny "$reason"

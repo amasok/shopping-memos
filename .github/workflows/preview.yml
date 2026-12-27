@@ -1,0 +1,113 @@
+name: Preview
+
+# main に入ったら、開発用 DB（Neon の develop ブランチ）に migrate し、成功したら develop ブランチを進める（#460）。
+# Vercel は develop ブランチを Preview（list-dev.kounoco.net）としてデプロイする。
+# develop は「いま Preview に出ているコミット」を指すだけで、人は触らない。本番は release.yml（v* のタグ）
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 1 本ずつ動かし、migrate の途中で取り消さない（#94 #134）。
+# 続けて入ると、待っている実行は新しい実行に置き換わる。新しい方が、前の分の migration とコミットも含む
+concurrency:
+  group: preview
+  cancel-in-progress: false
+
+jobs:
+  migrate-develop:
+    name: Migrate Develop DB
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # secret が未設定のまま空の DATABASE_URL で動くと、drizzle-kit の分かりにくいエラーになる。先に明確に止める
+      - name: Check DEVELOP_DATABASE_URL
+        env:
+          DATABASE_URL: ${{ secrets.DEVELOP_DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error title=DEVELOP_DATABASE_URL is not set::GitHub の Settings → Secrets and variables → Actions に DEVELOP_DATABASE_URL（Neon の console で develop ブランチを選び、Connect から取った接続文字列。pooling オフ。Vercel の画面の DATABASE_URL は本番の値なので使わない）を登録してください（#134 #139）"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 本番の DB を develop 用として登録していないかを確かめる（#139）。
+      # 本番の接続文字列は production 環境（承認つき）の外のジョブに渡さない。代わりに、本番の「host/DB 名」の SHA-256 を
+      # リポジトリの変数 PRODUCTION_DB_FINGERPRINT（秘密ではない値）に置き、DEVELOP_DATABASE_URL から同じ形で求めた値と比べる。
+      # 値は手元で `bash scripts/db_fingerprint.sh` に本番の URL を標準入力から渡して求める。
+      # host（Neon の -pooler は除く）と DB 名で比べ、認証情報・ポート・クエリ文字列の違いは無視する。URL はログに出さない。
+      # 変数の値は伏せられず、ステップの env として公開のログに出る。変数には URL ではなく、スクリプトが出した 64 文字だけを入れる。
+      # Neon はブランチごとに host（ep-xxx）が違うので、host で本番と develop ブランチを見分けられる。
+      - name: Check DEVELOP_DATABASE_URL is not production
+        env:
+          DEVELOP_URL: ${{ secrets.DEVELOP_DATABASE_URL }}
+          PRODUCTION_FINGERPRINT: ${{ vars.PRODUCTION_DB_FINGERPRINT }}
+        run: |
+          want="$(printf '%s' "$PRODUCTION_FINGERPRINT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$want" ]; then
+            echo "::error title=PRODUCTION_DB_FINGERPRINT is not set::本番の DB の fingerprint（リポジトリの変数 PRODUCTION_DB_FINGERPRINT）がないため、DEVELOP_DATABASE_URL が本番を指していないと確かめられません。scripts/db_fingerprint.sh で求めて登録してください（#139）"
+            exit 1
+          fi
+          # 形が違う値（sha256sum の出力の「  -」付き、URL など）だと、本番を指していても黙って通ってしまう。値は出さずに止める
+          if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error title=PRODUCTION_DB_FINGERPRINT is malformed::リポジトリの変数 PRODUCTION_DB_FINGERPRINT が SHA-256（64 文字の 16 進）の形ではありません。scripts/db_fingerprint.sh が出した値だけを登録してください（#139）"
+            exit 1
+          fi
+          got="$(printf '%s' "$DEVELOP_URL" | bash scripts/db_fingerprint.sh)"
+          if [ "$got" = "$want" ]; then
+            echo "::error title=DEVELOP_DATABASE_URL points to production::DEVELOP_DATABASE_URL が本番の DB（PRODUCTION_DB_FINGERPRINT と同じ host と DB 名）を指しています。Neon の console で develop ブランチを選び、Connect から取った接続文字列（pooling オフ）に直してください（#139）"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # 変更の有無では判定せず毎回実行する（適用済みの分は飛ばされ、未適用の分がすべて当たる）
+      - name: Run migrations
+        run: npm run db:migrate
+        env:
+          DATABASE_URL: ${{ secrets.DEVELOP_DATABASE_URL }}
+
+  # 書き込みの権限は、依存のパッケージを動かさないこのジョブにだけ渡す
+  advance-develop:
+    name: Advance develop
+    runs-on: ubuntu-latest
+    needs: migrate-develop
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      # force=false なので、前に進むときだけ成功する。
+      # 古い実行のやり直しなどで、develop がもう先に進んでいる（このコミットを含む）ときは、何もせず成功にする。
+      # 枝分かれや、ブランチ保護などで進められないときは失敗する
+      - name: Advance the develop branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/develop" -f sha="$GITHUB_SHA" -F force=false --jq .object.sha; then
+            exit 0
+          fi
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...develop" --jq .status || true)"
+          case "$status" in
+            ahead | identical)
+              echo "::notice title=Already advanced::develop はもう ${GITHUB_SHA} を含んでいます"
+              ;;
+            *)
+              echo "::error title=Cannot advance develop::develop を ${GITHUB_SHA} に進められませんでした（このコミットから見た develop: ${status:-不明}）。枝分かれか、ブランチ保護を確かめてください（docs/operations/release.md）"
+              exit 1
+              ;;
+          esac

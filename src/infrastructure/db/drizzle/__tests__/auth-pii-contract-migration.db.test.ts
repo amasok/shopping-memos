@@ -48,21 +48,23 @@ async function applyMigration(sql: postgres.Sql, tag: string) {
 }
 
 describe("migration 0013 の SQL", () => {
-  /** migrate-production.yml の「Check migrations are expand-only」と同じ判定。当たった行を返す */
+  /** scripts/release_check.sh の「消す・変える SQL」と同じ判定。当たった文を返す */
   function contractHits(tag: string): string {
-    const workflow = readFileSync(path.resolve(process.cwd(), ".github/workflows/migrate-production.yml"), "utf8")
-    const pattern = /^\s*pattern='(.+)'$/m.exec(workflow)?.[1]
-    expect(pattern, "migrate-production.yml の pattern が見つからない").toBeTruthy()
+    const script = readFileSync(path.resolve(process.cwd(), "scripts/release_check.sh"), "utf8")
+    const pattern = /^\s*grep -iE '(.+)' >\/dev\/null$/m.exec(script)?.[1]
+    expect(pattern, "release_check.sh の判定の正規表現が見つからない").toBeTruthy()
+    // 判定と同じく、行頭のコメントを除き、改行をまたぐ文も見つける。結果は文ごとに返す
     const input = readMigration(tag)
       .split("\n")
       .filter((line) => !/^\s*--/.test(line))
-      .join("\n")
+      .join(" ")
+      .replaceAll(";", ";\n")
     const { status, stdout } = spawnSync("grep", ["-iE", pattern!], { input, encoding: "utf8" })
     expect([0, 1]).toContain(status)
     return stdout
   }
 
-  it("migrate-production.yml の expand の確かめに当たる文がない", () => {
+  it("release_check.sh の「消す・変える SQL」の判定に当たる文がない", () => {
     expect(contractHits(TARGET_TAG)).toBe("")
     // 確かめ方そのもの: 制約を消す 0009 は当たる
     expect(contractHits("0009_297_email_hash_contract")).toContain("DROP CONSTRAINT")
