@@ -45,7 +45,8 @@ function useCooldown() {
     setNow(startedAt)
     setUntil(startedAt + RESEND_COOLDOWN_MS)
   }, [])
-  return { seconds: Math.max(0, Math.ceil((until - now) / 1000)), start }
+  const clear = useCallback(() => setUntil(0), [])
+  return { seconds: Math.max(0, Math.ceil((until - now) / 1000)), start, clear }
 }
 
 /** この端末で、パスキーで確かめ直せそうか。一覧を読めなければ、試せるようにする（パスキーだけが頼りの人を止めない） */
@@ -76,6 +77,8 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
   const [email, setEmail] = useState("")
   const [code, setCode] = useState("")
   const [error, setError] = useState<string | null>(null)
+  /** 入れた値がまちがっているエラーか（通信の失敗や上限ではなく） */
+  const [isInvalid, setIsInvalid] = useState(false)
   const [reauth, setReauth] = useState(false)
   /** パスキーで確かめてから、コードを送るアドレス */
   const [verifyFor, setVerifyFor] = useState<string | null>(null)
@@ -113,6 +116,7 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
 
   function clearNotices() {
     setError(null)
+    setIsInvalid(false)
     setReauth(false)
   }
 
@@ -154,6 +158,7 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
       // 応答が届かなかった。前のコードから 1 分たっていれば、このアドレスに送れているかもしれない
       if (reason === null && cooldown.seconds === 0) issuedTo.current = target
       setError(emailChangeErrorMessage(cause, "start"))
+      setIsInvalid(reason === EMAIL_CHANGE_ERRORS.same)
       // 画面の利用者かアドレスが古い（ほかのタブや端末で、替わった・変えた・ログアウトした）
       if (reason === EMAIL_CHANGE_ERRORS.same || isTrpcCode(cause, "UNAUTHORIZED")) void refresh()
     }
@@ -171,13 +176,16 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
       const reason = emailChangeErrorCode(cause)
       const message = emailChangeErrorMessage(cause, "confirm")
       if (reason === EMAIL_CHANGE_ERRORS.inUse) {
-        // コードは使い切り
+        // コードは使い切りで、サーバーの間隔もなくなる
         issuedTo.current = null
+        cooldown.clear()
         showEmailStep(message)
+        setIsInvalid(true)
         return
       }
       if (reason === EMAIL_CHANGE_ERRORS.invalidCode) {
         setCode("")
+        setIsInvalid(true)
         shouldFocus.current = true
       } else {
         // 変わったのに応答が届かなかったかもしれない（その後の送り直しは「使えないコード」になる）
@@ -197,6 +205,8 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
       return
     }
     if (result.prf) keyVault.addPendingPrf(result.prf)
+    // セッションが替わったので、前に送ったコードはもう使えない
+    issuedTo.current = null
     // 確かめている間に、画面を離れたか、利用者が替わった
     if (mounted.current) await sendCode(target, false)
   }
@@ -208,6 +218,7 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
     if (target === null) {
       clearNotices()
       setError(EMAIL_CHANGE_MESSAGES.invalidEmail)
+      setIsInvalid(true)
       emailInput.current?.focus()
       return
     }
@@ -234,6 +245,12 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
   const disabled = isRunning || onlineOnly.disabled
   const hintId = onlineOnly.disabled ? HINT_ID : undefined
   const errorId = error ? ERROR_ID : undefined
+  // キーボードを開いたままでも見えるよう、入力のすぐ下に出す
+  const errorText = error && (
+    <p id={ERROR_ID} role="alert" className="mt-2 text-sm font-semibold text-red-600" data-testid={ERROR_ID}>
+      {error}
+    </p>
+  )
 
   return (
     <div className="space-y-4">
@@ -257,10 +274,12 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
               autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
+              aria-invalid={isInvalid || undefined}
               aria-describedby={errorId}
               data-testid="change-email-input"
               required
             />
+            {errorText}
             <Button
               type="submit"
               size="lg"
@@ -296,10 +315,12 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
             pattern="[0-9]*"
             value={code}
             onChange={(event) => setCode(event.target.value.normalize("NFKC").replace(/\D/g, "").slice(0, 6))}
+            aria-invalid={isInvalid || undefined}
             aria-describedby={errorId ? `${SENT_ID} ${errorId}` : SENT_ID}
             data-testid="change-email-code"
             required
           />
+          {errorText}
           <Button
             type="submit"
             size="lg"
@@ -335,11 +356,6 @@ export function ChangeEmailForm({ userId, currentEmail }: { userId: string; curr
       )}
 
       <OnlineOnlyHint id={HINT_ID} hint={onlineOnly.hint} />
-      {error && (
-        <p id={ERROR_ID} role="alert" className="text-sm font-semibold text-red-600" data-testid={ERROR_ID}>
-          {error}
-        </p>
-      )}
       {reauth && (
         <div role="alert" className="rounded-lg bg-amber-50 p-3" data-testid="change-email-reauth">
           <p className="text-sm leading-relaxed text-gray-800">{EMAIL_CHANGE_MESSAGES.reauth}</p>

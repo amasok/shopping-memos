@@ -306,6 +306,29 @@ describe("コードを送るのに失敗したとき", () => {
     expect(screen.getByTestId("change-email-sent")).toHaveTextContent(NEW)
   })
 
+  it("前のコードから 1 分たたないうちに、別のアドレスへの通信に失敗しても、そのアドレスに送ったことにしない", async () => {
+    await openCodeStep()
+    await click("change-email-edit")
+    h.start.mockRejectedValueOnce(networkError())
+    await send("other@example.com")
+    h.start.mockRejectedValueOnce(serverError(EMAIL_CHANGE_ERRORS.tooSoon, "TOO_MANY_REQUESTS"))
+    await click("change-email-send")
+    expect(screen.queryByTestId("change-email-code")).toBeNull()
+    expect(errorText()).toHaveTextContent("1 分たっていません")
+  })
+
+  it("確かめ直してセッションが替わったら、前のセッションのコードの入力には進まない", async () => {
+    await openCodeStep()
+    await click("change-email-edit")
+    h.start
+      .mockRejectedValueOnce(serverError(SESSION_NOT_FRESH, "FORBIDDEN"))
+      .mockRejectedValueOnce(serverError(EMAIL_CHANGE_ERRORS.tooSoon, "TOO_MANY_REQUESTS"))
+    await click("change-email-send")
+    await clickLabel("パスキーで確認")
+    expect(screen.queryByTestId("change-email-code")).toBeNull()
+    expect(errorText()).toHaveTextContent("1 分たっていません")
+  })
+
   it("別の利用者に替わっていたら、送らずにセッションを取り直す", async () => {
     h.start.mockRejectedValue(serverError(SESSION_USER_CHANGED, "UNAUTHORIZED"))
     await openCodeStep()
@@ -363,7 +386,13 @@ describe("コードを入れて断られたとき", () => {
     await enter()
     expect(errorText()).toHaveTextContent("このアドレスは、別のアカウントで使われています")
     expect(screen.getByTestId("change-email-input")).toHaveFocus()
+    expect(screen.getByTestId("change-email-input")).toHaveAttribute("aria-invalid", "true")
+    // 次の送信の応答が届かなくても、送り直せば、届いたコードを入れられる
+    h.start.mockRejectedValueOnce(networkError())
     await send("other@example.com")
+    expect(screen.getByTestId("change-email-input")).not.toHaveAttribute("aria-invalid")
+    h.start.mockRejectedValueOnce(serverError(EMAIL_CHANGE_ERRORS.tooSoon, "TOO_MANY_REQUESTS"))
+    await click("change-email-send")
     expect(screen.getByTestId("change-email-sent")).toHaveTextContent("other@example.com")
     expect(screen.queryByTestId("change-email-error")).toBeNull()
   })
@@ -402,6 +431,20 @@ describe("変わったのに応答が届かないとき", () => {
     expect(screen.queryByTestId("change-email-done")).toBeNull()
     h.confirm.mockRejectedValueOnce(serverError(EMAIL_CHANGE_ERRORS.expired, "PRECONDITION_FAILED"))
     await click("change-email-confirm")
+    expect(screen.getByTestId("change-email-done")).toHaveTextContent(NEW)
+  })
+
+  it("アドレスの入力に戻って同じアドレスを送り、今と同じと断られても、変わっていれば完了になる", async () => {
+    h.confirm.mockImplementationOnce(async () => {
+      h.serverEmail = NEW
+      throw networkError()
+    })
+    h.refresh.mockImplementationOnce(async () => {})
+    await openCodeStep()
+    await enter()
+    await click("change-email-edit")
+    h.start.mockRejectedValueOnce(serverError(EMAIL_CHANGE_ERRORS.same, "BAD_REQUEST"))
+    await click("change-email-send")
     expect(screen.getByTestId("change-email-done")).toHaveTextContent(NEW)
   })
 
