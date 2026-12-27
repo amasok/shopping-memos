@@ -2,8 +2,9 @@ import { E2EE_MESSAGES } from "@/components/features/e2ee/messages"
 import { formatJstMonthDay } from "@/lib/format"
 import { serverErrorCode } from "@/lib/trpcError"
 import { ACCOUNT_DELETION_ERRORS } from "@/shared/schemas/accountDeletion"
+import { EMAIL_CHANGE_ERRORS } from "@/shared/schemas/emailChange"
 
-/** 退会の画面の文言（#360。design-ui.md の承認済みの文） */
+/** 退会の画面の文言（#360。design-ui.md の承認済みの文）。アドレスの変更の文言（#462）は下にある */
 
 /** 確認のために打たせる文字 */
 export const DELETION_CONFIRMATION = "退会"
@@ -51,6 +52,62 @@ export function requestErrorMessage(error: unknown): string {
       return DELETION_MESSAGES.choiceMissing
     case ACCOUNT_DELETION_ERRORS.successorNotMember:
       return DELETION_MESSAGES.successorGone
+    default:
+      return "できませんでした。もう一度お試しください"
+  }
+}
+
+/** ログイン用のメールアドレスの変更の文言（#462 の design D8） */
+export const EMAIL_CHANGE_MESSAGES = {
+  about:
+    "新しいアドレスに確認のコードを送ります。変えると、ほかの端末はログアウトします。ほかの端末に送っていない変更があれば、先に同期してください。グループのメンバーには、新しいアドレスが見えます。",
+  /** 変える前にも、前のアドレスでログインしないよう伝える（proposal の「決めたこと」の 3） */
+  oldAddress:
+    "変えた後に前のアドレスでログインすると、別の新しいアカウントになり、その端末のまだ送っていない変更は消えます。",
+  passkeyFirst: "先にパスキーを登録しておくと、今のアドレスを使えなくなっても変えられます。",
+  notArrived: "届かないときは、アドレスと迷惑メールのフォルダを確かめてください",
+  reauth: DELETION_MESSAGES.reauth,
+  passkeyFailed: "パスキーで確かめられませんでした。もう一度送ると、やり直せます",
+  invalidEmail: "メールアドレスの形式が正しくありません",
+} as const
+
+export const emailChangeSentText = (email: string) => `${email} に 6 桁のコードを送りました`
+
+export const emailChangedText = (email: string) =>
+  `メールアドレスを変えました。次からは ${email} でログインしてください。前のアドレスでログインすると、別の新しいアカウントになります。`
+
+/**
+ * アドレスの変更を断られた理由の符号。通信の失敗など、サーバーの答えでなければ null。
+ * 送り直しの間隔と 1 日の上限は、どちらも TOO_MANY_REQUESTS なので、message で見分ける
+ */
+export function emailChangeErrorCode(error: unknown): string | null {
+  const code = serverErrorCode(error)
+  return code === "TOO_MANY_REQUESTS" && (error as Error).message === EMAIL_CHANGE_ERRORS.tooSoon
+    ? EMAIL_CHANGE_ERRORS.tooSoon
+    : code
+}
+
+/** アドレスの変更に失敗したときの文。action は、コードを送るか、コードを入れて変えるか */
+export function emailChangeErrorMessage(error: unknown, action: "start" | "confirm"): string {
+  switch (emailChangeErrorCode(error)) {
+    case null:
+      return action === "start"
+        ? E2EE_MESSAGES.network
+        : "変わったかを確かめられませんでした。通信の状態を確かめて、もう一度「変更する」を押してください"
+    case "TOO_MANY_REQUESTS":
+      return action === "start"
+        ? "コードを送れる回数の上限に達しました。24 時間ほどおいてから、もう一度お試しください"
+        : "リクエストが多すぎます。しばらくしてからお試しください"
+    case EMAIL_CHANGE_ERRORS.same:
+      return "今と同じアドレスです。新しいアドレスを入れてください"
+    case EMAIL_CHANGE_ERRORS.tooSoon:
+      return "前のコードを送ってから 1 分たっていません。少し待ってから、もう一度お試しください"
+    case EMAIL_CHANGE_ERRORS.invalidCode:
+      return "コードが正しくありません"
+    case EMAIL_CHANGE_ERRORS.expired:
+      return "このコードは使えません。5 分を過ぎたか、3 回まちがえました。コードを送り直してください"
+    case EMAIL_CHANGE_ERRORS.inUse:
+      return "このアドレスは、別のアカウントで使われています。別のアドレスを使うか、そのアカウントを退会してから、もう一度お試しください"
     default:
       return "できませんでした。もう一度お試しください"
   }

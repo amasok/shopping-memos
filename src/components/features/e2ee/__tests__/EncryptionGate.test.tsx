@@ -92,7 +92,11 @@ describe("鍵のない利用者", () => {
     await waitFor(() => expect(server.identity).not.toBeNull())
   })
 
-  it.each(["/settings", "/settings/delete-account"])("%s では出さない（ログアウト・退会できるように）", async (path) => {
+  it.each([
+    "/settings",
+    "/settings/delete-account",
+    "/settings/change-email",
+  ])("%s では出さない（ログアウト・退会・アドレスの変更ができるように）", async (path) => {
     state.pathname = path
     await renderGate()
     expect(screen.queryByTestId("key-setup")).toBeNull()

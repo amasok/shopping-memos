@@ -18,6 +18,8 @@ const onlineOnly = vi.hoisted(() => ({ disabled: false }))
 vi.mock("@/hooks/useOnlineOnly", () => ({
   useOnlineOnly: () => ({ disabled: onlineOnly.disabled, hint: onlineOnly.disabled ? "オンラインのときに使えます" : null }),
 }))
+const push = vi.hoisted(() => vi.fn())
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => state.auth }))
 // ログアウトの前の未送信の数え（#62 O9 の D4）。未送信があるときは LogoutConfirmDialog.test.tsx で確かめる
 const queue = vi.hoisted(() => ({ count: 0, wait: null as Promise<number> | null }))
@@ -74,6 +76,13 @@ describe("設定画面のアカウント欄", () => {
     })
     expect(state.mutateAsync).not.toHaveBeenCalled()
     expect(screen.getByTestId("display-name-error")).toHaveTextContent("使えない文字が含まれています")
+  })
+
+  // Scenario: 設定画面に表示名とメールアドレスが出る（値は設定画面の page.test.tsx）
+  it("「メールアドレスを変更」で、変更の画面に移る（#462）", () => {
+    render(<AccountActions />)
+    fireEvent.click(screen.getByRole("button", { name: "メールアドレスを変更" }))
+    expect(push).toHaveBeenCalledWith("/settings/change-email")
   })
 
   it("すべての端末からログアウトの前に確認する", async () => {
@@ -139,12 +148,13 @@ describe("オフラインのときのアカウントの操作（#62 O9 の D6）
     onlineOnly.disabled = false
   })
 
-  it("オフラインでは表示名の変更とすべての端末からのログアウトが押せず、オンラインのときに使えますが出る", () => {
+  // Scenario: オフラインではアドレスの変更を押せない（#462）
+  it("オフラインでは表示名とアドレスの変更・すべての端末からのログアウトが押せず、オンラインのときに使えますが出る", () => {
     onlineOnly.disabled = true
     render(<AccountActions />)
     const hint = screen.getByTestId("online-only-hint")
     expect(hint).toHaveTextContent("オンラインのときに使えます")
-    for (const id of ["change-display-name-button", "logout-all-devices-button"]) {
+    for (const id of ["change-display-name-button", "change-email-button", "logout-all-devices-button"]) {
       expect(screen.getByTestId(id)).toBeDisabled()
       expect(screen.getByTestId(id)).toHaveAttribute("aria-describedby", hint.id)
     }

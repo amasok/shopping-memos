@@ -81,7 +81,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  identity["identity<br/>グループ・メンバー・招待コード・退会"]
+  identity["identity<br/>グループ・メンバー・招待コード・退会・アドレスの変更"]
   catalog["catalog<br/>商品（items）・タグ・item_tags"]
   shopping["shopping<br/>買い物リスト・リストの商品・購入履歴"]
   sync["sync<br/>push / pull / merge・操作の記録"]
@@ -102,7 +102,7 @@ flowchart TB
 |-------------|---------|-----------|
 | catalog | 商品（名前・数量・メモ・購入日時。URL の列はなく、メモの中の最初の URL から OGP を表示する）、タグ | `src/modules/catalog/`、`routers/catalog.ts` |
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`（サーバーでは `sync.push` から呼ぶ。専用の router はない） |
-| identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts` |
+| identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、ログイン用のメールアドレスの変更（#462）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts`・`routers/emailChange.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
 | e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵と、許可されたグループの鍵を開く。#304・#428）。グループを外部のエージェントに使わせる設定と、メンバーの許可（#428） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites,groupAgents}.ts` |
 | mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304・#428。個人と、許可されたグループの商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。書く前に、種類と件数をお知らせに残す。進行中のリストに入っている商品は消さない。#433）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は、使えるグループを選んだときだけ開く。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
@@ -157,7 +157,7 @@ src/contexts/*       Auth → DataMerge → Sync → Group の Provider（src/ap
 | ゲスト | 未ログイン、またはログイン直後で merge が終わる前 | ゲスト DB `ShoppingMemosDB`（Dexie）。`syncQueue` には積まない |
 | ローカルファースト（#62） | ログイン中で merge 済み（`resolveCatalogMode`、`useCatalogSource.ts`） | ユーザー DB `ShoppingMemosDB-u-<id>` に書いて `syncQueue` に積み、SyncEngine が push / pull |
 
-tRPC にあるのは、同期（`sync.*`）・グループ（`identity.*`）・鍵と招待（`e2ee.*`・`groupKeys.*`・`groupInvites.*`）・退会・お知らせと、個人のタグの一覧（`catalog.getTags`。ゲストの取り込みの直前に読む）。カタログと買い物を tRPC で直に読み書きする経路はない。
+tRPC にあるのは、同期（`sync.*`）・グループ（`identity.*`）・鍵と招待（`e2ee.*`・`groupKeys.*`・`groupInvites.*`）・退会・ログイン用のアドレスの変更（`emailChange.*`）・お知らせと、個人のタグの一覧（`catalog.getTags`。ゲストの取り込みの直前に読む）。カタログと買い物を tRPC で直に読み書きする経路はない。
 
 ```mermaid
 sequenceDiagram
@@ -233,6 +233,7 @@ sequenceDiagram
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |
 | account_deletions | 退会の申し込み（1 人に 1 行。期限・オーナーのグループの行き先・知らせ済みのグループ・受けた環境。取り消すと消え、実行すると利用者と一緒に消える。#360） |
 | login_events | ログイン履歴（成功したログインの日時・方法・IP・User-Agent。90 日。#306）。`user_id` か `email_hash` のどちらか 1 つを持ち、退会すると `email_hash` に付け替わる（#360） |
+| email_changes | ログイン用のアドレスを変えた記録（変える前のアドレスの照合用の値・IP・日時。90 日。平文のアドレスは持たない。#462）。`user_id` か `email_hash` のどちらか 1 つを持ち、退会すると `email_hash` に付け替わる |
 | otp_events | コードの送信と照合・パスキーの登録の記録（30 日）。回数の上限とロックの判定に使う |
 | auth_record_views | 運営者が認証の記録を見た記録（理由・要求元の IP。365 日。#306）。退会した人の分は、`user_id` の代わりに `email_hash` を持つ（#360） |
 | notifications | お知らせ（受け取る人・種類・グループの ID・外部のエージェントの操作の件数・起きた日時・見た日時。90 日。名前やメールアドレスは入れない。見ていない行は、同じ人・種類・グループで 1 つだけで、件数は足す。グループの商品をエージェントが操作した行だけは、`details` に、操作した人の ID ごとの件数と、消した商品の名前をグループの鍵で暗号化したものを持つ。#376・#433・#428） |
@@ -240,7 +241,7 @@ sequenceDiagram
 | dormant_purge_notices | 来なくなった利用者の、暗号化されていない個人のデータを期限で消す前の知らせ（30 日前・7 日前）を送った時刻。使うと消える（#299 の段階 6） |
 | sync_operations | 同期操作の記録。push（id = opId、結果を payload に）と merge が書く |
 
-- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`group_email_invites.email`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`auth_record_views.ip`・`auth_record_views.reason`。#306）と、プッシュの送り先（`push_subscriptions.endpoint`・`p256dh`・`auth`。#376）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
+- 個人情報が入りうる列（`users.name`・`users.email`・`groups.name`・`items.name`・`items.memo`・`tags.name`・`shopping_lists.name`・`shopping_lists.location`・`list_items.name`・`list_items.memo`・`passkeys.name`・`group_email_invites.email`・`sync_operations.payload`）と、認証の記録（`auth_sessions.ip_address`・`auth_sessions.user_agent`・`auth_verifications.value`・`otp_events.ip`・`login_events.ip`・`login_events.user_agent`・`email_changes.ip`・`auth_record_views.ip`・`auth_record_views.reason`。#306）と、プッシュの送り先（`push_subscriptions.endpoint`・`p256dh`・`auth`。#376）は `encryptedText` の列で、アプリが AES-256-GCM で暗号化した `s1.<鍵の版>.<base64url>` を入れる（AAD は `<テーブル>.<列>`。#297）。暗号文は毎回違うので、これらの列を SQL の比較・並び・生の `sql` に使わない（`encryptedColumns.test.ts` で確かめる）。書き込みはいつも暗号化し、読み出しは平文・知らない方式・復号できない値をエラーにする（値は返さず、ログには列の名前だけを出す）
 - `otp_events` の回数の計算は `ip_hash` だけで行い、`ip` は調査用の API だけが読む。`ip_hash` が `legacy` の行は、暗号化の切り替えの前の記録（30 日で消える。#306）
 - 認証の記録の照合は、`OTP_EVENT_HMAC_KEY` から用途ごとに導いた鍵の HMAC で行う（`auth_verifications.identifier`・`otp_events.ip_hash`・`rate_limits.key`・`push_subscriptions.endpoint_hash`。`keyedHash.ts`）。`otp_events.email_hash` は `OTP_EVENT_HMAC_KEY` をそのまま鍵にした HMAC
 - 期限を過ぎた認証の記録と、期限の切れたセッション・検証の行は、ログインと `sync.pull` のついでに消す（`authRecordPurge.ts`。プロセスごとに 1 日 1 回まで）。運営者が中身を見るのは調査用の API（`/api/maintenance/auth-records`。`AUTH_INVESTIGATION_TOKEN` が無ければ 404）で、手順は `docs/operations/auth-investigation.md`

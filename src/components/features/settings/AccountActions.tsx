@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { LogOut, Pencil } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { LogOut, Mail, Pencil } from "lucide-react"
 import { BottomSheet, Button } from "@/components/ui"
 import { DisplayNameForm } from "@/components/auth/DisplayNameForm"
 import { useAuth } from "@/contexts/AuthContext"
@@ -18,11 +19,12 @@ export const ACCOUNT_ONLINE_ONLY_HINT_ID = "account-online-only-hint"
  * - 表示名を変更: ボトムシートで入力する（初回の設定と同じ検証）
  * - すべての端末からログアウト: 確認の後に、この端末を含むすべてのセッションを無効にする。失敗したら知らせる。
  *   送っていない変更があれば件数を示して選ばせる（#62 O9 の D4）
- * メールアドレスは表示だけ（変える操作は置かない）
- * ローカルファーストでオフラインのときは、どちらも押せない（#62 O9 の D6）
+ * - メールアドレスを変更: 専用の画面に移る（#462）
+ * ローカルファーストでオフラインのときは、どれも押せない（#62 O9 の D6）
  */
 export function AccountActions() {
   const { user, logoutAllDevices } = useAuth()
+  const router = useRouter()
   const [isEditing, setIsEditing] = useState(false)
   const [logoutAllFailure, setLogoutAllFailure] = useState<LogoutFailure | null>(null)
   const onlineOnly = useOnlineOnly()
@@ -50,6 +52,17 @@ export function AccountActions() {
       >
         <Pencil className="mr-2 h-5 w-5" />
         表示名を変更
+      </Button>
+      <Button
+        variant="secondary"
+        className="mt-2 w-full"
+        data-testid="change-email-button"
+        disabled={onlineOnly.disabled}
+        aria-describedby={describedBy}
+        onClick={() => router.push("/settings/change-email")}
+      >
+        <Mail className="mr-2 h-5 w-5" />
+        メールアドレスを変更
       </Button>
       <Button
         variant="ghost"

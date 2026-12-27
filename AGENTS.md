@@ -10,7 +10,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 - アイテム（買いたいもの）とタグの管理、タグでの絞り込み
 - 買い物リストの作成・チェック・完了、購入履歴
 - グループ（家族）の作成・招待（8 文字のコード。暗号化したグループはメールか QR コード）・グループ内でのデータ共有
-- 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）
+- 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）、ログイン用のメールアドレスの変更（#462）
 - URL の OGP プレビュー（`/api/ogp`）
 - 外部のエージェント（MCP。#304・#428）: 設定で発行したトークンで、`/api/mcp` から商品の一覧・追加・変更・削除と、買い物リストの作成（許可はトークンごと。「削除」と「グループの商品も」は最初はオフ）。グループは、オーナーがオンにし、今のメンバー全員が許可したものだけ（削除は、オーナーが別に許したときだけ）。書くことは、本人（グループの商品の追加・変更・削除はメンバー全員）のお知らせとプッシュで知らせる（#433・#428）
 - ゲストモード: ログインなしでグループ以外の機能を端末内（IndexedDB）だけで利用でき、ログイン時にサーバーへマージ
@@ -94,7 +94,7 @@ src/
 ├── app/                    # Next.js App Router（ページはクライアントコンポーネント中心）
 │   ├── page.tsx            # ホーム（アイテム一覧）
 │   ├── lists/, lists/new, lists/detail（lists/[id] は前の URL の転送だけ）, history/, tags/, groups/, groups/[id],
-│   │   notifications/, settings/, settings/delete-account, login/, onboarding/, privacy/, terms/
+│   │   notifications/, settings/, settings/delete-account, settings/change-email, login/, onboarding/, privacy/, terms/
 │   ├── manifest.ts         # Web App Manifest
 │   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Toast → Sync → Group → DB → AccountDeletion → Notifications → Push の Provider 構成
 │   └── api/
@@ -108,7 +108,7 @@ src/
 │       └── e2e/seed/            # E2E 用シード（route.e2e.ts。E2E_BUILD のビルドだけに含まれ、E2E_TEST・VERCEL_ENV・x-e2e-token で守る）
 ├── modules/                # 境界づけられたコンテキスト（ADR 002）。DDD の層構成
 │   ├── catalog/            # アイテム・タグ
-│   ├── identity/           # グループ・メンバー・招待コード・退会・認証の記録
+│   ├── identity/           # グループ・メンバー・招待コード・退会・ログイン用のアドレスの変更・認証の記録
 │   ├── shopping/           # 買い物リスト・リストアイテム
 │   ├── sync/               # 同期操作
 │   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・暗号化したグループの招待
@@ -122,7 +122,7 @@ src/
 │   ├── crypto/             # サーバーの列の暗号化（#297）
 │   ├── db/drizzle/         # client.ts, schema.ts, migrations/
 │   ├── trpc/               # server.ts（protectedProcedure / freshSessionProcedure など）, client.ts, provider.tsx,
-│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,groupAgents,accountDeletion,notifications,mcpTokens}.ts, middleware/
+│   │                       # routers/{identity,catalog,sync,e2ee,groupKeys,groupInvites,groupAgents,accountDeletion,emailChange,notifications,mcpTokens}.ts, middleware/
 │   ├── local/              # 端末の DB のリポジトリ（書き込みと syncQueue への記録）
 │   ├── rate-limit/, redis/ # 回数の制限（Upstash。なければメモリ）
 │   └── sync/               # クライアント側同期エンジン（SyncEngine.ts）
@@ -172,7 +172,7 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 サーバー（`src/infrastructure/db/drizzle/schema.ts`）:
 
 - **users / authSessions / authAccounts / authVerifications / passkeys / rateLimits**: 利用者と Better Auth 用（DB の表の名前は `auth_sessions` など）
-- **otpEvents / loginEvents / authRecordViews / accountDeletions**: 認証の記録・その閲覧の記録・退会の申し込み
+- **otpEvents / loginEvents / authRecordViews / accountDeletions / emailChanges**: 認証の記録・その閲覧の記録・退会の申し込み・ログイン用のアドレスを変えた記録
 - **groups / groupMembers / inviteLinks / inviteCodeAttempts**: グループ、メンバー、招待コード
 - **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
 - **groupQrInvites / groupEmailInvites / groupJoinRequests**: 暗号化したグループの招待と申し込み

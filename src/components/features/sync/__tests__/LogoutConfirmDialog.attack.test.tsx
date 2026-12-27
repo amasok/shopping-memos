@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: false, hint: null }) }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }))
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1", name: "ママ", email: "m@example.com" }, logoutAllDevices: state.logoutAll, refresh: async () => {} }),
 }))
