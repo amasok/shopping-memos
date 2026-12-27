@@ -23,8 +23,8 @@ import { useResetCopy, useRetiredData } from "./useResetCopy"
 
 /** 出さないパス（ログイン・表示名の設定・オフラインのフォールバック・説明の文書） */
 const SKIP_PATHS = ["/login", ONBOARDING_PATH, "/~offline", "/privacy", "/terms"]
-/** 鍵が開いていなくても使える（ログアウト・鍵の作り直し・退会のため） */
-const KEYLESS_PATHS = ["/settings", "/settings/delete-account"]
+/** 鍵が開いていなくても使える（ログアウト・鍵の作り直し・退会・ログイン用のアドレスの変更のため） */
+const KEYLESS_PATHS = ["/settings", "/settings/delete-account", "/settings/change-email"]
 
 type Flow =
   | { userId: string; kind: "setup" }
