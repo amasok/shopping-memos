@@ -140,7 +140,10 @@ export class DrizzleEmailChangeRepository {
   }
 }
 
-/** 本人の行をロックする。利用者か今のセッションが、もうなければ（退会の実行・ほかの端末からのログアウトの後）断る */
+/**
+ * 本人の行をロックする。利用者か今のセッションが、もうなければ（退会の実行・ほかの端末からのログアウトの後）断る。
+ * セッションの追加も、外部キーの確かめがこの行を待つので、変更の途中には入らない（FOR NO KEY UPDATE に弱めない）
+ */
 async function lockRequester(tx: DbTransaction, { userId, sessionId }: Requester, now: Date) {
   const [user] = await tx
     .select({ email: users.email, emailHash: users.emailHash })

@@ -73,7 +73,7 @@ const TABLE: [NotificationKind, string, string, string | null][] = [
   ["deletion_cancelled", "退会の申し込みが取り消されました", "退会の申し込みが取り消されました", "/settings"],
   ["deletion_postponed", "退会の日が延びました", "退会の日が延びました", "/settings"],
   ["email_changed", "ログイン用のメールアドレスが変わりました", "ログイン用のメールアドレスが変わりました", "/settings"],
-  ["mcp_token_created","外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
+  ["mcp_token_created", "外部のエージェントのトークンが発行されました", "外部のエージェントのトークンが発行されました", "/settings"],
   ["mcp_token_revoked", "外部のエージェントのトークンが取り消されました", "外部のエージェントのトークンが取り消されました", "/settings"],
   ["mcp_items_added", "外部のエージェントが商品を追加しました", "外部のエージェントが商品を追加しました", "/settings"],
   ["mcp_items_updated", "外部のエージェントが商品を変更しました", "外部のエージェントが商品を変更しました", "/settings"],
