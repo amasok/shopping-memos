@@ -21,6 +21,7 @@ type Shard = { suite: string; shard: number; shards: number }
 type Job = {
   "runs-on"?: string
   needs?: string | string[]
+  uses?: string
   name?: string
   if?: string
   strategy?: { "fail-fast"?: boolean; matrix?: { include?: Shard[] } }
@@ -46,6 +47,9 @@ const workflow = parse(
     "utf-8"
   )
 ) as Workflow
+// PR・main への push・リリースのタグ（release.yml から呼ばれたとき。#460）で動く
+const RUNS_ON =
+  "github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')"
 // E2E の本体。組に分けて同時に流し、結果は e2e ジョブ（必須チェックの「E2E Tests」）がまとめる
 const e2e = workflow.jobs["e2e-shard"]
 
@@ -191,7 +195,7 @@ describe("CI ワークフローの E2E ジョブ", () => {
   })
 
   it("PR（develop 向けも main 向けも）と main への push で実行する", () => {
-    expect(e2e.if).toBe("github.event_name == 'pull_request' || github.ref == 'refs/heads/main'")
+    expect(e2e.if).toBe(RUNS_ON)
   })
 
   describe("組に分けて同時に流す", () => {
@@ -541,7 +545,7 @@ describe("CI の起動条件", () => {
   )
 
   it.each([["test"], ["build"]])("%s は PR と main への push だけで動く（develop への push では動かさない）", (name) => {
-    expect(workflow.jobs[name].if).toBe("github.event_name == 'pull_request' || github.ref == 'refs/heads/main'")
+    expect(workflow.jobs[name].if).toBe(RUNS_ON)
   })
 
   it("本番の migrate は今のまま build の後に動く", () => {
@@ -940,6 +944,69 @@ describe("本番の接続文字列を読めるジョブ（#139 #164）", () => {
       // secrets: inherit で、呼び出す先のワークフローに丸ごと渡さない
       expect(text).not.toMatch(/secrets:\s*inherit/)
     }
-    expect(readers.sort()).toEqual(["ci.yml:migrate", "migrate-production.yml:migrate"])
+    expect(readers.sort()).toEqual(["ci.yml:migrate", "migrate-production.yml:migrate", "release.yml:migrate"])
+  })
+})
+
+describe("タグでのリリース（release.yml）(#460)", () => {
+  const release = parse(
+    readFileSync(path.resolve(__dirname, "../../.github/workflows/release.yml"), "utf-8"),
+  ) as {
+    on: Record<string, unknown>
+    permissions: Record<string, string>
+    concurrency: unknown
+    jobs: Record<string, Job>
+  }
+  const { check, ci, migrate, deploy } = release.jobs
+
+  it("v* のタグだけで動く", () => {
+    expect(release.on).toEqual({ push: { tags: ["v*"] } })
+  })
+
+  it("タグの確認 → CI → migrate → デプロイの順で、前が失敗したら進まない", () => {
+    expect(Object.keys(release.jobs)).toEqual(["check", "ci", "migrate", "deploy"])
+    expect(ci.needs).toBe("check")
+    expect(migrate.needs).toBe("ci")
+    expect(deploy.needs).toEqual(["check", "migrate"])
+    for (const job of [check, ci, migrate, deploy]) expect(job.if).toBeUndefined()
+  })
+
+  it("ci.yml を呼び、secret は渡さない。タグでは ci.yml の migrate は動かない", () => {
+    expect(ci.uses).toBe("./.github/workflows/ci.yml")
+    expect(ci).not.toHaveProperty("secrets")
+    expect(workflow.on).toHaveProperty("workflow_call")
+    expect(workflow.jobs.migrate.if).toContain("github.ref == 'refs/heads/main'")
+    expect(workflow.jobs["migrate-develop"].if).toContain("github.ref == 'refs/heads/develop'")
+  })
+
+  it("タグのときも、必須のチェックが全部動く", () => {
+    for (const name of ["test", "build", "scripts", "e2e-shard", "e2e"]) {
+      expect(workflow.jobs[name].if, name).toContain("startsWith(github.ref, 'refs/tags/v')")
+    }
+  })
+
+  it("migrate は承認つきの環境で、本番への migrate を 1 本ずつにする", () => {
+    expect(migrate.environment).toBe("production")
+    expect(migrate.concurrency).toEqual({ group: "migrate-production", "cancel-in-progress": false })
+    expect(release.concurrency).toEqual({ group: "release", "cancel-in-progress": false })
+  })
+
+  it("書き込みの権限は、パッケージを入れない deploy だけに渡す", () => {
+    expect(release.permissions).toEqual({ contents: "read" })
+    expect(deploy.permissions).toEqual({ contents: "write" })
+    for (const job of [check, ci, migrate]) expect(job.permissions?.contents ?? "read").toBe("read")
+    expect(deploy.steps.some((s) => s.uses || /npm|npx/.test(s.run ?? ""))).toBe(false)
+  })
+
+  it("production ブランチは、確かめたコミットへ、前にだけ進める", () => {
+    expect(deploy.env?.COMMIT).toBe("${{ needs.check.outputs.commit }}")
+    expect(deploy.steps[0].run).toContain("git/refs/heads/production")
+    expect(deploy.steps[0].run).toContain("-F force=false")
+  })
+
+  it("式を run に直接埋め込まない", () => {
+    for (const job of [check, migrate, deploy]) {
+      for (const step of job.steps) expect(step.run ?? "").not.toContain("${{")
+    }
   })
 })
