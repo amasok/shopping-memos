@@ -293,6 +293,8 @@ Neon の history window (この範囲の任意の時刻に戻せる):
    gh run rerun --job <job の id>
    ```
 
+   - 上のコマンドが出すのは、最後に成功したリリース。Instant Rollback で前に戻しているときは、動いているコードのタグと違うことがあるので、`-L` の数を増やして、動いているタグの実行を選ぶ
+   - 後ろの `Deploy` も続けてやり直しになる。Instant Rollback で前に戻している間は `Deploy` が失敗するが、migrate は当たっているので害はない
    - 実行から 30 日を過ぎるとやり直せない。そのときは、いま本番に出ているコミットに次の番号のタグを付ける (`release.md` の「出す」)。同じコードのまま、migrate だけが当たる
 7. 必要なデータを拾い終え、動きを確かめたら、4 で作ったブランチと 5 の `production_old_<時刻>` を Neon Console で消す。残すと、退会した人のデータも残り続ける。消すと戻せないので、名前と中身を見てから消す
 
@@ -302,7 +304,7 @@ Preview の DB (Neon の develop ブランチ) は本番の写しなので、作
 
 1. main へのマージを止める
 2. Neon Console で develop ブランチを開き、**Reset from parent** を実行する。ブランチの中身は、本番の今の中身になる (develop だけにあったデータは消える。接続文字列は変わらない)
-3. 本番にまだない migration が main にあれば、Actions の `Preview` の最新の実行を Re-run して `migrate-develop` を流し直す
+3. 本番にまだない migration が main にあれば、Actions の `Preview` の最新の実行を Re-run して `migrate-develop` を流し直す。実行から 30 日を過ぎるとやり直せないので、そのときは次に main に入れたときに当たるのを待つ (急ぐなら、小さな PR を main に入れる)
 4. Preview を開き、ログインと同期ができるのを確かめる
 
 本番の申し込みの行も写しに入るが、行に環境 (`environment`) が入っているので、Preview は本番の申し込みを実行しない。
