@@ -406,11 +406,14 @@ esac
     })
   })
   describe("Vercel のデプロイを待つ（#468）", () => {
+    // gh は失敗しても、応答の本文を標準出力に出す
+    const FAIL = `echo '{"message":"Server Error"}'; exit 1`
+
     /** states は status の API が順に返す値（最後の値を返し続ける。null は API の失敗）。sleep は待たずに回数だけ数える */
     function exec(states: (string | null)[], compare: string | null = "identical") {
       const bin = mkdtempSync(path.join(tmpdir(), "fake-gh-"))
       const log = path.join(bin, "log")
-      const replies = states.map((s, i) => `${i + 1}) ${s === null ? "exit 1" : `echo "${s}"`} ;;`)
+      const replies = states.map((s, i) => `${i + 1}) ${s === null ? FAIL : `echo "${s}"`} ;;`)
       const last = states[states.length - 1]
       writeFileSync(
         path.join(bin, "gh"),
@@ -420,7 +423,7 @@ case "$*" in
   *compare*) ${compare === null ? "exit 1" : `echo ${compare}`} ;;
   *) case "$(grep -c /status "${log}")" in
     ${replies.join("\n    ")}
-    *) ${last === null ? "exit 1" : `echo "${last}"`} ;;
+    *) ${last === null ? FAIL : `echo "${last}"`} ;;
   esac ;;
 esac
 `,
@@ -459,6 +462,13 @@ esac
       expect(result.status).toBe(1)
       expect(result.waits).toBe(60)
       expect(result.stdout).toContain("::error title=Preview is not deployed::")
+    })
+
+    it("最後まで API が失敗しても、本文を混ぜずに「なし」と知らせる", () => {
+      const result = exec([null])
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("Vercel の状態: なし")
+      expect(result.stdout).not.toContain("Server Error")
     })
 
     it.each(["", "failure"])("develop がもう先に進んでいれば、このコミットの状態が「%s」でも成功にする", (state) => {
