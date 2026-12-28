@@ -111,3 +111,41 @@ jobs:
               exit 1
               ;;
           esac
+
+  # develop を進めても、Vercel のデプロイが作られないことがあった（#468）。気づけるように、このコミットのデプロイが終わるのを待つ。
+  # 終わるまで次の実行は始まらないので、続けて main に入れても develop は 1 つずつ進む
+  confirm-deploy:
+    name: Confirm Preview Deploy
+    runs-on: ubuntu-latest
+    needs: advance-develop
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      statuses: read
+
+    steps:
+      # Vercel は、デプロイの状態をコミットの status（context は Vercel）に残す。
+      # API の一時的な失敗は「まだない」と同じに扱い、待ち続ける
+      - name: Wait for the Vercel deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=""
+          for _ in $(seq 60); do
+            state="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/status" --jq '[.statuses[] | select(.context == "Vercel") | .state][0] // ""' || true)"
+            case "$state" in
+              success)
+                echo "::notice title=Deployed::${GITHUB_SHA} の Preview のデプロイができました"
+                exit 0
+                ;;
+              failure | error) break ;;
+            esac
+            sleep 10
+          done
+          # 古い実行のやり直しなどで、develop がもう先に進んでいれば、このコミットのデプロイは要らない
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...develop" --jq .status || true)" = ahead ]; then
+            echo "::notice title=Superseded::develop はもう ${GITHUB_SHA} より先に進んでいます"
+            exit 0
+          fi
+          echo "::error title=Preview is not deployed::${GITHUB_SHA} が Preview に出ていません（Vercel の状態: ${state:-なし}）。docs/operations/release.md の「失敗したとき」を見てください"
+          exit 1
