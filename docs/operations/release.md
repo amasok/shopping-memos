@@ -41,6 +41,12 @@ main から Preview へ、`v*` のタグから本番へ出す (#460)。ブラン
 - コードを直すときは、main で直して次の番号のタグを付ける。**タグは付け替えない・使い回さない**
 - 最後の `Deploy` だけが失敗したら、Vercel の Deployments を見る。Instant Rollback の後は、新しいデプロイを Promote するまで本番に出ない (`rollback.md` の 1.1)。Promote した後に `gh run rerun <run id> --failed` で確かめ直す
 - `Preview` が develop を進められずに失敗したら、develop が main から枝分かれしていないかと、ブランチ保護を見る
+- `Preview` の `Confirm Preview Deploy` が失敗したら、Vercel の Deployments で develop の最新のコミットを見る。ビルドの失敗なら main で直す。デプロイが作られていなければ (#468)、同じコミットで始め直し、できたら `gh run rerun <run id> --failed` で確かめ直す。確かめ直しは、そのコミットを本番に出す前にする (本番のデプロイも同じ名前の状態を残すので、見分けられない)
+
+  ```sh
+  # deploy.json: {"name":"shopping-memos","project":"<project id>","gitSource":{"type":"github","repoId":<repo id>,"ref":"develop","sha":"<sha>"}}
+  npx vercel api "/v13/deployments?teamId=<team id>" -X POST --input deploy.json
+  ```
 
 ## DB の変更
 

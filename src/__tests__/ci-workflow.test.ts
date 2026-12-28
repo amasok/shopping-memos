@@ -324,6 +324,7 @@ describe("CI ワークフローの E2E ジョブ", () => {
 
 describe("Preview への反映（preview.yml）(#460)", () => {
   const advance = preview.jobs["advance-develop"]
+  const confirm = preview.jobs["confirm-deploy"]
 
   it("main への push だけで動く（PR・タグ・手動・ほかのワークフローからは動かない）", () => {
     expect(preview.on).toEqual({ push: { branches: ["main"] } })
@@ -335,8 +336,9 @@ describe("Preview への反映（preview.yml）(#460)", () => {
   })
 
   it("migrate が成功したときだけ、develop を進める", () => {
-    expect(Object.keys(preview.jobs)).toEqual(["migrate-develop", "advance-develop"])
+    expect(Object.keys(preview.jobs)).toEqual(["migrate-develop", "advance-develop", "confirm-deploy"])
     expect(advance.needs).toBe("migrate-develop")
+    expect(confirm.needs).toBe("advance-develop")
     for (const job of Object.values(preview.jobs)) expect(job.if).toBeUndefined()
   })
 
@@ -344,6 +346,7 @@ describe("Preview への反映（preview.yml）(#460)", () => {
     expect(preview.permissions).toEqual({ contents: "read" })
     expect(preview.jobs["migrate-develop"].permissions).toBeUndefined()
     expect(advance.permissions).toEqual({ contents: "write" })
+    expect(confirm.permissions).toEqual({ contents: "read", statuses: "read" })
     expect(advance.steps.some((s) => s.uses || /npm|npx/.test(s.run ?? ""))).toBe(false)
     expect(JSON.stringify(advance)).not.toContain("secrets.")
   })
@@ -400,6 +403,78 @@ esac
       const result = exec(false, status)
       expect(result.status).toBe(1)
       expect(result.stdout).toContain("::error title=Cannot advance develop::")
+    })
+  })
+  describe("Vercel のデプロイを待つ（#468）", () => {
+    // gh は失敗しても、応答の本文を標準出力に出す
+    const FAIL = `echo '{"message":"Server Error"}'; exit 1`
+
+    /** states は status の API が順に返す値（最後の値を返し続ける。null は API の失敗）。sleep は待たずに回数だけ数える */
+    function exec(states: (string | null)[], compare: string | null = "identical") {
+      const bin = mkdtempSync(path.join(tmpdir(), "fake-gh-"))
+      const log = path.join(bin, "log")
+      const replies = states.map((s, i) => `${i + 1}) ${s === null ? FAIL : `echo "${s}"`} ;;`)
+      const last = states[states.length - 1]
+      writeFileSync(
+        path.join(bin, "gh"),
+        `#!/bin/bash
+echo "$*" >> "${log}"
+case "$*" in
+  *compare*) ${compare === null ? "exit 1" : `echo ${compare}`} ;;
+  *) case "$(grep -c /status "${log}")" in
+    ${replies.join("\n    ")}
+    *) ${last === null ? FAIL : `echo "${last}"`} ;;
+  esac ;;
+esac
+`,
+      )
+      writeFileSync(path.join(bin, "sleep"), `#!/bin/bash\necho "sleep $*" >> "${log}"\n`)
+      for (const name of ["gh", "sleep"]) chmodSync(path.join(bin, name), 0o755)
+      try {
+        const result = spawnSync("bash", ["-e", "-c", confirm.steps[0].run ?? ""], {
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "abc" },
+          encoding: "utf-8",
+        })
+        const calls = readFileSync(log, "utf-8").trim().split("\n")
+        return { ...result, calls, waits: calls.filter((c) => c.startsWith("sleep")).length }
+      } finally {
+        rmSync(bin, { recursive: true, force: true })
+      }
+    }
+
+    it("まだない・途中・API の失敗の間は待ち、success になったら成功にする", () => {
+      const result = exec(["", null, "pending", "success"])
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.waits).toBe(3)
+      expect(result.calls[0]).toContain("api repos/o/r/commits/abc/status --jq")
+      expect(result.calls[0]).toContain('.context == "Vercel"')
+    })
+
+    it.each(["failure", "error"])("デプロイの失敗（%s）は、待たずに失敗にする", (state) => {
+      const result = exec([state])
+      expect(result.status).toBe(1)
+      expect(result.waits).toBe(0)
+      expect(result.stdout).toContain(`Vercel の状態: ${state}`)
+    })
+
+    it.each(["identical", "diverged", null])("デプロイが作られないまま（develop は %s）なら、10 分で失敗にする", (compare) => {
+      const result = exec([""], compare)
+      expect(result.status).toBe(1)
+      expect(result.waits).toBe(60)
+      expect(result.stdout).toContain("::error title=Preview is not deployed::")
+    })
+
+    it("最後まで API が失敗しても、本文を混ぜずに「なし」と知らせる", () => {
+      const result = exec([null])
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain("Vercel の状態: なし")
+      expect(result.stdout).not.toContain("Server Error")
+    })
+
+    it.each(["", "failure"])("develop がもう先に進んでいれば、このコミットの状態が「%s」でも成功にする", (state) => {
+      const result = exec([state], "ahead")
+      expect(result.status, result.stdout).toBe(0)
+      expect(result.stdout).toContain("::notice title=Superseded::")
     })
   })
 })
