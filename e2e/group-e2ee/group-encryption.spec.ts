@@ -1,31 +1,12 @@
 import { addGroupMember, seedGroup, seedItems, testUUID } from "../auth/fixtures/db-helpers"
 import { expect, test } from "../auth/fixtures/test"
-import { E2E_GROUP_E2EE_ORIGIN as ORIGIN } from "../ports"
-import { createGroup, inviteByEmail, newcomer, openApp, openItems, prepareIfAsked, requestJoin, type Person } from "./people"
+import { createGroup, inviteByEmail, newcomer, openApp, openItems, prepareIfAsked, requestJoin, storedNames } from "./people"
 
 /**
  * グループのデータの暗号化（#300）を、2 人の端末の画面から確かめる。
  * スイッチ（E2EE_GROUP_ENCRYPTION）を on にしたサーバーで動く（playwright.config.ts の group-e2ee）。
  * 利用者は実行ごとに新しく作るので、ほかのテストのデータに触らない
  */
-
-/** サーバーが持っている、グループの商品の名前とグループの名前（解かずに、そのまま） */
-async function storedNames({ page }: Person, groupId: string): Promise<string[]> {
-  const query = async <T>(path: string, input?: unknown): Promise<T> => {
-    const search = input === undefined ? "" : `?input=${encodeURIComponent(JSON.stringify({ json: input }))}`
-    const res = await page.request.get(`${ORIGIN}/api/trpc/${path}${search}`, { headers: { Origin: ORIGIN } })
-    expect(res.ok(), `${path}: ${res.status()}`).toBe(true)
-    return ((await res.json()) as { result: { data: { json: T } } }).result.data.json
-  }
-  const { changes } = await query<{ changes: { items: { name: string; groupId: string | null }[] } }>("sync.pull", {
-    protocolVersion: 4,
-  })
-  const groups = await query<{ id: string; name: string }[]>("identity.getGroups")
-  return [
-    ...changes.items.filter((item) => item.groupId === groupId).map((item) => item.name),
-    ...groups.filter((group) => group.id === groupId).map((group) => group.name),
-  ]
-}
 
 test.describe("グループのデータの暗号化", () => {
   test.setTimeout(180_000)
