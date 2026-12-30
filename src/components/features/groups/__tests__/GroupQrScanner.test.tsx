@@ -45,6 +45,7 @@ vi.mock("../GroupEncryptionSetup", () => ({
 }))
 
 import { BottomSheet } from "@/components/ui"
+import { ToastProvider } from "@/contexts/ToastContext"
 import { GroupQrScanner } from "../GroupQrScanner"
 
 const { openQr, joinByQr } = server.api.groupInvites
@@ -180,6 +181,7 @@ describe("GroupQrScanner", () => {
     expect(await screen.findByLabelText("カメラの映像")).toBeInTheDocument()
   })
 
+  // Scenario: 準備がまだの人は参加の前に準備を求められる
   it("公開鍵の準備がまだなら、カメラを開く前に求め、済んだら読み取りに進む", async () => {
     identity = null
     show()
@@ -200,13 +202,19 @@ describe("GroupQrScanner", () => {
     await waitFor(() => expect(onJoined).toHaveBeenCalledWith("家族", false))
   })
 
-  it("参加できなければ理由を出し、もう一度押せる", async () => {
+  // Scenario: グループへの参加の失敗はシートの中に出す
+  it("参加できなければ、トーストではなくその場に理由を出し、もう一度押せる", async () => {
     joinByQr.mockRejectedValueOnce(new Error("network"))
-    show()
+    renderWithQuery(
+      <ToastProvider>
+        <GroupQrScanner userId={USER} onJoined={onJoined} onClose={onClose} />
+      </ToastProvider>
+    )
     await screen.findByLabelText("カメラの映像")
     await read(text)
     await click("qr-join")
     expect(await screen.findByRole("alert")).toHaveTextContent("通信できませんでした")
+    expect(screen.queryByTestId("toast")).toBeNull()
     expect(onJoined).not.toHaveBeenCalled()
     await click("qr-join")
     await waitFor(() => expect(onJoined).toHaveBeenCalled())

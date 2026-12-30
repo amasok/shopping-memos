@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { generateGroupKey, toBase64Url, type GroupKey } from "@/modules/e2ee/domain/crypto"
 import { TEXT_BYTE_LIMITS } from "@/shared/schemas/e2ee"
@@ -52,11 +52,7 @@ describe.skipIf(!TEST_DB_URL)("groupKeys ルーターの攻撃（実 DB）", () 
     fixture = createE2eeFixture(db)
   })
 
-  beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
-    resetRateLimiters()
-  })
-  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => resetRateLimiters())
   afterAll(async () => {
     await fixture?.cleanup()
   })

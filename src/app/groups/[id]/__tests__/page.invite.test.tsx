@@ -2,20 +2,26 @@ import type { ReactNode } from "react"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-/** グループの詳細で、平文のグループは 8 文字のコード、暗号化したグループはメールと QR コードで招待する（#300 の 2.6） */
+/** グループの詳細で、暗号化したグループはメールと QR コードで招待し、平文のグループには招待を出さない（#300 の 2.6・#438） */
 const h = vi.hoisted(() => ({
   userId: "owner-1", isEncrypted: true, isChecking: false, keyStatus: "held" as "none" | "held" | "waiting", deleteGroup: vi.fn(),
-  removeMember: vi.fn(), isAlone: false,
+  removeMember: vi.fn(), isAlone: false, isOffline: false,
 }))
-const group = {
-  id: "g1", name: "家族", inviteCode: "ABCDEFGH", inviteEnabled: false,
-  inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-}
+// 前の版のサーバーや端末に残っている、招待のコードの値も入れておく（画面に出さない）
+const group = { id: "g1", name: "家族", inviteCode: "ABCDEFGH", inviteEnabled: true }
 
-vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: false, hint: null }) }))
+vi.mock("@/hooks/useOnlineOnly", () => ({
+  useOnlineOnly: () => ({ disabled: h.isOffline, hint: h.isOffline ? "オンラインのときに使えます" : null }),
+}))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
 vi.mock("@/components/features/groups/GroupDepartureNotice", () => ({ GroupDepartureNotice: () => null }))
-vi.mock("@/components/features/groups/EncryptedInvites",() => ({ EncryptedInvites: () => <p>暗号化したグループの招待</p> }))
+vi.mock("@/components/features/groups/EncryptedInvites", () => ({
+  EncryptedInvites: ({ disabled }: { disabled: boolean }) => (
+    <button type="button" disabled={disabled}>
+      暗号化したグループの招待
+    </button>
+  ),
+}))
 vi.mock("@/components/features/groups/JoinRequests", () => ({ JoinRequests: () => <p>承認待ち</p> }))
 vi.mock("@/components/features/groups/GroupAgents", () => ({
   GroupAgents: ({ members }: { members: { name: string }[] }) => <p>エージェントの設定 {members.map((m) => m.name).join()}</p>,
@@ -56,7 +62,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
   return {
     trpc: {
       identity: {
-        updateGroup: mutation, regenerateInviteCode: mutation, setInviteEnabled: mutation,
+        updateGroup: mutation,
         deleteGroup: { useMutation: () => ({ mutateAsync: h.deleteGroup }) },
         removeMember: { useMutation: () => ({ mutateAsync: h.removeMember }) },
       },
@@ -70,6 +76,7 @@ import { serverError } from "@/test/trpcErrors"
 
 beforeEach(() => {
   h.isAlone = false
+  h.isOffline = false
   h.removeMember.mockReset()
   h.userId = "owner-1"
   h.isEncrypted = true
@@ -125,9 +132,8 @@ describe("外部のエージェントの設定（#428）", () => {
 
 describe("グループの招待の画面", () => {
   it("暗号化したグループのオーナーには、コードを出さず、メールと QR コードの招待を出し、閉じるとすぐ外す", async () => {
-    // 前のコードを止めていても招待できる
     render(<GroupDetailPage />)
-    expect(screen.queryByTestId("group-invite-code")).toBeNull()
+    expect(screen.queryByText("ABCDEFGH")).toBeNull()
     expect(screen.getByText("承認待ち")).toBeInTheDocument()
     fireEvent.click(screen.getByTestId("group-invite-button"))
     expect(await screen.findByText("暗号化したグループの招待")).toBeInTheDocument()
@@ -146,11 +152,24 @@ describe("グループの招待の画面", () => {
     expect(screen.getByTestId("group-menu-leave")).toBeInTheDocument()
   })
 
-  it("平文のグループは今までどおりコードを出す", () => {
+  // Scenario: オフラインではグループの詳細のメンバーと招待の操作が押せない
+  it("招待のシートを開いたあとにオフラインになると、招待の操作が押せない", async () => {
+    const { rerender } = render(<GroupDetailPage />)
+    fireEvent.click(screen.getByTestId("group-invite-button"))
+    expect(await screen.findByRole("button", { name: "暗号化したグループの招待" })).toBeEnabled()
+    h.isOffline = true
+    rerender(<GroupDetailPage />)
+    expect(screen.getByRole("button", { name: "暗号化したグループの招待" })).toBeDisabled()
+  })
+
+  it("平文のグループには招待を出さず、切り替えのための準備の表示は出す（#438）", () => {
     h.isEncrypted = false
     render(<GroupDetailPage />)
-    expect(screen.getByTestId("group-invite-code")).toHaveTextContent("ABCDEFGH")
-    expect(screen.getByTestId("group-invite-button")).toBeDisabled()
+    expect(document.body).not.toHaveTextContent("ABCDEFGH")
+    expect(document.body).not.toHaveTextContent("招待")
+    expect(screen.queryByTestId("group-invite-button")).toBeNull()
+    fireEvent.click(screen.getByTestId("group-menu-button"))
+    expect(screen.queryByTestId("group-menu-invite")).toBeNull()
     expect(screen.getByText("準備の表示 オーナー,メンバー")).toBeInTheDocument()
     expect(screen.queryByText("鍵待ちの表示")).toBeNull()
     expect(screen.queryByText("承認待ち")).toBeNull()

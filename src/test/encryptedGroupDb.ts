@@ -17,7 +17,7 @@ import {
 /** 暗号化したグループ（#300）を、本物の service を通して実 DB に用意する */
 export function createEncryptedGroups(db: DrizzleDB, fixture: ReturnType<typeof createE2eeFixture>) {
   const repository = new DrizzleGroupKeyRepository(db)
-  const keys = new GroupKeyService({ repository, canStart: () => true })
+  const keys = new GroupKeyService({ repository })
   const migration = new GroupMigrationService({ repository })
   const identities = new IdentityKeyService({ repository })
 

@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({ useParams: () => ({ id: "g1" }), useRouter: 
 vi.mock("@/components/layouts/AppLayout", () => ({ AppLayout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock("@/components/layouts/Header", () => ({ Header: () => null }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner-1" } }) }))
-const group = { id: "g1", name: "家族", inviteCode: "ABCDEF", inviteEnabled: true, inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+const group = { id: "g1", name: "家族" }
 vi.mock("@/hooks/data", () => ({
   useGroup: () => ({
     group,
@@ -38,8 +38,6 @@ vi.mock("@/infrastructure/trpc/client", () => {
     trpc: {
       identity: {
         updateGroup: mutation(h.updateGroup),
-        regenerateInviteCode: mutation(vi.fn()),
-        setInviteEnabled: mutation(vi.fn()),
         deleteGroup: mutation(vi.fn()),
         removeMember: mutation(vi.fn()),
       },

@@ -2,36 +2,16 @@ import { describe, it, expect } from "vitest"
 import {
   createGroupSchema,
   updateGroupSchema,
-  setInviteEnabledSchema,
   joinByInviteCodeSchema,
 } from "../group"
 
-describe("createGroupSchema", () => {
-  it("有効な入力を受け入れる", () => {
-    const input = { name: "家族" }
+describe("updateGroupSchema の平文の名前", () => {
+  const id = "550e8400-e29b-41d4-a716-446655440000"
 
-    const result = createGroupSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.name).toBe("家族")
-    }
-  })
-
-  it("空の名前を拒否する", () => {
-    const input = { name: "" }
-
-    const result = createGroupSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-
-  it("50文字を超える名前を拒否する", () => {
-    const input = { name: "a".repeat(51) }
-
-    const result = createGroupSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
+  it("50 文字までを受け入れ、空と 51 文字を拒否する", () => {
+    expect(updateGroupSchema.safeParse({ id, name: "a".repeat(50) }).success).toBe(true)
+    expect(updateGroupSchema.safeParse({ id, name: "" }).success).toBe(false)
+    expect(updateGroupSchema.safeParse({ id, name: "a".repeat(51) }).success).toBe(false)
   })
 })
 
@@ -52,7 +32,8 @@ describe("グループの名前の暗号文 (#300)", () => {
     expect(updateGroupSchema.safeParse({ id, name: `e1.g${KEY}.${"あ".repeat(60)}` }).success).toBe(false)
   })
 
-  it("鍵を付けずに作るときは、暗号文の名前を断る", () => {
+  it("鍵の付いていない作成は断る（#438）", () => {
+    expect(createGroupSchema.safeParse({ name: "家族" }).success).toBe(false)
     expect(createGroupSchema.safeParse({ name: value(KEY) }).success).toBe(false)
   })
 
@@ -66,55 +47,6 @@ describe("グループの名前の暗号文 (#300)", () => {
     expect(createGroupSchema.safeParse({ name: value(KEY), encryption }).success).toBe(true)
     expect(createGroupSchema.safeParse({ name: value(OTHER), encryption }).success).toBe(false)
     expect(createGroupSchema.safeParse({ name: "家族", encryption }).success).toBe(false)
-  })
-})
-
-describe("setInviteEnabledSchema", () => {
-  it("有効な入力を受け入れる", () => {
-    const input = { groupId: "550e8400-e29b-41d4-a716-446655440000", enabled: true }
-
-    const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.groupId).toBe("550e8400-e29b-41d4-a716-446655440000")
-      expect(result.data.enabled).toBe(true)
-    }
-  })
-
-  it("enabled=falseを受け入れる", () => {
-    const input = { groupId: "550e8400-e29b-41d4-a716-446655440000", enabled: false }
-
-    const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.enabled).toBe(false)
-    }
-  })
-
-  it("無効なUUIDを拒否する", () => {
-    const input = { groupId: "invalid", enabled: true }
-
-    const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-
-  it("enabledがboolean以外の場合を拒否する", () => {
-    const input = { groupId: "550e8400-e29b-41d4-a716-446655440000", enabled: "yes" }
-
-    const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
-  })
-
-  it("enabledが欠落している場合を拒否する", () => {
-    const input = { groupId: "550e8400-e29b-41d4-a716-446655440000" }
-
-    const result = setInviteEnabledSchema.safeParse(input)
-
-    expect(result.success).toBe(false)
   })
 })
 

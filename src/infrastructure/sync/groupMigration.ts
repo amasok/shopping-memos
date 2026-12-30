@@ -136,10 +136,6 @@ export function createGroupMigration(params: {
       await api.start(input)
     } catch (error) {
       const code = serverErrorCode(error)
-      if (code === E2EE_ERRORS.groupEncryptionOff) {
-        offUntil = now() + START_RECHECK_MS
-        return
-      }
       if (START_LATER.has(code)) return wait(groupId, OWN_RECHECK_MS)
       if (code === E2EE_ERRORS.groupNotMember) return
       // 負けた端末は、先に入った鍵を受け取って続ける

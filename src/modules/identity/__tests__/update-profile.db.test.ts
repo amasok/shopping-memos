@@ -41,7 +41,7 @@ describe.skipIf(!TEST_DB_URL)("表示名の保存（tRPC・実 DB）", () => {
       { id: me, email: `${me}@example.com`, name: "" },
       { id: other, email: `${other}@example.com`, name: "ほかの家族" },
     ]))
-    await db.insert(schema.groups).values({ id: group, name: "家族", inviteCode: group.slice(0, 8).toUpperCase() })
+    await db.insert(schema.groups).values({ id: group, name: "家族" })
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: me, role: "owner" },
       { id: crypto.randomUUID(), groupId: group, userId: other, role: "member" },

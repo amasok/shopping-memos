@@ -26,7 +26,6 @@ import { z } from "@/shared/schemas/z"
  * - emailChange.start（60 秒の間隔を確かめた後）: emailChange.router.db.test.ts・emailChange.router.test.ts
  * - mcpTokens.issue（authKey を確かめた後）: mcpTokens.router.db.test.ts
  * - groupAgents.setDelete（許すときだけ）: groupAgents.router.db.test.ts
- * - identity.joinByInviteCode の利用者ごとの試行: identity.router.test.ts
  */
 type Guards = [access: "public" | "login" | "fresh", expectedUser: string | null, limit: string | null]
 
@@ -36,10 +35,9 @@ const GUARDS: Record<string, Guards> = {
   "identity.createGroup": ["login", "optional (encryption)", null],
   "identity.updateGroup": ["login", null, null],
   "identity.deleteGroup": ["login", null, null],
-  "identity.regenerateInviteCode": ["login", null, null],
-  "identity.setInviteEnabled": ["login", null, null],
   "identity.getGroupMembers": ["login", null, null],
-  "identity.joinByInviteCode": ["login", null, "joinByInviteCode/ip"],
+  // いつも断るだけで何も調べないので、回数を数えない（#438）
+  "identity.joinByInviteCode": ["login", null, null],
   "identity.removeMember": ["login", null, null],
 
   "catalog.getTags": ["login", null, null],

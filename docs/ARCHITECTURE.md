@@ -113,7 +113,6 @@ User Action → React Component → Context Hook → Dexie → IndexedDB
 │ - User          │ - Item          │ - ShoppingList              │
 │ - Group         │ - Tag           │ - ListItem                  │
 │ - GroupMember   │                 │ - PurchaseHistory           │
-│ - InviteLink    │                 │                             │
 ├─────────────────┼─────────────────┼─────────────────────────────┤
 │ 認証・認可      │ マスタデータ    │ トランザクション            │
 │ メンバー管理    │ 買いたいもの    │ 買い物フロー                │
@@ -129,8 +128,7 @@ User Action → React Component → Context Hook → Dexie → IndexedDB
 | User | ユーザー情報（NextAuthから） |
 | Group | 共有グループ |
 | GroupMember | グループメンバーシップ（役割: owner/member） |
-| GroupEmailInvite / GroupQrInvite / GroupJoinRequest | 暗号化したグループの招待（メール 7 日・QR コード 10 分）と、参加の申し込み（#300。`src/modules/e2ee/`） |
-| 招待コード | 平文のグループだけの、8 文字のコード（7 日有効） |
+| GroupEmailInvite / GroupQrInvite / GroupJoinRequest | グループの招待（メール 7 日・QR コード 10 分）と、参加の申し込み（#300。`src/modules/e2ee/`） |
 
 **主要ユースケース**:
 - ログイン / ログアウト
@@ -327,8 +325,7 @@ src/
 │   │   │   ├── entities/
 │   │   │   │   ├── User.ts
 │   │   │   │   ├── Group.ts
-│   │   │   │   ├── GroupMember.ts
-│   │   │   │   └── InviteLink.ts
+│   │   │   │   └── GroupMember.ts
 │   │   │   └── value-objects/
 │   │   │       └── Role.ts
 │   │   ├── application/
@@ -341,8 +338,7 @@ src/
 │   │   │       └── GetGroupMembers.ts
 │   │   └── infrastructure/
 │   │       └── repositories/
-│   │           ├── GroupRepository.ts
-│   │           └── InviteLinkRepository.ts
+│   │           └── GroupRepository.ts
 │   │
 │   ├── catalog/                  # Catalogコンテキスト
 │   │   ├── domain/
@@ -448,7 +444,7 @@ interface ShoppingItem { id, name, quantity, memo?, tagIds[], groupId?, purchase
 interface ShoppingList { id, name, status, groupId?, createdAt, completedAt? }
 interface ListItem { id, listId, name, quantity, memo?, tagIds[], groupId?, checked, createdAt }
 interface PurchaseHistory { id, listId, location?, itemIds[], groupId?, purchasedAt }
-interface Group { id, name, ownerId, inviteCode?, createdAt, updatedAt }
+interface Group { id, name, ownerId, createdAt, updatedAt }
 interface GroupMember { id, groupId, userId, userName, userEmail, role, joinedAt }
 ```
 
@@ -491,14 +487,8 @@ export const groupMembers = pgTable('group_members', {
   uniqueGroupUser: index('group_user_idx').on(table.groupId, table.userId),
 }))
 
-export const inviteLinks = pgTable('invite_links', {
-  id: text('id').primaryKey(),
-  groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
-  token: text('token').notNull().unique(),
-  expiresAt: timestamp('expires_at').notNull(),
-  usedAt: timestamp('used_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-})
+// 招待の表（group_email_invites・group_qr_invites・group_join_requests。#300）は schema.ts を見る。
+// DB には、使わなくなった招待コードの列 3 つと表 2 つ（invite_links・invite_code_attempts）がまだある。#438 のリリース B で消す
 
 // === Catalog コンテキスト ===
 
@@ -852,14 +842,12 @@ async processOperation(op: SyncOperation, userId: string) {
 
 ### 9.4 招待のセキュリティ
 
-暗号化したグループ（#300。2026-12-26 に、本番の今あるグループは全部こちらに切り替わった）は、次の 2 つだけで招待する。8 文字のコードは使えない。詳しくは `openspec/changes/archive/2026-12-26-300-group-e2ee/design-invite.md`。
+グループへの招待は、次の 2 つだけ（#300）。前にあった 8 文字のコードは #438 でなくした。詳しくは `openspec/changes/archive/2026-12-26-300-group-e2ee/design-invite.md`。
 
 | 方法 | 期限 | 参加のしかた |
 |------|------|------|
 | メール | 7 日 | 宛先の人が申し込み、オーナーがアプリで承認すると鍵が渡る |
 | アプリで読む QR コード | 10 分 | 目の前で読み取り、承認なしで参加する |
-
-平文のグループの 8 文字のコードは、暗号論的に安全な乱数で作り、7 日で失効し、試せる回数を利用者ごとに 1 時間 10 回までにしている（#67）。
 
 ### 9.5 入力検証
 

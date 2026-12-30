@@ -45,8 +45,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     const { db, schema } = ctx
     await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
-      { id: group, name: "g", inviteCode: group.slice(0, 8).toUpperCase() },
-      { id: otherGroup, name: "o", inviteCode: otherGroup.slice(0, 8).toUpperCase() },
+      { id: group, name: "g" },
+      { id: otherGroup, name: "o" },
     ])
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner },
@@ -332,7 +332,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       const { db, schema, drizzle } = ctx
       const leaveGroup = crypto.randomUUID()
       const membershipId = crypto.randomUUID()
-      await db.insert(schema.groups).values({ id: leaveGroup, name: "抜ける", inviteCode: leaveGroup.slice(0, 8).toUpperCase() })
+      await db.insert(schema.groups).values({ id: leaveGroup, name: "抜ける" })
       await db.insert(schema.groupMembers).values({ id: membershipId, groupId: leaveGroup, userId: owner })
       const tag = await createTag(owner, leaveGroup)
       await db.delete(schema.groupMembers).where(drizzle.eq(schema.groupMembers.id, membershipId))

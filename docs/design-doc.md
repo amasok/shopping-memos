@@ -81,7 +81,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  identity["identity<br/>グループ・メンバー・招待コード・退会・アドレスの変更"]
+  identity["identity<br/>グループ・メンバー・退会・アドレスの変更"]
   catalog["catalog<br/>商品（items）・タグ・item_tags"]
   shopping["shopping<br/>買い物リスト・リストの商品・購入履歴"]
   sync["sync<br/>push / pull / merge・操作の記録"]
@@ -102,7 +102,7 @@ flowchart TB
 |-------------|---------|-----------|
 | catalog | 商品（名前・数量・メモ・購入日時。URL の列はなく、メモの中の最初の URL から OGP を表示する）、タグ | `src/modules/catalog/`、`routers/catalog.ts` |
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`（サーバーでは `sync.push` から呼ぶ。専用の router はない） |
-| identity | グループ、メンバー（owner / member）、8 文字の招待コード、退会（#360）、ログイン用のメールアドレスの変更（#462）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts`・`routers/emailChange.ts` |
+| identity | グループ、メンバー（owner / member）、退会（#360）、ログイン用のメールアドレスの変更（#462）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts`・`routers/emailChange.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
 | e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵と、許可されたグループの鍵を開く。#304・#428）。グループを外部のエージェントに使わせる設定と、メンバーの許可（#428） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites,groupAgents}.ts` |
 | mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304・#428。個人と、許可されたグループの商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。書く前に、種類と件数をお知らせに残す。進行中のリストに入っている商品は消さない。#433）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は、使えるグループを選んだときだけ開く。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
@@ -133,7 +133,7 @@ src/infrastructure/trpc/routers/*.ts   # 入力の検証・認可・サービス
 ```
 
 - identity の application のサービスは暗号化したグループの分だけで、ほかは router がリポジトリを直接呼ぶ
-- 純粋なドメイン規則の例: `shopping/domain/value-objects/ListStatus.ts`（`canTransition` / `isInProgress`）、`identity/domain/entities/InviteCode.ts`
+- 純粋なドメイン規則の例: `shopping/domain/value-objects/ListStatus.ts`（`canTransition` / `isInProgress`）
 
 ### クライアントの構成
 
@@ -225,7 +225,7 @@ sequenceDiagram
 |----|------|
 | users | 利用者 |
 | auth_sessions / auth_accounts / auth_verifications / passkeys / rate_limits | Better Auth（ログイン）。前の Auth.js の表 accounts / sessions / verification_tokens は migration 0014 で消した（#61） |
-| groups / group_members / invite_links / invite_code_attempts | グループ・メンバー・招待コード・招待コードの総当たり対策 |
+| groups / group_members | グループ・メンバー。DB には、使わなくなった招待コードの列 3 つと表 2 つ（invite_links / invite_code_attempts）がまだあり、#438 のリリース B で消す |
 | e2ee_key_sets / e2ee_key_wraps | 個人の鍵の組の状態と、鍵の包み（#299） |
 | e2ee_identity_keys / e2ee_group_keys / e2ee_group_key_wraps | グループの鍵を受け取る公開鍵の組・グループの鍵の版・メンバーごとの包み（#300） |
 | group_qr_invites / group_email_invites / group_join_requests | 暗号化したグループの招待（QR コード 10 分・メール 7 日）と、参加・鍵の渡し直しの申し込み（#300） |

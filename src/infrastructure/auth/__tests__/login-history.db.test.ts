@@ -486,7 +486,7 @@ describe.skipIf(!TEST_DB_URL)("ログイン履歴と認証の記録の掃除（�
       const { identityRouter } = await import("@/infrastructure/trpc/routers/identity")
       const user = await newUser({ image: IMAGE })
       const groupId = crypto.randomUUID()
-      await db.insert(schema.groups).values({ id: groupId, name: "家族", inviteCode: groupId.slice(0, 8).toUpperCase() })
+      await db.insert(schema.groups).values({ id: groupId, name: "家族" })
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId, userId: user, role: "owner" })
       const members = await identityRouter.createCaller({ userId: user }).getGroupMembers({ groupId })
       await db.delete(schema.groups).where(drizzle.eq(schema.groups.id, groupId))

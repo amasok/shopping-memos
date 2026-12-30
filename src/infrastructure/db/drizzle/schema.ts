@@ -371,37 +371,27 @@ export const notifications = pgTable(
 
 /**
  * グループ
- * 共有単位
+ * 共有単位。DB には、使わなくなった 8 文字の招待コードの列 3 つと表 2 つ（invite_links・invite_code_attempts）が
+ * まだ残っている（#438 のリリース B で消す。0026 の migration を参照）
  */
-export const groups = pgTable(
-  "groups",
-  {
-    id: text("id").primaryKey(),
-    name: encryptedText("groups", "name").notNull(),
-    inviteCode: text("invite_code").notNull().unique(), // 8文字の招待コード（旧形式は6文字）
-    inviteEnabled: boolean("invite_enabled").default(true).notNull(),
-    // 招待コードの有効期限。アプリは発行時に明示的に設定する。
-    // DB の既定値は、既存行と旧バージョンのアプリが作るグループ用（後方互換）
-    inviteCodeExpiresAt: timestamp("invite_code_expires_at")
-      .default(sql`now() + interval '7 days'`)
-      .notNull(),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
-    // 暗号化の状態（#300。design-migration.md の「グループの状態」）。どれも NULL なら平文のグループ
-    // 今の鍵の ID（e2ee_group_keys.id）
-    currentKeyId: text("current_key_id"),
-    encryptionStartedAt: timestamp("encryption_started_at"),
-    migratedAt: timestamp("migrated_at"),
-    // メンバーが抜けて、鍵の入れ替えを待っている
-    rotationNeededAt: timestamp("rotation_needed_at"),
-    // 外部のエージェントに使わせる設定（#428）。オーナーがオンにした時刻で、NULL ならオフ。使えるのは、
-    // 今いるメンバーの全員が許可している（group_members.agents_allowed_at）ときだけ
-    agentsRequestedAt: timestamp("agents_requested_at"),
-    // オーナーが、エージェントに商品の削除も許した時刻。NULL ならオフ
-    agentsDeleteAllowedAt: timestamp("agents_delete_allowed_at"),
-  },
-  (table) => [uniqueIndex("groups_invite_code_idx").on(table.inviteCode)]
-)
+export const groups = pgTable("groups", {
+  id: text("id").primaryKey(),
+  name: encryptedText("groups", "name").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  // 暗号化の状態（#300。design-migration.md の「グループの状態」）。どれも NULL なら平文のグループ
+  // 今の鍵の ID（e2ee_group_keys.id）
+  currentKeyId: text("current_key_id"),
+  encryptionStartedAt: timestamp("encryption_started_at"),
+  migratedAt: timestamp("migrated_at"),
+  // メンバーが抜けて、鍵の入れ替えを待っている
+  rotationNeededAt: timestamp("rotation_needed_at"),
+  // 外部のエージェントに使わせる設定（#428）。オーナーがオンにした時刻で、NULL ならオフ。使えるのは、
+  // 今いるメンバーの全員が許可している（group_members.agents_allowed_at）ときだけ
+  agentsRequestedAt: timestamp("agents_requested_at"),
+  // オーナーが、エージェントに商品の削除も許した時刻。NULL ならオフ
+  agentsDeleteAllowedAt: timestamp("agents_delete_allowed_at"),
+})
 
 /**
  * グループメンバー
@@ -423,44 +413,6 @@ export const groupMembers = pgTable(
     agentsAllowedAt: timestamp("agents_allowed_at"),
   },
   (table) => [uniqueIndex("group_members_group_user_idx").on(table.groupId, table.userId)]
-)
-
-/**
- * 招待リンク
- * 7日有効、1回限り使用可能
- */
-export const inviteLinks = pgTable(
-  "invite_links",
-  {
-    id: text("id").primaryKey(),
-    groupId: text("group_id")
-      .notNull()
-      .references(() => groups.id, { onDelete: "cascade" }),
-    token: text("token").notNull().unique(),
-    expiresAt: timestamp("expires_at").notNull(),
-    usedAt: timestamp("used_at"),
-    usedBy: text("used_by").references(() => users.id),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-  },
-  (table) => [index("invite_links_group_idx").on(table.groupId)]
-)
-
-/**
- * 招待コードによる参加の試行履歴
- * ユーザーごとの試行回数制限（総当たり対策）に使う
- */
-export const inviteCodeAttempts = pgTable(
-  "invite_code_attempts",
-  {
-    id: text("id").primaryKey(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    attemptedAt: timestamp("attempted_at").defaultNow().notNull(),
-  },
-  (table) => [
-    index("invite_code_attempts_user_attempted_idx").on(table.userId, table.attemptedAt),
-  ]
 )
 
 // ============================================================

@@ -44,11 +44,9 @@ describe.skipIf(!TEST_DB_URL)("鍵の渡し直しと切り替えの続き（実 
     apps = createGroupApps((userId) => routers.createCaller({ userId, clientIp: "203.0.113.10" }))
   })
   beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
     resetRateLimiters()
   })
   afterEach(async () => {
-    vi.unstubAllEnvs()
     await apps.closeAll()
   })
   afterAll(async () => {

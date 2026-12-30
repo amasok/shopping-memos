@@ -18,16 +18,6 @@ export interface GroupMember {
 export type GroupRole = "owner" | "member"
 
 /**
- * グループメンバー作成時の入力
- */
-export interface CreateGroupMemberInput {
-  id: string
-  groupId: string
-  userId: string
-  role: GroupRole
-}
-
-/**
  * メンバー情報（ユーザー情報付き）
  */
 export interface GroupMemberWithUser extends GroupMember {

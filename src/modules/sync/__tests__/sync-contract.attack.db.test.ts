@@ -63,7 +63,7 @@ describe.skipIf(!TEST_DB_URL)("sync の版と取り込みのタグの攻撃（�
   }
   async function newGroup(memberId: string) {
     const id = crypto.randomUUID()
-    await ctx.db.insert(ctx.schema.groups).values({ id, name: "g", inviteCode: id.slice(0, 8).toUpperCase() })
+    await ctx.db.insert(ctx.schema.groups).values({ id, name: "g" })
     await ctx.db.insert(ctx.schema.groupMembers).values({ id: crypto.randomUUID(), groupId: id, userId: memberId })
     groups.push(id)
     return id

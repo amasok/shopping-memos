@@ -12,17 +12,12 @@ const h = vi.hoisted(() => ({
   refetch: vi.fn(),
   syncGroups: vi.fn(),
   updateGroup: vi.fn(),
-  regenerateInviteCode: vi.fn(),
-  setInviteEnabled: vi.fn(),
   deleteGroup: vi.fn(),
   removeMember: vi.fn(),
   // 本物の useGroup（tRPC のクエリ）と同じく、描画のたびに同じオブジェクトを返す
   group: {
     id: "g1",
     name: "家族",
-    inviteCode: "ABCDEF",
-    inviteEnabled: true,
-    inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
   },
 }))
 
@@ -62,8 +57,6 @@ vi.mock("@/infrastructure/trpc/client", () => {
   trpc: {
     identity: {
       updateGroup: mutation(h.updateGroup),
-      regenerateInviteCode: mutation(h.regenerateInviteCode),
-      setInviteEnabled: mutation(h.setInviteEnabled),
       deleteGroup: mutation(h.deleteGroup),
       removeMember: mutation(h.removeMember),
     },
@@ -88,7 +81,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   h.userId = "owner-1"
   for (const fn of [h.push, h.refetch, h.syncGroups]) fn.mockReset()
-  for (const fn of [h.updateGroup, h.regenerateInviteCode, h.setInviteEnabled, h.deleteGroup, h.removeMember]) {
+  for (const fn of [h.updateGroup, h.deleteGroup, h.removeMember]) {
     fn.mockReset().mockImplementation(fail)
   }
 })
@@ -112,7 +105,7 @@ describe("グループの詳細の書き込みの失敗 (attack)", () => {
 
   it("全部の操作で、オフラインの文言が出てサーバーのメッセージは出ない", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
-    for (const fn of [h.updateGroup, h.regenerateInviteCode, h.setInviteEnabled, h.deleteGroup, h.removeMember]) {
+    for (const fn of [h.updateGroup, h.deleteGroup, h.removeMember]) {
       fn.mockReset().mockRejectedValue(new Error("SECRET-DETAIL"))
     }
     renderPage()
@@ -124,12 +117,6 @@ describe("グループの詳細の書き込みの失敗 (attack)", () => {
     fireEvent.change(screen.getByTestId("group-name-input"), { target: { value: "実家" } })
     fireEvent.click(screen.getByTestId("group-name-save"))
     await expectOffline("保存できませんでした")
-
-    fireEvent.click(screen.getByTestId("group-invite-regenerate"))
-    await expectOffline("招待コードを再発行できませんでした")
-
-    fireEvent.click(screen.getByTestId("group-invite-toggle"))
-    await expectOffline("招待の設定を変更できませんでした")
 
     fireEvent.click(screen.getByLabelText("メンバーを削除"))
     fireEvent.click(await screen.findByTestId("group-remove-member-confirm"))
@@ -146,17 +133,5 @@ describe("グループの詳細の書き込みの失敗 (attack)", () => {
     await waitFor(() => expect(screen.getByTestId("group-delete-confirm")).not.toBeDisabled())
     fireEvent.click(screen.getByTestId("group-delete-confirm"))
     await waitFor(() => expect(h.push).toHaveBeenCalledWith("/groups"))
-  })
-
-  it("再発行を押し続けても処理中は二重に呼ばれない", async () => {
-    let reject!: (e: Error) => void
-    h.regenerateInviteCode.mockReset().mockImplementation(() => new Promise((_, rj) => { reject = rj }))
-    renderPage()
-    const btn = screen.getByTestId("group-invite-regenerate")
-    fireEvent.click(btn)
-    fireEvent.click(btn)
-    expect(h.regenerateInviteCode).toHaveBeenCalledTimes(1)
-    reject(new Error("x"))
-    await screen.findByRole("alert")
   })
 })

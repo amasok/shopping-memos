@@ -24,8 +24,6 @@ vi.mock("@/infrastructure/trpc/client", () => {
     trpc: {
       identity: {
         updateGroup: mutation,
-        regenerateInviteCode: mutation,
-        setInviteEnabled: mutation,
         deleteGroup: mutation,
         removeMember: mutation,
       },

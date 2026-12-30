@@ -305,8 +305,6 @@ export const E2EE_ERRORS = {
   identityProofInvalid: "E2EE_IDENTITY_PROOF_INVALID",
   /** グループがないか、メンバーでない（どちらかは区別しない） */
   groupNotMember: "E2EE_GROUP_NOT_MEMBER",
-  /** スイッチが off なので、新しく切り替えを始めない */
-  groupEncryptionOff: "E2EE_GROUP_ENCRYPTION_OFF",
   /** 準備がまだのメンバーがいる */
   groupNotReady: "E2EE_GROUP_NOT_READY",
   /** ほかの端末が先に切り替えを始めた */

@@ -23,7 +23,7 @@ export interface GroupKeyStateView {
   state: GroupEncryptionState
   currentKeyId: string | null
   rotationNeeded: boolean
-  /** 新しく切り替えを始めてよいか（スイッチ） */
+  /** 切り替えを始めてよいか。スイッチはなくなり、いつも true（端末が見ているので、リリース B まで残す。#438） */
   startAllowed: boolean
   chain: OwnChainKey[]
   members: MemberKeyState[]
@@ -71,9 +71,7 @@ export async function isInstalled(locked: LockedGroup, keyId: string, version: n
 export class GroupKeyService {
   private readonly now: () => Date
 
-  constructor(
-    private readonly deps: { repository: GroupKeyRepository; canStart: () => boolean; now?: () => Date }
-  ) {
+  constructor(private readonly deps: { repository: GroupKeyRepository; now?: () => Date }) {
     this.now = deps.now ?? (() => new Date())
   }
 
@@ -84,7 +82,7 @@ export class GroupKeyService {
       state: groupEncryptionState(found.group),
       currentKeyId: found.group.currentKeyId,
       rotationNeeded: found.group.rotationNeededAt !== null,
-      startAllowed: this.deps.canStart(),
+      startAllowed: true,
       chain: found.chain,
       members: found.members,
     }
@@ -102,7 +100,6 @@ export class GroupKeyService {
         if (await isInstalled(locked, keyId, 1, accessHash)) return { keyId }
         throw new E2eeError(E2EE_ERRORS.groupAlreadyStarted)
       }
-      if (!this.deps.canStart()) throw new E2eeError(E2EE_ERRORS.groupEncryptionOff)
       const isReady = (id: string) => identities.has(id) && !!locked.keySets.get(id)?.migratedAt
       if (!locked.memberIds.every(isReady)) throw new E2eeError(E2EE_ERRORS.groupNotReady)
       const recipients = [userId, ...others.map((other) => other.userId)]

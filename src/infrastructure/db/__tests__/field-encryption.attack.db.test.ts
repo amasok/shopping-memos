@@ -116,7 +116,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化の攻撃（実 DB）", () => {
       const marker = `秘密${crypto.randomUUID().slice(0, 8)}`
       const user = await newUser(`${marker}-user`)
       const groupId = crypto.randomUUID()
-      await ctx.db.insert(ctx.schema.groups).values({ id: groupId, name: `${marker}-group`, inviteCode: groupId.slice(0, 8).toUpperCase() })
+      await ctx.db.insert(ctx.schema.groups).values({ id: groupId, name: `${marker}-group` })
       const passkeyId = crypto.randomUUID()
       await ctx.db.insert(ctx.schema.passkeys).values({
         id: passkeyId,

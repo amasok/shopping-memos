@@ -48,7 +48,7 @@
 - **B は、出す直前まで main に入れない。** main に DROP があると、急ぎの直しなど、ほかのリリースのタグでも一緒に当たるため
 - 消したデータは戻さない。コードは 7 日で切れるもので、`invite_links` に書くコードは前からない
 
-**A を出す前の確かめ**: `invite_links.used_by` は `users` を参照し、cascade がない。退会の実行（`accountDeletionExecution.ts`）が今はこれを NULL にしているが、A では消す。行が残っていると、A と B の間の退会が失敗するので、本番と develop の DB で `SELECT count(*) FROM invite_links WHERE used_by IS NOT NULL` が 0 なのを見る。0 でなければ止めて相談する。
+**A を出す前の確かめ**: `invite_links.used_by` は `users` を参照し、cascade がない。退会の実行（`accountDeletionExecution.ts`）が今はこれを NULL にしているが、A では消す。行が残っていると、A と B の間の退会が失敗するので、本番と develop の DB で `SELECT count(*) FROM invite_links WHERE used_by IS NOT NULL` が 0 なのを見る。0 でなければ止めて相談する。人が見落とさないよう、A の migration がこの件数を確かめ、0 でなければ失敗して、デプロイの前で止まる。
 
 端末の DB（Dexie）の `groups` の古い `inviteCode` のインデックスは、過去の版の定義なので書き換えない。版も上げない。値は `SyncEngine` が書かなくなり、所属グループの写しは同期のたびに入れ替わるので消える。
 

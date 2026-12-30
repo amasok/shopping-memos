@@ -55,7 +55,7 @@ describe.skipIf(!TEST_DB_URL)("sync.pull（実 DB）", () => {
   async function newGroup(...members: string[]) {
     const id = crypto.randomUUID()
     groupIds.push(id)
-    await ctx.db.insert(ctx.schema.groups).values({ id, name: "g", inviteCode: id.slice(0, 8).toUpperCase() })
+    await ctx.db.insert(ctx.schema.groups).values({ id, name: "g" })
     for (const userId of members) {
       await ctx.db.insert(ctx.schema.groupMembers).values({ id: crypto.randomUUID(), groupId: id, userId })
     }

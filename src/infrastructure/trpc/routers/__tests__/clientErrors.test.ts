@@ -58,7 +58,6 @@ const E2EE_CODES: Record<keyof typeof E2EE_ERRORS, string> = {
   identityChanged: "CONFLICT",
   identityProofInvalid: "FORBIDDEN",
   groupNotMember: "FORBIDDEN",
-  groupEncryptionOff: "PRECONDITION_FAILED",
   groupNotReady: "PRECONDITION_FAILED",
   groupAlreadyStarted: "CONFLICT",
   groupNotStarted: "PRECONDITION_FAILED",

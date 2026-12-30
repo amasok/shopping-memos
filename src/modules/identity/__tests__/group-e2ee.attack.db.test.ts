@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { generateGroupKey } from "@/modules/e2ee/domain/crypto"
 import { createE2eeFixture } from "@/test/e2eeDb"
@@ -50,11 +50,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     encrypted = createEncryptedGroups(db, fixture)
   })
 
-  beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
-    resetRateLimiters()
-  })
-  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => resetRateLimiters())
   afterAll(async () => {
     await fixture?.cleanup()
   })
@@ -194,11 +190,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     expect(await itemOf(ofB.item)).toMatchObject({ userId: b.userId, groupId: null, deletedAt: null })
   })
 
-  it("暗号化したグループと関係のない人は、版 3 のまま、平文のグループの参加・同期・退出・削除ができる", async () => {
+  it("暗号化したグループと関係のない人は、版 3 のまま、平文のグループの同期・退出・削除ができる", async () => {
     const [owner, member] = [await fixture.user(), await fixture.user()]
-    const groupId = await fixture.group(owner)
-    const { inviteCode } = (await db.select().from(schema.groups).where(eq(schema.groups.id, groupId)))[0]
-    await caller(member).joinByInviteCode({ inviteCode })
+    const groupId = await fixture.group(owner, member)
     await caller(owner).updateGroup({ id: groupId, name: "実家" })
     const entityId = crypto.randomUUID()
     const created = await push.push(

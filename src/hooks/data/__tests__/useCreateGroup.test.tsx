@@ -5,17 +5,20 @@ import { createGroupSchema, type CreateGroupInput } from "@/shared/schemas/group
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
 import { createDeviceKeys, type TestDevice } from "@/test/groupKeyDevice"
 import { decryptValue } from "@/modules/e2ee/domain/crypto"
+import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { GroupCreationWaitError } from "@/modules/e2ee/application/client/newGroup"
 
 /** グループの作成（#300 の 2.5。design-migration.md の「新しいグループ」） */
 const USER = "11111111-1111-4111-8111-111111111111"
 
 const h = vi.hoisted(() => ({
   create: vi.fn(),
+  sync: vi.fn(),
   key: null as unknown,
   keyring: undefined as unknown,
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: USER } }) }))
-vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ groupKeyring: h.keyring }) }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ groupKeyring: h.keyring, sync: h.sync }) }))
 vi.mock("@/modules/e2ee/infrastructure/deviceKeys", () => ({ deviceKeys: { currentKey: () => h.key } }))
 vi.mock("@/infrastructure/trpc/client", () => {
   const utils = { client: { identity: { createGroup: { mutate: h.create } } } }
@@ -37,6 +40,7 @@ beforeEach(async () => {
   h.keyring = keyring
   h.key = { version: 1, key: device.dataKey } satisfies ValueKey
   h.create.mockReset().mockResolvedValue({})
+  h.sync.mockReset().mockResolvedValue(undefined)
 })
 
 describe("useCreateGroup", () => {
@@ -52,24 +56,63 @@ describe("useCreateGroup", () => {
     expect(keyring.refresh).toHaveBeenCalledWith([groupId])
   })
 
-  it.each([E2EE_ERRORS.groupEncryptionOff, E2EE_ERRORS.groupNotReady, E2EE_ERRORS.identityMissing])(
-    "%s なら、今までどおり平文のグループを作る",
+  it("公開鍵の登録がまだなら、何も送らずに準備を求める（#438）", async () => {
+    keyring.openOwnIdentity.mockResolvedValue(null)
+    await expect(createHook()("家族")).rejects.toThrow(IdentityNotReadyError)
+    expect(h.create).not.toHaveBeenCalled()
+  })
+
+  it.each([E2EE_ERRORS.identityMissing, E2EE_ERRORS.identityChanged, E2EE_ERRORS.identityProofInvalid])(
+    "サーバーが %s で断ったら、準備を求める",
     async (code) => {
-      h.create.mockRejectedValueOnce(refusal(code))
-      await createHook()("家族")
-      expect(sent(1)).toEqual({ name: "家族" })
-      expect(keyring.refresh).not.toHaveBeenCalled()
+      h.create.mockRejectedValue(refusal(code))
+      await expect(createHook()("家族")).rejects.toThrow(IdentityNotReadyError)
+      expect(h.create).toHaveBeenCalledTimes(1)
+      expect(h.sync).not.toHaveBeenCalled()
     }
   )
 
   it.each([
     ["鍵が閉じている", () => void (h.key = null)],
-    ["公開鍵の登録がまだ", () => void keyring.openOwnIdentity.mockResolvedValue(null)],
-    ["同期の前", () => void (h.keyring = undefined)],
-  ])("%s なら、平文のグループを作る", async (_, arrange) => {
+    ["鍵束の用意がまだ", () => void (h.keyring = undefined)],
+    [
+      "確かめている間に鍵が閉じた",
+      () =>
+        void keyring.openOwnIdentity.mockImplementation(async () => {
+          h.key = null
+          return null
+        }),
+    ],
+  ])("%s なら、何も送らずに待ってもらう", async (_, arrange) => {
     arrange()
+    const error = await createHook()("家族").catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GroupCreationWaitError)
+    expect((error as Error).message).toBe("鍵を確かめています。少し待ってから、もう一度お試しください")
+    expect(h.create).not.toHaveBeenCalled()
+  })
+
+  it("個人のデータの移行がまだなら、1 回だけ同期してやり直す", async () => {
+    h.create.mockRejectedValueOnce(refusal(E2EE_ERRORS.groupNotReady))
+    h.sync.mockImplementation(async () => expect(h.create).toHaveBeenCalledTimes(1))
     await createHook()("家族")
-    expect(h.create.mock.calls).toEqual([[{ name: "家族" }]])
+    expect(h.sync).toHaveBeenCalledTimes(1)
+    expect(h.create).toHaveBeenCalledTimes(2)
+    expect(createGroupSchema.safeParse(sent(1)).success).toBe(true)
+  })
+
+  it.each([
+    ["同期しても移行が終わらない", async () => {}],
+    ["同期に失敗した", async () => Promise.reject(new Error("network"))],
+  ])("%s なら、平文のグループは作らずに待ってもらう", async (_, sync) => {
+    h.create.mockRejectedValue(refusal(E2EE_ERRORS.groupNotReady))
+    h.sync.mockImplementation(sync)
+    const error = await createHook()("家族").catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GroupCreationWaitError)
+    expect((error as Error).message).toBe(
+      "個人のデータの暗号化が終わると作れます。少し待ってから、もう一度お試しください"
+    )
+    expect(h.sync).toHaveBeenCalledTimes(1)
+    expect(h.create.mock.calls.map(([input]) => createGroupSchema.safeParse(input).success)).toEqual([true, true])
   })
 
   it("応答が届かなければ平文に落とさず、同じ名前の送り直しは同じ入力を送る（グループを 2 つ作らない）", async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import {
@@ -366,16 +367,18 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
         const joiner = await encrypted.device()
         const key = generateGroupKey(groupId, 1)
         const start = await startInput(key, owner, [])
-        const { inviteCode } = await groupOf(groupId)
+        // 前の版が作ったグループのように、使えるコードを DB に直接入れる
+        const inviteCode = groupId.slice(0, 8).toUpperCase()
+        await db.execute(sql`UPDATE groups SET invite_code = ${inviteCode} WHERE id = ${groupId}`)
         const results = await Promise.allSettled([
           groups(joiner.userId).joinByInviteCode({ inviteCode }),
           encrypted.keys.start(owner.userId, start),
         ])
         expectOnlyKnownFailures(results)
-        const started = (await groupOf(groupId)).encryptionStartedAt !== null
-        const joined = (await membersOf(groupId)).includes(joiner.userId)
-        expect(started && joined).toBe(false)
-        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+        // コードでは参加できなくなったので（#438）、いつも切り替えだけが通る
+        expect(results.map((result) => result.status)).toEqual(["rejected", "fulfilled"])
+        expect((await groupOf(groupId)).encryptionStartedAt).not.toBeNull()
+        expect(await membersOf(groupId)).toEqual([owner.userId])
       }
     })
 

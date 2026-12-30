@@ -100,7 +100,7 @@ describe("切り替えを始める", () => {
     expect(t.keyring.refresh).toHaveBeenCalledWith([GROUP])
   })
 
-  it.each([E2EE_ERRORS.groupMembersChanged, E2EE_ERRORS.groupNotReady, E2EE_ERRORS.groupEncryptionOff])(
+  it.each([E2EE_ERRORS.groupMembersChanged, E2EE_ERRORS.groupNotReady])(
     "%s で断られても失敗にせず、鍵も受け取らない",
     async (code) => {
       const t = await setup("plain")

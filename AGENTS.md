@@ -9,7 +9,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 ### 主な機能
 - アイテム（買いたいもの）とタグの管理、タグでの絞り込み
 - 買い物リストの作成・チェック・完了、購入履歴
-- グループ（家族）の作成・招待（8 文字のコード。暗号化したグループはメールか QR コード）・グループ内でのデータ共有
+- グループ（家族）の作成・招待（メールか QR コード）・グループ内でのデータ共有
 - 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）、ログイン用のメールアドレスの変更（#462）
 - URL の OGP プレビュー（`/api/ogp`）
 - 外部のエージェント（MCP。#304・#428）: 設定で発行したトークンで、`/api/mcp` から商品の一覧・追加・変更・削除と、買い物リストの作成（許可はトークンごと。「削除」と「グループの商品も」は最初はオフ）。グループは、オーナーがオンにし、今のメンバー全員が許可したものだけ（削除は、オーナーが別に許したときだけ）。書くことは、本人（グループの商品の追加・変更・削除はメンバー全員）のお知らせとプッシュで知らせる（#433・#428）
@@ -108,10 +108,10 @@ src/
 │       └── e2e/seed/            # E2E 用シード（route.e2e.ts。E2E_BUILD のビルドだけに含まれ、E2E_TEST・VERCEL_ENV・x-e2e-token で守る）
 ├── modules/                # 境界づけられたコンテキスト（ADR 002）。DDD の層構成
 │   ├── catalog/            # アイテム・タグ
-│   ├── identity/           # グループ・メンバー・招待コード・退会・ログイン用のアドレスの変更・認証の記録
+│   ├── identity/           # グループ・メンバー・退会・ログイン用のアドレスの変更・認証の記録
 │   ├── shopping/           # 買い物リスト・リストアイテム
 │   ├── sync/               # 同期操作
-│   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・暗号化したグループの招待
+│   ├── e2ee/               # 端末での暗号化の鍵・グループの鍵・グループの招待
 │   ├── mcp/                # 外部のエージェントのトークンと道具（#304・#428）
 │   └── notifications/      # お知らせ
 │       # 主な層（モジュールによって一部ない）: domain/{entities,value-objects,repositories,services} /
@@ -145,7 +145,7 @@ src/
 │   └── schemas/            # Zod スキーマ（sync, tag, group, e2ee, common など）。tRPC 入力と共有
 └── test/                   # Vitest のセットアップ（setup.ts）と、テスト用の部品
 
-e2e/                        # Playwright（fixtures/, auth/ はログイン必須のグループ系テスト）
+e2e/                        # Playwright（直下はゲストモード、auth/ はログイン必須、group-e2ee/ はグループ（MCP_SERVER を on にした別のサーバー）、offline/ は SW・オフライン、fixtures/ は共通の部品）
 docs/design-doc.md          # 全体の設計書（構成・コンテキスト・同期・現状の課題と目指す構造）
 docs/adr/                   # ADR 001〜005（実装とのずれは design-doc.md に記載）
 docs/operations/            # 運用の手順: release.md（リリース）・rollback.md（本番の戻し方）・encryption-keys.md（暗号化の鍵）・auth-investigation.md（不正ログインの調査）
@@ -173,9 +173,9 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 
 - **users / authSessions / authAccounts / authVerifications / passkeys / rateLimits**: 利用者と Better Auth 用（DB の表の名前は `auth_sessions` など）
 - **otpEvents / loginEvents / authRecordViews / accountDeletions / emailChanges**: 認証の記録・その閲覧の記録・退会の申し込み・ログイン用のアドレスを変えた記録
-- **groups / groupMembers / inviteLinks / inviteCodeAttempts**: グループ、メンバー、招待コード
+- **groups / groupMembers**: グループ、メンバー（DB には、使わなくなった招待コードの列 3 つと表 2 つがまだある。#438 のリリース B で消す）
 - **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
-- **groupQrInvites / groupEmailInvites / groupJoinRequests**: 暗号化したグループの招待と申し込み
+- **groupQrInvites / groupEmailInvites / groupJoinRequests**: グループの招待と申し込み
 - **dormantPurgeNotices**: 来なくなった利用者の平文の個人のデータを、期限で消す前の知らせの記録
 - **notifications / pushSubscriptions**: お知らせ、プッシュ通知の送り先
 - **mcpTokens**: 外部のエージェントのトークンの証しと、個人の鍵の包み（トークンそのものは置かない）

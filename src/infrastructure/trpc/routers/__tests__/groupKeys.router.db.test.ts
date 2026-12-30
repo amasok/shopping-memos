@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { generateGroupKey, openSelfWrap, toBase64Url, type GroupKey } from "@/modules/e2ee/domain/crypto"
 import { createE2eeFixture, e1, type KeyState } from "@/test/e2eeDb"
@@ -51,11 +51,7 @@ describe.skipIf(!TEST_DB_URL)("groupKeys ルーター（実 DB）", () => {
     fixture = createE2eeFixture(db)
   })
 
-  beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
-    resetRateLimiters()
-  })
-  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => resetRateLimiters())
   afterAll(async () => {
     await fixture?.cleanup()
   })
@@ -243,20 +239,15 @@ describe.skipIf(!TEST_DB_URL)("groupKeys ルーター（実 DB）", () => {
       }
     })
 
-    it("スイッチが on でなければ切り替わらず、切り替わったグループは使える", async () => {
-      const started = await startedGroup(1)
+    it("スイッチを見ずに、今あるグループの切り替えを始めて終えられ、鍵も入れ替えられる（#438）", async () => {
       const a = await device()
       const groupId = await fixture.group(a.userId)
-      const input = await startInput(generateGroupKey(groupId, 1), a, [])
-      for (const value of [undefined, "off", "ON", "true", ""]) {
-        vi.stubEnv("E2EE_GROUP_ENCRYPTION", value)
-        await expect(caller(a.userId).start(input)).rejects.toMatchObject({ message: "E2EE_GROUP_ENCRYPTION_OFF" })
-        expect(await caller(a.userId).getState({ groupId })).toMatchObject({ state: "plain", startAllowed: false })
-      }
-      expect(await keysOf(groupId)).toEqual([])
-      await finish(started.devices[0], started.key)
-      const { input: next } = await rotation(started.key, started.devices[0], [])
-      expect(await caller(started.devices[0].userId).rotate(next)).toEqual({ keyId: next.newKeyId })
+      expect(await caller(a.userId).getState({ groupId })).toMatchObject({ state: "plain", startAllowed: true })
+      const key = generateGroupKey(groupId, 1)
+      expect(await caller(a.userId).start(await startInput(key, a, []))).toEqual({ keyId: key.keyId })
+      await finish(a, key)
+      const { input: next } = await rotation(key, a, [])
+      expect(await caller(a.userId).rotate(next)).toEqual({ keyId: next.newKeyId })
     })
 
     it("秘密鍵を持つことを示せなければ断る", async () => {

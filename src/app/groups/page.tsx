@@ -6,14 +6,16 @@ import { BottomSheet, Button, EmptyState, Input, LoadingPage, PageContainer } fr
 import { useAuth } from "@/contexts/AuthContext"
 import { useToast } from "@/contexts/ToastContext"
 import { cn } from "@/lib/utils"
-import { trpc } from "@/infrastructure/trpc/client"
 import { useCreateGroup, useGroups } from "@/hooks/data"
+import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncryptionSetup"
 import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { ReceivedInvites } from "@/components/features/groups/ReceivedInvites"
 import { RequestBadge } from "@/components/features/groups/RequestBadge"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useFieldRule } from "@/hooks/useFieldRule"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
+import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { GroupCreationWaitError } from "@/modules/e2ee/application/client/newGroup"
 import { TEXT_LIMITS } from "@/shared/schemas/limits"
 import { ChevronRight, Plus, ScanQrCode, UserPlus, Users } from "lucide-react"
 import dynamic from "next/dynamic"
@@ -29,9 +31,6 @@ const GroupQrScanner = dynamic(
 /** オフラインで押せない作成・参加に添える文の id（#62 O9 の D6） */
 const ONLINE_ONLY_HINT_ID = "groups-online-only-hint"
 
-/** 参加のシートで畳んである、招待コードの入力欄の id */
-const JOIN_CODE_FORM_ID = "group-join-code-form"
-
 export default function GroupsPage() {
   const { user, isLoading: authLoading } = useAuth()
   const { showError, showToast } = useToast()
@@ -41,12 +40,10 @@ export default function GroupsPage() {
   const [newGroupName, setNewGroupName] = useState("")
   const nameRule = useFieldRule("groupName")
   const [isCreating, setIsCreating] = useState(false)
+  /** まだ作れない理由（暗号化の準備か、待つこと）。作成のシートの中に出す（#438） */
+  const [notReady, setNotReady] = useState<IdentityNotReadyError | GroupCreationWaitError | null>(null)
   const [isJoinSheetOpen, setIsJoinSheetOpen] = useState(false)
-  const [inviteCode, setInviteCode] = useState("")
-  const [isCodeOpen, setIsCodeOpen] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
-  const [isJoining, setIsJoining] = useState(false)
-  const [joinError, setJoinError] = useState<string | null>(null)
 
   // ユーザーが所属するグループを取得（サーバーから）
   const { groups, isLoading: isGroupsLoading, refetch: refetchGroups } = useGroups()
@@ -61,17 +58,22 @@ export default function GroupsPage() {
     if (!nameRule.check(newGroupName.trim())) return
 
     setIsCreating(true)
+    setNotReady(null)
     try {
       // サーバーでグループを作成
       await createGroup(newGroupName.trim())
 
-      // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
-      // 以前はゲスト DB にも書いていたが、ログイン中はどこからも読まれないのでやめた
-      await refetchGroups()
+      // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）。
+      // できなくても作成は済んでいるので、失敗と知らせない（もう一度押すと、同じグループが 2 つできるため）
+      await Promise.resolve(refetchGroups()).catch(() => {})
 
       setNewGroupName("")
       setIsCreateSheetOpen(false)
     } catch (error) {
+      if (error instanceof IdentityNotReadyError || error instanceof GroupCreationWaitError) {
+        setNotReady(error)
+        return
+      }
       console.error("Failed to create group:", error)
       showError("グループを作成できませんでした")
     } finally {
@@ -79,43 +81,12 @@ export default function GroupsPage() {
     }
   }
 
-  const joinGroupMutation = trpc.identity.joinByInviteCode.useMutation()
-
-  const handleJoinGroup = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!user || !inviteCode.trim()) return
-
-    setIsJoining(true)
-    setJoinError(null)
-    try {
-      // サーバーでグループに参加
-      await joinGroupMutation.mutateAsync({
-        inviteCode: inviteCode.trim(),
-      })
-
-      // 最新のグループ一覧を取り直す（merge 済みなら同期して所属グループのキャッシュを更新する。#62 O7）
-      await refetchGroups()
-
-      setInviteCode("")
-      setIsJoinSheetOpen(false)
-    } catch (error) {
-      console.error("Failed to join group:", error)
-      if (error instanceof Error) {
-        // tRPCエラーメッセージを表示
-        setJoinError(error.message)
-      } else {
-        setJoinError("参加に失敗しました")
-      }
-    } finally {
-      setIsJoining(false)
-    }
+  const closeCreateSheet = () => {
+    setIsCreateSheetOpen(false)
+    setNotReady(null)
   }
 
-  const closeJoinSheet = () => {
-    setIsJoinSheetOpen(false)
-    setInviteCode("")
-    setJoinError(null)
-  }
+  const closeJoinSheet = () => setIsJoinSheetOpen(false)
 
   // 未ログイン時はログイン促進画面
   if (!authLoading && !user) {
@@ -129,8 +100,8 @@ export default function GroupsPage() {
     )
   }
 
-  // 参加の途中の同期で読み込み中になっても、開いているシートを作り直さない（カメラをまた開いてしまう。#300）
-  if (isLoading && !isJoinSheetOpen) {
+  // 作成・参加の途中の同期で読み込み中になっても、開いているシートを作り直さない（カメラをまた開いてしまう。#300）
+  if (isLoading && !isJoinSheetOpen && !isCreateSheetOpen) {
     return (
       <AppLayout showBottomNav={false}>
         <Header title="グループ管理" showBackButton backHref="/settings" />
@@ -165,7 +136,6 @@ export default function GroupsPage() {
               className="flex-1"
               onClick={() => {
                 setIsScanning(false)
-                setIsCodeOpen(false)
                 setIsJoinSheetOpen(true)
               }}
               disabled={onlineOnly.disabled}
@@ -200,7 +170,7 @@ export default function GroupsPage() {
       {/* グループ作成シート */}
       <BottomSheet
         isOpen={isCreateSheetOpen}
-        onClose={() => setIsCreateSheetOpen(false)}
+        onClose={closeCreateSheet}
         title="グループを作成"
       >
         <form onSubmit={handleCreateGroup} className="space-y-6">
@@ -211,6 +181,7 @@ export default function GroupsPage() {
             maxLength={TEXT_LIMITS.groupName}
             onChange={(e) => {
               setNewGroupName(e.target.value)
+              setNotReady(null)
               nameRule.clear()
             }}
             error={nameRule.error ?? undefined}
@@ -227,6 +198,21 @@ export default function GroupsPage() {
             {isCreating ? "作成中..." : "作成"}
           </Button>
         </form>
+        {/* 準備の部品のボタンと入力で作成が送られないように、form の外に置く */}
+        {notReady && user && (
+          <div className="mt-6 space-y-4" data-testid="group-create-not-ready">
+            <p className="text-sm text-red-600" role="alert">
+              {notReady.message}
+            </p>
+            {notReady instanceof IdentityNotReadyError && (
+              <GroupEncryptionSetup
+                userId={user.id}
+                disabled={onlineOnly.disabled}
+                onPrepared={() => setNotReady(null)}
+              />
+            )}
+          </div>
+        )}
       </BottomSheet>
 
       {/* グループ参加シート */}
@@ -252,7 +238,7 @@ export default function GroupsPage() {
           <>
             <Button
               className="w-full"
-              disabled={isJoining || onlineOnly.disabled}
+              disabled={onlineOnly.disabled}
               onClick={() => setIsScanning(true)}
               data-testid="group-qr-scan-button"
             >
@@ -262,57 +248,6 @@ export default function GroupsPage() {
             <p className="mt-2 text-sm text-gray-500">
               招待する人のグループの画面に出した QR コードを読み取ります。メールで招待されたときは、「グループ管理」の画面に届いた招待から参加できます
             </p>
-            {/* コードで入れるのは、暗号化していないグループだけ（#300）。コードの仕組みごと消すのは #438 */}
-            <div className="mt-6 border-t border-gray-200 pt-2">
-              <button
-                type="button"
-                className="flex min-h-11 w-full items-center justify-between text-sm font-medium text-gray-700"
-                aria-expanded={isCodeOpen}
-                aria-controls={isCodeOpen ? JOIN_CODE_FORM_ID : undefined}
-                disabled={isJoining}
-                onClick={() => setIsCodeOpen((open) => !open)}
-                data-testid="group-join-code-toggle"
-              >
-                招待コードをお持ちの方
-                <ChevronRight
-                  className={cn("h-5 w-5 text-gray-400 transition-transform", isCodeOpen && "rotate-90")}
-                  aria-hidden="true"
-                />
-              </button>
-              {/* hidden で隠すと、シートの Tab の閉じ込めが見えない欄を端とみなすので、畳んでいる間は描かない */}
-              {isCodeOpen && (
-                <form id={JOIN_CODE_FORM_ID} onSubmit={handleJoinGroup} className="mt-2 space-y-6">
-                  <div>
-                    <Input
-                      label="招待コード"
-                      name="inviteCode"
-                      value={inviteCode}
-                      onChange={(e) => {
-                        setInviteCode(e.target.value.toUpperCase())
-                        setJoinError(null)
-                      }}
-                      placeholder="例: ABCD2345"
-                      maxLength={8}
-                      data-testid="group-join-code-input"
-                    />
-                    <p className="mt-2 text-sm text-gray-500">
-                      グループの管理者から共有されたコード（8文字）を入力してください
-                    </p>
-                    {joinError && (
-                      <p className="mt-2 text-sm text-red-600" data-testid="group-join-error">{joinError}</p>
-                    )}
-                  </div>
-                  <Button
-                    type="submit"
-                    className="w-full"
-                    disabled={inviteCode.trim().length < 6 || isJoining || onlineOnly.disabled}
-                    data-testid="group-join-submit"
-                  >
-                    {isJoining ? "参加中..." : "参加"}
-                  </Button>
-                </form>
-              )}
-            </div>
           </>
         )}
       </BottomSheet>

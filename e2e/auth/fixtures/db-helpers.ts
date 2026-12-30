@@ -52,15 +52,11 @@ export async function cleanupGroups(): Promise<void> {
   }
 }
 
-/** グループを作成（オーナー付き） */
+/** 前からある平文のグループを、DB に直接作る（オーナー付き）。画面や API からは、もう作れない（#438） */
 export async function seedGroup(data: {
   groupId: string
   groupName: string
   ownerUserId: string
-  inviteCode: string
-  inviteEnabled?: boolean
-  /** ISO 文字列。省略時は DB の既定値（7 日後） */
-  inviteCodeExpiresAt?: string
 }): Promise<void> {
   const res = await fetch(SEED_API_URL, {
     method: "POST",

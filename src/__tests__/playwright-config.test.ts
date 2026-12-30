@@ -53,14 +53,15 @@ describe("playwright.config.ts のポート (#142)", () => {
     expect(main.command).toContain("BETTER_AUTH_URL=http://localhost:43123 ")
   })
 
-  it("グループの暗号化（#300）は、E2E_GROUP_E2EE のときだけ、スイッチを on にした別のサーバーで流す", async () => {
+  it("グループの暗号化（#300）は、E2E_GROUP_E2EE のときだけ、外部のエージェントを on にした別のサーバーで流す", async () => {
     const config = await loadConfig({ E2E_GROUP_E2EE: "true", E2E_GROUP_E2EE_PORT: "43125" })
     expect(config.projects.find((p) => p.name === "group-e2ee")?.use?.baseURL).toBe("http://localhost:43125")
     const [group, main] = config.webServer
     expect(group.url).toBe("http://localhost:43125")
-    expect(group.command).toContain("BETTER_AUTH_URL=http://localhost:43125 E2EE_GROUP_ENCRYPTION=on ")
+    expect(group.command).toContain("BETTER_AUTH_URL=http://localhost:43125 ")
     expect(group.command).toContain("-p 43125")
-    expect(main.command).not.toContain("E2EE_GROUP_ENCRYPTION")
+    // グループの暗号化のスイッチは、サーバーがもう読まない（#438）
+    for (const { command } of [group, main]) expect(command).not.toContain("E2EE_GROUP_ENCRYPTION")
     // 外部のエージェント（#304）も、このサーバーだけで on にする
     expect(group.command).toContain(" MCP_SERVER=on ")
     expect(main.command).not.toContain("MCP_SERVER")

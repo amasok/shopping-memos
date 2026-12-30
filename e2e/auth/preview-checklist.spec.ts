@@ -1,7 +1,7 @@
-import type { Browser, BrowserContext, Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
 import { test, expect } from "./fixtures/test"
-import { seedGroup, seedItems, getUser, skipDataMerge, testUUID } from "./fixtures/db-helpers"
-import { USER_A_EMAIL, loginAndSaveState } from "./fixtures/auth-helpers"
+import { seedItems, getUser, skipDataMerge, testUUID } from "./fixtures/db-helpers"
+import { USER_A_EMAIL } from "./fixtures/auth-helpers"
 
 /**
  * Preview で手で確かめていた項目の自動化（ログイン中のサーバーモード）
@@ -9,18 +9,14 @@ import { USER_A_EMAIL, loginAndSaveState } from "./fixtures/auth-helpers"
  *  3  ログイン中も「追加して続ける」で入力が消えない
  *  4  リストを作り、チェックして「買い物終了」で履歴に残る
  *  5  履歴の「元に戻す」と「削除」
- *  7  画面から作ったグループの招待コードは 8 文字で、有効期限が出る
- *  8  別のアカウントがコードで参加でき、でたらめなコード・停止中・期限切れは同じ汎用のエラーになる
  *
- * グループのリストの項目（9）は、暗号化したグループで確かめる（e2e/group-e2ee/group-shared-list.spec.ts）
+ * グループの項目は、e2e/group-e2ee/ で確かめる（リストは group-shared-list.spec.ts）
  *
- * ほかのテストのデータと混ざらないよう、名前は毎回ユニークにし、参加する側のアカウントも毎回新しく作る
- * （招待コードの試行は 1 ユーザー 1 時間に 10 回までなので、固定の B は使わない）
+ * ほかのテストのデータと混ざらないよう、名前は毎回ユニークにする
  */
 
 const suffix = Date.now().toString(36)
 const name = (label: string) => `${label}-${suffix}`
-const INVITE_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/
 
 let userA: { id: string }
 
@@ -30,18 +26,6 @@ async function openPersonal(page: Page, userId: string) {
   await skipDataMerge(page, userId)
   await page.evaluate(() => localStorage.setItem("selectedGroupId", "undefined"))
   await page.goto("/")
-}
-
-/** 新しいアカウントでログインしたコンテキストを作る（招待コードの参加用） */
-async function newLoggedInContext(browser: Browser, label: string): Promise<{ context: BrowserContext; page: Page; userId: string }> {
-  const storagePath = `e2e/.auth/checklist-${label}-${suffix}.json`
-  const setup = await browser.newContext()
-  const setupPage = await setup.newPage()
-  const userId = await loginAndSaveState(setupPage, `checklist-${label}-${suffix}@e2e-test.local`, storagePath)
-  await setup.close()
-  const context = await browser.newContext({ storageState: storagePath })
-  const page = await context.newPage()
-  return { context, page, userId }
 }
 
 /** 名前を指定して、既存のアイテムを選んでリストを作り、リスト詳細（/lists/detail?id=）に遷移する */
@@ -151,82 +135,5 @@ test.describe("Preview 確認項目（ログイン中）", () => {
     await page.getByTestId("history-delete-confirm").click()
 
     await expect(page.getByTestId(`history-item-${listId}`)).toHaveCount(0)
-  })
-
-  /** グループ（画面から作る）。#7・#8 で共有する */
-  const group: { name: string; code: string } = { name: name("確認グループ"), code: "" }
-
-  test("#7: 画面から作ったグループの招待コードは 8 文字で、有効期限が表示される", async ({ page }) => {
-    await page.goto("/")
-    await skipDataMerge(page, userA.id)
-    await page.goto("/groups")
-    await page.getByTestId("group-create-button").click()
-    await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
-    await page.getByTestId("group-create-name-input").fill(group.name)
-    await page.getByTestId("group-create-submit").click()
-    await page.getByTestId("bottom-sheet").waitFor({ state: "hidden" })
-
-    await page.getByTestId("groups-list").locator("li").filter({ hasText: group.name }).locator("a").click()
-    await expect(page).toHaveURL(/\/groups\/[0-9a-f-]{36}/)
-
-    const code = ((await page.getByTestId("group-invite-code").textContent()) ?? "").trim()
-    expect(code).toMatch(INVITE_CODE)
-    group.code = code
-    await expect(page.getByTestId("group-invite-expiry")).toBeVisible()
-    await expect(page.getByTestId("group-invite-expired")).toHaveCount(0)
-  })
-
-  test("#8: 別のアカウントがコードで参加でき、でたらめなコード・停止中・期限切れは同じ汎用のエラーになる", async ({ browser }) => {
-    expect(group.code).toMatch(INVITE_CODE)
-    const joiner = await newLoggedInContext(browser, "joiner")
-    try {
-      const { page, userId } = joiner
-      await page.goto("/")
-      await skipDataMerge(page, userId)
-      await page.goto("/groups")
-
-      const join = async (code: string) => {
-        await page.getByTestId("group-join-code-input").fill(code)
-        await page.getByTestId("group-join-submit").click()
-      }
-      const openSheet = async () => {
-        await page.getByTestId("group-join-button").click()
-        await page.getByTestId("bottom-sheet").waitFor({ state: "visible" })
-        await page.getByTestId("group-join-code-toggle").click()
-      }
-
-      // 停止中・期限切れのグループ（A が作ったもの）
-      const disabledCode = testUUID().replace(/-/g, "").slice(0, 8).toUpperCase()
-      const expiredCode = testUUID().replace(/-/g, "").slice(0, 8).toUpperCase()
-      await seedGroup({ groupId: testUUID(), groupName: name("停止中"), ownerUserId: userA.id, inviteCode: disabledCode, inviteEnabled: false })
-      await seedGroup({
-        groupId: testUUID(),
-        groupName: name("期限切れ"),
-        ownerUserId: userA.id,
-        inviteCode: expiredCode,
-        inviteCodeExpiresAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-      })
-
-      // でたらめ・停止中・期限切れは、どれも同じ汎用のエラー（コードの存在や状態が分からない）
-      await expect(page.getByTestId("group-join-button")).toBeVisible({ timeout: 15000 })
-      await openSheet()
-      const messages: string[] = []
-      for (const code of ["ZZZZ2345", disabledCode, expiredCode]) {
-        await join(code)
-        await expect(page.getByTestId("group-join-error")).toBeVisible({ timeout: 10000 })
-        messages.push(((await page.getByTestId("group-join-error").textContent()) ?? "").trim())
-        await page.getByTestId("group-join-code-input").fill("")
-      }
-      expect(messages[0]).toContain("無効")
-      expect(messages[1]).toBe(messages[0])
-      expect(messages[2]).toBe(messages[0])
-
-      // 正しいコードで参加できる
-      await join(group.code)
-      await page.getByTestId("bottom-sheet").waitFor({ state: "hidden", timeout: 15000 })
-      await expect(page.getByTestId("groups-list")).toContainText(group.name)
-    } finally {
-      await joiner.context.close()
-    }
   })
 })

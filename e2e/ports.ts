@@ -1,7 +1,7 @@
 /**
  * E2E で使うポート（#142）。worktree を並行して使うときに、ほかの worktree のサーバーに当たらないよう、
  * 環境変数で変えられるようにする。既定は従来どおり 3000（通常）と 3100（offline・本番ビルド）、
- * 3200（group-e2ee。グループの暗号化のスイッチを on にしたサーバー。#300）。
+ * 3200（group-e2ee。グループのテスト用に、外部のエージェントのスイッチを on にしたサーバー。#300・#304）。
  * scripts/e2e-local.sh は空いているポートを選んで渡す
  */
 function portFromEnv(name: string, fallback: number): number {

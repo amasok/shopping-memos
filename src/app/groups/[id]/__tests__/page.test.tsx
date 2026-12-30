@@ -14,17 +14,12 @@ const h = vi.hoisted(() => ({
   syncNow: vi.fn(async () => {}),
   updateGroup: vi.fn(),
   sealName: vi.fn(async (name: string) => name),
-  regenerateInviteCode: vi.fn(),
-  setInviteEnabled: vi.fn(),
   deleteGroup: vi.fn(),
   removeMember: vi.fn(),
   // 本物の useGroup（tRPC のクエリ）と同じく、描画のたびに同じオブジェクトを返す
   group: {
     id: "g1",
     name: "家族",
-    inviteCode: "ABCDEF",
-    inviteEnabled: true,
-    inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
   },
 }))
 
@@ -69,8 +64,6 @@ vi.mock("@/infrastructure/trpc/client", () => {
   trpc: {
     identity: {
       updateGroup: mutation(h.updateGroup),
-      regenerateInviteCode: mutation(h.regenerateInviteCode),
-      setInviteEnabled: mutation(h.setInviteEnabled),
       deleteGroup: mutation(h.deleteGroup),
       removeMember: mutation(h.removeMember),
     },
@@ -96,7 +89,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   h.userId = "owner-1"
   for (const fn of [h.push, h.refetch, h.syncGroups]) fn.mockReset()
-  for (const fn of [h.updateGroup, h.regenerateInviteCode, h.setInviteEnabled, h.deleteGroup, h.removeMember]) {
+  for (const fn of [h.updateGroup, h.deleteGroup, h.removeMember]) {
     fn.mockReset().mockImplementation(fail)
   }
 })
@@ -128,23 +121,6 @@ describe("グループの詳細の書き込みの失敗（#259）", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(new GroupKeyWaitingError().message)
     expect(screen.getByTestId("group-name-input")).toHaveValue("実家")
     expect(h.updateGroup).not.toHaveBeenCalled()
-  })
-
-  it("招待コードの再発行に失敗すると知らせが出る", async () => {
-    renderPage()
-    fireEvent.click(screen.getByTestId("group-invite-regenerate"))
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("招待コードを再発行できませんでした。もう一度お試しください")
-    await waitFor(() => expect(screen.getByTestId("group-invite-regenerate")).not.toBeDisabled())
-  })
-
-  it("招待の受け付けの切り替えに失敗すると知らせが出る", async () => {
-    renderPage()
-    fireEvent.click(screen.getByTestId("group-invite-toggle"))
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("招待の設定を変更できませんでした。もう一度お試しください")
-    expect(h.setInviteEnabled).toHaveBeenCalledWith({ groupId: "g1", enabled: false })
-    expect(screen.getByTestId("group-invite-toggle")).toHaveAttribute("aria-checked", "true")
   })
 
   it("メンバーの削除に失敗すると確認は開いたまま", async () => {
@@ -279,7 +255,7 @@ describe("暗号化したグループの操作（#300 の 2.5）", () => {
   })
 })
 
-describe("グループの詳細のヘッダーと招待コード（#295）", () => {
+describe("グループの詳細のヘッダー（#295）", () => {
   it("グループの詳細のヘッダーも下の画面の形にそろう", () => {
     const { container } = renderPage()
     const header = container.querySelector("header")!
@@ -296,11 +272,6 @@ describe("グループの詳細のヘッダーと招待コード（#295）", () 
     fireEvent.click(screen.getByTestId("group-name"))
     expect(screen.getByTestId("group-name-input")).toHaveValue("家族")
   })
-
-  it("招待コードは選べる", () => {
-    renderPage()
-    expect(screen.getByTestId("group-invite-code")).toHaveClass("selectable")
-  })
 })
 
 describe("オフラインのときのグループの詳細の操作（#62 O9 の D6）", () => {
@@ -314,14 +285,14 @@ describe("オフラインのときのグループの詳細の操作（#62 O9 の
     onlineOnly.disabled = false
   })
 
-  it("開いたあとにオフラインになると、名前の変更・メンバーの削除・削除・招待の切り替え・再発行が押せない", () => {
+  it("開いたあとにオフラインになると、名前の変更・メンバーの削除・グループの削除が押せない", () => {
     const { rerender } = renderPage()
     expect(screen.getByTestId("group-name")).not.toBeDisabled()
     onlineOnly.disabled = true
     rerender(ui())
     const hint = screen.getByTestId("online-only-hint")
     expect(hint).toHaveTextContent("オンラインのときに使えます")
-    for (const id of ["group-name", "group-member-remove", "group-invite-toggle", "group-invite-regenerate"]) {
+    for (const id of ["group-name", "group-member-remove"]) {
       expect(screen.getByTestId(id)).toBeDisabled()
       expect(screen.getByTestId(id)).toHaveAttribute("aria-describedby", hint.id)
     }

@@ -7,10 +7,7 @@ const h = vi.hoisted(() => ({ removeMember: vi.fn(), members: [] as unknown[] })
 const member = (userId: string, name: string, role = "member") => ({
   id: `m-${userId}`, groupId: "g1", userId, role, user: { id: userId, name, email: `${userId}@example.com` },
 })
-const group = {
-  id: "g1", name: "家族", inviteCode: "ABCDEFGH", inviteEnabled: true,
-  inviteCodeExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-}
+const group = { id: "g1", name: "家族" }
 
 vi.mock("@/hooks/useOnlineOnly", () => ({ useOnlineOnly: () => ({ disabled: false, hint: null }) }))
 vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
@@ -29,7 +26,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
   return {
     trpc: {
       identity: {
-        updateGroup: mutation, regenerateInviteCode: mutation, setInviteEnabled: mutation, deleteGroup: mutation,
+        updateGroup: mutation, deleteGroup: mutation,
         removeMember: { useMutation: () => ({ mutateAsync: h.removeMember }) },
       },
     },

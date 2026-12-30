@@ -41,8 +41,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push の完了・取り消し（実 DB・攻
     const { db, schema } = ctx
     await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
-      { id: group, name: "g", inviteCode: group.slice(0, 8).toUpperCase() },
-      { id: otherGroup, name: "o", inviteCode: otherGroup.slice(0, 8).toUpperCase() },
+      { id: group, name: "g" },
+      { id: otherGroup, name: "o" },
     ])
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner },

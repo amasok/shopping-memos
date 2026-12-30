@@ -77,8 +77,8 @@ export default defineConfig({
         },
         ]
       : []),
-    // グループの暗号化（#300）。スイッチ（E2EE_GROUP_ENCRYPTION）を on にした別のサーバーで流す（ほかのテストは off のまま）。
-    // 外部のエージェント（#304。MCP_SERVER）も、同じサーバーで on にする。
+    // グループの暗号化（#300）。グループの商品を外部のエージェントに使わせるテストがあるので、
+    // スイッチ（#304。MCP_SERVER）を on にした別のサーバーで流す（ほかのテストは off のまま）。
     // 本番ビルドが必要で、E2E_GROUP_E2EE=true のときだけ有効
     ...(process.env.E2E_GROUP_E2EE
       ? [
@@ -104,7 +104,7 @@ export default defineConfig({
     ...(process.env.E2E_GROUP_E2EE
       ? [
           {
-            command: `BETTER_AUTH_URL=${E2E_GROUP_E2EE_ORIGIN} E2EE_GROUP_ENCRYPTION=on MCP_SERVER=on E2E_TEST=true npx next start -p ${E2E_GROUP_E2EE_PORT}`,
+            command: `BETTER_AUTH_URL=${E2E_GROUP_E2EE_ORIGIN} MCP_SERVER=on E2E_TEST=true npx next start -p ${E2E_GROUP_E2EE_PORT}`,
             url: E2E_GROUP_E2EE_ORIGIN,
             reuseExistingServer,
             timeout: 120 * 1000,

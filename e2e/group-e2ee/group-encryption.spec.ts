@@ -4,7 +4,6 @@ import { createGroup, inviteByEmail, newcomer, openApp, openItems, prepareIfAske
 
 /**
  * グループのデータの暗号化（#300）を、2 人の端末の画面から確かめる。
- * スイッチ（E2EE_GROUP_ENCRYPTION）を on にしたサーバーで動く（playwright.config.ts の group-e2ee）。
  * 利用者は実行ごとに新しく作るので、ほかのテストのデータに触らない
  */
 
@@ -26,8 +25,8 @@ test.describe("グループのデータの暗号化", () => {
     await expect(owner.page.getByText("招待の前の卵")).toBeVisible()
 
     await inviteByEmail(owner, groupId, guest.email)
-    // 暗号化したグループでは、8 文字のコードは出ない
-    await expect(owner.page.getByTestId("group-invite-code")).toHaveCount(0)
+    // 8 文字のコードの入り口はない
+    await expect(owner.page.getByText("招待コード")).toHaveCount(0)
 
     await guest.page.goto("/groups")
     await requestJoin(guest)
@@ -55,12 +54,7 @@ test.describe("グループのデータの暗号化", () => {
     const owner = await newcomer(browser, "見本 太郎")
     const member = await newcomer(browser, "見本 花子")
     const groupId = testUUID()
-    await seedGroup({
-      groupId,
-      groupName: "前からの家族",
-      ownerUserId: owner.userId,
-      inviteCode: groupId.replaceAll("-", "").slice(0, 8).toUpperCase(),
-    })
+    await seedGroup({ groupId, groupName: "前からの家族", ownerUserId: owner.userId })
     await addGroupMember({ groupId, userId: member.userId })
     await seedItems({ userId: owner.userId, groupId, items: [{ id: testUUID(), name: "平文の頃の牛乳" }] })
 
@@ -93,7 +87,7 @@ test.describe("グループのデータの暗号化", () => {
       await expect(person.page.getByTestId("group-name")).toContainText("前からの家族")
       await expect(person.page.getByTestId("group-readiness")).toHaveCount(0)
       await expect(person.page.getByTestId("group-key-waiting")).toHaveCount(0)
-      await expect(person.page.getByTestId("group-invite-code")).toHaveCount(0)
+      await expect(person.page.getByText("招待コード")).toHaveCount(0)
     }
   })
 })

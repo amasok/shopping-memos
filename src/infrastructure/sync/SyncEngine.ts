@@ -57,8 +57,6 @@ import { hasPersonalPlaintext, sealGroupRows, sealLocalRows, sealQueue, toStored
 export interface GroupCacheRow {
   id: string
   name: string
-  inviteCode?: string | null
-  inviteEnabled?: boolean | null
   createdAt: Date | string
   updatedAt: Date | string
   memberCount?: number | null
@@ -806,8 +804,6 @@ export class SyncEngine {
           id: r.id,
           name: r.name,
           ownerId: "",
-          inviteCode: r.inviteCode ?? undefined,
-          inviteEnabled: r.inviteEnabled ?? undefined,
           createdAt: new Date(r.createdAt),
           updatedAt: new Date(r.updatedAt),
           memberCount: r.memberCount ?? 0,

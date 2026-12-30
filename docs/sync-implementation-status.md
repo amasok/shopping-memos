@@ -95,7 +95,7 @@
 |------|---------|---------|------|
 | グループ一覧取得 | ➖ | ✅ | `useGroups()` - ログイン時のみ |
 | グループ作成 | ➖ | ✅ | `identity.createGroup` - ログイン時のみ |
-| グループ参加 | ➖ | ✅ | `identity.joinByInviteCode` - ログイン時のみ |
+| グループ参加 | ➖ | ✅ | `groupInvites.requestJoin`（メール）・`groupInvites.joinByQr`（QR コード） - ログイン時のみ |
 
 ---
 
@@ -105,7 +105,7 @@
 |------|---------|---------|------|
 | グループ詳細取得 | ➖ | ✅ | `useGroup()` - ログイン時のみ |
 | グループ名更新 | ➖ | ✅ | `identity.updateGroup` - ログイン時のみ |
-| 招待コード再生成 | ➖ | ✅ | `identity.regenerateInviteCode` - ログイン時のみ |
+| 招待 | ➖ | ✅ | `groupInvites.inviteByEmail`（メール）・`groupInvites.createQr`（QR コード） - ログイン時のみ |
 | メンバー削除 | ➖ | ✅ | `identity.removeMember` - ログイン時のみ |
 | グループ削除 | ➖ | ✅ | `identity.deleteGroup` - ログイン時のみ |
 | グループ退出 | ➖ | ✅ | `identity.removeMember` - ログイン時のみ |

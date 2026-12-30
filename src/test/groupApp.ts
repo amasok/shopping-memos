@@ -22,8 +22,11 @@ type GroupWorkApi = Omit<GroupRotationApi & GroupMigrationApi, "getState">
 /** 本物のルーターにつないだ、アプリを開いた端末（#300 の実 DB のテスト） */
 export function createGroupApps(callerOf: (userId: string) => Caller) {
   const opened: { engine: SyncEngine; local: ShoppingMemosDB }[] = []
+  // サーバーが切り替えの開始を許すか。平文のまま同期した端末を用意するときに false にする
+  const server = { startAllowed: true }
 
   return {
+    server,
     /** 端末を開いて 1 回同期する。api で、グループの鍵の API の一部を差し替えられる */
     async open(device: TestDevice, { api: over = {} }: { api?: Partial<GroupWorkApi> } = {}) {
       const { userId } = device
@@ -39,7 +42,10 @@ export function createGroupApps(callerOf: (userId: string) => Caller) {
       const api = {
         listMyWraps: vi.fn(() => groupKeys.listMyWraps()),
         saveSelfWrap: vi.fn((input: Parameters<typeof groupKeys.saveSelfWrap>[0]) => groupKeys.saveSelfWrap(input)),
-        getState: vi.fn((input: { groupId: string }) => groupKeys.getState(input)),
+        getState: vi.fn(async (input: { groupId: string }) => {
+          const state = await groupKeys.getState(input)
+          return { ...state, startAllowed: state.startAllowed && server.startAllowed }
+        }),
         start: vi.fn<GroupWorkApi["start"]>((input) => groupKeys.start(input)),
         rotate: vi.fn<GroupWorkApi["rotate"]>((input) => groupKeys.rotate(input)),
         pendingRows: vi.fn<GroupWorkApi["pendingRows"]>((input) => groupKeys.pendingRows(input)),
