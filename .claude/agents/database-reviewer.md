@@ -189,7 +189,7 @@ users
 
 groups
 ├── groupMembers (1:N) - メンバー（role: owner / member）
-├── inviteLinks (1:N) - 招待リンク（7日有効・1回限り）
+├── groupEmailInvites / groupQrInvites (1:N) - 招待（メール 7 日・QR コード 10 分）
 └── items / tags / shoppingLists (1:N) - 共有データ（groupId、null なら個人データ）
 
 items ── itemTags ── tags (N:M)

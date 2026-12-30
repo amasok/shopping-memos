@@ -14,12 +14,12 @@
 
 触るファイル: `src/shared/schemas/group.ts`、`routers/identity.ts`・`groupKeys.ts`、`EncryptedGroupService.ts`・`GroupKeyService.ts`・`DrizzleGroupRepository.ts`・`GroupRepository.ts`・`Group.ts`・`InviteCode.ts`・`accountDeletionExecution.ts`、`schema.ts`・`migrations/`、`switches.ts`・`policies.ts`・`error-format.ts`、`useCreateGroup.ts`・`useGroups.ts`、`src/app/groups/`、`PlainInviteSection.tsx`、`SyncEngine.ts`・`src/lib/db/index.ts`（招待の項目）、`route.e2e.ts`、`.env.example`・`playwright.config.ts`・`scripts/e2e-local.sh`・`ci.yml`（スイッチ）、`src/test/e2eeDb.ts`・`playwright-config.test.ts` と、`git grep -lE "inviteCode|invite_code"` で出るテスト
 
-- [ ] 2.1 `schema.ts` から招待の列 3 つと表 2 つを外し、migration は `invite_code` の `DROP NOT NULL` だけにする（design.md の D3）。当てた DB で、前の版の insert と A の insert がどちらも通ることを確かめる
-- [ ] 2.2 サーバー: 作成に鍵を必須にし、スイッチを読まない（「作ったグループは最初から暗号化されている」「鍵の付いていない作成は断られる」、account-deletion「実行と重なって作ったグループが、だれも入れないまま残らない」）。`joinByInviteCode` は DB を見ずに今の文で断り、ほかのコードの処理と回数の制限を消す（「古いアプリからコードを送っても参加できない」、rate-limit「同じ /64 の IPv6 アドレスは同じ回数として数える」）。退会から `invite_links` を外す
-- [ ] 2.3 `useCreateGroup` と作成のシート（「準備がまだの人は作成のシートで準備してから作れる」「個人のデータの移行がまだなら待ってもらう」「準備がまだの人は参加の前に準備を求められる」、ui-feedback「グループの作成に失敗するとシートは開いたまま」）。応答が届かなかったときに、同じグループを 2 つ作らないことも確かめる
-- [ ] 2.4 コードの画面を消す（「8 文字のコードの入り口はない」、sync「オフラインではグループの詳細のメンバーと招待の操作が押せない」、ui-feedback「グループへの参加の失敗はシートの中に出す」）。app-shell の「招待コードは選べる」のテストを消す
-- [ ] 2.5 E2E: コードの spec を消し、準備がまだの人がシートで準備して作る spec を 1 本足す。E2E 用の入り口から、招待の項目を外す
-- [ ] 2.6 文書: `rollback.md` の先頭の表のグループの行（切れないスイッチを案内しない）と 1.7（A の行・スイッチがなくなること・A は revert しないこと）、`encryption-keys.md` の状態の表と 9（スイッチの節を、変数を B の後まで残すことだけにする）、`docs/PRD.md`・`docs/LEARNING_GUIDE.md`・`docs/sync-implementation-status.md`・`docs/features/offline-support.md`・`.claude/agents/database-reviewer.md` と、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` のコードの説明
+- [x] 2.1 `schema.ts` から招待の列 3 つと表 2 つを外し、migration は `invite_code` の `DROP NOT NULL` だけにする（design.md の D3）。当てた DB で、前の版の insert と A の insert がどちらも通ることを確かめる
+- [x] 2.2 サーバー: 作成に鍵を必須にし、スイッチを読まない（「作ったグループは最初から暗号化されている」「鍵の付いていない作成は断られる」、account-deletion「実行と重なって作ったグループが、だれも入れないまま残らない」）。`joinByInviteCode` は DB を見ずに今の文で断り、ほかのコードの処理と回数の制限を消す（「古いアプリからコードを送っても参加できない」、rate-limit「同じ /64 の IPv6 アドレスは同じ回数として数える」）。退会から `invite_links` を外す
+- [x] 2.3 `useCreateGroup` と作成のシート（「準備がまだの人は作成のシートで準備してから作れる」「個人のデータの移行がまだなら待ってもらう」「準備がまだの人は参加の前に準備を求められる」、ui-feedback「グループの作成に失敗するとシートは開いたまま」）。応答が届かなかったときに、同じグループを 2 つ作らないことも確かめる
+- [x] 2.4 コードの画面を消す（「8 文字のコードの入り口はない」、sync「オフラインではグループの詳細のメンバーと招待の操作が押せない」、ui-feedback「グループへの参加の失敗はシートの中に出す」）。app-shell の「招待コードは選べる」のテストを消す
+- [x] 2.5 E2E: コードの spec を消し、準備がまだの人がシートで準備して作る spec を 1 本足す。E2E 用の入り口から、招待の項目を外す
+- [x] 2.6 文書: `rollback.md` の先頭の表のグループの行（切れないスイッチを案内しない）と 1.7（A の行・スイッチがなくなること・A は revert しないこと）、`encryption-keys.md` の状態の表と 9（スイッチの節を、変数を B の後まで残すことだけにする）、`docs/PRD.md`・`docs/LEARNING_GUIDE.md`・`docs/sync-implementation-status.md`・`docs/features/offline-support.md`・`.claude/agents/database-reviewer.md` と、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` のコードの説明
 - [ ] 2.7 lint・build・関係するテスト。レビューに、段階の順・消しすぎ・セキュリティの観点を入れる
 - [ ] 2.8 出す前に、本番と develop の DB で `invite_links.used_by` の行が 0 なのを確かめる → Preview で、作成・メールと QR の招待・参加・退会を確かめる → リリース（ユーザーの確認の後にタグ。`docs/operations/release.md`）→ 本番の `/api/version` の `buildTime` を Issue に控える
 

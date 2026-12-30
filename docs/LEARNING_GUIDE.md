@@ -208,7 +208,7 @@ SQL風のクエリビルダー。Prismaより軽量でSQL寄り。
 
 **主要テーブル**:
 ```
-Identity:  users, accounts, sessions, groups, group_members, invite_links
+Identity:  users, accounts, sessions, groups, group_members
 Catalog:   items, tags, item_tags
 Shopping:  shopping_lists, list_items
 Sync:      sync_operations
