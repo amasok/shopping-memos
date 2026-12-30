@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { register } from "@/instrumentation"
 import {
-  canStartGroupEncryption,
   canStartPersonalEncryption,
   dormantPurgeConfig,
   findUnknownSwitches,
@@ -36,26 +35,23 @@ describe("E2EE_START_ENCRYPTION（#388）", () => {
   })
 })
 
-describe.each([
-  ["E2EE_GROUP_ENCRYPTION", canStartGroupEncryption],
-  ["MCP_SERVER", isMcpServerOn],
-])("%s（#388・#304）", (name, isOn) => {
-  it("on と完全に一致するときだけ始める", () => {
-    const env = { [name]: "on" }
-    expect(isOn(env)).toBe(true)
+describe("MCP_SERVER（#304）", () => {
+  it("on と完全に一致するときだけ開く", () => {
+    const env = { MCP_SERVER: "on" }
+    expect(isMcpServerOn(env)).toBe(true)
     expect(findUnknownSwitches(env)).toEqual([])
   })
 
-  it.each([undefined, "", " ", "off", "OFF", "off "])("%j なら始めず、知らせない", (value) => {
-    const env = { [name]: value }
-    expect(isOn(env)).toBe(false)
+  it.each([undefined, "", " ", "off", "OFF", "off "])("%j なら開かず、知らせない", (value) => {
+    const env = { MCP_SERVER: value }
+    expect(isMcpServerOn(env)).toBe(false)
     expect(findUnknownSwitches(env)).toEqual([])
   })
 
-  it.each(["ON", " on ", "on\n", "true", "1", "false"])("%j でも始めず、名前を知らせる", (value) => {
-    const env = { [name]: value }
-    expect(isOn(env)).toBe(false)
-    expect(findUnknownSwitches(env)).toEqual([name])
+  it.each(["ON", " on ", "on\n", "true", "1", "false"])("%j でも開かず、名前を知らせる", (value) => {
+    const env = { MCP_SERVER: value }
+    expect(isMcpServerOn(env)).toBe(false)
+    expect(findUnknownSwitches(env)).toEqual(["MCP_SERVER"])
   })
 })
 
@@ -126,17 +122,17 @@ describe("起動時の知らせ（#388）", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     warnUnknownSwitchesAtStartup({
       E2EE_START_ENCRYPTION: "pasted-secret-1",
-      E2EE_GROUP_ENCRYPTION: "pasted-secret-2",
+      MCP_SERVER: "pasted-secret-2",
       MIN_CLIENT_RELEASE: "pasted-secret-3",
     })
     expect(warn.mock.calls).toEqual([
-      ["[env] スイッチの値が正しくありません: E2EE_START_ENCRYPTION, E2EE_GROUP_ENCRYPTION, MIN_CLIENT_RELEASE"],
+      ["[env] スイッチの値が正しくありません: E2EE_START_ENCRYPTION, MCP_SERVER, MIN_CLIENT_RELEASE"],
     ])
   })
 
   it("正しい値なら何も出さない", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    warnUnknownSwitchesAtStartup({ E2EE_START_ENCRYPTION: "off", E2EE_GROUP_ENCRYPTION: "on" })
+    warnUnknownSwitchesAtStartup({ E2EE_START_ENCRYPTION: "off", MCP_SERVER: "on" })
     expect(warn).not.toHaveBeenCalled()
   })
 

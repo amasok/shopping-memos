@@ -42,11 +42,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの作成・名前の�
     apps = createGroupApps((userId) => routers.createCaller({ userId }))
   })
   beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
     resetRateLimiters()
   })
   afterEach(async () => {
-    vi.unstubAllEnvs()
     await apps.closeAll()
   })
   afterAll(async () => {

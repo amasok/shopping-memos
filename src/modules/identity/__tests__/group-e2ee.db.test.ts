@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { sql } from "drizzle-orm"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { generateGroupKey } from "@/modules/e2ee/domain/crypto"
 import { findPlaintextRows } from "@/modules/e2ee/infrastructure/personalRows"
@@ -40,11 +41,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
     encrypted = createEncryptedGroups(db, fixture)
   })
 
-  beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
-    resetRateLimiters()
-  })
-  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => resetRateLimiters())
   afterAll(async () => {
     await fixture?.cleanup()
   })
@@ -90,16 +87,24 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
       await dropGroup(key.groupId)
     })
 
-    it("スイッチが off なら断り、グループを残さない。平文のグループは今までどおり作れる", async () => {
-      vi.stubEnv("E2EE_GROUP_ENCRYPTION", "")
-      const { device, key, input } = await newGroup()
-      await expect(caller(device.userId).createGroup(input)).rejects.toMatchObject({
-        message: "E2EE_GROUP_ENCRYPTION_OFF",
+    // Scenario: 鍵の付いていない作成は断られる
+    it("鍵の付いていない作成は断られ、グループもメンバーもできない（#438）", async () => {
+      const { device } = await newGroup()
+      await expect(caller(device.userId).createGroup({ name: "家族" } as never)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
       })
+      const joined = await db.select().from(schema.groupMembers).where(eq(schema.groupMembers.userId, device.userId))
+      expect(joined).toEqual([])
+    })
+
+    it("途中で失敗したら、オーナーだけのグループもメンバーも残さない（#73）", async () => {
+      const { device, key, input } = await newGroup()
+      const { proof: identityProof } = (await encrypted.device()).identity
+      await expect(
+        caller(device.userId).createGroup({ ...input, encryption: { ...input.encryption, identityProof } })
+      ).rejects.toMatchObject({ message: "E2EE_IDENTITY_PROOF_INVALID" })
       expect(await groupOf(key.groupId)).toBeUndefined()
-      const plain = await caller(device.userId).createGroup({ name: "家族" })
-      expect(await groupOf(plain.id)).toMatchObject({ name: "家族", encryptionStartedAt: null })
-      await dropGroup(plain.id)
+      expect(await membersOf(key.groupId)).toEqual([])
     })
 
     it("ほかの人のグループの ID・自分の平文のグループの ID では、何も変えずに断る", async () => {
@@ -132,16 +137,20 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
     expect(await caller(a.userId).updateGroup({ id: groupId, name })).toMatchObject({ name })
   })
 
-  it("招待コードでは、平文のグループにはすぐ入れ、切り替えの始まったグループには使えないコードと同じ文で断られる", async () => {
-    const owner = await fixture.user()
-    const plain = await fixture.group(owner)
+  // Scenario: 古いアプリからコードを送っても参加できない
+  it("古いアプリから使えるはずのコードを送っても、どのグループにも参加できず、使えないコードと同じ文で断られる（#438）", async () => {
     const joiner = await fixture.user()
-    await caller(joiner).joinByInviteCode({ inviteCode: (await groupOf(plain)).inviteCode })
-    expect(await membersOf(plain)).toContain(joiner)
-
     const unknown = await caller(joiner).joinByInviteCode({ inviteCode: "ZZZZZZZZ" }).catch((error) => error)
-    for (const { groupId } of [await encrypted.switching(1), await encrypted.encrypted(1)]) {
-      const refused = await caller(joiner).joinByInviteCode({ inviteCode: (await groupOf(groupId)).inviteCode }).catch((e) => e)
+    expect(unknown).toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("招待コードが無効か") })
+    const plain = await fixture.group(await fixture.user())
+    const [switching, migrated] = [await encrypted.switching(1), await encrypted.encrypted(1)]
+    for (const groupId of [plain, switching.groupId, migrated.groupId]) {
+      // 前の版が作ったグループには、コードと期限が残っている
+      const inviteCode = groupId.slice(0, 8).toUpperCase()
+      await db.execute(
+        sql`UPDATE groups SET invite_code = ${inviteCode}, invite_code_expires_at = now() + interval '7 days' WHERE id = ${groupId}`
+      )
+      const refused = await caller(joiner).joinByInviteCode({ inviteCode }).catch((error) => error)
       expect([refused.code, refused.message]).toEqual([unknown.code, unknown.message])
       expect(await membersOf(groupId)).not.toContain(joiner)
     }

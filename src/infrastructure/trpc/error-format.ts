@@ -73,7 +73,6 @@ const E2EE_CODES: Record<E2eeErrorCode, Code> = {
   [E2EE_ERRORS.identityChanged]: "CONFLICT",
   [E2EE_ERRORS.identityProofInvalid]: "FORBIDDEN",
   [E2EE_ERRORS.groupNotMember]: "FORBIDDEN",
-  [E2EE_ERRORS.groupEncryptionOff]: "PRECONDITION_FAILED",
   [E2EE_ERRORS.groupNotReady]: "PRECONDITION_FAILED",
   [E2EE_ERRORS.groupAlreadyStarted]: "CONFLICT",
   [E2EE_ERRORS.groupNotStarted]: "PRECONDITION_FAILED",

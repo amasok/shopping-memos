@@ -9,8 +9,6 @@ import { createLimiter, type Limiter } from "./limiter"
 export const policies = {
   /** GET /api/ogp: 送信元 IP ごとに 1 分 60 回。いつもメモリ（ログインなしで呼べるので Redis を使わない） */
   ogp: createLimiter({ name: "ogp", limit: 60, windowSec: 60, store: "memory" }),
-  /** identity.joinByInviteCode: 送信元 IP ごとに 1 時間 30 回 */
-  joinByInviteCode: createLimiter({ name: "joinByInviteCode", limit: 30, windowSec: 3600, store: "redis-or-memory" }),
   /** sync.merge: ユーザーごとに 1 時間 20 回。端末も分け方を決めるのに使うので、値は limits.ts に置く（#404） */
   syncMerge: createLimiter({ name: "syncMerge", limit: REQUEST_LIMITS.mergeCallsPerHour, windowSec: 3600, store: "redis-or-memory" }),
   /** sync.push: ユーザーごとに 1 分 60 回 */

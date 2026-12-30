@@ -6,7 +6,6 @@ import {
   emailChanges,
   groupMembers,
   groups,
-  inviteLinks,
   items,
   listItems,
   loginEvents,
@@ -156,7 +155,6 @@ async function executeInTransaction(
   await alignListItemOwners(tx, userId)
   await clearDepartingUserInvites(tx, userId)
   await deleteOperations(tx, eq(syncOperations.userId, userId))
-  await tx.update(inviteLinks).set({ usedBy: null }).where(eq(inviteLinks.usedBy, userId))
   await detachLoginHistory(tx, userId)
 
   await assertNothingShared(tx, userId)
@@ -186,7 +184,7 @@ async function lockAll(tx: DbTransaction, userId: string, choices: readonly Grou
       .for("update")
     for (const row of rows) states.set(row.id, row)
   }
-  // 平文のグループの作成とコードでの参加は、鍵の組を取らないが、外部キーの確かめでこの行を待つ。
+  // 本人のメンバーの行を足す処理（グループの作成と、招待や QR コードでの参加）は、外部キーの確かめでこの行を待つ。
   // ここから先は、本人のメンバーの行が増えない
   const [user] = await tx
     .select({ email: rawEncryptedValue(users.email) })

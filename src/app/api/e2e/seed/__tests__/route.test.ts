@@ -167,7 +167,7 @@ describe("POST /api/e2e/seed のアクション", () => {
     selectResults.push(REAL_USER)
     const res = await post({
       action: "seed-group",
-      data: { groupId: "g1", groupName: "G", ownerUserId: "real", inviteCode: "ABC" },
+      data: { groupId: "g1", groupName: "G", ownerUserId: "real" },
     })
     expect(res.status).toBe(403)
     expect(inserts).toHaveLength(0)
@@ -177,13 +177,7 @@ describe("POST /api/e2e/seed のアクション", () => {
     selectResults.push(E2E_USER)
     const res = await post({
       action: "seed-group",
-      data: {
-        groupId: "g1",
-        groupName: "G",
-        ownerUserId: "u1",
-        inviteCode: "ABC",
-        inviteCodeExpiresAt: new Date().toISOString(),
-      },
+      data: { groupId: "g1", groupName: "G", ownerUserId: "u1" },
     })
     expect(res.status).toBe(200)
     expect(inserts).toHaveLength(2)

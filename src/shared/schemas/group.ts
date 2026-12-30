@@ -36,11 +36,10 @@ export type NewGroupEncryption = z.infer<typeof newGroupEncryptionSchema>
 
 // グループ作成
 export const createGroupSchema = z
-  .object({ name: groupNameSchema, encryption: newGroupEncryptionSchema.optional() })
+  .object({ name: groupNameSchema, encryption: newGroupEncryptionSchema })
   .refine(
     ({ name, encryption }) => {
       const envelope = parseE1Envelope(name)
-      if (!encryption) return envelope === null
       return envelope?.scope === "group" && envelope.keyId === encryption.keyId
     },
     { path: ["name"], message: "名前は、グループの鍵に合う値だけを受け付けます" }
@@ -63,14 +62,7 @@ export const deleteGroupSchema = z.object({
   confirmDataLoss: z.boolean().default(false),
 })
 
-// 招待コード再生成
-export const regenerateInviteCodeSchema = z.object({
-  groupId: z.string().uuid(),
-})
-
-export type RegenerateInviteCodeInput = z.infer<typeof regenerateInviteCodeSchema>
-
-// 招待コードでグループに参加
+// 招待コードでグループに参加。前の版の画面からの要求を、サーバーが断るためだけに残す（#438）
 export const joinByInviteCodeSchema = z.object({
   inviteCode: z
     .string()
@@ -78,16 +70,6 @@ export const joinByInviteCodeSchema = z.object({
     .min(6, "招待コードは6〜8文字です")
     .max(8, "招待コードは6〜8文字です"),
 })
-
-export type JoinByInviteCodeInput = z.infer<typeof joinByInviteCodeSchema>
-
-// 招待の有効/無効切り替え
-export const setInviteEnabledSchema = z.object({
-  groupId: z.string().uuid(),
-  enabled: z.boolean(),
-})
-
-export type SetInviteEnabledInput = z.infer<typeof setInviteEnabledSchema>
 
 // メンバー削除
 export const removeMemberSchema = z.object({

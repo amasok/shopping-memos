@@ -9,11 +9,7 @@ import type { GroupRepository } from "../../domain/repositories/GroupRepository"
 /** 最初から切り替え済みのグループを作る（#300。design-migration.md の「新しいグループ」） */
 export class EncryptedGroupService {
   constructor(
-    private readonly deps: {
-      repository: Pick<GroupRepository, "createEncrypted">
-      /** 新しく暗号化を始めてよいか（スイッチ） */
-      canStart: () => boolean
-    }
+    private readonly deps: { repository: Pick<GroupRepository, "createEncrypted"> }
   ) {}
 
   /** name は、入力のスキーマが keyId の鍵の値だと確かめたもの */
@@ -27,7 +23,6 @@ export class EncryptedGroupService {
         if (await isInstalled(locked, keyId, 1, accessHash)) return
         throw new E2eeError(E2EE_ERRORS.groupKeyExists)
       }
-      if (!this.deps.canStart()) throw new E2eeError(E2EE_ERRORS.groupEncryptionOff)
       if (!locked.keySets.get(userId)?.migratedAt) throw new E2eeError(E2EE_ERRORS.groupNotReady)
       if (identity.publicKey !== self.publicKey) throw new E2eeError(E2EE_ERRORS.identityChanged)
       const key = { id: keyId, groupId, version: 1, previousWrapped: null, accessHash, createdBy: userId }

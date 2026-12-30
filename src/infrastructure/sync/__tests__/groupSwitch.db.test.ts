@@ -42,11 +42,10 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
     apps = createGroupApps((userId) => routers.createCaller({ userId }))
   })
   beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     resetRateLimiters()
   })
   afterEach(async () => {
-    vi.unstubAllEnvs()
     await apps.closeAll()
   })
   afterAll(async () => {
@@ -70,9 +69,9 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
   it("全員の準備がそろったグループは、同期の最後に切り替わり、名前は変わらない", async () => {
     const { devices, groupId, ids } = await plainGroup(2)
     // B は平文のころに同期している（版 1 の鍵を受け取れる）
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const b = await apps.open(devices[1])
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     const a = await apps.open(devices[0])
     expect((await groupRow(groupId)).migratedAt).not.toBeNull()
     expect((await groupRow(groupId)).name).toMatch(/^e1\.g/)
@@ -99,9 +98,9 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
   it("A が切り替えの途中で閉じても、B の端末が残りの行を暗号化し、名前は変わらない", async () => {
     const { devices, groupId, ids } = await plainGroup(2)
     // B は平文のころに同期している（版 1 の鍵を受け取れる）
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const b = await apps.open(devices[1])
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     const a = await apps.open(devices[0], { api: { reencrypt: async () => { throw new Error("closed") } } })
     expect(await groupRow(groupId)).toMatchObject({ migratedAt: null, name: "家族" })
     expect((await groupRow(groupId)).encryptionStartedAt).not.toBeNull()
@@ -130,9 +129,9 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
   // Scenario: 2 台が同時に始めても鍵は 1 つ
   it("2 人の端末が同時に始めても、鍵は 1 つで、どちらも読み書きできる", async () => {
     const { devices, groupId } = await plainGroup(2)
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const [a, b] = [await apps.open(devices[0]), await apps.open(devices[1])]
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     a.recheck()
     b.recheck()
     await Promise.all([a.engine.sync(), b.engine.sync()])
@@ -149,9 +148,9 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
 
   it("pull の後にほかの端末が切り替えを終えても、その同期の終わりには、グループの名前が読める", async () => {
     const { devices, groupId } = await plainGroup(2)
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const [a, b] = [await apps.open(devices[0]), await apps.open(devices[1])]
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     a.recheck()
     b.recheck()
     // B が始める直前に、A が切り替えを終える
@@ -168,9 +167,9 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
 
   it("切り替えの直後にグループの一覧を取れなければ、その同期の中でもう一度取る", async () => {
     const { devices } = await plainGroup(1)
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const a = await apps.open(devices[0])
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     a.recheck()
     const { identity } = routers.createCaller({ userId: devices[0].userId })
     vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -179,9 +178,8 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
     expect(await a.groupNames()).toEqual(["家族"])
   })
 
-  // Scenario: スイッチが off なら切り替わらない
-  it("スイッチが off なら平文のままで、同期のたびに状態を尋ねない", async () => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+  it("サーバーが開始を許さない間は平文のままで、同期のたびに状態を尋ねない", async () => {
+    apps.server.startAllowed = false
     const { devices, groupId, ids } = await plainGroup(1)
     await fixture.group(devices[0].userId)
     const a = await apps.open(devices[0])
@@ -209,14 +207,14 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと鍵の入れ替え�
 
   it("切り替えの間に積んだ平文の変更と、送れなかった変更の平文も e1.g になる", async () => {
     const { devices, groupId, ids } = await plainGroup(1)
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const a = await apps.open(devices[0])
     const list = await createList(a.store, { name: "週末", groupId })
     const bread = await addNewItemToList(a.store, { listId: list.id, name: "パン", quantity: 1 })
     await updateItem(a.store, { id: ids.item, name: "有精卵" })
     const [op] = await a.local.syncQueue.where("entityId").equals(ids.item).toArray()
     await a.local.syncQueue.update(op.id, { status: "failed", lastError: "forbidden" })
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     a.recheck()
     await a.engine.sync()
     expect(await a.local.syncQueue.toArray()).toMatchObject([

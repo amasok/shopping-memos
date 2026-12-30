@@ -41,7 +41,7 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと入れ替えへの�
     apps = createGroupApps((userId) => routers.createCaller({ userId }))
   })
   beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     resetRateLimiters()
     logged = []
     for (const level of ["error", "warn", "log"] as const) {
@@ -50,7 +50,6 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと入れ替えへの�
   })
   afterEach(async () => {
     vi.restoreAllMocks()
-    vi.unstubAllEnvs()
     await apps.closeAll()
   })
   afterAll(async () => {
@@ -85,10 +84,10 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと入れ替えへの�
     const devices = [await groups.device(), await groups.device()]
     const groupId = await fixture.group(...devices.map(({ userId }) => userId))
     const ids = await fixture.rows(devices[0].userId, groupId, "卵")
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     const a = await apps.open(devices[0])
     const b = await apps.open(devices[1])
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
+    apps.server.startAllowed = true
     return { devices, groupId, ids, a, b }
   }
 
@@ -231,13 +230,13 @@ describe.skipIf(!TEST_DB_URL)("グループの切り替えと入れ替えへの�
     expect((await groupRow(groupId)).migratedAt).toBeNull()
   })
 
-  it("始まった後にスイッチが off になっても、切り替えは最後まで進む", async () => {
+  it("始まった後にサーバーが開始を許さなくなっても、切り替えは最後まで進む", async () => {
     const { groupId, a, b } = await twoApps()
     apiOf(a).pendingRows.mockRejectedValueOnce(new Error("Failed to fetch"))
     a.recheck()
     await a.engine.sync()
     expect((await groupRow(groupId)).encryptionStartedAt).not.toBeNull()
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "off")
+    apps.server.startAllowed = false
     await b.engine.sync()
     expect((await groupRow(groupId)).migratedAt).not.toBeNull()
     await expectAllSealed(groupId)

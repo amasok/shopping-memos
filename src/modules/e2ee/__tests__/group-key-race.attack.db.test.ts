@@ -55,7 +55,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
     client = postgres(TEST_DB_URL!, { max: 10, prepare: false, onnotice: () => {} })
     db = (await import("drizzle-orm/postgres-js")).drizzle(client, { schema })
     const repository = new DrizzleGroupKeyRepository(db)
-    keys = new GroupKeyService({ repository, canStart: () => true })
+    keys = new GroupKeyService({ repository })
     migration = new GroupMigrationService({ repository })
     identities = new IdentityKeyService({ repository })
     // アプリの db は別の接続なので、上のサービスとは本当に同時に動く

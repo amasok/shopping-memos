@@ -37,10 +37,6 @@ const seedGroupSchema = z.object({
   groupId: id,
   groupName: z.string().min(1).max(100),
   ownerUserId: id,
-  inviteCode: z.string().min(1).max(100),
-  inviteEnabled: z.boolean().optional(),
-  /** ISO 文字列。省略時は DB の既定値（7 日後） */
-  inviteCodeExpiresAt: z.iso.datetime().optional(),
 })
 
 const addGroupMemberSchema = z.object({ groupId: id, userId: id })
@@ -272,17 +268,10 @@ export async function POST(request: Request) {
       case "seed-group": {
         const parsed = seedGroupSchema.safeParse(data)
         if (!parsed.success) return badRequest()
-        const { groupId, groupName, ownerUserId, inviteCode, inviteEnabled, inviteCodeExpiresAt } =
-          parsed.data
+        const { groupId, groupName, ownerUserId } = parsed.data
         if (!(await isE2EUserId(ownerUserId))) return forbidden()
 
-        await db.insert(groups).values({
-          id: groupId,
-          name: groupName,
-          inviteCode,
-          inviteEnabled: inviteEnabled ?? true,
-          ...(inviteCodeExpiresAt ? { inviteCodeExpiresAt: new Date(inviteCodeExpiresAt) } : {}),
-        })
+        await db.insert(groups).values({ id: groupId, name: groupName })
 
         await db.insert(groupMembers).values({
           id: crypto.randomUUID(),

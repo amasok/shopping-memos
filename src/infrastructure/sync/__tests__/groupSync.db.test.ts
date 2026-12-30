@@ -52,11 +52,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
     groups = createEncryptedGroups(db, fixture)
   })
   beforeEach(() => {
-    vi.stubEnv("E2EE_GROUP_ENCRYPTION", "on")
     resetRateLimiters()
   })
   afterEach(async () => {
-    vi.unstubAllEnvs()
     for (const { engine, local } of opened.splice(0)) {
       await engine.stop()
       await local.delete()

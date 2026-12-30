@@ -1,9 +1,19 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  deriveQrLookupValue,
+  generateGroupKey,
+  generateQrSecret,
+  hashSecretValue,
+  memberProof,
+  wrapForQr,
+  wrapForSelf,
+} from "@/modules/e2ee/domain/crypto"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture, type KeyState } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
+import { accessOf, applicant, distribution, groupValue, type TestDevice } from "@/test/groupKeyDevice"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
 /**
@@ -83,7 +93,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
   }
 
   const memberRow = (groupId: string, userId: string, role = "member") => ({ id: crypto.randomUUID(), groupId, userId, role })
-  const newGroup = (id: string) => ({ id, name: "家族", inviteCode: id.slice(0, 8).toUpperCase() })
+  const newGroup = (id: string) => ({ id, name: "家族" })
   const operationsOf = (userId: string) =>
     db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, userId))
 
@@ -181,7 +191,18 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
     }
   })
 
-  describe("平文のグループの作成・参加", () => {
+  describe("グループの作成・参加", () => {
+    /** 鍵を付けて、最初から暗号化したグループを作る */
+    async function createGroup(device: TestDevice): Promise<{ id: string; create: () => Promise<unknown> }> {
+      const { EncryptedGroupService } = await import("../application/services/EncryptedGroupService")
+      const key = generateGroupKey(crypto.randomUUID(), 1)
+      const { accessHash, self } = await distribution(key, device, [])
+      const name = await groupValue(key, { table: "groups", column: "name", rowId: key.groupId }, "家族")
+      const encryption = { groupId: key.groupId, identityProof: device.identity.proof, keyId: key.keyId, accessHash, self }
+      const service = new EncryptedGroupService({ repository: groups })
+      return { id: key.groupId, create: () => service.create(device.userId, name, encryption) }
+    }
+
     it("グループを作るのが先なら、そのグループも一緒に消える", async () => {
       const user = await fixture.user()
       await deletions.request(user)
@@ -194,19 +215,30 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       expect(await deletions.groupOf(groupId)).toBeUndefined()
     })
 
+    // Scenario: 実行と重なって作ったグループが、だれも入れないまま残らない
     it("グループの作成と重なっても、だれも入れないグループは残らない", async () => {
+      const devices = createEncryptedGroups(db, fixture)
       for (let i = 0; i < ROUNDS; i++) {
-        const user = await fixture.user()
-        await deletions.request(user)
-        const id = crypto.randomUUID()
-        const create = groups.createWithOwner({ id, name: "家族", ownerId: user })
-        const [result] = await Promise.allSettled([deletions.execute(user), create])
+        const device = await devices.device()
+        const { id, create } = await createGroup(device)
+        await deletions.request(device.userId)
+        const [result] = await Promise.allSettled([deletions.execute(device.userId), create()])
         expect(result).toMatchObject({ status: "fulfilled", value: { status: "executed" } })
         expect(await deletions.groupOf(id)).toBeUndefined()
+        await db.delete(schema.e2eeGroupKeys).where(eq(schema.e2eeGroupKeys.groupId, id))
       }
     })
 
-    it("本人がコードで参加するのが先なら、入ったグループから抜けて、グループは残る", async () => {
+    it("重なりの対照: 退会がなければ、同じ入力でグループができる", async () => {
+      const device = await createEncryptedGroups(db, fixture).device()
+      const { id, create } = await createGroup(device)
+      await create()
+      expect(await deletions.rolesOf(id)).toEqual({ [device.userId]: "owner" })
+      await db.delete(schema.groups).where(eq(schema.groups.id, id))
+      await db.delete(schema.e2eeGroupKeys).where(eq(schema.e2eeGroupKeys.groupId, id))
+    })
+
+    it("本人が参加するのが先なら、入ったグループから抜けて、グループは残る", async () => {
       const [owner, user] = [await fixture.user(), await fixture.user()]
       const group = await fixture.group(owner)
       await deletions.request(user)
@@ -232,16 +264,36 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       expect((await deletions.read(ids)).item).toMatchObject({ userId: joining, groupId: group })
     })
 
-    it("コードでの参加と重なっても、参加できたグループは残り、できなければ消えている", async () => {
+    it("QR コードでの参加と重なっても、参加できたグループは残り、できなければ消えている", async () => {
+      const { GroupQrService } = await import("@/modules/e2ee/application/services/GroupQrService")
+      const { DrizzleGroupInviteRepository } = await import("@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository")
+      const qr = new GroupQrService({ repository: new DrizzleGroupInviteRepository(db) })
+      const encrypted = createEncryptedGroups(db, fixture)
       for (let i = 0; i < ROUNDS; i++) {
-        const [owner, joining] = [await fixture.user(), await fixture.user()]
-        const group = await fixture.group(owner)
+        const { devices, groupId, key } = await encrypted.encrypted(1)
+        const [owner, joining] = [devices[0].userId, await encrypted.device()]
+        const secret = generateQrSecret()
+        const lookupValue = await deriveQrLookupValue(secret)
+        await qr.create(owner, {
+          ...(await accessOf(key)),
+          lookupHash: await hashSecretValue(lookupValue),
+          wrapped: await wrapForQr(secret, key),
+        })
+        const input = {
+          lookupValue,
+          ...applicant(joining),
+          selfWrapped: await wrapForSelf(joining.dataKey, joining.userId, key),
+          memberProof: await memberProof(key, joining.userId, joining.identity.publicKey),
+        }
         await deletions.request(owner)
-        const join = groups.addMemberToPlainGroup(memberRow(group, joining) as never)
-        const [result, joined] = await Promise.all([deletions.execute(owner), join])
-        expect(result.status).toBe("executed")
-        if (joined) expect(await deletions.rolesOf(group)).toEqual({ [joining]: "owner" })
-        else expect(await deletions.groupOf(group)).toBeUndefined()
+        const [result, joined] = await Promise.allSettled([deletions.execute(owner), qr.join(joining.userId, input)])
+        expect(result).toMatchObject({ status: "fulfilled", value: { status: "executed" } })
+        if (joined.status === "fulfilled") {
+          expect(await deletions.rolesOf(groupId)).toEqual({ [joining.userId]: "owner" })
+        } else {
+          expect(joined.reason).toMatchObject({ message: "E2EE_GROUP_QR_INVALID" })
+          expect(await deletions.groupOf(groupId)).toBeUndefined()
+        }
       }
     })
   })

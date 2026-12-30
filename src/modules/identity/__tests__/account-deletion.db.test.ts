@@ -111,9 +111,8 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
   })
 
   describe("本人のもの", () => {
-    it("個人の行・鍵・セッション・同期の記録・招待が消え、ほかの人の分は残る", async () => {
+    it("個人の行・鍵・セッション・同期の記録が消え、ほかの人の分は残る", async () => {
       const [user, other] = [await fixture.user("migrated"), await fixture.user("migrated")]
-      const group = await fixture.group(other)
       const [mine, others] = [await fixture.rows(user, null, "牛乳"), await fixture.rows(other, null, "米")]
       const operation = (userId: string) => ({
         id: crypto.randomUUID(), userId, entity: "item", entityId: crypto.randomUUID(), operation: "create", payload: "{}",
@@ -122,8 +121,6 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       await db.insert(schema.authSessions).values({
         id: crypto.randomUUID(), userId: user, token: crypto.randomUUID(), expiresAt: new Date(Date.now() + DAY),
       })
-      const link = { id: crypto.randomUUID(), groupId: group, token: crypto.randomUUID(), expiresAt: OLD, usedAt: OLD, usedBy: user }
-      await db.insert(schema.inviteLinks).values(link)
       await deletions.request(user)
 
       expect(await deletions.execute(user)).toMatchObject({ status: "executed" })
@@ -135,9 +132,6 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       expect(await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))).toEqual([])
       expect(await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, other))).toHaveLength(1)
       for (const row of Object.values(await deletions.read(others))) expect(row).toMatchObject({ userId: other, updatedAt: OLD })
-      // 使った招待リンクは、グループの記録として残り、使った人だけがわからなくなる
-      const [kept] = await db.select().from(schema.inviteLinks).where(eq(schema.inviteLinks.id, link.id))
-      expect(kept).toMatchObject({ usedBy: null, usedAt: OLD })
     })
 
     it("本人あて・本人が出したメールの招待と、対になる参加の申し込みが消え、ほかの招待は残る", async () => {
@@ -577,7 +571,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
       ORDER BY 1`)
     const byRule = (rule: string) => [...rows].filter((row) => row.rule === rule).map((row) => row.reference)
-    // 退会の実行で、利用者を消す前に外す
+    // 使っていない表で、行がない（リリース B で表ごと消す。#438）。行があると退会が失敗するので、A を出す前に 0 件を確かめる
     expect(byRule("a")).toEqual(["invite_links.used_by"])
     expect(byRule("n")).toEqual(["e2ee_group_keys.created_by"])
     expect(byRule("c")).toEqual(
@@ -597,6 +591,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
         "group_join_requests.user_id",
         "group_members.user_id",
         "group_qr_invites.created_by",
+        // 使っていない表（リリース B で消す。#438）
         "invite_code_attempts.user_id",
         // ほかの人と共有している行は、消す前に持ち主を替える（assertNothingShared）
         "items.user_id",

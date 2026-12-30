@@ -20,16 +20,8 @@ export function canStartPersonalEncryption(env: Env = process.env): boolean {
 }
 
 /**
- * グループの暗号化を新しく始めてよいか（#300）。一度始まると平文に戻せないので、on と完全に一致するときだけ始める
- * （ON や前後の空白は on とみなさず、起動時に知らせるだけにする）
- */
-export function canStartGroupEncryption(env: Env = process.env): boolean {
-  return env.E2EE_GROUP_ENCRYPTION === "on"
-}
-
-/**
- * 外部のエージェントの入口（/api/mcp）を開き、トークンを発行してよいか（#304）。on と完全に一致するときだけ開く
- * （グループの暗号化と同じく、書き間違いでは開けない）
+ * 外部のエージェントの入口（/api/mcp）を開き、トークンを発行してよいか（#304）。書き間違いで開けないように、
+ * on と完全に一致するときだけ開く（ON や前後の空白は on とみなさず、起動時に知らせるだけにする）
  */
 export function isMcpServerOn(env: Env = process.env): boolean {
   return env.MCP_SERVER === "on"
@@ -81,9 +73,6 @@ export function dormantPurgeConfig(env: Env = process.env): DormantPurgeConfig |
 export function findUnknownSwitches(env: Env = process.env): string[] {
   const names: string[] = []
   if (!["", "on", "off"].includes(normalize(env.E2EE_START_ENCRYPTION))) names.push("E2EE_START_ENCRYPTION")
-  if (!canStartGroupEncryption(env) && !["", "off"].includes(normalize(env.E2EE_GROUP_ENCRYPTION))) {
-    names.push("E2EE_GROUP_ENCRYPTION")
-  }
   if (!isMcpServerOn(env) && !["", "off"].includes(normalize(env.MCP_SERVER))) names.push("MCP_SERVER")
   const release = Number(env.MIN_CLIENT_RELEASE ?? 0)
   if (!Number.isSafeInteger(release) || release < 0) names.push("MIN_CLIENT_RELEASE")
