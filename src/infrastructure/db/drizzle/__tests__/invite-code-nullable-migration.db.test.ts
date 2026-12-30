@@ -34,13 +34,14 @@ async function applyMigration(sql: postgres.Sql, tag: string) {
   })
 }
 
-it("NOT NULL を外すだけで、招待コードの列と表は消さない", () => {
+it("残った参照を確かめて NOT NULL を外すだけで、招待コードの列と表は消さない", () => {
   const statements = readMigration(TARGET_TAG)
     .replace(/^--(?!>).*$/gm, "")
     .split("--> statement-breakpoint")
     .map((statement) => statement.trim())
   expect(statements).toEqual([
     "SET LOCAL lock_timeout = '5s';",
+    expect.stringMatching(/^DO \$\$[^]*RAISE EXCEPTION[^]*END \$\$;$/),
     'ALTER TABLE "groups" ALTER COLUMN "invite_code" DROP NOT NULL;',
   ])
 })
@@ -76,6 +77,13 @@ describe.skipIf(!TEST_DB_URL)("招待コードの NOT NULL を外すマイグレ
     await insertAsPrevious("before", "BEFORE01")
     // drizzle の insert は、DB のエラーを cause に入れて投げる
     await expect(insertAsReleaseA("too-early")).rejects.toMatchObject({ cause: { code: "23502" } })
+    // 招待の行に利用者への参照が残っていれば、何も変えずに止まる（リリース A の退会が失敗するため）
+    await sql`INSERT INTO users (id, name, email, email_hash) VALUES ('u1', '花子', 'u1@example.com', 'h1')`
+    await sql`INSERT INTO invite_links (id, group_id, token, expires_at, used_by) VALUES ('l1', 'before', 't1', now(), 'u1')`
+    await expect(applyMigration(sql, TARGET_TAG)).rejects.toThrow("invite_links.used_by の入った行が 1 件")
+    await expect(insertAsReleaseA("blocked")).rejects.toMatchObject({ cause: { code: "23502" } })
+    // 参照のない行だけなら通る
+    await sql`UPDATE invite_links SET used_by = NULL`
     await applyMigration(sql, TARGET_TAG)
   })
 
@@ -100,7 +108,7 @@ describe.skipIf(!TEST_DB_URL)("招待コードの NOT NULL を外すマイグレ
   it("前からあるグループのコードと、使わなくなった表は残る", async () => {
     const [before] = await sql`SELECT invite_code, invite_enabled FROM groups WHERE id = 'before'`
     expect(before).toEqual({ invite_code: "BEFORE01", invite_enabled: true })
-    expect(await sql`SELECT 1 FROM invite_links`).toHaveLength(0)
+    expect(await sql`SELECT 1 FROM invite_links`).toHaveLength(1)
     expect(await sql`SELECT 1 FROM invite_code_attempts`).toHaveLength(0)
   })
 })
