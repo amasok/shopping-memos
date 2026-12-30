@@ -259,7 +259,7 @@ describe.skipIf(!TEST_DB_URL)(
         const gid = crypto.randomUUID();
         await ctx.db
           .insert(ctx.schema.groups)
-          .values({ id: gid, name: "家族", inviteCode: `Z${gid.slice(0, 7)}` });
+          .values({ id: gid, name: "家族" });
         createdGroups.push(gid);
         await ctx.db
           .insert(ctx.schema.groupMembers)

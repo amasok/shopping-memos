@@ -183,6 +183,13 @@
       "when": 1798395161248,
       "tag": "0025_462_email_changes_expand",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798663441413,
+      "tag": "0026_438_invite_code_nullable_expand",
+      "breakpoints": true
     }
   ]
 }

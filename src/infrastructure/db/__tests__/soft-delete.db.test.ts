@@ -62,7 +62,7 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
     await db
       .insert(schema.users)
       .values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
-    await db.insert(schema.groups).values({ id: group, name: "g", inviteCode: `SD${run}`.toUpperCase() })
+    await db.insert(schema.groups).values({ id: group, name: "g" })
     await db.insert(schema.groupMembers).values({ id: id("gm"), groupId: group, userId: owner })
   })
 

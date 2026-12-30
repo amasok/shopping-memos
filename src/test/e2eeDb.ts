@@ -62,7 +62,7 @@ export function createE2eeFixture(db: DrizzleDB) {
     async group(...members: string[]): Promise<string> {
       const id = crypto.randomUUID()
       groupIds.push(id)
-      await db.insert(schema.groups).values({ id, name: "家族", inviteCode: id.slice(0, 8).toUpperCase() })
+      await db.insert(schema.groups).values({ id, name: "家族" })
       await db
         .insert(schema.groupMembers)
         .values(members.map((userId, i) => ({ id: crypto.randomUUID(), groupId: id, userId, role: i ? "member" : "owner" })))

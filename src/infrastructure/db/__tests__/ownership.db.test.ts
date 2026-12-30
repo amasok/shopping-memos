@@ -48,7 +48,7 @@ describe.skipIf(!TEST_DB_URL)("canAccessScope（実 DB）", () => {
     ))
     await db
       .insert(schema.groups)
-      .values({ id: group, name: "g", inviteCode: run.toUpperCase() })
+      .values({ id: group, name: "g" })
     await db.insert(schema.groupMembers).values([
       { id: id("gm-owner"), groupId: group, userId: owner, role: "owner" },
       { id: id("gm-member"), groupId: group, userId: member },

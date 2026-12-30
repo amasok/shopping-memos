@@ -71,7 +71,7 @@ describe.skipIf(!TEST_DB_URL)("列の暗号化（実 DB）", () => {
       { id: owner, email: `${owner}@example.com`, name: "はなこ" },
       { id: member, email: `${member}@example.com`, name: "たろう" },
     ]))
-    await db.insert(schema.groups).values({ id: group, name: "家族", inviteCode: group.slice(0, 8).toUpperCase() })
+    await db.insert(schema.groups).values({ id: group, name: "家族" })
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner, role: "owner" },
       { id: crypto.randomUUID(), groupId: group, userId: member },
