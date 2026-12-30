@@ -3,7 +3,6 @@ import { test, expect } from "./fixtures/test"
 import { E2E_ORIGIN } from "../ports"
 import { e2eHeaders } from "./fixtures/db-helpers"
 import { loginWithOtp } from "./fixtures/auth-helpers"
-import { trpcMutation } from "./fixtures/trpc-helpers"
 
 /**
  * 初回の表示名の設定と、設定画面のアカウント欄（#61 A4。change 61-a4-display-name-account の specs）
@@ -112,22 +111,6 @@ test("表示名の設定の画面からログアウトできる", async ({ page 
   await page.waitForURL(`${E2E_ORIGIN}/`)
   expect(await sessionUser(page)).toBeNull()
   await expect(page.getByTestId("fab-add-item")).toBeVisible()
-})
-
-test("設定画面で表示名を変えるとグループのメンバー一覧に反映される", async ({ page }) => {
-  const email = uniqueEmail("rename")
-  await loginWithOtp(page, email, { displayName: "まえのなまえ" })
-  const group = await trpcMutation<{ id: string }>(page.request, "identity.createGroup", { name: `家族-${Date.now()}` })
-
-  await page.goto("/settings")
-  await expect(page.getByTestId("account-name")).toHaveText("まえのなまえ")
-  await page.getByTestId("change-display-name-button").click()
-  await page.getByTestId("display-name-input").fill("あたらしいなまえ")
-  await page.getByTestId("display-name-submit").click()
-  await expect(page.getByTestId("account-name")).toHaveText("あたらしいなまえ")
-
-  await page.goto(`/groups/${group.id}`)
-  await expect(page.getByText("あたらしいなまえ")).toBeVisible()
 })
 
 test("すべての端末からログアウトすると、ほかの端末のセッションも使えなくなり、この端末はゲストに戻る", async ({

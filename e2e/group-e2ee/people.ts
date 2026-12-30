@@ -61,7 +61,7 @@ export async function prepareIfAsked(page: Page): Promise<void> {
 /** 画面から新しいグループ（最初から暗号化される）を作り、その画面を開いて、ID を返す。先に openApp で開いておく */
 export async function createGroup(person: Person, name: string): Promise<string> {
   const { page } = person
-  // 公開鍵の登録は、鍵が開いた後に裏で進む。済む前に作ると平文のグループになるので、待つ
+  // 公開鍵の登録は、鍵が開いた後に裏で進む。済む前は作成のシートで準備を求められるので、待つ
   await expect
     .poll(async () => (await query<{ identity: unknown }>(person, "groupKeys.listMyWraps")).identity !== null, {
       timeout: 30_000,

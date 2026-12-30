@@ -6,7 +6,7 @@ import { createSharedGroup, openItems, type Person } from "./people"
 
 /**
  * グループの商品を外部のエージェントに使わせる（#428）流れを、2 人の端末の画面と /api/mcp から確かめる。
- * スイッチ（E2EE_GROUP_ENCRYPTION と MCP_SERVER）を on にしたサーバー（group-e2ee）で流す
+ * スイッチ（MCP_SERVER）を on にしたサーバー（group-e2ee）で流す
  */
 
 /** グループの画面で opener を押し、確かめの画面で進めて、状態が変わるまで待つ */

@@ -200,7 +200,7 @@ main() {
   log "offline E2E（ポート ${E2E_OFFLINE_PORT}）"
   E2E_OFFLINE=true npx playwright test --project=offline
 
-  # グループの暗号化（#300）。スイッチを on にした別のサーバーで流す
+  # グループの暗号化（#300）。外部のエージェントのスイッチ (MCP_SERVER) を on にした別のサーバーで流す
   log "グループの暗号化 E2E（ポート ${E2E_GROUP_E2EE_PORT}）"
   E2E_GROUP_E2EE=true npx playwright test --project=group-e2ee --workers=1
 

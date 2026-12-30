@@ -4,7 +4,7 @@ import { createGroup, inviteByEmail, newcomer, openApp, requestJoin } from "./pe
 
 /**
  * お知らせ（#376）を、招待する人と参加する人の端末の画面から確かめる。
- * 参加の申し込みは暗号化したグループにしかないので、スイッチを on にしたサーバー（group-e2ee）で流す
+ * グループのほかのテストと同じサーバー（group-e2ee）で流す
  */
 
 /** 横にはみ出さない */
