@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test"
 import { testUUID } from "../auth/fixtures/db-helpers"
 import { expect, test } from "../auth/fixtures/test"
 import { callTool, issueToken } from "./agent"
-import { approveJoin, createGroup, inviteByEmail, newcomer, openApp, openItems, requestJoin, type Person } from "./people"
+import { createSharedGroup, openItems, type Person } from "./people"
 
 /**
  * グループの商品を外部のエージェントに使わせる（#428）流れを、2 人の端末の画面と /api/mcp から確かめる。
@@ -27,19 +27,7 @@ test("全員が許可するとエージェントがグループに商品を足�
   playwright,
 }) => {
   test.setTimeout(180_000)
-  const owner = await newcomer(browser, "見本 太郎")
-  const member = await newcomer(browser, "見本 花子")
-  await openApp(owner)
-  await openApp(member)
-  const groupId = await createGroup(owner, "見本の家族")
-  await inviteByEmail(owner, groupId, member.email)
-  await member.page.goto("/groups")
-  await requestJoin(member)
-  await owner.page.goto(`/groups/${groupId}`)
-  await approveJoin(owner)
-  // 名前が読めたら、グループの鍵が届いている
-  await member.page.goto("/groups")
-  await expect(member.page.getByText("見本の家族")).toBeVisible({ timeout: 30_000 })
+  const { owner, member, groupId } = await createSharedGroup(browser, "見本の家族")
 
   const toggle = owner.page.getByTestId("group-agents-toggle")
   await expect(toggle).toHaveText("オンにする")

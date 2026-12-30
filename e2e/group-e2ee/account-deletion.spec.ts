@@ -1,25 +1,17 @@
-import { test, expect } from "./fixtures/test"
-import { addGroupMember, seedGroup, testUUID } from "./fixtures/db-helpers"
-import { loginWithOtp } from "./fixtures/auth-helpers"
+import { expect, test } from "../auth/fixtures/test"
+import { createSharedGroup } from "./people"
 
 /**
  * 退会の申し込み → 知らせ → 取り消し（#360 の 4.4）。
  * 共有のユーザーに申し込みを残さないよう、このテストだけのユーザーで流す（作って 10 分以内のセッションも要る）
  */
-test.use({ storageState: { cookies: [], origins: [] } })
-
 test("退会を申し込むと、本人のどの画面にも、メンバーのグループの画面にも日付が出て、取り消すと消える", async ({
-  page,
   browser,
 }) => {
-  const run = `${Date.now()}-${process.pid}`
-  const owner = await loginWithOtp(page, `leave-owner-${run}@e2e-test.local`)
-  const memberContext = await browser.newContext({ storageState: { cookies: [], origins: [] } })
-  const memberPage = await memberContext.newPage()
-  const member = await loginWithOtp(memberPage, `leave-member-${run}@e2e-test.local`)
-  const groupId = testUUID()
-  await seedGroup({ groupId, groupName: "退会テストの家族", ownerUserId: owner, inviteCode: testUUID().slice(0, 8) })
-  await addGroupMember({ groupId, userId: member })
+  test.setTimeout(180_000)
+  const { owner, member, groupId } = await createSharedGroup(browser, "退会テストの家族")
+  const { page } = owner
+  const { page: memberPage } = member
 
   await page.goto("/settings")
   await page.getByTestId("delete-account-button").click()
@@ -57,5 +49,4 @@ test("退会を申し込むと、本人のどの画面にも、メンバーの�
   await memberPage.reload()
   await expect(memberPage.getByTestId("group-name")).toBeVisible()
   await expect(notice).toHaveCount(0)
-  await memberContext.close()
 })
