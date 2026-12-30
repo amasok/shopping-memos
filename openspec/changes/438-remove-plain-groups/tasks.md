@@ -6,7 +6,7 @@
 
 触るファイル: `e2e/auth/`（`account-deletion`・`group-crud`・`group-data-isolation`・`group-invite`・`group-members`・`group-multi-user`・`multi-select-move`・`preview-checklist`・`fixtures/db-helpers.ts`）、`e2e/group-e2ee/`、`.github/workflows/ci.yml`・`src/__tests__/ci-workflow.test.ts`（分けて流すとき）
 
-- [ ] 1.1 最新の main の `openspec/specs/` と、この change の MODIFIED の本文を全部突き合わせ、#428 などで変わった所を差分に取り込む。`npm run spec:validate`。振る舞いが変わるなら、承認を取り直す
+- [x] 1.1 最新の main の `openspec/specs/` と、この change の MODIFIED の本文を全部突き合わせ、#428 などで変わった所を差分に取り込む。`npm run spec:validate`。振る舞いが変わるなら、承認を取り直す
 - [ ] 1.2 グループを使う spec を、スイッチが on のサーバーの `e2e/group-e2ee/` に移し、画面からの作成とメールの招待・承認に替える（design.md の D9）。ふだんのサーバーは off のまま。確かめる中身（ほかの人・ほかのグループのデータが見えないこと、外す・抜ける・消すの後の見え方）は減らさない。コードそのものと、平文からの切り替えの spec は残す
 - [ ] 1.3 lint と、移した spec の `E2E_GROUP_E2EE=true npm run test:e2e:local -- --project=group-e2ee <spec>`。残りは PR の CI。CI の `group-e2ee` は 1 つの job で分けずに流しているので、かかった時間を見て、上限（30 分）に近ければ分けて流す
 
