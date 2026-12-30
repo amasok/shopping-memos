@@ -50,12 +50,22 @@ export async function openApp({ page }: Person): Promise<void> {
   await waitForEncryption(page.request)
 }
 
-/** 「グループの暗号化の準備をする」が出ていれば済ませる（autoUnlock が鍵の画面を進める） */
+/** 出ている「グループの暗号化の準備をする」を押して済ませる。鍵の画面は、この端末の鍵で続けるか、autoUnlock が進める */
+export async function prepare(page: Page): Promise<void> {
+  await page.getByTestId("group-encryption-prepare").click()
+  const setup = page.getByTestId("group-encryption-setup")
+  const stored = page.getByTestId("unlock-stored")
+  await expect(async () => {
+    if (await stored.isVisible()) await stored.click({ timeout: 2_000 })
+    await expect(setup).toHaveCount(0, { timeout: 2_000 })
+  }).toPass({ timeout: 20_000 })
+}
+
+/** 「グループの暗号化の準備をする」が出ていれば済ませる */
 export async function prepareIfAsked(page: Page): Promise<void> {
   const button = page.getByTestId("group-encryption-prepare")
   if (!(await button.waitFor({ timeout: 3_000 }).then(() => true, () => false))) return
-  await button.click()
-  await expect(page.getByTestId("group-encryption-setup")).toHaveCount(0, { timeout: 20_000 })
+  await prepare(page)
 }
 
 /** 画面から新しいグループ（最初から暗号化される）を作り、その画面を開いて、ID を返す。先に openApp で開いておく */
