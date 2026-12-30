@@ -5,7 +5,7 @@ import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 
 /**
  * 平文のグループの切り替えを待っている間、準備がまだの人の名前を出す（#300。design-migration.md の「始める条件」）。
- * 暗号化を始められないグループ（スイッチが off）と、全員の準備がそろったグループには何も出さない
+ * 全員の準備がそろったグループには何も出さない
  */
 export function GroupReadiness({
   groupId,

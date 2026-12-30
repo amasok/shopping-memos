@@ -18,7 +18,7 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "owner"
 vi.mock("@/hooks/data", () => ({
   useGroup: () => ({
     // 一覧の取り直しや鍵の更新と同じく、描くたびに新しいオブジェクトにする
-    group: { id: "g1", name: h.name, inviteCode: "ABCDEFGH", inviteEnabled: true, inviteCodeExpiresAt: "2100-01-01T00:00:00Z" },
+    group: { id: "g1", name: h.name },
     members: [{ id: "m1", groupId: "g1", userId: "owner", role: "owner", user: { name: "母", email: "" } }],
     isLoading: false, refetch: vi.fn(), syncGroups: vi.fn(), syncNow: vi.fn(), sealName: async (name: string) => name,
   }),
@@ -29,7 +29,7 @@ vi.mock("@/infrastructure/trpc/client", () => {
     trpc: {
       identity: {
         updateGroup: { useMutation: () => ({ mutateAsync: h.updateGroup }) },
-        regenerateInviteCode: mutation, setInviteEnabled: mutation, deleteGroup: mutation, removeMember: mutation,
+        deleteGroup: mutation, removeMember: mutation,
       },
     },
   }

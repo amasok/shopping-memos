@@ -10,7 +10,7 @@ const USER = "11111111-1111-4111-8111-111111111111"
 
 const h = vi.hoisted(() => ({ create: vi.fn(), key: null as unknown, keyring: undefined as unknown }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: USER } }) }))
-vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ groupKeyring: h.keyring }) }))
+vi.mock("@/contexts/SyncContext", () => ({ useSync: () => ({ groupKeyring: h.keyring, sync: async () => {} }) }))
 vi.mock("@/modules/e2ee/infrastructure/deviceKeys", () => ({ deviceKeys: { currentKey: () => h.key } }))
 vi.mock("@/infrastructure/trpc/client", () => {
   const utils = { client: { identity: { createGroup: { mutate: h.create } } } }
@@ -53,13 +53,23 @@ describe("useCreateGroup への、失敗の重なり", () => {
     expect(sent(2)).toEqual(sent(0))
   })
 
-  it("応答を失った後にスイッチが off になり、作れていなかったと分かれば、平文のグループを 1 つだけ作る", async () => {
-    h.create.mockRejectedValueOnce(new Error("Failed to fetch")).mockRejectedValueOnce(refusal(E2EE_ERRORS.groupEncryptionOff))
+  it("応答を失った後の送り直しが移行の途中で断られたら、同期してから作り直した入力を送る", async () => {
+    h.create.mockRejectedValueOnce(new Error("Failed to fetch")).mockRejectedValueOnce(refusal(E2EE_ERRORS.groupNotReady))
     const create = createHook()
     await expect(create("家族")).rejects.toThrow()
     await create("家族")
     expect(h.create).toHaveBeenCalledTimes(3)
-    expect(sent(2)).toEqual({ name: "家族" })
+    expect(sent(1)).toEqual(sent(0))
+    expect(sent(2).encryption.groupId).not.toBe(sent(0).encryption.groupId)
+  })
+
+  it("移行を待った後のやり直しで応答を失っても、次は同じ入力を送る（グループを 2 つ作らない）", async () => {
+    h.create.mockRejectedValueOnce(refusal(E2EE_ERRORS.groupNotReady)).mockRejectedValueOnce(new Error("Failed to fetch"))
+    const create = createHook()
+    await expect(create("家族")).rejects.toThrow("Failed to fetch")
+    await create("家族")
+    expect(h.create).toHaveBeenCalledTimes(3)
+    expect(sent(2)).toEqual(sent(1))
   })
 
   it("応答を失った後に名前を変えたら、別のグループとして作る", async () => {

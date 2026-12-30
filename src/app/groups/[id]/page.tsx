@@ -14,7 +14,6 @@ import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/gro
 import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
 import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
-import { PlainInviteSection, PlainInviteSheetContent } from "@/components/features/groups/PlainInviteSection"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
@@ -102,10 +101,8 @@ export default function GroupDetailPage() {
     userId: member.userId,
     name: memberNameOf(member as GroupMember),
   }))
-  // 暗号化したグループでは、8 文字のコードを使わず、オーナーだけが招待する（#300）。
-  // どちらのグループか分かるまでは、使えないコードを出さないように、招待を出さない
-  const canInvite = !isCheckingEncryption && (!isEncrypted || isOwner)
-  const inviteEnabled = group?.inviteEnabled ?? true
+  // 招待できるのは、暗号化したグループのオーナーだけ（#300）。残っている平文のグループには招待を出さない（#438）
+  const canInvite = isEncrypted && isOwner
 
   // tRPC mutations
   const updateGroupMutation = trpc.identity.updateGroup.useMutation({
@@ -401,7 +398,6 @@ export default function GroupDetailPage() {
                   variant="secondary"
                   size="sm"
                   onClick={() => setShowInviteSheet(true)}
-                  disabled={!isEncrypted && !inviteEnabled}
                   data-testid="group-invite-button"
                 >
                   <Share2 className="mr-1 h-4 w-4" />
@@ -461,16 +457,6 @@ export default function GroupDetailPage() {
           {user && isEncrypted && (
             <GroupAgents groupId={groupId} userId={user.id} members={memberNames} disabled={offlineDisabled} />
           )}
-
-          {/* 招待コード */}
-          {isOwner && !isEncrypted && !isCheckingEncryption && (
-            <PlainInviteSection
-              group={group}
-              disabled={offlineDisabled}
-              disabledHintId={hintRef}
-              onChanged={refetchGroup}
-            />
-          )}
         </div>
       </PageContainer>
 
@@ -481,20 +467,14 @@ export default function GroupDetailPage() {
         title="メンバーを招待"
       >
         <div className="space-y-4">
-          {isEncrypted ? (
-            // 閉じる動きを待たずに外して、QR コードを画面から消す
-            showInviteSheet &&
-            user &&
-            isOwner && (
-              <EncryptedInvites
-                groupId={groupId}
-                userId={user.id}
-                disabled={offlineDisabled}
-                onQrClosed={refetchGroup}
-              />
-            )
-          ) : isCheckingEncryption ? null : (
-            <PlainInviteSheetContent group={group} />
+          {/* 閉じる動きを待たずに外して、QR コードを画面から消す */}
+          {showInviteSheet && user && canInvite && (
+            <EncryptedInvites
+              groupId={groupId}
+              userId={user.id}
+              disabled={offlineDisabled}
+              onQrClosed={refetchGroup}
+            />
           )}
         </div>
       </BottomSheet>

@@ -1113,8 +1113,6 @@ describe("所属グループのキャッシュ（#62 O7）", () => {
   const group = (id: string, name: string, memberCount: number) => ({
     id,
     name,
-    inviteCode: "ABCD1234",
-    inviteEnabled: true,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-02T00:00:00.000Z"),
     memberCount,

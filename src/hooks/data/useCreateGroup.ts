@@ -5,44 +5,58 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useSync } from "@/contexts/SyncContext"
 import { trpc } from "@/infrastructure/trpc/client"
 import { serverErrorCode } from "@/lib/trpcError"
-import { createNewGroup, type NewEncryptedGroup } from "@/modules/e2ee/application/client/newGroup"
+import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { createNewGroup, GroupCreationWaitError } from "@/modules/e2ee/application/client/newGroup"
 import { deviceKeys } from "@/modules/e2ee/infrastructure/deviceKeys"
 import { E2EE_ERRORS } from "@/shared/schemas/e2ee"
+import type { CreateGroupInput } from "@/shared/schemas/group"
 
-/** まだ暗号化したグループを作れない（スイッチが off か、本人の準備がまだ）。今までどおり平文のグループを作る */
-const PLAIN_ONLY = new Set<string | null>([
-  E2EE_ERRORS.groupEncryptionOff,
-  E2EE_ERRORS.groupNotReady,
+/** 今の公開鍵の登録では作れない（登録がまだか、ほかの端末で替わった） */
+const IDENTITY_REFUSALS = new Set<string | null>([
   E2EE_ERRORS.identityMissing,
+  E2EE_ERRORS.identityChanged,
+  E2EE_ERRORS.identityProofInvalid,
 ])
 
 /**
- * グループを作る（#300 の 2.5）。準備の済んだ端末なら、最初から暗号化したグループにする。
- * useMutation は使わない（入力の本人の値が React Query のキャッシュに残るため）
+ * グループを、最初から暗号化して作る（#300・#438）。useMutation は使わない（入力の本人の値が React Query のキャッシュに残るため）
+ *
+ * まだ作れないときは、平文に落とさず、理由の例外を投げる: 公開鍵の登録が要るなら IdentityNotReadyError、
+ * 待てば作れるようになるなら GroupCreationWaitError
  */
 export function useCreateGroup(): (name: string) => Promise<void> {
   const { client } = trpc.useUtils()
   const { user } = useAuth()
-  const { groupKeyring } = useSync()
+  const { groupKeyring, sync } = useSync()
   const userId = user?.id
   /** 送ったが、作れたか分からない入力。同じ名前で送り直すときに使い、同じグループを 2 つ作らない */
-  const uncertain = useRef<{ userId: string; name: string; keyVersion: number; input: NewEncryptedGroup } | null>(null)
+  const uncertain = useRef<{ userId: string; name: string; keyVersion: number; input: CreateGroupInput } | null>(null)
 
-  return useCallback(
-    async (name) => {
+  /** 送る入力。作れたか分からないものがあれば、鍵が閉じていても、それを送り直す */
+  const prepare = useCallback(
+    async (name: string): Promise<CreateGroupInput> => {
       const own = userId ? deviceKeys.currentKey(userId) : null
       // 個人の鍵が替わったら（作り直し）、前の鍵で包んだ入力は使わない
       if (own && uncertain.current && uncertain.current.keyVersion !== own.version) uncertain.current = null
       const kept = uncertain.current
-      let input = kept && kept.userId === userId && kept.name === name ? kept.input : null
-      let keyVersion = kept?.keyVersion ?? 0
-      if (!input && userId && own && groupKeyring) {
-        const identity = await groupKeyring.openOwnIdentity()
-        input = identity && (await createNewGroup(userId, own, identity, name))
-        keyVersion = own.version
+      if (kept && kept.userId === userId && kept.name === name) return kept.input
+      if (!userId || !own || !groupKeyring) throw new GroupCreationWaitError("keys")
+      const identity = await groupKeyring.openOwnIdentity()
+      if (!identity) {
+        // 確かめている間に鍵が閉じたなら、登録がまだとは言えない
+        throw deviceKeys.currentKey(userId) ? new IdentityNotReadyError() : new GroupCreationWaitError("keys")
       }
-      if (input && userId) {
-        uncertain.current = { userId, name, keyVersion, input }
+      const input = await createNewGroup(userId, own, identity, name)
+      uncertain.current = { userId, name, keyVersion: own.version, input }
+      return input
+    },
+    [groupKeyring, userId]
+  )
+
+  return useCallback(
+    async (name) => {
+      for (let isRetry = false; ; isRetry = true) {
+        const input = await prepare(name)
         try {
           await client.identity.createGroup.mutate(input)
           uncertain.current = null
@@ -53,11 +67,14 @@ export function useCreateGroup(): (name: string) => Promise<void> {
           const code = serverErrorCode(error)
           // サーバーが断ったと分かったものだけを捨てる（通信の失敗では、作れているかもしれない）
           if (code?.startsWith("E2EE_")) uncertain.current = null
-          if (!PLAIN_ONLY.has(code)) throw error
+          if (IDENTITY_REFUSALS.has(code)) throw new IdentityNotReadyError()
+          if (code !== E2EE_ERRORS.groupNotReady) throw error
+          if (isRetry) throw new GroupCreationWaitError("personalData")
         }
+        // 個人のデータの移行は同期で進むので、1 回だけ同期してやり直す
+        await sync().catch(() => {})
       }
-      await client.identity.createGroup.mutate({ name })
     },
-    [client, groupKeyring, userId]
+    [client, groupKeyring, prepare, sync]
   )
 }

@@ -13,7 +13,7 @@ import { keyVault } from "@/modules/e2ee/application/client/keyVault"
 /**
  * グループの暗号化の準備（#300。自分の公開鍵の登録）を、1 回だけ求める。
  * 登録にはアカウントの鍵が要るが、パスキーで開いたまま使い続けている端末には残っていないため。
- * 暗号化を始められないグループ（スイッチが off）と、登録の済んだ利用者には何も出さない
+ * 登録の済んだ利用者には何も出さない
  */
 export function GroupEncryptionSetup({
   groupId,
@@ -21,7 +21,7 @@ export function GroupEncryptionSetup({
   disabled = false,
   onPrepared,
 }: {
-  /** 開いているグループ。招待されて参加する前なら渡さない（準備がまだなら、いつも出す） */
+  /** 開いているグループ。作成や参加の前なら渡さない（準備がまだなら、いつも出す） */
   groupId?: string
   userId: string
   /** オフラインなど、サーバーに送れないとき */

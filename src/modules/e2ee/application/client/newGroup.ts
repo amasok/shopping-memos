@@ -2,7 +2,18 @@ import type { CreateGroupInput } from "@/shared/schemas/group"
 import { generateGroupKey, importGroupValueKey, wipe, type IdentityKey, type ValueKey } from "../../domain/crypto"
 import { ownHandover, sealNameOf } from "./groupHandover"
 
-export type NewEncryptedGroup = CreateGroupInput & { encryption: NonNullable<CreateGroupInput["encryption"]> }
+/** まだグループを作れないが、待てば作れるようになる理由（#438）。文はそのまま画面に出す */
+const WAIT_MESSAGES = {
+  keys: "鍵を確かめています。少し待ってから、もう一度お試しください",
+  personalData: "個人のデータの暗号化が終わると作れます。少し待ってから、もう一度お試しください",
+} as const
+
+export class GroupCreationWaitError extends Error {
+  constructor(reason: keyof typeof WAIT_MESSAGES) {
+    super(WAIT_MESSAGES[reason])
+    this.name = "GroupCreationWaitError"
+  }
+}
 
 /**
  * 最初から切り替え済みのグループを作る入力（#300。design-migration.md の「新しいグループ」）。
@@ -13,7 +24,7 @@ export async function createNewGroup(
   own: ValueKey,
   identity: IdentityKey,
   name: string
-): Promise<NewEncryptedGroup> {
+): Promise<CreateGroupInput> {
   const groupId = crypto.randomUUID()
   const key = generateGroupKey(groupId, 1)
   try {

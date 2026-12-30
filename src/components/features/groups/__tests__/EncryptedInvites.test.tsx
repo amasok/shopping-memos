@@ -35,6 +35,11 @@ describe("EncryptedInvites", () => {
     expect(onQrClosed).toHaveBeenCalledTimes(1)
   })
 
+  it("オフラインでは、QR コードを表示できない（#438）", () => {
+    render(<EncryptedInvites groupId="g1" userId="owner" disabled onQrClosed={onQrClosed} />)
+    expect(screen.getByTestId("group-qr-open")).toBeDisabled()
+  })
+
   it("QR コードを開いていなければ、閉じても読み直さない", () => {
     render(<EncryptedInvites groupId="g1" userId="owner" onQrClosed={onQrClosed} />).unmount()
     expect(onQrClosed).not.toHaveBeenCalled()

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -8,7 +8,6 @@ import type { ReactNode } from "react"
  */
 const h = vi.hoisted(() => ({
   createGroup: vi.fn(),
-  joinByInviteCode: vi.fn(),
   refetch: vi.fn(),
   isGroupsLoading: false,
   scannerMounted: vi.fn(),
@@ -46,16 +45,19 @@ vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: h.isGroupsLoading, refetch: h.refetch }),
   useCreateGroup: () => h.createGroup,
 }))
-vi.mock("@/infrastructure/trpc/client", () => ({
-  trpc: {
-    identity: {
-      joinByInviteCode: { useMutation: () => ({ mutateAsync: h.joinByInviteCode }) },
-    },
-  },
+vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({
+  GroupEncryptionSetup: ({ groupId, onPrepared }: { groupId?: string; onPrepared: () => void }) => (
+    // type を書かないボタン。form の中にあれば、押すと作成が送られる
+    <button onClick={onPrepared} data-group-id={groupId}>
+      グループの暗号化の準備をする
+    </button>
+  ),
 }))
 
 import GroupsPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
+import { IdentityNotReadyError } from "@/modules/e2ee/application/client/groupInvites"
+import { GroupCreationWaitError } from "@/modules/e2ee/application/client/newGroup"
 
 function GroupsPageForRerender() {
   return (
@@ -72,7 +74,6 @@ function renderPage() {
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   h.createGroup.mockReset().mockRejectedValue(new Error("internal detail"))
-  h.joinByInviteCode.mockReset().mockRejectedValue(new Error("招待コードが無効です"))
   h.refetch.mockReset().mockResolvedValue(undefined)
 })
 
@@ -119,50 +120,80 @@ describe("QR コードの読み取り（#300）", () => {
   })
 })
 
-describe("参加のシートの招待コード", () => {
-  it("最初は畳んであり、押すと開く。開き直すとまた畳んである", async () => {
+describe("参加のシート（#438）", () => {
+  it("8 文字のコードの入り口はなく、QR コードの読み取りとメールの招待の案内だけを出す", async () => {
     renderPage()
     fireEvent.click(screen.getByTestId("group-join-button"))
-    const toggle = await screen.findByRole("button", { name: "招待コードをお持ちの方" })
-    expect(toggle).toHaveAttribute("aria-expanded", "false")
-    expect(screen.queryByTestId("group-join-code-input")).toBeNull()
-    expect(screen.getByRole("button", { name: "QR コードを読み取る" })).toBeVisible()
+    const sheet = await screen.findByRole("dialog", { name: "グループに参加" })
+    expect(within(sheet).getByRole("button", { name: "QR コードを読み取る" })).toBeVisible()
+    expect(sheet).toHaveTextContent("メールで招待されたときは")
+    expect(sheet).not.toHaveTextContent("招待コード")
+    expect(within(sheet).queryByRole("textbox")).toBeNull()
+  })
+})
 
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-expanded", "true")
-    expect(screen.getByTestId("group-join-code-input")).toBeVisible()
+describe("まだグループを作れないとき（#438）", () => {
+  const submit = async () => {
+    const view = renderPage()
+    fireEvent.click(screen.getByTestId("group-create-button"))
+    fireEvent.change(await screen.findByTestId("group-create-name-input"), { target: { value: "わが家" } })
+    fireEvent.click(screen.getByTestId("group-create-submit"))
+    await screen.findByTestId("group-create-not-ready")
+    return view
+  }
 
+  it("準備がまだの人は作成のシートで準備してから作れる", async () => {
+    h.createGroup.mockReset().mockRejectedValueOnce(new IdentityNotReadyError()).mockResolvedValueOnce(undefined)
+    await submit()
+    expect(screen.getByRole("alert")).toHaveTextContent("先に、グループの暗号化の準備をしてください")
+    expect(screen.queryByTestId("toast")).toBeNull()
+    const prepare = screen.getByRole("button", { name: "グループの暗号化の準備をする" })
+    expect(prepare).not.toHaveAttribute("data-group-id")
+
+    fireEvent.click(prepare)
+    expect(screen.queryByTestId("group-create-not-ready")).toBeNull()
+    expect(screen.getByTestId("group-create-name-input")).toHaveValue("わが家")
+    // 準備が済んでも、自動では作らない
+    expect(h.createGroup).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId("group-create-submit"))
+    await waitFor(() => expect(screen.queryByTestId("group-create-name-input")).toBeNull())
+    expect(h.createGroup.mock.calls).toEqual([["わが家"], ["わが家"]])
+  })
+
+  it("個人のデータの移行がまだなら待ってもらう", async () => {
+    h.createGroup.mockReset().mockRejectedValue(new GroupCreationWaitError("personalData"))
+    await submit()
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+      "個人のデータの暗号化が終わると作れます。少し待ってから、もう一度お試しください",
+    ])
+    expect(screen.queryByRole("button", { name: "グループの暗号化の準備をする" })).toBeNull()
+    expect(screen.getByTestId("group-create-name-input")).toHaveValue("わが家")
+    expect(screen.getByTestId("group-create-submit")).toBeEnabled()
+  })
+
+  it("途中の同期で一覧が読み込み中になっても、シートと名前は残る", async () => {
+    h.createGroup.mockReset().mockRejectedValue(new IdentityNotReadyError())
+    const { rerender } = await submit()
+    h.isGroupsLoading = true
+    rerender(<GroupsPageForRerender />)
+    expect(screen.getByTestId("group-create-name-input")).toHaveValue("わが家")
+    expect(screen.getByTestId("group-create-not-ready")).toBeInTheDocument()
+    h.isGroupsLoading = false
+  })
+
+  it("名前を変えるか、シートを閉じると、前の理由は消える", async () => {
+    h.createGroup.mockReset().mockRejectedValue(new GroupCreationWaitError("keys"))
+    await submit()
+    fireEvent.change(screen.getByTestId("group-create-name-input"), { target: { value: "実家" } })
+    expect(screen.queryByTestId("group-create-not-ready")).toBeNull()
+
+    fireEvent.click(screen.getByTestId("group-create-submit"))
+    await screen.findByTestId("group-create-not-ready")
     fireEvent.click(screen.getByTestId("bottom-sheet-close"))
-    fireEvent.click(screen.getByTestId("group-join-button"))
-    expect(await screen.findByTestId("group-join-code-toggle")).toHaveAttribute("aria-expanded", "false")
-    expect(screen.queryByTestId("group-join-code-input")).toBeNull()
-  })
-
-  it("畳んであるときも、Tab はシートの中で回る", async () => {
-    renderPage()
-    fireEvent.click(screen.getByTestId("group-join-button"))
-    const toggle = await screen.findByTestId("group-join-code-toggle")
-    const close = screen.getByTestId("bottom-sheet-close")
-    toggle.focus()
-    fireEvent.keyDown(toggle, { key: "Tab" })
-    expect(close).toHaveFocus()
-    fireEvent.keyDown(close, { key: "Tab", shiftKey: true })
-    expect(toggle).toHaveFocus()
-  })
-
-  it("参加を送っている間は畳めない（失敗の文が隠れない）", async () => {
-    let fail: (error: Error) => void = () => {}
-    h.joinByInviteCode.mockReturnValue(new Promise((_, reject) => (fail = reject)))
-    renderPage()
-    fireEvent.click(screen.getByTestId("group-join-button"))
-    const toggle = await screen.findByTestId("group-join-code-toggle")
-    fireEvent.click(toggle)
-    fireEvent.change(screen.getByTestId("group-join-code-input"), { target: { value: "ABCDEF" } })
-    fireEvent.click(screen.getByTestId("group-join-submit"))
-    expect(toggle).toBeDisabled()
-    fail(new Error("招待コードが無効です"))
-    expect(await screen.findByTestId("group-join-error")).toHaveTextContent("招待コードが無効です")
-    expect(toggle).toBeEnabled()
+    fireEvent.click(screen.getByTestId("group-create-button"))
+    expect(await screen.findByTestId("group-create-name-input")).toHaveValue("実家")
+    expect(screen.queryByTestId("group-create-not-ready")).toBeNull()
   })
 })
 
@@ -189,17 +220,6 @@ describe("グループの一覧の書き込みの失敗（#259）", () => {
     expect(input).toHaveAccessibleDescription("グループ名は 50 文字までです")
     fireEvent.change(input, { target: { value: "家族" } })
     expect(screen.queryByRole("alert")).toBeNull()
-  })
-
-  it("グループへの参加の失敗はシートの中に出す", async () => {
-    renderPage()
-    fireEvent.click(screen.getByTestId("group-join-button"))
-    fireEvent.click(await screen.findByTestId("group-join-code-toggle"))
-    fireEvent.change(screen.getByTestId("group-join-code-input"), { target: { value: "ABCDEF" } })
-    fireEvent.click(screen.getByTestId("group-join-submit"))
-
-    expect(await screen.findByTestId("group-join-error")).toHaveTextContent("招待コードが無効です")
-    expect(screen.queryByTestId("toast")).toBeNull()
   })
 })
 

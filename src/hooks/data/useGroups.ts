@@ -52,10 +52,6 @@ export function useGroups() {
         return rows.map((g) => ({
           id: g.id,
           name: g.name,
-          inviteCode: g.inviteCode ?? null,
-          inviteEnabled: g.inviteEnabled ?? false,
-          // キャッシュは招待コードの期限を持たない（一覧の画面では使わない）
-          inviteCodeExpiresAt: null,
           createdAt: g.createdAt,
           updatedAt: g.updatedAt,
           memberCount: g.memberCount ?? 0,
@@ -154,9 +150,9 @@ export function useGroup(options: UseGroupOptions) {
     },
     [groupKeys, groupKeyring, groupId, storedName]
   )
-  /** 切り替えの始まったグループか。8 文字のコードを使えず、メールと QR コードで招待する（#300） */
+  /** 切り替えの始まったグループか。招待できるのは、このグループだけ（#300） */
   const isEncrypted = (storedName?.startsWith(E1_PREFIX) || (groupKeys && !groupKeys.isPlain(groupId))) ?? false
-  /** 切り替えの始まったグループかが、まだ分からない（端末の写しを読み終えていないか、一度も同期していない）。コードを出さない */
+  /** 切り替えの始まったグループかが、まだ分からない（端末の写しを読み終えていないか、一度も同期していない） */
   const isCheckingEncryption =
     !isEncrypted && (groupKeys === null || (groupKeys !== undefined && awaitingFirstSync && !groupKeys.isKnown(groupId)))
   /** 暗号化したグループの鍵を、この端末で使えるか。自分の鍵が閉じている間と、平文のグループでは none */

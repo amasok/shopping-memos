@@ -8,7 +8,6 @@ import type { ReactNode } from "react"
  */
 const h = vi.hoisted(() => ({
   createGroup: vi.fn(),
-  joinByInviteCode: vi.fn(),
   refetch: vi.fn(),
 }))
 
@@ -27,13 +26,7 @@ vi.mock("@/hooks/data", () => ({
   useGroups: () => ({ groups: [], isLoading: false, refetch: h.refetch }),
   useCreateGroup: () => h.createGroup,
 }))
-vi.mock("@/infrastructure/trpc/client", () => ({
-  trpc: {
-    identity: {
-      joinByInviteCode: { useMutation: () => ({ mutateAsync: h.joinByInviteCode }) },
-    },
-  },
-}))
+vi.mock("@/components/features/groups/GroupEncryptionSetup", () => ({ GroupEncryptionSetup: () => null }))
 
 import GroupsPage from "../page"
 import { ToastProvider } from "@/contexts/ToastContext"
@@ -49,7 +42,6 @@ function renderPage() {
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   h.createGroup.mockReset().mockRejectedValue(new Error("internal detail"))
-  h.joinByInviteCode.mockReset().mockRejectedValue(new Error("招待コードが無効です"))
   h.refetch.mockReset().mockResolvedValue(undefined)
 })
 
@@ -71,7 +63,19 @@ describe("グループの一覧の書き込みの失敗 (attack)", () => {
     await waitFor(() => expect(screen.queryByTestId("group-create-name-input")).toBeNull())
   })
 
-  it("オフラインの文言と、サーバーのメッセージを出さない。参加の失敗にトーストは出ない", async () => {
+  it("作れた後の一覧の取り直しに失敗しても、作成の失敗とは知らせない（押し直して 2 つ作らない）", async () => {
+    h.createGroup.mockReset().mockResolvedValue(undefined)
+    h.refetch.mockReset().mockRejectedValue(new Error("network"))
+    renderPage()
+    fireEvent.click(screen.getByTestId("group-create-button"))
+    fireEvent.change(await screen.findByTestId("group-create-name-input"), { target: { value: "家族" } })
+    fireEvent.click(screen.getByTestId("group-create-submit"))
+    await waitFor(() => expect(screen.queryByTestId("group-create-name-input")).toBeNull())
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(h.createGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it("オフラインの文言を出し、サーバーのメッセージは出さない", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
     h.createGroup.mockReset().mockRejectedValue(new Error("SECRET-DETAIL"))
     renderPage()
