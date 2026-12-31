@@ -12,12 +12,12 @@ import { ShoppingMemosDB } from "@/lib/db"
 import { createFakeKeys, createFakeServer } from "@/modules/e2ee/application/client/__tests__/fakeE2eeServer"
 import { createE2eeSession } from "@/modules/e2ee/application/client/e2eeSession"
 import { createGroupKeyring } from "@/modules/e2ee/application/client/groupKeyring"
-import { generateGroupKey, type GroupKey } from "@/modules/e2ee/domain/crypto"
+import type { GroupKey } from "@/modules/e2ee/domain/crypto"
 import { createGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import type { SyncPullInput, SyncPushInput } from "@/shared/schemas/sync"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
-import { rotation, startInput, type TestDevice } from "@/test/groupKeyDevice"
+import { rotation, type TestDevice } from "@/test/groupKeyDevice"
 import { openRow } from "@/test/openRow"
 import { asClient } from "@/test/trpcErrors"
 import { SyncEngine } from "../SyncEngine"
@@ -116,9 +116,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
     const groupId = await fixture.group(devices[0].userId, devices[1].userId)
     // B は平文のころに同期しているので、届いた版 1 の鍵を信じてよい（design.md の D6）
     const b = await openApp(devices[1])
-    const key = generateGroupKey(groupId, 1)
-    await groups.keys.start(devices[0].userId, await startInput(key, devices[0], [devices[1]]))
-    await groups.finish(devices[0], key)
+    const key = await groups.switchOver(groupId, devices)
     const a = await openApp(devices[0])
     const item = await createItem(a.store, { name: "卵", quantity: 1, tagIds: [], groupId })
     await a.engine.sync()
@@ -176,16 +174,14 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
   it("平文のまま積んだ「有精卵」は、切り替え済みになった後、今の鍵の値で保存される", async () => {
     const [owner, member] = [await groups.device(), await groups.device()]
     const groupId = await fixture.group(owner.userId, member.userId)
+    const { item } = await fixture.rows(owner.userId, groupId, "卵")
     const a = await openApp(member)
-    const item = await createItem(a.store, { name: "卵", quantity: 1, tagIds: [], groupId })
+    expect((await a.local.items.get(item))?.name).toBe("卵")
+    await updateItem(a.store, { id: item, name: "有精卵" })
+    expect(await a.local.syncQueue.toArray()).toMatchObject([{ patch: { name: "有精卵" } }])
+    const key = await groups.switchOver(groupId, [owner, member])
     await a.engine.sync()
-    expect(await serverName(item.id)).toBe("卵")
-    await updateItem(a.store, { id: item.id, name: "有精卵" })
-    const key = generateGroupKey(groupId, 1)
-    await groups.keys.start(owner.userId, await startInput(key, owner, [member]))
-    await groups.finish(owner, key)
-    await a.engine.sync()
-    expect(await openServerName(key, item.id)).toBe("有精卵")
+    expect(await openServerName(key, item)).toBe("有精卵")
     expect(await a.local.syncQueue.count()).toBe(0)
   })
 

@@ -11,14 +11,14 @@ import type { ValueKey } from "@/modules/e2ee/domain/crypto"
 import { createGroupKeyStore } from "@/modules/e2ee/infrastructure/groupKeyStore"
 import type { SyncPullInput, SyncPullOutput, SyncPushInput, SyncPushOutput } from "@/shared/schemas/sync"
 import { createDeviceKeys } from "@/test/groupKeyDevice"
-import { SyncEngine } from "../SyncEngine"
+import { SyncEngine, type SyncGroupWork } from "../SyncEngine"
 
 const USER = "11111111-1111-4111-8111-111111111111"
 export const TIME = "2026-12-23T10:00:00.000Z"
 export const at = new Date(TIME)
 
 /** 個人の鍵を開いた端末（本物のエンジンと鍵束）と、グループの鍵のサーバーの役（#300） */
-export async function createGroupDevice(db: ShoppingMemosDB) {
+export async function createGroupDevice(db: ShoppingMemosDB, { groupWork }: { groupWork?: SyncGroupWork } = {}) {
   const device = await createDeviceKeys(USER)
   const personal: ValueKey = { version: 1, key: device.dataKey }
   const keys = await createFakeKeys()
@@ -44,7 +44,7 @@ export async function createGroupDevice(db: ShoppingMemosDB) {
     results: input.operations.map(({ opId }) => ({ opId, status: "applied" as const })),
   }))
   const engine = new SyncEngine({
-    db, transport: { push, pull }, e2ee: session, groupKeys: keyring, lockName: "group-device", locks: null,
+    db, transport: { push, pull }, e2ee: session, groupKeys: keyring, groupWork, lockName: "group-device", locks: null,
     setTimer: () => 0, clearTimer: () => {},
   })
   const store: LocalStore = {
