@@ -8,7 +8,7 @@
 
 - [x] 1.1 最新の main の `openspec/specs/` と、この change の MODIFIED の本文を全部突き合わせ、#428 などで変わった所を差分に取り込む。`npm run spec:validate`。振る舞いが変わるなら、承認を取り直す
 - [x] 1.2 グループを使う spec を、スイッチが on のサーバーの `e2e/group-e2ee/` に移し、画面からの作成とメールの招待・承認に替える（design.md の D9）。ふだんのサーバーは off のまま。確かめる中身（ほかの人・ほかのグループのデータが見えないこと、外す・抜ける・消すの後の見え方）は減らさない。コードそのものと、平文からの切り替えの spec は残す
-- [ ] 1.3 lint と、移した spec の `E2E_GROUP_E2EE=true npm run test:e2e:local -- --project=group-e2ee <spec>`。残りは PR の CI。CI の `group-e2ee` は 1 つの job で分けずに流しているので、かかった時間を見て、上限（30 分）に近ければ分けて流す
+- [x] 1.3 lint と、移した spec の `E2E_GROUP_E2EE=true npm run test:e2e:local -- --project=group-e2ee <spec>`。残りは PR の CI。CI の `group-e2ee` は 1 つの job で分けずに流しているので、かかった時間を見て、上限（30 分）に近ければ分けて流す
 
 ## 段階 2: リリース A（作れなくする）
 
@@ -20,15 +20,15 @@
 - [x] 2.4 コードの画面を消す（「8 文字のコードの入り口はない」、sync「オフラインではグループの詳細のメンバーと招待の操作が押せない」、ui-feedback「グループへの参加の失敗はシートの中に出す」）。app-shell の「招待コードは選べる」のテストを消す
 - [x] 2.5 E2E: コードの spec を消し、準備がまだの人がシートで準備して作る spec を 1 本足す。E2E 用の入り口から、招待の項目を外す
 - [x] 2.6 文書: `rollback.md` の先頭の表のグループの行（切れないスイッチを案内しない）と 1.7（A の行・スイッチがなくなること・A は revert しないこと）、`encryption-keys.md` の状態の表と 9（スイッチの節を、変数を B の後まで残すことだけにする）、`docs/PRD.md`・`docs/LEARNING_GUIDE.md`・`docs/sync-implementation-status.md`・`docs/features/offline-support.md`・`.claude/agents/database-reviewer.md` と、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` のコードの説明
-- [ ] 2.7 lint・build・関係するテスト。レビューに、段階の順・消しすぎ・セキュリティの観点を入れる
-- [ ] 2.8 出す前に、本番と develop の DB で `invite_links.used_by` の行が 0 なのを確かめる → Preview で、作成・メールと QR の招待・参加・退会を確かめる → リリース（ユーザーの確認の後にタグ。`docs/operations/release.md`）→ 本番の `/api/version` の `buildTime` を Issue に控える
+- [x] 2.7 lint・build・関係するテスト。レビューに、段階の順・消しすぎ・セキュリティの観点を入れる
+- [x] 2.8 出す前に、本番と develop の DB で `invite_links.used_by` の行が 0 なのを確かめる → Preview で、作成・メールと QR の招待・参加・退会を確かめる → リリース（ユーザーの確認の後にタグ。`docs/operations/release.md`）→ 本番の `/api/version` の `buildTime` を Issue に控える
 
 ## 段階 3: リリース B（消す）
 
 始める条件は design.md の D5。触るファイル: `GroupMigrationService.ts`・`GroupKeyService.ts`・`DrizzleGroupKeyRepository.ts`・`groupRows.ts`・`encryptedGroup.ts`、`groupMigration.ts`・`SyncEngine.ts`・`SyncContext.tsx`・`useE2eeApi.ts`、`DrizzleGroupRepository.ts`・`accountDeletionExecution.ts`・`DrizzleAccountDeletionRepository.ts`、`e2eeRules.ts`・`SyncPushService.ts`・`DataMergeService.ts`、`routers/groupKeys.ts`・`identity.ts`、`src/shared/schemas/groupKeys.ts`、`GroupReadiness.tsx`・`GroupEncryptionSetup.tsx`、`accountDeletionPolicy.ts`（説明）、`privacy/page.tsx`、`route.e2e.ts`・`db-helpers.ts`、`src/test/`、`migrations/`
 
 - [ ] 3.1 本番のリリース A で、グループの作成・メールと QR の招待・参加ができることを確かめ、Issue に控える。そのうえで、本番と develop の `status` で、`plain` と `switching` がどちらも 0 なのを確かめる。0 でなければ始めない
-- [ ] 3.2 先に、消さないものを守るテストがあるのを確かめ、なければ足す（「切り替えの前に積んだ平文の変更は失われない」、平文として同期した記録のある端末が、版 1 の鍵を受け取れること）。`src/test/encryptedGroupDb.ts` を `createEncrypted` で組み立てる形に替える
+- [x] 3.2 先に、消さないものを守るテストがあるのを確かめ、なければ足す（「切り替えの前に積んだ平文の変更は失われない」、平文として同期した記録のある端末が、版 1 の鍵を受け取れること）。`src/test/encryptedGroupDb.ts` を `createEncrypted` で組み立てる形に替える
 - [ ] 3.3 受け付けの規則を、いつも断る側にする（「グループに平文は書けない」「古いアプリは更新に進む」、e2ee「グループの行に個人の鍵の値は書けない」）。DB に直接入れた平文のグループにも、平文を書けず、移行がまだの人が送っても `sync_operations` に中身が残らないことを確かめる
 - [ ] 3.4 切り替えの処理と、平文・切り替え中の分岐を消す（「グループを消しても作った人は読める」「鍵が届いてから一度も開いていない人の行はオーナーに移る」、account-deletion「選んだ人が抜けていたら別の人に引き継ぐ」、notifications「グループの名前とメンバーの名前が行に入らない」）。`joinByInviteCode` を消す。切り替えの E2E と、使わなくなった E2E 用の入り口（`seed-group`・`add-group-member`）を消す
 - [ ] 3.5 `drizzle-kit generate --custom` で、表 2 つと列 3 つを消す migration を書く（design.md の D3）。当てた DB で、作成・名前の変更・退会・同期が通ることを確かめる。当てた DB で A のコードが動くことも、手元で確かめて PR に書く

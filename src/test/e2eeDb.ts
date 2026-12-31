@@ -59,6 +59,10 @@ export function createE2eeFixture(db: DrizzleDB) {
       if (keys) await db.insert(schema.e2eeKeySets).values({ userId: id, generation, authKeyHash: "h", ...keys })
       return id
     },
+    /** この部品を通さずに作るグループも、cleanup で消す */
+    trackGroup(id: string): void {
+      groupIds.push(id)
+    },
     async group(...members: string[]): Promise<string> {
       const id = crypto.randomUUID()
       groupIds.push(id)

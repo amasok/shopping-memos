@@ -161,6 +161,25 @@ describe("createGroupKeyring", () => {
     expect(keyring.getView().keyOf(GROUP, fake.keyId)).toBeNull()
   })
 
+  // 切り替えの前から開いていない端末（#438 で切り替えの処理を消した後も残る）
+  it("平文として同期した記録が残る端末は、次に開いたときに切り替え済みでも、版 1 の鍵を受け取って値を解ける", async () => {
+    const plain = {
+      groupId: GROUP, isMember: true, state: "plain" as const, plainSynced: true, knownVersion: 0,
+      currentKeyId: null, rotationNeeded: false, chain: [], hasUnsavedWrap: false,
+    }
+    const { state, store } = createMemoryStore({ groups: [plain], isStale: false })
+    const v1 = generateGroupKey(GROUP, 1)
+    await server.putKey(v1, "sealed")
+    const keyring = newKeyring(store)
+    await keyring.load()
+    await pullAndRefresh(keyring)
+
+    const key = keyring.getView().currentKey(GROUP)
+    expect(await decryptValue(key!, CELL, await groupValue(v1, CELL, "卵"))).toBe("卵")
+    expect(state.copies.groups).toMatchObject([{ state: "encrypted", knownVersion: 1, currentKeyId: v1.keyId }])
+    expect(server.api.saveSelfWrap).toHaveBeenCalledWith(expect.objectContaining({ groupId: GROUP, keyId: v1.keyId }))
+  })
+
   it("平文として同期したことがあっても、版 2 から始まる鍵は受け取らない", async () => {
     server.addPlain(GROUP)
     const keyring = newKeyring()
