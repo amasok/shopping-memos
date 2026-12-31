@@ -371,8 +371,7 @@ export const notifications = pgTable(
 
 /**
  * グループ
- * 共有単位。DB には、使わなくなった 8 文字の招待コードの列 3 つと表 2 つ（invite_links・invite_code_attempts）が
- * まだ残っている（#438 のリリース B で消す。0026 の migration を参照）
+ * 共有単位
  */
 export const groups = pgTable("groups", {
   id: text("id").primaryKey(),

@@ -31,7 +31,7 @@ describe.skipIf(!TEST_DB_URL)("グループの列（実 DB）", () => {
     await fixture?.cleanup()
   })
 
-  it("暗号化の状態の列と、使わなくなった招待の列は、画面への応答に混ざらない", async () => {
+  it("暗号化の状態の列は、画面への応答に混ざらない", async () => {
     const user = await fixture.user()
     const id = await fixture.group(user)
     const created = await repository.createEncrypted({ id: crypto.randomUUID(), name: "友だち", ownerId: user }, async () => {})
