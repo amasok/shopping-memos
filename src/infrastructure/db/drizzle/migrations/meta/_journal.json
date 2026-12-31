@@ -197,6 +197,13 @@
       "when": 1798690294261,
       "tag": "0027_438_drop_invite_code_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798710232957,
+      "tag": "0028_353_drop_unused_otp_index_contract",
+      "breakpoints": true
     }
   ]
 }

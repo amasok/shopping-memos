@@ -213,13 +213,6 @@ export const otpEvents = pgTable(
   },
   (table) => [
     index("otp_events_email_kind_created_idx").on(table.emailHash, table.kind, table.createdAt),
-    // もう使わない（ip は暗号文で、条件に使わない）。消すのは #306 の後の別の Issue
-    index("otp_events_email_ip_kind_created_idx").on(
-      table.emailHash,
-      table.ip,
-      table.kind,
-      table.createdAt
-    ),
     index("otp_events_email_ip_hash_kind_created_idx").on(
       table.emailHash,
       table.ipHash,

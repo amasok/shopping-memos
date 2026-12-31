@@ -200,11 +200,11 @@ describe.skipIf(!TEST_DB_URL)("平文の残った DB に migration 0013 を当�
     ).rejects.toMatchObject({ code: "23502" })
   })
 
-  it("画像の URL は消え、使わないインデックスは残る", async () => {
+  it("画像の URL は消え、使わないインデックスも後の migration（0028）で消える", async () => {
     expect(await sql`SELECT id FROM users WHERE image IS NOT NULL`).toHaveLength(0)
     expect(
       await sql`SELECT indexname FROM pg_indexes WHERE indexname = 'otp_events_email_ip_kind_created_idx'`
-    ).toHaveLength(1)
+    ).toHaveLength(0)
   })
 
   it("平文だったセッションでも、ログインが続く", async () => {
