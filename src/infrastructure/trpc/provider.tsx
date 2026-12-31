@@ -7,6 +7,7 @@ import { REQUEST_LIMITS } from "@/shared/schemas/limits"
 import { MERGE_PATH } from "./request-limits"
 import superjson from "superjson"
 import { trpc } from "./client"
+import { errorPageFetch } from "./errorPageFetch"
 
 function getBaseUrl() {
   if (typeof window !== "undefined") {
@@ -51,10 +52,12 @@ export function TRPCProvider({ children }: { children: React.ReactNode }) {
           condition: (op) => op.path === MERGE_PATH,
           true: httpLink({
             url: `${getBaseUrl()}/api/trpc`,
+            fetch: errorPageFetch,
             transformer: superjson,
           }),
           false: httpBatchLink({
             url: `${getBaseUrl()}/api/trpc`,
+            fetch: errorPageFetch,
             // サーバーのバッチ件数の上限（#72）に合わせて分割する
             maxItems: REQUEST_LIMITS.clientBatchSize,
             maxURLLength: REQUEST_LIMITS.clientMaxUrlLength,
