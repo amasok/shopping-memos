@@ -415,6 +415,48 @@ async function retryUserDbDeletion(userId: string, timeoutMs: number): Promise<v
   if (await deleteUserDbWithin(userId, timeoutMs)) forgetPendingUserDbDeletion(userId)
 }
 
+export interface SweepOptions {
+  /** ID ごとに、消す直前まで確かめる。true なら消さない（今のセッションのユーザーになったときなど） */
+  abortIf?: (userId: string) => boolean
+  /** 既定は navigator.locks（null なら何も消さない） */
+  locks?: LockManagerLike | null
+  timeoutMs?: number
+}
+
+/**
+ * どの記録（今のユーザー・lastKnownUser・pendingUserDbDeletion）にも載っていないユーザー DB を消す（#311）。
+ * lastKnownUser が壊れていたときや、消す記録が上限からこぼれたときに残る。セッションの有無を確かめてから呼ぶ。
+ * 持ち主に知らせる手がかりがないので、送っていない変更か作り直しの写しがある（か、確かめられない）DB には何もせずに残す。
+ * 同期のロックをすぐに取れなければ、ほかのページが使っているので残す
+ */
+export async function sweepUnrecordedUserDbs(
+  currentUserId: string | null,
+  { abortIf = () => false, locks = defaultLocks(), timeoutMs = USER_DB_DELETE_TIMEOUT_MS }: SweepOptions = {}
+): Promise<void> {
+  if (!locks || typeof indexedDB === "undefined") return
+  // ほかのタブでログインしたときもわかるよう、毎回読む
+  const isKept = (id: string) =>
+    id === currentUserId || readLastKnownUser()?.id === id || readPendingUserDbDeletion().includes(id) || abortIf(id)
+  const prefix = userDbName("")
+  const ids = (await Dexie.getDatabaseNames())
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => name.slice(prefix.length))
+    .filter(isValidUserId)
+  for (const id of ids) {
+    if (isKept(id)) continue
+    try {
+      await locks.request(syncLockName(id), { ifAvailable: true }, async (lock) => {
+        if (!lock || isKept(id)) return
+        if ((await mayHaveResetCopy(id, timeoutMs)) || (await mayHaveUnsentChanges(id, timeoutMs)) || isKept(id)) return
+        await dropKeys(id, timeoutMs)
+        if (!isKept(id)) await deleteUserDbWithin(id, timeoutMs)
+      })
+    } catch (cause) {
+      console.error("Failed to lock an unrecorded user DB:", cause)
+    }
+  }
+}
+
 /**
  * 個人のデータを消して作り直すとき（#299）: 同期を止めてサーバーの作業（新しい世代を返す）をし、成功したら端末の個人の行を片づける。
  * 鍵が開いていれば、先に端末のデータを写す（写せなければ、サーバーに頼まずに失敗する）。
