@@ -12,11 +12,9 @@ import { encryptedColumnInfo } from "@/infrastructure/db/drizzle/encryptedText"
  */
 
 const SRC = path.resolve(import.meta.dirname, "../../..")
-/** 書き戻しと、メールで引くモジュールだけは、値をプレースホルダで渡す前提で除く（段階 2・3 で足す） */
+/** 書き戻しのモジュールだけは、値をプレースホルダで渡す前提で除く。schema は列の定義そのもの */
 const EXCLUDED = new Set(
-  ["infrastructure/crypto/backfill.ts", "infrastructure/crypto/emailLookup.ts", "infrastructure/db/drizzle/schema.ts"].map(
-    (p) => path.join(SRC, p)
-  )
+  ["infrastructure/crypto/backfill.ts", "infrastructure/db/drizzle/schema.ts"].map((p) => path.join(SRC, p))
 )
 const SQL_FUNCTIONS = [
   "eq",
