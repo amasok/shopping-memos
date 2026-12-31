@@ -220,7 +220,7 @@ describe.skipIf(!TEST_DB_URL)("書き戻しのバッチ（実 DB）", () => {
       const user = crypto.randomUUID()
       await ctx.raw`INSERT INTO users (id, email, name, email_hash) VALUES (${user}, ${`${user}@example.com`}, 'はなこ', ${ctx.email.emailLookupHash(`${user}@example.com`)})`
       const group = crypto.randomUUID()
-      await ctx.raw`INSERT INTO groups (id, name, invite_code) VALUES (${group}, '家族', ${group.slice(0, 8)})`
+      await ctx.raw`INSERT INTO groups (id, name) VALUES (${group}, '家族')`
       const list = crypto.randomUUID()
       await ctx.raw`INSERT INTO shopping_lists (id, name, location, user_id) VALUES (${list}, '週末', 'スーパー', ${user})`
       await ctx.raw`INSERT INTO list_items (id, list_id, name, memo, user_id) VALUES (${crypto.randomUUID()}, ${list}, '牛乳', 'メモ', ${user})`

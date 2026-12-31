@@ -571,8 +571,8 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
       ORDER BY 1`)
     const byRule = (rule: string) => [...rows].filter((row) => row.rule === rule).map((row) => row.reference)
-    // 使っていない表で、行がない（リリース B で表ごと消す。#438）。行があると退会が失敗するので、A を出す前に 0 件を確かめる
-    expect(byRule("a")).toEqual(["invite_links.used_by"])
+    // 行が残っていると退会が失敗する外部キー（ON DELETE の指定なし）は、1 つもない
+    expect(byRule("a")).toEqual([])
     expect(byRule("n")).toEqual(["e2ee_group_keys.created_by"])
     expect(byRule("c")).toEqual(
       [
@@ -591,8 +591,6 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
         "group_join_requests.user_id",
         "group_members.user_id",
         "group_qr_invites.created_by",
-        // 使っていない表（リリース B で消す。#438）
-        "invite_code_attempts.user_id",
         // ほかの人と共有している行は、消す前に持ち主を替える（assertNothingShared）
         "items.user_id",
         "list_items.user_id",
