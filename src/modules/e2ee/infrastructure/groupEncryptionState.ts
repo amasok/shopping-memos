@@ -37,7 +37,7 @@ export async function findListGroupIds(executor: Reader, listIds: readonly strin
 
 /**
  * グループの行を共有でロックして読む。行を書く処理は、鍵の組の後・データの行の前に呼ぶ。
- * 切り替え・鍵の入れ替え・グループの削除は同じ行を FOR UPDATE で取るので、コミットまで状態が変わらない
+ * 鍵の入れ替え・グループの削除は同じ行を FOR UPDATE で取るので、コミットまで状態が変わらない
  */
 export async function lockGroupsForWrite(
   tx: DbTransaction,

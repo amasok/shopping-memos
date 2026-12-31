@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createE2eeFixture, e1 } from "@/test/e2eeDb"
+import { createE2eeFixture, e1, groupE1 } from "@/test/e2eeDb"
 
 /**
  * グループを消したときの行の扱い（#299 の 1.9）を実 DB で確かめる
@@ -48,7 +48,7 @@ describe.skipIf(!TEST_DB_URL)("グループの削除と E2EE（実 DB）", () =>
     ]
   }
 
-  it("グループを消すとその行は個人の行になり、updated_at が進み、持ち主の migrated_at が戻る", async () => {
+  it("グループを消すとその行は作った人の個人の行になり、updated_at が進む。値は変わらず、移行は開き直さない", async () => {
     const [owner, member, idle] = [
       await fixture.user("migrated"),
       await fixture.user("migrated"),
@@ -56,34 +56,27 @@ describe.skipIf(!TEST_DB_URL)("グループの削除と E2EE（実 DB）", () =>
     ]
     const group = await fixture.group(owner, member, idle)
     const otherGroup = await fixture.group(owner)
-    const [ofOwner, ofMember] = [await fixture.rows(owner, group, "牛乳"), await fixture.rows(member, group, "卵")]
+    const name = groupE1(group)
+    const [ofOwner, ofMember] = [await fixture.rows(owner, group, name), await fixture.rows(member, group, name)]
     const personal = await fixture.rows(owner, null, e1())
-    const inOther = await fixture.rows(owner, otherGroup, "米")
-    // 論理削除された行にも名前が残るので、対象に含める
+    const inOther = await fixture.rows(owner, otherGroup, groupE1(otherGroup))
+    // 論理削除された行も、持ち主が決まらないまま残さない
     await db.update(schema.items).set({ deletedAt: OLD }).where(eq(schema.items.id, ofMember.item))
 
     await groups.delete(group)
 
     expect(await db.select().from(schema.groups).where(eq(schema.groups.id, group))).toEqual([])
-    for (const row of [...(await read(ofOwner)), ...(await read(ofMember))]) {
-      expect(row.groupId).toBeNull()
-      expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
-      expect(row.fieldModifiedAt).toEqual({ name: "2026-01-01T00:00:00.000Z" })
+    for (const [userId, rows] of [[owner, ofOwner], [member, ofMember]] as const) {
+      for (const row of await read(rows)) {
+        expect(row).toMatchObject({ groupId: null, userId, name })
+        expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
+        expect(row.fieldModifiedAt).toEqual({ name: "2026-01-01T00:00:00.000Z" })
+      }
     }
+    expect((await read(ofMember))[0].deletedAt).toEqual(OLD)
     for (const row of await read(personal)) expect(row.updatedAt).toEqual(OLD)
     for (const row of await read(inOther)) expect(row).toMatchObject({ groupId: otherGroup, updatedAt: OLD })
-    expect(await migratedAt(owner)).toBeNull()
-    expect(await migratedAt(member)).toBeNull()
-    // 行を持たないメンバーは移行済みのまま
-    expect(await migratedAt(idle)).not.toBeNull()
-  })
-
-  it("鍵のないメンバーだけのグループも、今までどおり消せる", async () => {
-    const user = await fixture.user()
-    const group = await fixture.group(user)
-    const ids = await fixture.rows(user, group, "牛乳")
-    await groups.delete(group)
-    for (const row of await read(ids)) expect(row).toMatchObject({ groupId: null, userId: user, name: "牛乳" })
+    for (const userId of [owner, member, idle]) expect(await migratedAt(userId)).not.toBeNull()
   })
 
   it("持ち主の違うタグとの結び付きだけを外し、商品もタグも消さない（#330）", async () => {

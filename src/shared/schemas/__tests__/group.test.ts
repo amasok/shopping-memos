@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest"
 import {
   createGroupSchema,
   updateGroupSchema,
-  joinByInviteCodeSchema,
 } from "../group"
 
 describe("updateGroupSchema の平文の名前", () => {
@@ -47,34 +46,9 @@ describe("グループの名前の暗号文 (#300)", () => {
     expect(createGroupSchema.safeParse({ name: value(KEY), encryption }).success).toBe(true)
     expect(createGroupSchema.safeParse({ name: value(OTHER), encryption }).success).toBe(false)
     expect(createGroupSchema.safeParse({ name: "家族", encryption }).success).toBe(false)
-  })
-})
-
-describe("joinByInviteCodeSchema (#67)", () => {
-  it.each([["ABC234"], ["ABCD2345"], ["ABCDEFG"]])("%s（6〜8文字）を受け入れる", (inviteCode) => {
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode }).success).toBe(true)
-  })
-
-  it("5文字を拒否する", () => {
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode: "ABCDE" }).success).toBe(false)
-  })
-
-  it("9文字を拒否する", () => {
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode: "ABCDEFGHJ" }).success).toBe(false)
-  })
-
-  it("空文字を拒否する", () => {
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode: "" }).success).toBe(false)
-  })
-
-  it("前後の空白を取り除いてから長さを判定する", () => {
-    const ok = joinByInviteCodeSchema.safeParse({ inviteCode: "  ABCD2345  " })
-    expect(ok.success).toBe(true)
-    if (ok.success) expect(ok.data.inviteCode).toBe("ABCD2345")
-
-    // 空白を含めて9文字でも、trim 後が8文字なら受け入れる
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode: " ABCD2345" }).success).toBe(true)
-    // trim 後が5文字なら拒否する
-    expect(joinByInviteCodeSchema.safeParse({ inviteCode: "  ABCDE  " }).success).toBe(false)
+    // 平文や鍵そのものを紛れ込ませない。証しの長さが違うものも断る
+    for (const over of [{ groupKey: "x" }, { self: { ...self, raw: "x" } }, { identityProof: b32.slice(1) }]) {
+      expect(createGroupSchema.safeParse({ name: value(KEY), encryption: { ...encryption, ...over } }).success).toBe(false)
+    }
   })
 })

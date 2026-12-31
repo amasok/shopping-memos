@@ -11,16 +11,15 @@ import { createGroupDevice, TIME } from "./groupDevice"
 
 /**
  * 切り替えの前から開いていない端末に残った、グループの平文の行と変更（#438 の design.md の D4「消さないもの」）。
- * 切り替えを始める・終える処理を消した後も要るので、それには頼らずに確かめる。
+ * 切り替えを始める・終える処理は消したが、切り替えの済んだグループの端末にはまだ残っていることがある。
  * 未送信の変更は groupQueue.test.ts、版 1 の鍵の受け取りは groupKeyring.test.ts
  */
 const GROUP = "22222222-2222-4222-8222-222222222222"
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const [ITEM, TAG, LIST, LIST_ITEM] = [1, 2, 3, 4].map(uuid)
 
-/** 何も始めず、何も終えない */
-const idle = async () => {}
-const groupWork = { rotate: idle, startGroups: idle, finishGroups: idle }
+/** 鍵の入れ替えはしない */
+const groupWork = { rotate: async () => {} }
 
 let db: ShoppingMemosDB
 let engine: SyncEngine

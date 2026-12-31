@@ -1,11 +1,10 @@
-import { eq, and, inArray, isNull, notExists, or, sql } from "drizzle-orm"
+import { eq, and, inArray, isNull, notExists, sql } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
 import {
   groups,
   groupMembers,
   items,
   itemTags,
-  listItems,
   shoppingLists,
   tags,
   users,
@@ -14,7 +13,7 @@ import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
 import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
-import { lockKeySet, lockOutWrites, reopenMigration } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
+import { lockKeySet, lockOutWrites } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { expelMember, releaseGroupRows, type ReleaseOptions } from "@/modules/e2ee/infrastructure/encryptedGroup"
 import { noticeAgentsOnLeave } from "@/modules/e2ee/infrastructure/groupAgents"
 import { groupEncryptionColumns } from "@/modules/e2ee/infrastructure/groupEncryptionState"
@@ -51,26 +50,6 @@ export async function findRowOwners(tx: DbTransaction, groupId: string): Promise
   return [...owners]
 }
 
-/** 平文のグループの行を、作った人の個人の行にする */
-async function releasePlainRows(tx: DbTransaction, id: string): Promise<void> {
-  // 論理削除された行も含めて個人の行にし、updated_at を進めて次の pull に出す。field_modified_at は変えない
-  const personal = { groupId: null, updatedAt: sql`now()` }
-  const lists = await tx
-    .update(shoppingLists)
-    .set(personal)
-    .where(eq(shoppingLists.groupId, id))
-    .returning({ id: shoppingLists.id, userId: shoppingLists.userId })
-  const movedTags = await tx.update(tags).set(personal).where(eq(tags.groupId, id)).returning({ userId: tags.userId })
-  const movedItems = await tx.update(items).set(personal).where(eq(items.groupId, id)).returning({ userId: items.userId })
-  // list_items.group_id には外部キーがない。グループのリストの商品は、自分の group_id が違っていても対象にする
-  await tx
-    .update(listItems)
-    .set(personal)
-    .where(or(eq(listItems.groupId, id), inArray(listItems.listId, lists.map((list) => list.id))))
-  const owners = new Set([...lists, ...movedTags, ...movedItems].flatMap(({ userId }) => userId ?? []))
-  await reopenMigration(tx, [...owners])
-}
-
 /**
  * 個人のものになった商品から、同じ人の個人のタグでないものとの結び付きを外す（#330。残すと、商品の編集が断られる）。
  * 持ち主が決まった後に呼ぶ。商品の updated_at は個人の行にしたときに進んでいるので、端末にも次の pull で届く
@@ -88,7 +67,7 @@ async function unlinkForeignTags(tx: DbTransaction, itemIds: string[]): Promise<
 /**
  * グループの行を個人の行にして、グループを消す。グループの削除と、退会の実行（#360）で使う。
  * メンバー・行の持ち主の鍵の組（ID の順）とグループの行（FOR UPDATE）は、呼ぶ側がロックしておく
- * @param ownerId 切り替えの始まったグループで、ほかに受け取る人のいない行を受け取る人
+ * @param ownerId ほかに受け取る人のいない行を受け取る人
  */
 export async function releaseAndDeleteGroup(
   tx: DbTransaction,
@@ -96,13 +75,9 @@ export async function releaseAndDeleteGroup(
   ownerId: string | null,
   options: ReleaseOptions
 ): Promise<void> {
+  if (!ownerId) throw new Error("オーナーのいないグループは削除できません")
   const groupItems = await tx.select({ id: items.id }).from(items).where(eq(items.groupId, group.id))
-  if (group.encryptionStartedAt) {
-    if (!ownerId) throw new Error("オーナーのいないグループは削除できません")
-    await releaseGroupRows(tx, group, ownerId, options)
-  } else {
-    await releasePlainRows(tx, group.id)
-  }
+  await releaseGroupRows(tx, group, ownerId, options)
   await unlinkForeignTags(tx, groupItems.map((item) => item.id))
   // 鍵と包みは、残った行を読むために残す（e2ee_group_keys.group_id は外部キーでない）
   await tx.delete(groups).where(eq(groups.id, group.id))
@@ -185,7 +160,7 @@ export class DrizzleGroupRepository implements GroupRepository {
     }
 
     return db.transaction(async (tx) => {
-      // 切り替えの完了・鍵の入れ替えと並ばせて、グループの行の受け付けの規則を当てる（#300）
+      // 鍵の入れ替えと並ばせて、グループの行の受け付けの規則を当てる（#300）
       const state = (await lockGroupForUpdate(tx, input.id)) ?? null
       const reason = state && input.name !== undefined ? rejectEncryptedColumns(null, state, "groups", input) : null
       if (reason) throw new GroupNameRejectedError(reason)
@@ -199,9 +174,7 @@ export class DrizzleGroupRepository implements GroupRepository {
   }
 
   /**
-   * グループを消す。平文のグループの行は、作った人の個人の行になる（#299。design-migration.md の「グループを消したときの行」）。
-   * その行は平文なので、同じトランザクションで持ち主の migrated_at を戻し、端末がもう一度移行を流せるようにする。
-   * 切り替えの始まったグループの行は、releaseGroupRows で受け取る人を決める（#300 の design.md の D7）
+   * グループを消す。行は個人の行になり、受け取る人は releaseGroupRows で決める（#300 の design.md の D7）
    */
   async delete(id: string, options: { confirmDataLoss: boolean } = { confirmDataLoss: false }): Promise<void> {
     for (let attempt = 1; attempt <= DELETE_GROUP_MAX_ATTEMPTS; attempt++) {
@@ -253,9 +226,6 @@ export class DrizzleGroupRepository implements GroupRepository {
   async removeMember(groupId: string, userId: string, removedBy: string): Promise<void> {
     await runWithNotices(db, async (tx, notices) => {
       const now = new Date()
-      const notifyRemoved = async () => {
-        if (userId !== removedBy) await notices.add([userId], { kind: "group_removed", groupId }, now)
-      }
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
       // ほかの処理と同じく「鍵の組 → グループの行」の順にロックする
       await lockKeySet(tx, userId)
@@ -267,21 +237,13 @@ export class DrizzleGroupRepository implements GroupRepository {
         .from(groupMembers)
         .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
       if (member?.role === "owner") throw new GroupOwnerRemovalError()
+      if (!state) return
+      const memberIds = await readMemberIds(tx, groupId)
       // メンバーでない人の ID も、ここまで来る。知っている ID の他人に、お知らせを送りつけさせない（#376）
-      if (state?.encryptionStartedAt) {
-        const memberIds = await readMemberIds(tx, groupId)
-        if (memberIds.includes(userId)) {
-          await notifyRemoved()
-          await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: removedBy }, now)
-        }
-        await expelMember(tx, state, memberIds, userId, now)
-        return
-      }
-      const removed = await tx
-        .delete(groupMembers)
-        .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
-        .returning({ id: groupMembers.id })
-      if (removed.length > 0) await notifyRemoved()
+      if (!memberIds.includes(userId)) return
+      if (userId !== removedBy) await notices.add([userId], { kind: "group_removed", groupId }, now)
+      await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: removedBy }, now)
+      await expelMember(tx, state, memberIds, userId, now)
     })
   }
 

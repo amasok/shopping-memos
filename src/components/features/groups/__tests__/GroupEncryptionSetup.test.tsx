@@ -30,8 +30,6 @@ vi.mock("@/components/features/e2ee/useE2eeApi", async (importOriginal) => {
 
 import { GroupEncryptionSetup } from "../GroupEncryptionSetup"
 
-const GROUP = "0b8f1c1e-0000-4000-8000-000000000001"
-
 /** 前からパスキーで開いたままの端末にする（アカウントの鍵は残っていない） */
 async function openDevice() {
   const opened = (await openWithPasskey(USER, server.keySet!, prfOf(PASSKEY_A, 1)))!
@@ -42,20 +40,9 @@ async function openDevice() {
   return opened
 }
 
-const groupState = (over: Record<string, unknown>) =>
-  server.api.groupKeys.getState.mockResolvedValue({
-    state: "plain",
-    currentKeyId: null,
-    rotationNeeded: false,
-    startAllowed: true,
-    chain: [],
-    members: [],
-    ...over,
-  } as never)
-
-async function renderSetup() {
+async function renderSetup(onPrepared?: () => void) {
   await act(async () => {
-    render(<GroupEncryptionSetup groupId={GROUP} userId={USER} />)
+    render(<GroupEncryptionSetup userId={USER} onPrepared={onPrepared} />)
   })
 }
 
@@ -67,7 +54,6 @@ beforeEach(async () => {
   localStorage.clear()
   recoveryKey = await server.prepare([prfOf(PASSKEY_A, 1)])
   state.evaluatePrf.mockReset().mockImplementation(async () => ({ status: "ok", prf: prfOf(PASSKEY_A, 1) }))
-  groupState({})
 })
 afterEach(() => {
   cleanup()
@@ -88,9 +74,9 @@ describe("GroupEncryptionSetup", () => {
 
     // もう一度開いても、もう求めない
     cleanup()
-    server.api.groupKeys.getState.mockClear()
+    server.api.groupKeys.listMyWraps.mockClear()
     await renderSetup()
-    await waitFor(() => expect(server.api.groupKeys.getState).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(server.api.groupKeys.listMyWraps).toHaveBeenCalledTimes(1))
     expect(screen.queryByTestId("group-encryption-setup")).toBeNull()
   })
 
@@ -124,28 +110,10 @@ describe("GroupEncryptionSetup", () => {
     expect(screen.queryByTestId("group-encryption-setup")).toBeNull()
   })
 
-  it("暗号化を始められない平文のグループでは出さず、登録も調べない", async () => {
-    groupState({ startAllowed: false })
-    await openDevice()
-    await renderSetup()
-    await waitFor(() => expect(server.api.groupKeys.getState).toHaveBeenCalled())
-    expect(server.api.groupKeys.listMyWraps).not.toHaveBeenCalled()
-    expect(screen.queryByTestId("group-encryption-setup")).toBeNull()
-  })
-
-  it("新しく始められなくても、暗号化の済んだグループでは出す", async () => {
-    groupState({ state: "encrypted", startAllowed: false })
-    await openDevice()
-    await renderSetup()
-    expect(await screen.findByTestId("group-encryption-prepare")).toBeInTheDocument()
-  })
-
-  it("招待されて参加する前なら、グループの状態を尋ねずに求め、済んだら知らせる", async () => {
+  it("グループの状態を尋ねずに求め、済んだら知らせる", async () => {
     const onPrepared = vi.fn()
     await openDevice()
-    await act(async () => {
-      render(<GroupEncryptionSetup userId={USER} onPrepared={onPrepared} />)
-    })
+    await renderSetup(onPrepared)
     await click("group-encryption-prepare")
     expect(onPrepared).not.toHaveBeenCalled()
     await click("unlock-passkey")
@@ -154,7 +122,8 @@ describe("GroupEncryptionSetup", () => {
   })
 
   it("鍵が閉じている間は何も調べない（解除の画面が先に出る）", async () => {
+    server.api.groupKeys.listMyWraps.mockClear()
     await renderSetup()
-    expect(server.api.groupKeys.getState).not.toHaveBeenCalled()
+    expect(server.api.groupKeys.listMyWraps).not.toHaveBeenCalled()
   })
 })

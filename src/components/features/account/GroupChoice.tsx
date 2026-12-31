@@ -5,7 +5,6 @@ import { DELETION_MESSAGES } from "./messages"
 export interface DeletionGroup {
   groupId: string
   role: string
-  isEncrypted: boolean
   isLastKeyHolder: boolean
   /** 本人を除いたメンバー */
   members: { userId: string; name: string; holdsKey: boolean }[]
@@ -104,7 +103,7 @@ export function GroupChoice({
       </label>
       {choice?.action === "delete" && (
         <p className="ml-8 text-sm leading-relaxed text-gray-700">
-          {group.isEncrypted ? DELETION_MESSAGES.deleteEncrypted : DELETION_MESSAGES.deletePlain}
+          {DELETION_MESSAGES.deleteGroup}
         </p>
       )}
       {isInvalid && (

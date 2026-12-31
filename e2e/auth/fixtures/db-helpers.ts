@@ -52,48 +52,12 @@ export async function cleanupGroups(): Promise<void> {
   }
 }
 
-/** 前からある平文のグループを、DB に直接作る（オーナー付き）。画面や API からは、もう作れない（#438） */
-export async function seedGroup(data: {
-  groupId: string
-  groupName: string
-  ownerUserId: string
-}): Promise<void> {
-  const res = await fetch(SEED_API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...e2eHeaders() },
-    body: JSON.stringify({ action: "seed-group", data }),
-  })
-  if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`seed-group failed: ${res.status} ${body}`)
-  }
-}
-
-/** グループにメンバーを追加 */
-export async function addGroupMember(data: {
-  groupId: string
-  userId: string
-}): Promise<void> {
-  const res = await fetch(SEED_API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...e2eHeaders() },
-    body: JSON.stringify({ action: "add-group-member", data }),
-  })
-  if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`add-group-member failed: ${res.status} ${body}`)
-  }
-}
-
-/** アイテムを作成。個人のアイテムは、サーバーにあるのと同じ暗号化した値で入れる（#299） */
+/** 個人のアイテムを、サーバーにあるのと同じ暗号化した値で作成する（#299） */
 export async function seedItems(data: {
   userId: string
-  groupId?: string
   items: Array<{ id: string; name: string; quantity?: number; memo?: string }>
 }): Promise<void> {
-  const items = data.groupId
-    ? data.items
-    : await Promise.all(data.items.map((item) => sealForUser(data.userId, "items", item.id, item)))
+  const items = await Promise.all(data.items.map((item) => sealForUser(data.userId, "items", item.id, item)))
   const res = await fetch(SEED_API_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...e2eHeaders() },

@@ -7,8 +7,7 @@ import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import { distribution, groupValue, runReset, type TestDevice } from "@/test/groupKeyDevice"
 
 /**
- * 暗号化したグループの削除で行を失わないこと・持ち主を取り違えないこと（#300 の 1.7）と、平文のグループが
- * 変わらないことを確かめる
+ * 暗号化したグループの削除で行を失わないこと・持ち主を取り違えないこと（#300 の 1.7）を確かめる
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -34,7 +33,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
   let eq: typeof import("drizzle-orm").eq
   let router: typeof import("@/infrastructure/trpc/routers/identity").identityRouter
   let push: typeof import("@/modules/sync/application/services/SyncPushService").syncPushService
-  let pull: typeof import("@/modules/sync/application/services/SyncPullService").syncPullService
   let fixture: ReturnType<typeof createE2eeFixture>
   let encrypted: ReturnType<typeof createEncryptedGroups>
 
@@ -45,7 +43,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     eq = (await import("drizzle-orm")).eq
     router = (await import("@/infrastructure/trpc/routers/identity")).identityRouter
     push = (await import("@/modules/sync/application/services/SyncPushService")).syncPushService
-    pull = (await import("@/modules/sync/application/services/SyncPullService")).syncPullService
     fixture = createE2eeFixture(db)
     encrypted = createEncryptedGroups(db, fixture)
   })
@@ -61,8 +58,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     (await db.select().from(schema.shoppingLists).where(eq(schema.shoppingLists.id, id)))[0]
   const listItemOf = async (id: string) =>
     (await db.select().from(schema.listItems).where(eq(schema.listItems.id, id)))[0]
-  const keySetOf = async (userId: string) =>
-    (await db.select().from(schema.e2eeKeySets).where(eq(schema.e2eeKeySets.userId, userId)))[0]
   type Rows = Awaited<ReturnType<typeof fixture.rows>>
 
   it("鍵を持つ人が 1 人もいないグループは、確かめるまで消せず、確かめると暗号の行は全部オーナーに移って論理削除される", async () => {
@@ -101,23 +96,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     await caller(a.userId).deleteGroup({ id: groupId })
     expect(await itemOf(ofA.item)).toMatchObject({ userId: a.userId, groupId: null, deletedAt: null })
     expect(await itemOf(gone.item)).toMatchObject({ userId: a.userId, groupId: null, deletedAt })
-  })
-
-  it("切り替え中に鍵待ちのオーナーが消しても、平文の行は残り、解けない行だけが論理削除される", async () => {
-    const { devices, groupId, key } = await encrypted.switching(2)
-    const [a, b] = devices
-    const plain = await fixture.rows(a.userId, groupId, "塩")
-    const ofB = await fixture.rows(b.userId, groupId, "米")
-    const sealed = await groupValue(key, { table: "items", column: "name", rowId: plain.item }, "卵")
-    await db.update(schema.items).set({ name: sealed, memo: null }).where(eq(schema.items.id, plain.item))
-    await runReset(db, a.userId)
-    await caller(a.userId).deleteGroup({ id: groupId, confirmDataLoss: true })
-    // e1.g の名前の行は消える
-    expect((await itemOf(plain.item)).deletedAt).not.toBeNull()
-    // 平文だけの行は、作った人が鍵を持たないのでオーナーに移り、そのまま読める
-    expect(await itemOf(ofB.item)).toMatchObject({ userId: a.userId, groupId: null, name: "米", deletedAt: null })
-    expect(await listOf(plain.list)).toMatchObject({ userId: a.userId, name: "塩", deletedAt: null })
-    expect((await keySetOf(a.userId)).migratedAt).toBeNull()
   })
 
   it("作った人が抜けたリストに、鍵を持つ人が足した商品は、リストと一緒にオーナーのものになり、消えない", async () => {
@@ -190,22 +168,18 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの削除への攻撃�
     expect(await itemOf(ofB.item)).toMatchObject({ userId: b.userId, groupId: null, deletedAt: null })
   })
 
-  it("暗号化したグループと関係のない人は、版 3 のまま、平文のグループの同期・退出・削除ができる", async () => {
+  it("DB に直接入れた平文のグループの名前は平文に変えられず、確かめてから消すと、行は消えずにオーナーのものになる（#438）", async () => {
     const [owner, member] = [await fixture.user(), await fixture.user()]
-    const groupId = await fixture.group(owner, member)
-    await caller(owner).updateGroup({ id: groupId, name: "実家" })
-    const entityId = crypto.randomUUID()
-    const created = await push.push(
-      member,
-      [{ opId: crypto.randomUUID(), entity: "item", entityId, type: "create", patch: { name: "パン", groupId }, clientTime: new Date().toISOString() }],
-      3
-    )
-    expect(created.results[0]).toMatchObject({ status: "applied" })
-    expect(JSON.stringify(await pull.pull(owner, undefined, 3))).toContain("パン")
-    await caller(member).removeMember({ groupId, userId: member })
-    // 平文のグループは、確かめなしで消せる
-    await caller(owner).deleteGroup({ id: groupId })
-    expect(await itemOf(entityId)).toMatchObject({ userId: member, groupId: null, name: "パン", deletedAt: null })
+    const groupId = await fixture.plainGroup(owner, member)
+    const rows = await fixture.rows(member, groupId, "パン")
+    await expect(caller(owner).updateGroup({ id: groupId, name: "実家" })).rejects.toMatchObject({
+      message: "E2EE_PLAINTEXT_REJECTED",
+    })
+    await expect(caller(owner).deleteGroup({ id: groupId })).rejects.toMatchObject({
+      message: "E2EE_GROUP_DELETE_LOSES_DATA",
+    })
+    await caller(owner).deleteGroup({ id: groupId, confirmDataLoss: true })
+    expect(await itemOf(rows.item)).toMatchObject({ userId: owner, groupId: null, name: "パン", deletedAt: null })
   })
 
   describe("createGroup（鍵つき）", () => {

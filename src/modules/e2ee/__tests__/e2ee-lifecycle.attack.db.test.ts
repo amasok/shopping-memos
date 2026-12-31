@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { waitUntilBlocked } from "@/test/dbRace"
-import { createE2eeFixture, e1, rolledBack } from "@/test/e2eeDb"
+import { createE2eeFixture, e1, groupE1, rolledBack } from "@/test/e2eeDb"
 import { E2eeError } from "../application/services/keySetGuards"
 import { hashAuthKey, toBase64Url } from "../domain/crypto"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
@@ -77,13 +77,21 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
     }
   }
 
+  /** グループの行を受け取っても、移行済みのままで（開き直さない。#438）、平文の行がないこと */
+  async function expectStillMigrated(...userIds: string[]) {
+    for (const userId of userIds) expect((await keySetOf(userId)).migratedAt).not.toBeNull()
+    await expectNoPlaintextIfMigrated(...userIds)
+  }
+
+  const itemOf = async (id: string) => (await db.select().from(schema.items).where(q.eq(schema.items.id, id)))[0]
+
   const op = (
     entity: SyncPushOperation["entity"],
     type: SyncPushOperation["type"],
     entityId: string,
     patch: Record<string, unknown>
   ): SyncPushOperation => ({ opId: crypto.randomUUID(), entity, type, entityId, patch, clientTime: new Date().toISOString() })
-  const push = (userId: string, ...ops: SyncPushOperation[]) => pushService.push(userId, ops, 3)
+  const push = (userId: string, ...ops: SyncPushOperation[]) => pushService.push(userId, ops, 4)
 
   /** 失敗があれば、DB のエラーコードを返す（デッドロックは 40P01） */
   function failures(results: PromiseSettledResult<unknown>[]): string[] {
@@ -99,17 +107,22 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       for (let i = 0; i < ROUNDS; i++) {
         const [owner, member] = [await fixture.user("migrated"), await fixture.user("migrated")]
         const group = await fixture.group(owner, member)
-        const rows = await fixture.rows(owner, group, PLAIN)
+        const name = groupE1(group)
+        const rows = await fixture.rows(owner, group, name)
         const newItem = crypto.randomUUID()
         const results = await Promise.allSettled([
           groups.delete(group),
-          push(member, op("item", "create", newItem, { name: PLAIN, groupId: group, tagIds: [rows.tag] })),
-          push(member, op("item", "update", rows.item, { name: "更新", tagIds: [rows.tag] })),
-          push(member, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name: PLAIN })),
+          push(member, op("item", "create", newItem, { name, groupId: group, tagIds: [rows.tag] })),
+          push(member, op("item", "create", crypto.randomUUID(), { name: PLAIN, groupId: group })),
+          push(member, op("item", "update", rows.item, { name, tagIds: [rows.tag] })),
+          push(member, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name })),
           push(member, op("tag", "delete", rows.tag, {})),
         ])
         expect(failures(results)).toEqual([])
-        await expectNoPlaintextIfMigrated(owner, member)
+        await expectStillMigrated(owner, member)
+        // 先に作れた商品は、鍵を持つ、作った人の個人の行になる
+        const created = await itemOf(newItem)
+        if (created) expect(created).toMatchObject({ userId: member, groupId: null })
         // 消えたグループを指す行は残らない
         for (const table of [schema.items, schema.tags, schema.shoppingLists, schema.listItems]) {
           expect(await db.select().from(table).where(q.eq(table.groupId, group))).toEqual([])
@@ -122,26 +135,28 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       for (let i = 0; i < ROUNDS; i++) {
         const [owner, member] = [await fixture.user("migrated"), await fixture.user()]
         const group = await fixture.group(owner, member)
-        const rows = await fixture.rows(owner, group, PLAIN)
+        const name = groupE1(group)
+        const rows = await fixture.rows(owner, group, name)
         const results = await Promise.allSettled([
           groups.delete(group),
-          push(member, op("item", "update", rows.item, { name: "更新", tagIds: [rows.tag] })),
-          push(member, op("item", "create", crypto.randomUUID(), { name: PLAIN, groupId: group, tagIds: [rows.tag] })),
-          push(member, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name: PLAIN })),
+          push(member, op("item", "update", rows.item, { name, tagIds: [rows.tag] })),
+          push(member, op("item", "create", crypto.randomUUID(), { name, groupId: group, tagIds: [rows.tag] })),
+          push(member, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name })),
           push(member, op("list", "delete", rows.list, {})),
         ])
         expect(results[0].status).toBe("fulfilled")
         seen.push(...failures(results))
-        await expectNoPlaintextIfMigrated(owner)
+        await expectStillMigrated(owner)
       }
       // 削除と並ぶので、消えた直後のグループへの作成も外部キー違反（500）にならず、forbidden で断られる
       expect(seen).toEqual([])
     })
 
-    it("鍵のないメンバーの書き込みが終わるまで、グループの削除は待つ（待たないと、移行済みの後に平文が入りうる）", async () => {
+    it("鍵のないメンバーの書き込みが終わるまで、グループの削除は待つ（待たないと、消えたグループの行が残りうる）", async () => {
       const [owner, member] = [await fixture.user("migrated"), await fixture.user()]
       const group = await fixture.group(owner, member)
-      const { list } = await fixture.rows(owner, group, PLAIN)
+      const name = groupE1(group)
+      const { list } = await fixture.rows(owner, group, name)
       const listItem = crypto.randomUUID()
       let deleting: Promise<void> | undefined
       let deleted = false
@@ -150,12 +165,13 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
         deleting = groups.delete(group).then(() => void (deleted = true))
         await waitUntilBlocked(deleting)
         expect(deleted).toBe(false)
-        await tx.insert(schema.listItems).values({ id: listItem, listId: list, groupId: group, userId: member, name: PLAIN })
+        await tx.insert(schema.listItems).values({ id: listItem, listId: list, groupId: group, userId: member, name })
       })
       await deleting
-      // 書き込みの後に消えたので、その行も個人の行になり、移行の対象に入る
-      expect((await repo.findPlaintextRows(owner, 100)).map((row) => row.id)).toContain(listItem)
-      expect((await keySetOf(owner)).migratedAt).toBeNull()
+      // 書き込みの後に消えたので、その行も、リストの持ち主の個人の行になる
+      const [row] = await db.select().from(schema.listItems).where(q.eq(schema.listItems.id, listItem))
+      expect(row).toMatchObject({ userId: owner, groupId: null, name })
+      await expectStillMigrated(owner)
     })
 
     it("メンバーが重なるグループを同時に消しても、どちらも消え、デッドロックしない", async () => {
@@ -163,32 +179,33 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
         const users = [await fixture.user("migrated"), await fixture.user(), await fixture.user("migrated")]
         const [a, b] = [await fixture.group(...users), await fixture.group(...[...users].reverse())]
         const c = await fixture.group(users[1], users[2])
-        for (const [n, group] of [a, b, c].entries()) await fixture.rows(users[n], group, PLAIN)
-        await fixture.rows(users[2], a, PLAIN)
+        for (const [n, group] of [a, b, c].entries()) await fixture.rows(users[n], group, groupE1(group))
+        const { item } = await fixture.rows(users[2], a, groupE1(a))
         const results = await Promise.allSettled([groups.delete(a), groups.delete(b), groups.delete(c), groups.delete(a)])
         expect(failures(results)).toEqual([])
         expect(await db.select().from(schema.groups).where(q.inArray(schema.groups.id, [a, b, c]))).toEqual([])
-        await expectNoPlaintextIfMigrated(users[0], users[2])
+        expect(await itemOf(item)).toMatchObject({ userId: users[2], groupId: null, deletedAt: null })
+        await expectStillMigrated(users[0], users[2])
       }
     })
 
-    it("移行済みの判定と同時に消しても、移行済みに平文が残らない", async () => {
+    it("移行済みの判定と同時に消しても、止まらず、どちらも終わる", async () => {
       const migration = new Migration({ repository: repo })
       for (let i = 0; i < ROUNDS; i++) {
         const user = await fixture.user("encrypting")
         const group = await fixture.group(user)
-        await fixture.rows(user, group, PLAIN)
-        const [deleted, completed] = await Promise.allSettled([groups.delete(group), migration.complete(user)])
-        expect(deleted.status).toBe("fulfilled")
-        if (completed.status === "rejected") expect(completed.reason).toMatchObject({ code: "E2EE_MIGRATION_INCOMPLETE" })
-        expect((await keySetOf(user)).migratedAt).toBeNull()
+        const { item } = await fixture.rows(user, group, groupE1(group))
+        const results = await Promise.allSettled([groups.delete(group), migration.complete(user)])
+        expect(failures(results)).toEqual([])
+        expect(await itemOf(item)).toMatchObject({ userId: user, groupId: null, deletedAt: null })
+        await expectStillMigrated(user)
       }
     })
 
-    it("メンバーを読んだ後に加わった人の行があっても、取り直して、その人の移行済みを戻す", async () => {
+    it("メンバーを読んだ後に加わった人の行があっても、取り直して、鍵を持つオーナーが預かる", async () => {
       const [owner, late] = [await fixture.user("migrated"), await fixture.user("migrated")]
       const group = await fixture.group(owner)
-      await fixture.rows(owner, group, PLAIN)
+      await fixture.rows(owner, group, groupE1(group))
       let release = () => {}
       const held = new Promise<void>((resolve) => (release = resolve))
       let started = () => {}
@@ -204,12 +221,11 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       await waitUntilBlocked(deleting)
       expect(settled).toBe(false)
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId: group, userId: late, role: "member" })
-      const lateRows = await fixture.rows(late, group, PLAIN)
+      const lateRows = await fixture.rows(late, group, groupE1(group))
       release()
       await Promise.all([holder, deleting])
-      const [item] = await db.select().from(schema.items).where(q.eq(schema.items.id, lateRows.item))
-      expect(item.groupId).toBeNull()
-      expect((await keySetOf(late)).migratedAt).toBeNull()
+      expect(await itemOf(lateRows.item)).toMatchObject({ userId: owner, groupId: null, deletedAt: null })
+      await expectStillMigrated(owner, late)
     })
 
     it.each([
@@ -218,7 +234,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
     ])("後から加わった人の%s、その人のロックも取ってから消す", async (_name, withRows) => {
       const [owner, late] = [await fixture.user("migrated"), await fixture.user()]
       const group = await fixture.group(owner)
-      await fixture.rows(owner, group, PLAIN)
+      await fixture.rows(owner, group, groupE1(group))
       /** ロックを取ったまま止めておくトランザクション。戻り値を呼ぶと放す */
       async function hold(lock: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<unknown>) {
         let release = () => {}
@@ -245,7 +261,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       const deleting = groups.delete(group).finally(() => (settled = true))
       await waitUntilBlocked(deleting)
       await db.insert(schema.groupMembers).values({ id: crypto.randomUUID(), groupId: group, userId: late, role: "member" })
-      if (withRows) await fixture.rows(late, group, PLAIN)
+      if (withRows) await fixture.rows(late, group, groupE1(group))
       await releaseOwner()
       // 持ち主のロックは放したので、待つ相手は後から加わった人のロックだけ
       await waitUntilBlocked(deleting)
@@ -326,25 +342,26 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
         await at(0).request(user)
         const rows = await fixture.rows(user, null, e1())
         const group = await fixture.group(user)
-        const shared = await fixture.rows(user, group, "グループ")
+        const shared = await fixture.rows(user, group, groupE1(group))
         const results = await Promise.allSettled([
           at(7 * DAY).execute(user),
           push(user, op("item", "create", crypto.randomUUID(), { name: e1(1) })),
           push(user, op("listItem", "create", crypto.randomUUID(), { listId: rows.list, name: e1(1) })),
           push(user, op("item", "update", rows.item, { name: e1(1) })),
           migration.complete(user).catch((error: unknown) => {
-            // 平文が残っている・作り直した後、は起きてよい。デッドロックなどの DB のエラーは見逃さない
+            // 作り直した後、は起きてよい。デッドロックなどの DB のエラーは見逃さない
             if (!(error instanceof E2eeError)) throw error
           }),
-          groups.delete(group),
+          // 作り直しが先なら、オーナーは鍵を持たない
+          groups.delete(group, { confirmDataLoss: true }),
         ])
         expect(failures(results)).toEqual([])
         const personal = await db
           .select()
           .from(schema.items)
           .where(q.and(q.eq(schema.items.userId, user), q.isNull(schema.items.groupId)))
-        // 残ってよいのは、グループの削除で後から個人の行になった平文だけ
-        for (const row of personal) expect(row).toMatchObject({ id: shared.item, name: "グループ" })
+        // 残ってよいのは、作り直しの後にグループを消して、読めないので論理削除した行だけ
+        for (const row of personal) expect(row).toMatchObject({ id: shared.item, deletedAt: expect.any(Date) })
         expect((await keySetOf(user)).migratedAt).toBeNull()
       }
     })
@@ -355,7 +372,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       const { user, at } = await resettable()
       const other = await fixture.user("migrated")
       const leftGroup = await fixture.group(other, user)
-      const inLeft = await fixture.rows(user, leftGroup, PLAIN)
+      const inLeft = await fixture.rows(user, leftGroup, groupE1(leftGroup))
       await db
         .delete(schema.groupMembers)
         .where(q.and(q.eq(schema.groupMembers.groupId, leftGroup), q.eq(schema.groupMembers.userId, user)))
@@ -385,10 +402,10 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
       }
       expect(await count(schema.listItems, inTheirList)).toBe(1)
 
-      // 作り直した後に脱退済みのグループが消えると、その行は本人の個人の行になり、ほかの人の移行済みは変わらない
+      // 作り直した後に脱退済みのグループが消えると、その行は、鍵を持つオーナーの個人の行になる
       await groups.delete(leftGroup)
-      expect((await repo.findPlaintextRows(user, 100)).map((r) => r.id)).toContain(inLeft.item)
-      expect((await keySetOf(other)).migratedAt).not.toBeNull()
+      expect(await itemOf(inLeft.item)).toMatchObject({ userId: other, groupId: null })
+      await expectStillMigrated(other)
     })
   })
 

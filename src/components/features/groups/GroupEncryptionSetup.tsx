@@ -16,13 +16,10 @@ import { keyVault } from "@/modules/e2ee/application/client/keyVault"
  * 登録の済んだ利用者には何も出さない
  */
 export function GroupEncryptionSetup({
-  groupId,
   userId,
   disabled = false,
   onPrepared,
 }: {
-  /** 開いているグループ。作成や参加の前なら渡さない（準備がまだなら、いつも出す） */
-  groupId?: string
   userId: string
   /** オフラインなど、サーバーに送れないとき */
   disabled?: boolean
@@ -44,10 +41,6 @@ export function GroupEncryptionSetup({
     if (!dataKey || generation === undefined || disabled || isOpening) return
     let cancelled = false
     void (async () => {
-      if (groupId !== undefined) {
-        const { state, startAllowed } = await api.groupKeys.getState({ groupId })
-        if (state === "plain" && !startAllowed) return
-      }
       const { identity } = await api.groupKeys.listMyWraps()
       const isReady =
         identity !== null && (await openIdentity({ version: generation, key: dataKey }, userId, identity)) !== null
@@ -58,7 +51,7 @@ export function GroupEncryptionSetup({
     return () => {
       cancelled = true
     }
-  }, [api, groupId, userId, dataKey, generation, disabled, isOpening])
+  }, [api, userId, dataKey, generation, disabled, isOpening])
 
   if (!isOpening && (neededFor === null || neededFor !== dataKey)) return null
 

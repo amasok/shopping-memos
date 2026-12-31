@@ -21,19 +21,17 @@ import {
   type ValueKey,
 } from "../../domain/crypto"
 
-/** グループの鍵を作って渡すときの、共通の部分（切り替え・入れ替え・グループの作成。#300 の D1・D5） */
+/** グループの鍵を作って渡すときの、共通の部分（入れ替え・グループの作成。#300 の D1・D5） */
 
 /** getState の応答のうち、鍵を渡す相手を決めるのに使う分 */
 export interface GroupMembersState {
   state: GroupEncryptionState
   currentKeyId: string | null
   rotationNeeded: boolean
-  startAllowed: boolean
   members: {
     userId: string
     publicKey: string | null
     memberProof: string | null
-    ready: boolean
     hasWrap: boolean
   }[]
 }

@@ -43,7 +43,6 @@ const member = (userId: string, name = userId, holdsKey = true) => ({ userId, na
 const group = (groupId: string, over: Partial<DeletionGroup> = {}): DeletionGroup => ({
   groupId,
   role: "owner",
-  isEncrypted: false,
   isLastKeyHolder: false,
   members: [member("m1", "はなこ"), member("m2", "じろう")],
   ...over,
@@ -249,12 +248,12 @@ describe("オーナーのグループの行き先", () => {
     expect(h.request.mock.calls[0][0].choices).toEqual([{ groupId: "g1", action: "delete" }])
   })
 
-  it("消すの補足は、平文と暗号化で変わる", async () => {
-    await open(group("g1"), group("g2", { isEncrypted: true }))
+  it("消すを選ぶと、鍵を受け取っているメンバーの分だけが残ることを知らせる", async () => {
+    await open(group("g1"))
+    const note = "鍵を受け取っているメンバーが作ったリスト・商品・タグは、その人の個人のデータに残ります"
+    expect(screen.getByTestId("deletion-choice-g1")).not.toHaveTextContent(note)
     click("deletion-delete-g1")
-    click("deletion-delete-g2")
-    expect(screen.getByTestId("deletion-choice-g1")).toHaveTextContent("メンバーが作ったリスト・商品・タグは、その人の")
-    expect(screen.getByTestId("deletion-choice-g2")).toHaveTextContent("鍵を受け取っているメンバーが作った")
+    expect(screen.getByTestId("deletion-choice-g1")).toHaveTextContent(note)
   })
 
   it("自分 1 人のグループは選ばせず、消えるものに名前を出す。参加しているだけのグループも選ばせない", async () => {
@@ -295,7 +294,7 @@ describe("オーナーのグループの行き先", () => {
 describe("鍵を持つ最後の人の確かめ", () => {
   // Scenario: 確かめないと申し込めない
   it("参加しているグループでも、確かめるまで申し込めない", async () => {
-    await open(group("g2", { role: "member", isEncrypted: true, isLastKeyHolder: true }))
+    await open(group("g2", { role: "member", isLastKeyHolder: true }))
     confirmWord()
     await submit()
     expect(h.request).not.toHaveBeenCalled()
@@ -307,7 +306,7 @@ describe("鍵を持つ最後の人の確かめ", () => {
   })
 
   it("オーナーのグループは、引き継ぐときだけ確かめる", async () => {
-    await open(group("g1", { isEncrypted: true, isLastKeyHolder: true, members: [member("m1", "はなこ", false)] }))
+    await open(group("g1", { isLastKeyHolder: true, members: [member("m1", "はなこ", false)] }))
     expect(screen.queryByTestId("deletion-key-loss-g1")).toBeNull()
     click("deletion-transfer-g1")
     click("deletion-key-loss-confirm-g1")

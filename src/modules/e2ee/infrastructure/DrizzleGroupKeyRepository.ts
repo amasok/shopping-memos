@@ -18,8 +18,6 @@ import type {
   GroupKeyState,
   GroupKeyWrap,
   GroupLockOptions,
-  GroupPlaintextRow,
-  GroupReencryptedRow,
   LockedGroup,
   LockedIdentity,
   MyGroupWraps,
@@ -31,7 +29,6 @@ import type { KeySet } from "../domain/repositories/KeySetRepository"
 import { lockKeySet } from "./DrizzleKeySetRepository"
 import type { Reader } from "./encryptedRows"
 import { groupEncryptionColumns } from "./groupEncryptionState"
-import { deleteGroupOperations, findGroupPlaintextRows, reencryptGroupRows } from "./groupRows"
 
 type Db = PostgresJsDatabase<typeof schema>
 
@@ -206,26 +203,8 @@ export class LockedDrizzleGroup implements LockedGroup {
       .where(and(eq(groupJoinRequests.groupId, this.group.id), eq(groupJoinRequests.userId, userId)))
   }
 
-  async findPlaintextRows(limit: number): Promise<GroupPlaintextRow[]> {
-    return findGroupPlaintextRows(this.tx, this.group.id, await this.keyIds(), limit)
-  }
-
-  async reencryptRows(rows: readonly GroupReencryptedRow[]): Promise<number> {
-    return reencryptGroupRows(this.tx, this.group.id, await this.keyIds(), rows)
-  }
-
   async completeMigration(now: Date): Promise<void> {
     await this.tx.update(groups).set({ migratedAt: now }).where(eq(groups.id, this.group.id))
-    await deleteGroupOperations(this.tx, this.group.id)
-  }
-
-  /** このグループの鍵の ID（前の版も含む） */
-  private async keyIds(): Promise<Set<string>> {
-    const rows = await this.tx
-      .select({ id: e2eeGroupKeys.id })
-      .from(e2eeGroupKeys)
-      .where(eq(e2eeGroupKeys.groupId, this.group.id))
-    return new Set(rows.map((row) => row.id))
   }
 }
 
@@ -259,8 +238,6 @@ export class DrizzleGroupKeyRepository implements GroupKeyRepository {
       const members = await tx
         .select({
           userId: groupMembers.userId,
-          authKeyHash: e2eeKeySets.authKeyHash,
-          migratedAt: e2eeKeySets.migratedAt,
           publicKey: e2eeIdentityKeys.publicKey,
           memberProof: e2eeGroupKeyWraps.memberProof,
         })
@@ -289,9 +266,8 @@ export class DrizzleGroupKeyRepository implements GroupKeyRepository {
       return {
         group,
         chain: (await readOwnChains(tx, userId, groupId)).get(groupId) ?? [],
-        members: members.map(({ authKeyHash, migratedAt, ...member }) => ({
+        members: members.map((member) => ({
           ...member,
-          ready: member.publicKey !== null && authKeyHash !== null && migratedAt !== null,
           hasWrap: member.memberProof !== null,
           holdsKey: member.memberProof !== null && withSelf.has(member.userId),
         })),

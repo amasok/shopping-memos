@@ -1,10 +1,8 @@
 // @vitest-environment node
-import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import {
   deriveQrLookupValue,
-  generateGroupKey,
   generateQrSecret,
   hashSecretValue,
   memberProof,
@@ -16,7 +14,7 @@ import {
 import { waitUntilBlocked } from "@/test/dbRace"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
-import { accessOf, applicant, rotation, runReset, startInput, type TestDevice } from "@/test/groupKeyDevice"
+import { accessOf, applicant, rotation, runReset, type TestDevice } from "@/test/groupKeyDevice"
 
 /**
  * 暗号化したグループの招待・参加・退出・削除（#300 の 1.6・1.7）を、同時実行と認可の面から壊しにいく。メールは送らない
@@ -358,28 +356,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの招待と退出へ�
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(20)
       expect(await invitesOf(groupId)).toHaveLength(20)
       expect(sendMail).toHaveBeenCalledTimes(20)
-    })
-
-    it("コードでの参加と切り替えの開始が重なっても、切り替えたグループに鍵のないメンバーはできない", async () => {
-      for (let i = 0; i < ROUNDS; i++) {
-        const owner = await encrypted.device()
-        const groupId = await fixture.group(owner.userId)
-        const joiner = await encrypted.device()
-        const key = generateGroupKey(groupId, 1)
-        const start = await startInput(key, owner, [])
-        // 前の版が作ったグループのように、使えるコードを DB に直接入れる
-        const inviteCode = groupId.slice(0, 8).toUpperCase()
-        await db.execute(sql`UPDATE groups SET invite_code = ${inviteCode} WHERE id = ${groupId}`)
-        const results = await Promise.allSettled([
-          groups(joiner.userId).joinByInviteCode({ inviteCode }),
-          encrypted.keys.start(owner.userId, start),
-        ])
-        expectOnlyKnownFailures(results)
-        // コードでは参加できなくなったので（#438）、いつも切り替えだけが通る
-        expect(results.map((result) => result.status)).toEqual(["rejected", "fulfilled"])
-        expect((await groupOf(groupId)).encryptionStartedAt).not.toBeNull()
-        expect(await membersOf(groupId)).toEqual([owner.userId])
-      }
     })
 
     it("グループの削除と、承認・QR の参加が重なっても、止まらず、消えたグループのメンバー・招待・QR は残らない", async () => {

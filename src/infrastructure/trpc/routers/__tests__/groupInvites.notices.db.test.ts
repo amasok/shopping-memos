@@ -139,7 +139,7 @@ describe.skipIf(!TEST_DB_URL)("グループの招待と申し込みのお知ら�
       const jiro = await fixture.user()
       for (let i = 0; i < 30; i++) {
         resetRateLimiters()
-        const { devices, groupId } = await encrypted.switching(1)
+        const { devices, groupId } = await encrypted.encrypted(1)
         await invite(devices[0], groupId, emailOf(jiro))
       }
       expect(await notices.of(jiro)).toHaveLength(1)
@@ -292,7 +292,7 @@ describe.skipIf(!TEST_DB_URL)("グループの招待と申し込みのお知ら�
     it.each([false, true])("招待も退会も成功し、消えた人のお知らせは残らない（見ていない招待がある: %s）", async (hasUnread) => {
       for (let i = 0; i < ROUNDS; i++) {
         resetRateLimiters()
-        const { devices, groupId } = await encrypted.switching(1)
+        const { devices, groupId } = await encrypted.encrypted(1)
         const jiro = await fixture.user()
         if (hasUnread) await invite(devices[0], groupId, emailOf(jiro))
         await deletions.request(jiro)

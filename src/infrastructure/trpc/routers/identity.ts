@@ -4,7 +4,6 @@ import {
   createGroupSchema,
   updateGroupSchema,
   deleteGroupSchema,
-  joinByInviteCodeSchema,
   removeMemberSchema,
   getGroupMembersQuerySchema,
   updateProfileSchema,
@@ -12,10 +11,6 @@ import {
 import { groupRepository } from "@/modules/identity/infrastructure/repositories/DrizzleGroupRepository"
 import { userProfileRepository } from "@/modules/identity/infrastructure/repositories/DrizzleUserProfileRepository"
 import { EncryptedGroupService } from "@/modules/identity/application/services/EncryptedGroupService"
-
-/** 前の版の画面がそのまま出す文なので、変えない */
-const INVALID_INVITE_CODE_MESSAGE =
-  "招待コードが無効か、有効期限が切れています。グループの管理者に確認してください"
 
 const encryptedGroupService = new EncryptedGroupService({ repository: groupRepository })
 
@@ -97,14 +92,6 @@ export const identityRouter = router({
 
       return groupRepository.findMembers(input.groupId)
     }),
-
-  /**
-   * 8 文字の招待コードでの参加は、なくなった（#438）。DB を見ずに、いつも断る。
-   * 手続きを消すと、前の版の画面に英語のエラーが出るので、その版を使えなくするリリース B まで残す
-   */
-  joinByInviteCode: protectedProcedure.input(joinByInviteCodeSchema).mutation(() => {
-    throw new TRPCError({ code: "BAD_REQUEST", message: INVALID_INVITE_CODE_MESSAGE })
-  }),
 
   /** メンバーを削除 */
   removeMember: protectedProcedure

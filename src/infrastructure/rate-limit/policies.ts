@@ -23,9 +23,9 @@ export const policies = {
    */
   e2eeWrapChangePerUser: createLimiter({ name: "e2eeWrapUser", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
   e2eeWrapChangePerIp: createLimiter({ name: "e2eeWrapIp", limit: 10, windowSec: 86400, store: "redis-or-memory" }),
-  /** e2ee の移行と、groupKeys の切り替え（pendingRows・reencrypt・完了を合わせて）: ユーザーごとに 1 分 120 回（#299・#300） */
+  /** e2ee の個人のデータの移行（合わせて数える）: ユーザーごとに 1 分 120 回（#299） */
   e2eeMigration: createLimiter({ name: "e2eeMigration", limit: 120, windowSec: 60, store: "redis-or-memory" }),
-  /** groupKeys の公開鍵の登録・切り替えの開始・鍵の入れ替え・包みの保存（合わせて数える）: ユーザーごとに 1 分 60 回（#300） */
+  /** groupKeys の公開鍵の登録・鍵の入れ替え・包みの保存（合わせて数える）: ユーザーごとに 1 分 60 回（#300） */
   e2eeGroupKeys: createLimiter({ name: "e2eeGroupKeys", limit: 60, windowSec: 60, store: "redis-or-memory" }),
   /** groupInvites のメールの招待: ユーザーごとに 1 時間 30 回（#300）。メールの数の上限は、これとは別に DB で数える */
   groupInvite: createLimiter({ name: "groupInvite", limit: 30, windowSec: 3600, store: "redis-or-memory" }),

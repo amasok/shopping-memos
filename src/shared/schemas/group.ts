@@ -17,7 +17,7 @@ const groupNameSchema = z
     { message: `名前は${TEXT_LIMITS.groupName}文字以内です` }
   )
 
-/** 最初から切り替え済みのグループを作るときの鍵（#300。design-migration.md の「新しいグループ」） */
+/** 最初から暗号化したグループを作るときの鍵（#300。design-migration.md の「新しいグループ」） */
 const newGroupEncryptionSchema = z
   .object({
     /** グループの ID は暗号文の追加データに要るので、端末が決める */
@@ -60,15 +60,6 @@ export const deleteGroupSchema = z.object({
   id: z.string().uuid(),
   /** 鍵待ちのオーナーが、読めなくなるものがあると確かめた（#300。E2EE_GROUP_DELETE_LOSES_DATA の後に送る） */
   confirmDataLoss: z.boolean().default(false),
-})
-
-// 招待コードでグループに参加。前の版の画面からの要求を、サーバーが断るためだけに残す（#438）
-export const joinByInviteCodeSchema = z.object({
-  inviteCode: z
-    .string()
-    .trim()
-    .min(6, "招待コードは6〜8文字です")
-    .max(8, "招待コードは6〜8文字です"),
 })
 
 // メンバー削除

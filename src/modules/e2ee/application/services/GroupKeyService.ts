@@ -3,7 +3,6 @@ import type {
   RewrapAfterResetInput,
   RotateGroupKeyInput,
   SaveSelfWrapInput,
-  StartGroupEncryptionInput,
 } from "@/shared/schemas/groupKeys"
 import type { GroupEncryptionState } from "@/shared/schemas/sync"
 import { groupEncryptionState } from "../../domain/groupEncryption"
@@ -15,7 +14,7 @@ import type {
   OwnChainKey,
   StoredIdentity,
 } from "../../domain/repositories/GroupKeyRepository"
-import { requireGroupAccess, requireIdentityProof, withMemberLock } from "./groupKeyGuards"
+import { requireGroupAccess, withMemberLock } from "./groupKeyGuards"
 import { E2eeError } from "./keySetGuards"
 
 /** グループの鍵の状態。包みと鎖は本人の分だけ、公開鍵と証しは同じグループのメンバーにだけ返す */
@@ -23,13 +22,11 @@ export interface GroupKeyStateView {
   state: GroupEncryptionState
   currentKeyId: string | null
   rotationNeeded: boolean
-  /** 切り替えを始めてよいか。スイッチはなくなり、いつも true（端末が見ているので、リリース B まで残す。#438） */
-  startAllowed: boolean
   chain: OwnChainKey[]
   members: MemberKeyState[]
 }
 
-type Recipients = Pick<StartGroupEncryptionInput, "self" | "others">
+type Recipients = Pick<RotateGroupKeyInput, "self" | "others">
 
 /** 2 つの ID の並びが、重なりなしの同じ集まりか */
 function isSameSet(ids: readonly string[], expected: readonly string[]): boolean {
@@ -69,11 +66,7 @@ export async function isInstalled(locked: LockedGroup, keyId: string, version: n
 
 /** グループの鍵の受け渡し（#300。design.md の D1・D2・D5）。userId はログイン中の本人のもの */
 export class GroupKeyService {
-  private readonly now: () => Date
-
-  constructor(private readonly deps: { repository: GroupKeyRepository; now?: () => Date }) {
-    this.now = deps.now ?? (() => new Date())
-  }
+  constructor(private readonly deps: { repository: GroupKeyRepository }) {}
 
   async getState(userId: string, groupId: string): Promise<GroupKeyStateView> {
     const found = await this.deps.repository.readState(userId, groupId)
@@ -82,38 +75,9 @@ export class GroupKeyService {
       state: groupEncryptionState(found.group),
       currentKeyId: found.group.currentKeyId,
       rotationNeeded: found.group.rotationNeededAt !== null,
-      startAllowed: true,
       chain: found.chain,
       members: found.members,
     }
-  }
-
-  /** 平文のグループの切り替えを始める。全員の準備がそろい、包みの相手が今のメンバーとちょうど同じときだけ */
-  start(userId: string, input: StartGroupEncryptionInput): Promise<{ keyId: string }> {
-    const { keyId, accessHash, self, others } = input
-    const lock = { keySets: "all", group: "update" } as const
-    return withMemberLock(this.deps.repository, userId, input.groupId, lock, async (locked) => {
-      const identities = await locked.identities(locked.memberIds)
-      requireIdentityProof(identities.get(userId), input.identityProof)
-
-      if (locked.group.encryptionStartedAt) {
-        if (await isInstalled(locked, keyId, 1, accessHash)) return { keyId }
-        throw new E2eeError(E2EE_ERRORS.groupAlreadyStarted)
-      }
-      const isReady = (id: string) => identities.has(id) && !!locked.keySets.get(id)?.migratedAt
-      if (!locked.memberIds.every(isReady)) throw new E2eeError(E2EE_ERRORS.groupNotReady)
-      const recipients = [userId, ...others.map((other) => other.userId)]
-      if (!isSameSet(recipients, locked.memberIds) || !hasCurrentPublicKeys(userId, input, identities)) {
-        throw new E2eeError(E2EE_ERRORS.groupMembersChanged)
-      }
-
-      const key = { id: keyId, groupId: locked.group.id, version: 1, previousWrapped: null, accessHash, createdBy: userId }
-      if (!(await locked.installKey(key, toWraps(userId, { self, others })))) {
-        throw new E2eeError(E2EE_ERRORS.groupKeyExists)
-      }
-      await locked.startEncryption(this.now())
-      return { keyId }
-    })
   }
 
   /** 鍵を入れ替える。版が 1 つ大きく、「包みの相手 + 除く人」が、今の鍵の包みのあるメンバーとちょうど同じときだけ */

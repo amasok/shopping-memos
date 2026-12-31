@@ -1,6 +1,5 @@
-import { addGroupMember, seedGroup, seedItems, testUUID } from "../auth/fixtures/db-helpers"
 import { expect, test } from "../auth/fixtures/test"
-import { createGroup, inviteByEmail, newcomer, openApp, openItems, prepareIfAsked, requestJoin, storedNames } from "./people"
+import { createGroup, inviteByEmail, newcomer, openApp, openItems, requestJoin, storedNames } from "./people"
 
 /**
  * グループのデータの暗号化（#300）を、2 人の端末の画面から確かめる。
@@ -48,46 +47,5 @@ test.describe("グループのデータの暗号化", () => {
     const names = await storedNames(guest, groupId)
     expect(names).toHaveLength(2)
     for (const name of names) expect(name).toMatch(/^e1\.g/)
-  })
-
-  test("今ある平文のグループは、全員の準備がそろうと切り替わり、2 人とも前からの商品を読める", async ({ browser }) => {
-    const owner = await newcomer(browser, "見本 太郎")
-    const member = await newcomer(browser, "見本 花子")
-    const groupId = testUUID()
-    await seedGroup({ groupId, groupName: "前からの家族", ownerUserId: owner.userId })
-    await addGroupMember({ groupId, userId: member.userId })
-    await seedItems({ userId: owner.userId, groupId, items: [{ id: testUUID(), name: "平文の頃の牛乳" }] })
-
-    // 1 人だけでは切り替わらず、準備がまだの人の名前が出る
-    await openApp(owner)
-    await owner.page.goto(`/groups/${groupId}`)
-    await prepareIfAsked(owner.page)
-    await owner.page.reload()
-    await expect(owner.page.getByTestId("group-readiness")).toContainText("まだ準備ができていない人: 見本 花子。", {
-      timeout: 30_000,
-    })
-    expect(await storedNames(owner, groupId)).toEqual(["平文の頃の牛乳", "前からの家族"])
-
-    // もう 1 人がアプリを開くと切り替わる
-    await openApp(member)
-    await member.page.goto(`/groups/${groupId}`)
-    await prepareIfAsked(member.page)
-    await expect(async () => {
-      await member.page.goto(`/groups/${groupId}`)
-      // 切り替えは開いた画面の同期が進める。途中で開き直して止めないよう、サーバーに平文が残らなくなるまで待つ
-      await expect
-        .poll(() => storedNames(member, groupId), { timeout: 10_000 })
-        .toEqual([expect.stringMatching(/^e1\.g/), expect.stringMatching(/^e1\.g/)])
-    }).toPass({ timeout: 90_000 })
-
-    for (const person of [owner, member]) {
-      await openItems(person, groupId)
-      await expect(person.page.getByText("平文の頃の牛乳")).toBeVisible({ timeout: 30_000 })
-      await person.page.goto(`/groups/${groupId}`)
-      await expect(person.page.getByTestId("group-name")).toContainText("前からの家族")
-      await expect(person.page.getByTestId("group-readiness")).toHaveCount(0)
-      await expect(person.page.getByTestId("group-key-waiting")).toHaveCount(0)
-      await expect(person.page.getByText("招待コード")).toHaveCount(0)
-    }
   })
 })

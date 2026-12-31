@@ -87,11 +87,7 @@ export const server = {
       registerIdentity: vi.fn<GroupKeysApi["registerIdentity"]>(),
       saveSelfWrap: vi.fn<GroupKeysApi["saveSelfWrap"]>(),
       rewrapAfterReset: vi.fn<GroupKeysApi["rewrapAfterReset"]>(),
-      start: vi.fn<GroupKeysApi["start"]>(),
       rotate: vi.fn<GroupKeysApi["rotate"]>(),
-      pendingRows: vi.fn<GroupKeysApi["pendingRows"]>(),
-      reencrypt: vi.fn<GroupKeysApi["reencrypt"]>(),
-      complete: vi.fn<GroupKeysApi["complete"]>(),
       listReceivedInvites: vi.fn<GroupKeysApi["listReceivedInvites"]>(),
     },
     groupInvites: {

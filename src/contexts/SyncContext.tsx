@@ -20,7 +20,6 @@ import { useE2eeApi } from "@/components/features/e2ee/useE2eeApi"
 import type { LocalStore } from "@/infrastructure/local/repository"
 import { onRestoreRequested, refreshResetCopy, restoreResetCopy, retirePersonalData } from "@/infrastructure/sync/resetCopy"
 import { rewrapGroupKeys } from "@/infrastructure/sync/groupKeyResetCopy"
-import { createGroupMigration } from "@/infrastructure/sync/groupMigration"
 import { createGroupRotation } from "@/infrastructure/sync/groupRotation"
 import { syncLockName } from "@/lib/db/syncLock"
 import { getUserDb } from "@/lib/db/userDb"
@@ -163,7 +162,6 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       groupKeys: groupKeyring,
       groupWork: {
         rotate: createGroupRotation({ userId, api: e2eeApi.groupKeys, keyring: groupKeyring }),
-        ...createGroupMigration({ userId, api: e2eeApi.groupKeys, keys: deviceKeys, keyring: groupKeyring }),
       },
       lockName: syncLockName(userId),
       onConflictBatch: () => showToastRef.current({ message: CONFLICT_TOAST_TEXT }),

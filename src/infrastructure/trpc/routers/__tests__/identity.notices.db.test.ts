@@ -55,16 +55,19 @@ describe.skipIf(!TEST_DB_URL)("グループの出来事のお知らせ（実 DB�
 
   const caller = (userId: string) => router.createCaller({ userId } as never)
   const users = (n: number) => Promise.all(Array.from({ length: n }, () => fixture.user()))
-  const encryptedGroup = async (n: number) => {
+  const waitingGroup = async (n: number) => {
     const { devices, groupId } = await encrypted.encrypted(n)
     return { groupId, ids: devices.map(({ userId }) => userId) }
   }
-  const plainGroup = async (n: number) => {
+  const openedGroup = async (n: number) => {
     const ids = await users(n)
     return { groupId: await fixture.group(...ids), ids }
   }
 
-  describe.each([["平文", plainGroup], ["暗号化した", encryptedGroup]] as const)("%sグループ", (_name, create) => {
+  describe.each([
+    ["全員が鍵を持つ", openedGroup],
+    ["オーナーのほかは鍵が届いただけの", waitingGroup],
+  ] as const)("%sグループ", (_name, create) => {
     // Scenario: 外された人にだけ届く
     it("外された人にだけ届き、自分で抜けた人とほかのメンバーには届かない", async () => {
       const { groupId, ids: [owner, b, c] } = await create(3)
@@ -98,7 +101,7 @@ describe.skipIf(!TEST_DB_URL)("グループの出来事のお知らせ（実 DB�
     })
   })
 
-  // Scenario: 平文のグループでも名前が行に入らない
+  // Scenario: グループの名前とメンバーの名前が行に入らない
   it("お知らせの行には、グループの名前もメンバーの名前・アドレスも入らない", async () => {
     const [owner, member] = await users(2)
     const groupId = await fixture.group(owner, member)
@@ -141,7 +144,7 @@ describe.skipIf(!TEST_DB_URL)("グループの出来事のお知らせ（実 DB�
 
     // Scenario: 鍵を持つ最後の人の退会が残る人に届く（延期の分）・退会の流れが届く（延期の分）
     it("鍵を持つ最後の人として延期されると、本人に延期、残るメンバー全員に読めなくなるおそれが届く", async () => {
-      const { groupId, ids: [owner, b, c] } = await encryptedGroup(3)
+      const { groupId, ids: [owner, b, c] } = await waitingGroup(3)
       await deletions.request(owner, [transfer(groupId, b)])
       expect((await deletions.execute(owner)).status).toBe("postponed")
       expect(await notices.of(owner)).toMatchObject([{ kind: "deletion_postponed", groupId: "" }])
@@ -160,7 +163,7 @@ describe.skipIf(!TEST_DB_URL)("グループの出来事のお知らせ（実 DB�
 
     it.each([false, true])("外すのと、外される人の退会が重なっても、どちらも成功する（見ていないお知らせがある: %s）", async (hasUnread) => {
       for (let i = 0; i < ROUNDS; i++) {
-        const { groupId, ids: [owner, member] } = i % 2 ? await encryptedGroup(2) : await plainGroup(2)
+        const { groupId, ids: [owner, member] } = i % 2 ? await waitingGroup(2) : await openedGroup(2)
         if (hasUnread) {
           await db.insert(schema.notifications).values({
             id: crypto.randomUUID(), userId: member, kind: "group_removed", groupId, createdAt: new Date(),
@@ -179,7 +182,7 @@ describe.skipIf(!TEST_DB_URL)("グループの出来事のお知らせ（実 DB�
 
     it("グループを消すのと、メンバーの退会が重なっても、どちらも成功する", async () => {
       for (let i = 0; i < ROUNDS; i++) {
-        const { groupId, ids: [owner, b, c] } = i % 2 ? await encryptedGroup(3) : await plainGroup(3)
+        const { groupId, ids: [owner, b, c] } = i % 2 ? await waitingGroup(3) : await openedGroup(3)
         await deletions.request(b)
         const [, executed] = await Promise.all([
           caller(owner).deleteGroup({ id: groupId, confirmDataLoss: true }),

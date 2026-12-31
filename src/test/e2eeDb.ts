@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import * as schema from "@/infrastructure/db/drizzle/schema"
 import { withEmailHash } from "./userRows"
@@ -13,6 +13,16 @@ export function e1(version = 1, bytes = 40): string {
 /** 形の正しい、グループの鍵の `e1.g` の値（#300。中身は解けない） */
 export function e1g(keyId = "AAAAAAAAAAAAAAA1", bytes = 40): string {
   return `e1.g${keyId}.${Buffer.alloc(bytes, 7).toString("base64url")}`
+}
+
+/** fixture.group で作ったグループの、今の鍵の ID */
+export function groupKeyIdOf(groupId: string): string {
+  return groupId.replaceAll("-", "").slice(0, 16)
+}
+
+/** fixture.group で作ったグループの、今の鍵の値（中身は解けない） */
+export function groupE1(groupId: string): string {
+  return e1g(groupKeyIdOf(groupId))
 }
 
 /**
@@ -62,6 +72,21 @@ export function createE2eeFixture(db: DrizzleDB) {
     return id
   }
 
+  /** 暗号化したグループ。全員が鍵を持つ（鍵と包みの中身は使えない。使うなら createEncryptedGroups）。1 人目がオーナー */
+  async function group(...members: string[]): Promise<string> {
+    const id = await plainGroup(...members)
+    const [keyId, now] = [groupKeyIdOf(id), new Date()]
+    await db.insert(schema.e2eeGroupKeys).values({ id: keyId, groupId: id, version: 1, accessHash: "x" })
+    await db
+      .insert(schema.e2eeGroupKeyWraps)
+      .values(members.map((userId) => ({ keyId, userId, selfWrapped: "w1.x", memberProof: "x" })))
+    await db
+      .update(schema.groups)
+      .set({ name: groupE1(id), currentKeyId: keyId, encryptionStartedAt: now, migratedAt: now })
+      .where(eq(schema.groups.id, id))
+    return id
+  }
+
   return {
     async user(state: KeyState = "noKeys", generation = 1): Promise<string> {
       const id = crypto.randomUUID()
@@ -76,7 +101,7 @@ export function createE2eeFixture(db: DrizzleDB) {
       groupIds.push(id)
     },
     plainGroup,
-    group: plainGroup,
+    group,
     /** 1 つのスコープに、商品・タグ・リスト・リストの商品を 1 件ずつ作る。updated_at は昔の時刻 */
     async rows(userId: string, groupId: string | null, name: string) {
       const old = new Date("2026-01-01T00:00:00Z")

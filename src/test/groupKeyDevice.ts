@@ -90,15 +90,6 @@ export async function distribution(key: GroupKey, by: TestDevice, others: readon
   }
 }
 
-export async function startInput(key: GroupKey, by: TestDevice, others: readonly Recipient[]) {
-  return {
-    groupId: key.groupId,
-    identityProof: by.identity.proof,
-    keyId: key.keyId,
-    ...(await distribution(key, by, others)),
-  }
-}
-
 /** 今の鍵を持つことの証し */
 export async function accessOf(key: GroupKey) {
   return { groupId: key.groupId, keyId: key.keyId, accessValue: await deriveGroupAccessValue(key) }
@@ -143,7 +134,7 @@ export async function groupValue(key: GroupKey, cell: E2eeCell, plain: string): 
   return encryptValue(await importGroupValueKey(key), cell, plain)
 }
 
-/** pendingRows の行を、端末がするように全部 `e1.g` にする */
+/** 平文の行の値を、端末がするように全部 `e1.g` にする */
 export async function encryptRows(
   key: GroupKey,
   rows: readonly { table: string; id: string; updatedAt: string; values: Record<string, string> }[]

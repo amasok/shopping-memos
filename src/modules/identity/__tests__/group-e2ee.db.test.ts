@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { generateGroupKey } from "@/modules/e2ee/domain/crypto"
@@ -107,10 +106,10 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
       expect(await membersOf(key.groupId)).toEqual([])
     })
 
-    it("ほかの人のグループの ID・自分の平文のグループの ID では、何も変えずに断る", async () => {
+    it("ほかの人のグループの ID・前の版が作った自分の平文のグループの ID では、何も変えずに断る", async () => {
       const { device, input } = await newGroup()
-      const other = await fixture.group(await fixture.user())
-      const mine = await fixture.group(device.userId)
+      const other = await fixture.plainGroup(await fixture.user())
+      const mine = await fixture.plainGroup(device.userId)
       for (const groupId of [other, mine]) {
         await expect(
           caller(device.userId).createGroup({ ...input, encryption: { ...input.encryption, groupId } })
@@ -138,22 +137,12 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
   })
 
   // Scenario: 古いアプリからコードを送っても参加できない
-  it("古いアプリから使えるはずのコードを送っても、どのグループにも参加できず、使えないコードと同じ文で断られる（#438）", async () => {
+  it("古いアプリからコードを送っても、手続きがないので断られ、どのグループのメンバーにもならない（#438）", async () => {
     const joiner = await fixture.user()
-    const unknown = await caller(joiner).joinByInviteCode({ inviteCode: "ZZZZZZZZ" }).catch((error) => error)
-    expect(unknown).toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("招待コードが無効か") })
-    const plain = await fixture.group(await fixture.user())
-    const [switching, migrated] = [await encrypted.switching(1), await encrypted.encrypted(1)]
-    for (const groupId of [plain, switching.groupId, migrated.groupId]) {
-      // 前の版が作ったグループには、コードと期限が残っている
-      const inviteCode = groupId.slice(0, 8).toUpperCase()
-      await db.execute(
-        sql`UPDATE groups SET invite_code = ${inviteCode}, invite_code_expires_at = now() + interval '7 days' WHERE id = ${groupId}`
-      )
-      const refused = await caller(joiner).joinByInviteCode({ inviteCode }).catch((error) => error)
-      expect([refused.code, refused.message]).toEqual([unknown.code, unknown.message])
-      expect(await membersOf(groupId)).not.toContain(joiner)
-    }
+    const old = caller(joiner) as unknown as Record<string, (input: unknown) => Promise<unknown>>
+    await expect(old.joinByInviteCode({ inviteCode: "ABCD2345" })).rejects.toMatchObject({ code: "NOT_FOUND" })
+    const joined = await db.select().from(schema.groupMembers).where(eq(schema.groupMembers.userId, joiner))
+    expect(joined).toEqual([])
   })
 
   describe("removeMember", () => {
@@ -187,14 +176,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
     it("メンバーでない人を外しても、入れ替えは始まらない", async () => {
       const { devices, groupId } = await encrypted.encrypted(1)
       await caller(devices[0].userId).removeMember({ groupId, userId: await fixture.user() })
-      expect((await groupOf(groupId)).rotationNeededAt).toBeNull()
-    })
-
-    it("平文のグループでは、今までどおり外すだけ", async () => {
-      const [owner, member] = [await fixture.user(), await fixture.user()]
-      const groupId = await fixture.group(owner, member)
-      await caller(member).removeMember({ groupId, userId: member })
-      expect(await membersOf(groupId)).toEqual([owner])
       expect((await groupOf(groupId)).rotationNeededAt).toBeNull()
     })
   })
@@ -293,24 +274,6 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの操作（実 DB）"
       expect((await listItemOf(ofA.listItem)).deletedAt).not.toBeNull()
       expect(await itemOf(ofB.item)).toMatchObject({ userId: b.userId, deletedAt: null })
       expect(await listItemOf(ofB.listItem)).toMatchObject({ userId: b.userId, deletedAt: null })
-    })
-
-    it("切り替え中に消すと、平文の行を受け取った人だけが移行をもう一度行い、操作の記録に平文は残らない", async () => {
-      let salt!: Rows
-      const { devices, groupId, key } = await encrypted.switching(2, async (id, [a]) => {
-        salt = await fixture.rows(a.userId, id, "塩")
-      })
-      const [a, b] = devices
-      await encrypted.openApp(b, key)
-      await db.insert(schema.syncOperations).values({
-        id: crypto.randomUUID(), userId: b.userId, entity: "item", entityId: salt.item, operation: "update",
-        payload: JSON.stringify({ patch: { name: "塩" } }),
-      })
-      await caller(a.userId).deleteGroup({ id: groupId })
-      expect(await itemOf(salt.item)).toMatchObject({ userId: a.userId, groupId: null, name: "塩" })
-      expect((await keySetOf(a.userId)).migratedAt).toBeNull()
-      expect((await keySetOf(b.userId)).migratedAt).not.toBeNull()
-      expect(await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.entityId, salt.item))).toEqual([])
     })
   })
 

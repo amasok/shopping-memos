@@ -1,16 +1,12 @@
 import { z } from "./z"
 import {
-  E2EE_MIGRATION_BATCH,
   GROUP_KEY_ID_PATTERN,
   MAX_KEY_VERSION,
   authKeySchema,
   base64UrlByteLength,
   bytes32Schema,
-  encryptedValue,
   expectedUserIdSchema,
   keyWrapSchema,
-  reencryptRow,
-  reencryptRowOptions,
 } from "./e2ee"
 
 /**
@@ -90,41 +86,6 @@ export const registerIdentityInputSchema = z
   })
   .strict()
 
-export const startGroupEncryptionInputSchema = z
-  .object({
-    groupId: groupIdSchema,
-    /** 登録した秘密鍵から導いた、本人の値 */
-    identityProof: bytes32Schema,
-    keyId: groupKeyIdSchema,
-    /** SHA-256（通行の値） */
-    accessHash: bytes32Schema,
-    self: selfWrapSchema,
-    others: z.array(sealedWrapSchema).max(MAX_ENTRIES),
-    expectedUserId: expectedUserIdSchema,
-  })
-  .strict()
-
-export const groupPendingRowsInputSchema = z
-  .object({
-    ...accessShape,
-    limit: z.number().int().min(1).max(E2EE_MIGRATION_BATCH).default(E2EE_MIGRATION_BATCH),
-  })
-  .strict()
-
-export const groupReencryptInputSchema = z
-  .object({
-    ...accessShape,
-    rows: z
-      .array(
-        z.discriminatedUnion("table", [...reencryptRowOptions, reencryptRow("groups", { name: encryptedValue })])
-      )
-      .min(1)
-      .max(E2EE_MIGRATION_BATCH),
-  })
-  .strict()
-
-export const completeGroupEncryptionInputSchema = z.object(accessShape).strict()
-
 export const rotateGroupKeyInputSchema = z
   .object({
     ...accessShape,
@@ -149,11 +110,8 @@ export const saveSelfWrapInputSchema = z
 export const rewrapAfterResetInputSchema = z.object({ ...accessShape, ...selfWrapSchema.shape }).strict()
 
 export type RegisterIdentityInput = z.infer<typeof registerIdentityInputSchema>
-export type StartGroupEncryptionInput = z.infer<typeof startGroupEncryptionInputSchema>
-export type GroupReencryptInput = z.infer<typeof groupReencryptInputSchema>
-export type GroupReencryptRow = GroupReencryptInput["rows"][number]
 export type RotateGroupKeyInput = z.infer<typeof rotateGroupKeyInputSchema>
 export type SaveSelfWrapInput = z.infer<typeof saveSelfWrapInputSchema>
 export type RewrapAfterResetInput = z.infer<typeof rewrapAfterResetInputSchema>
 /** 今のグループの鍵を持つことの証し */
-export type GroupAccess = z.infer<typeof completeGroupEncryptionInputSchema>
+export type GroupAccess = Pick<RotateGroupKeyInput, keyof typeof accessShape>

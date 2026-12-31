@@ -163,58 +163,6 @@ describe("POST /api/e2e/seed のアクション", () => {
     expect(res.status).toBe(403)
   })
 
-  it("seed-group は E2E 用ドメイン以外のユーザーをオーナーにできない", async () => {
-    selectResults.push(REAL_USER)
-    const res = await post({
-      action: "seed-group",
-      data: { groupId: "g1", groupName: "G", ownerUserId: "real" },
-    })
-    expect(res.status).toBe(403)
-    expect(inserts).toHaveLength(0)
-  })
-
-  it("seed-group は E2E 用ユーザーなら作成する", async () => {
-    selectResults.push(E2E_USER)
-    const res = await post({
-      action: "seed-group",
-      data: { groupId: "g1", groupName: "G", ownerUserId: "u1" },
-    })
-    expect(res.status).toBe(200)
-    expect(inserts).toHaveLength(2)
-  })
-
-  it("seed-group は不正な入力を 400 にする", async () => {
-    const res = await post({ action: "seed-group", data: { groupId: "g1" } })
-    expect(res.status).toBe(400)
-  })
-
-  it("add-group-member は E2E 用ドメイン以外のユーザーを追加できない", async () => {
-    selectResults.push(REAL_USER)
-    const res = await post({ action: "add-group-member", data: { groupId: "g1", userId: "real" } })
-    expect(res.status).toBe(403)
-    expect(inserts).toHaveLength(0)
-  })
-
-  it("add-group-member はオーナーが E2E 用ユーザーでないグループには追加できない", async () => {
-    selectResults.push(E2E_USER, owner("real-group", "someone@example.com"))
-    const res = await post({ action: "add-group-member", data: { groupId: "real-group", userId: "u1" } })
-    expect(res.status).toBe(403)
-    expect(inserts).toHaveLength(0)
-  })
-
-  it("add-group-member は存在しないグループには追加できない", async () => {
-    selectResults.push(E2E_USER, [])
-    const res = await post({ action: "add-group-member", data: { groupId: "none", userId: "u1" } })
-    expect(res.status).toBe(403)
-  })
-
-  it("add-group-member は E2E 用ユーザーと E2E 用グループなら追加する", async () => {
-    selectResults.push(E2E_USER, owner("g1", "user-a@e2e-test.local"))
-    const res = await post({ action: "add-group-member", data: { groupId: "g1", userId: "u2" } })
-    expect(res.status).toBe(200)
-    expect(inserts).toHaveLength(1)
-  })
-
   it("seed-items は E2E 用ドメイン以外のユーザーのアイテムを作れない", async () => {
     selectResults.push(REAL_USER)
     const res = await post({
@@ -222,25 +170,23 @@ describe("POST /api/e2e/seed のアクション", () => {
       data: { userId: "real", items: [{ id: "i1", name: "牛乳" }] },
     })
     expect(res.status).toBe(403)
+    expect(inserts).toHaveLength(0)
   })
 
-  it("seed-items は E2E 用以外のグループにアイテムを作れない", async () => {
-    selectResults.push(E2E_USER, owner("real-group", "someone@example.com"))
-    const res = await post({
-      action: "seed-items",
-      data: { userId: "u1", groupId: "real-group", items: [{ id: "i1", name: "牛乳" }] },
-    })
-    expect(res.status).toBe(403)
+  it("seed-items は不正な入力を 400 にする", async () => {
+    const res = await post({ action: "seed-items", data: { userId: "u1" } })
+    expect(res.status).toBe(400)
   })
 
-  it("seed-items は E2E 用ユーザーのアイテムを作成する", async () => {
-    selectResults.push(E2E_USER, owner("g1", "user-a@e2e-test.local"))
+  it("seed-items は E2E 用ユーザーの個人のアイテムだけを作成する", async () => {
+    selectResults.push(E2E_USER)
     const res = await post({
       action: "seed-items",
       data: { userId: "u1", groupId: "g1", items: [{ id: "i1", name: "牛乳" }, { id: "i2", name: "卵" }] },
     })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ success: true, count: 2 })
+    expect(inserts).toMatchObject([{ v: { id: "i1", groupId: null } }, { v: { id: "i2", groupId: null } }])
   })
 
   it("cleanup は E2E ユーザーが参加しているだけのほかのユーザーのグループを消さない", async () => {
