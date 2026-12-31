@@ -255,7 +255,8 @@ describe("メニューからのリストの削除（#191）", () => {
     screen.getByTestId("list-delete-menu").focus()
     fireEvent.click(screen.getByTestId("list-delete-menu"))
     await screen.findByTestId("list-delete-dialog")
-    expect(menuButton).not.toHaveFocus()
+    // シートが画面に出てからフォーカスが移るまでに、間があくことがある
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus())
     fireEvent.click(screen.getByTestId("bottom-sheet-close"))
     expect(menuButton).toHaveFocus()
   })
