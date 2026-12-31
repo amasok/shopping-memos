@@ -18,7 +18,7 @@ import type {
   McpNamedRow,
 } from "../domain/repositories/McpItemReader"
 import type { McpTargetGroup, McpTargetQuery, McpTargetReader, McpTargets } from "../domain/repositories/McpTargetReader"
-import { readUsableAgents } from "./usableGroup"
+import { readUsableAgents, readUsableGroupIds } from "./usableGroup"
 
 /** 進行中のリストの商品を読む数。これより多いと、古いものは「進行中のリストにある」と分からない */
 const MAX_ACTIVE_ENTRIES = 5000
@@ -170,8 +170,12 @@ export class DrizzleMcpItemReader implements McpItemReader, McpGroupReader, McpT
           .innerJoin(groups, eq(groups.id, groupMembers.groupId))
           .where(eq(groupMembers.userId, userId))
           .orderBy(asc(groups.createdAt), asc(groups.id))
-        const usable: typeof joined = []
-        for (const group of joined) if (await readUsableAgents(tx, userId, group.id)) usable.push(group)
+        const usableIds = await readUsableGroupIds(
+          tx,
+          userId,
+          joined.map(({ id }) => id)
+        )
+        const usable = joined.filter(({ id }) => usableIds.has(id))
         list.unavailableCount = joined.length - usable.length
         if (usable.length === 0) return list
 
