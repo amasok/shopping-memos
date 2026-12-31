@@ -35,6 +35,8 @@ function useGroupAgents({ groupId, userId, disabled = false }: GroupAgentsTarget
 /** 確かめてから送る操作 */
 type Action = "enable" | "allow" | "disable" | "allowDelete"
 
+const CARD_CLASS = "space-y-3 rounded-xl bg-white p-4 shadow-sm"
+
 const STATE_LABEL = { off: "オフ", waiting: "許可を待っています", usable: "使えます" } as const
 
 const CONFIRM: Record<Action, { title: string; label: string; danger: boolean; body: ReactNode }> = {
@@ -65,7 +67,8 @@ const CONFIRM: Record<Action, { title: string; label: string; danger: boolean; b
 /**
  * グループの商品を外部のエージェントに使わせる設定と、メンバーの許可（#428 の design D9）。
  * この環境でエージェントを使えないときと、暗号化の済んでいないグループでは何も出さない。
- * ただし、オンのまま残っていれば、オーナーに止める操作だけを出す
+ * ただし、オンのまま残っていれば、オーナーに止める操作だけを出す。
+ * 状態を一度も読めていなければ、読めなかったことと、読み直すボタンだけを出す（#455）
  */
 export function GroupAgents({
   groupId,
@@ -76,7 +79,7 @@ export function GroupAgents({
   const api = useE2eeApi(userId)
   const queryClient = useQueryClient()
   const { sync, groupKeyring } = useSync()
-  const { data: view, refetch } = useGroupAgents({ groupId, userId, disabled })
+  const { data: view, errorUpdateCount, isFetching, refetch } = useGroupAgents({ groupId, userId, disabled })
   // 閉じる動きの間も文を出すので、閉じても残す
   const [action, setAction] = useState<Action>("enable")
   const [isOpen, setIsOpen] = useState(false)
@@ -92,7 +95,11 @@ export function GroupAgents({
     if (!disabled) void refetch()
   }, [memberIds, disabled, refetch])
 
-  if (!view) return null
+  if (!view) {
+    // やり直しの間は isError が false に戻るので、失敗した回数で見る
+    if (errorUpdateCount === 0) return null
+    return <LoadFailed disabled={disabled} isRetrying={isFetching} onRetry={() => void refetch()} />
+  }
   const { serverOn, encrypted, isOwner, state, allowedByMe, deleteAllowed, pendingCount, pendingUserIds } = view
   const isOn = state !== "off"
   if (!serverOn || !encrypted) {
@@ -148,12 +155,8 @@ export function GroupAgents({
   const canUse = serverOn && encrypted
 
   return (
-    <section aria-label="外部のエージェント" data-testid="group-agents">
-      <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-500">
-        <Bot className="h-4 w-4" aria-hidden="true" />
-        外部のエージェント
-      </h2>
-      <div className="space-y-3 rounded-xl bg-white p-4 shadow-sm">
+    <AgentsSection>
+      <div className={CARD_CLASS}>
         <p className="font-semibold text-gray-900" role="status" data-testid="group-agents-state">
           {canUse ? STATE_LABEL[state] : "今は使えませんが、設定はオンのままです"}
         </p>
@@ -239,7 +242,41 @@ export function GroupAgents({
       >
         {confirmation.body}
       </ConfirmSheet>
+    </AgentsSection>
+  )
+}
+
+function AgentsSection({ children }: { children: ReactNode }) {
+  return (
+    <section aria-label="外部のエージェント" data-testid="group-agents">
+      <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-500">
+        <Bot className="h-4 w-4" aria-hidden="true" />
+        外部のエージェント
+      </h2>
+      {children}
     </section>
+  )
+}
+
+/** 状態を読めなかったとき。オンかオフか分からないので、変える操作は出さない */
+function LoadFailed({ disabled, isRetrying, onRetry }: { disabled: boolean; isRetrying: boolean; onRetry: () => void }) {
+  return (
+    <AgentsSection>
+      <div className={CARD_CLASS}>
+        <p role="alert" className="text-sm leading-relaxed text-gray-700" data-testid="group-agents-load-error">
+          外部のエージェントの設定を読み込めませんでした
+        </p>
+        <Button
+          variant="secondary"
+          className="w-full"
+          disabled={disabled || isRetrying}
+          onClick={onRetry}
+          data-testid="group-agents-load-retry"
+        >
+          {isRetrying ? "読み込んでいます" : "もう一度読み込む"}
+        </Button>
+      </div>
+    </AgentsSection>
   )
 }
 

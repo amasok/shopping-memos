@@ -226,6 +226,32 @@ describe.skipIf(!TEST_DB_URL)("/api/mcp のグループ（実 DB）", () => {
     })
   })
 
+  it("list_groups は、グループが多くても、作った順に、それぞれの設定と全員の許可で分ける", async () => {
+    const [me, other] = [await member(), await member()]
+    const created: string[] = []
+    for (const [i, name] of ["一", "二", "三", "四", "五"].entries()) {
+      const { groupId } = await usableGroup(name, me, other)
+      // 作った時刻の順を、入れた順と逆にする
+      const createdAt = new Date(Date.UTC(2026, 0, 10 - i))
+      await db.update(schema.groups).set({ createdAt }).where(drizzle.eq(schema.groups.id, groupId))
+      created.push(groupId)
+    }
+    const [first, second, third, fourth, fifth] = created
+    await db.update(schema.groups).set({ agentsRequestedAt: null }).where(drizzle.eq(schema.groups.id, second))
+    await db
+      .update(schema.groupMembers)
+      .set({ agentsAllowedAt: null })
+      .where(drizzle.and(drizzle.eq(schema.groupMembers.groupId, fourth), drizzle.eq(schema.groupMembers.userId, other.userId)))
+    expect((await call(me, "list_groups")).structuredContent).toEqual({
+      groups: [
+        { id: fifth, name: "五" },
+        { id: third, name: "三" },
+        { id: first, name: "一" },
+      ],
+      unavailable: { group_unavailable: 2, group_key_waiting: 0 },
+    })
+  })
+
   // Scenario: 前の鍵で書かれた商品も読める
   // Scenario: 届いただけの鍵は開かない
   it("鍵が替わった後も前の商品を読めるが、新しい鍵が届いただけの人には返さず、アプリを開くよう案内する", async () => {

@@ -12,8 +12,8 @@ export type NoticePart = string | { name: string }
 
 interface NoticeMessage {
   text: string
-  /** グループの名前を引けたときの文。name は「」付き */
-  named?: (name: string) => string
+  /** グループの名前を引けたときの文。group は「」付きの名前 */
+  named?: (group: readonly NoticePart[]) => NoticePart[]
   /** 件数があるときの文 */
   counted?: (count: number) => string
   /** グループの商品への、だれかのエージェントの操作（#428） */
@@ -35,12 +35,14 @@ const REVOKE_WRITE_TOKEN =
 
 const ANY_AGENT = "外部のエージェント"
 
+const quoted = (groupName: string): NoticePart[] => ["「", { name: groupName }, "」"]
+
 function agentWorkMessage(verb: string, unit: string): NoticeMessage {
   return {
     text: `グループの商品を、${ANY_AGENT}が${verb}`,
     agentWork: {
       sentence: (groupName, agent, count) => [
-        ...(groupName ? ["「", { name: groupName }, "」"] : ["グループ"]),
+        ...(groupName ? quoted(groupName) : ["グループ"]),
         "の商品を、",
         ...agent,
         `が${count ? ` ${count} ${unit}` : ""}${verb}`,
@@ -57,61 +59,61 @@ function agentWorkMessage(verb: string, unit: string): NoticeMessage {
 const NOTICE_MESSAGES: Record<NotificationKind, NoticeMessage> = {
   join_requested: {
     text: "グループに、参加の申し込みが届いています",
-    named: (name) => `${name}に、参加の申し込みが届いています`,
+    named: (group) => [...group, "に、参加の申し込みが届いています"],
     opens: "group",
   },
   rekey_requested: {
     text: "グループで、鍵の渡し直しを頼まれています",
-    named: (name) => `${name}で、鍵の渡し直しを頼まれています`,
+    named: (group) => [...group, "で、鍵の渡し直しを頼まれています"],
     opens: "group",
   },
   invite_received: { text: "グループへの招待が届いています", opens: "/groups" },
   join_approved: {
     text: "グループへの参加が承認されました",
-    named: (name) => `${name}への参加が承認されました`,
+    named: (group) => [...group, "への参加が承認されました"],
     opens: "group",
   },
   join_declined: { text: "グループへの参加は承認されませんでした", opens: null },
   group_ownership_received: {
     text: "前のオーナーが退会したため、グループのオーナーになりました",
-    named: (name) => `前のオーナーが退会したため、${name}のオーナーになりました`,
+    named: (group) => ["前のオーナーが退会したため、", ...group, "のオーナーになりました"],
     opens: "group",
   },
   group_removed: {
     text: "グループから外されました",
-    named: (name) => `${name}から外されました`,
+    named: (group) => [...group, "から外されました"],
     opens: null,
   },
   group_deleted: {
     text: "入っていたグループが削除されました",
-    named: (name) => `${name}は削除されました`,
+    named: (group) => [...group, "は削除されました"],
     opens: null,
   },
   group_key_loss: {
     text: "グループのデータを読めなくなるおそれがあります",
-    named: (name) => `${name}のデータを読めなくなるおそれがあります`,
+    named: (group) => [...group, "のデータを読めなくなるおそれがあります"],
     detail:
       "鍵を持つ最後のメンバーが退会を申し込みました。グループの画面を開き、商品の名前が読めなければ「鍵を渡してもらう」を押して、承認してもらってください。",
     opens: "group",
   },
   group_agents_requested: {
     text: "グループで外部のエージェントを使う許可を求められています",
-    named: (name) => `${name}で外部のエージェントを使う許可を求められています`,
+    named: (group) => [...group, "で外部のエージェントを使う許可を求められています"],
     opens: "group",
   },
   group_agents_enabled: {
     text: "グループの商品を、外部のエージェントから使えるようになりました",
-    named: (name) => `${name}の商品を、外部のエージェントから使えるようになりました`,
+    named: (group) => [...group, "の商品を、外部のエージェントから使えるようになりました"],
     opens: "group",
   },
   group_agents_delete_enabled: {
     text: "グループの商品を、外部のエージェントから消せるようになりました",
-    named: (name) => `${name}の商品を、外部のエージェントから消せるようになりました`,
+    named: (group) => [...group, "の商品を、外部のエージェントから消せるようになりました"],
     opens: "group",
   },
   group_agents_disabled: {
     text: "グループの商品は、外部のエージェントから使えなくなりました",
-    named: (name) => `${name}の商品は、外部のエージェントから使えなくなりました`,
+    named: (group) => [...group, "の商品は、外部のエージェントから使えなくなりました"],
     opens: "group",
   },
   passkey_added: { text: "パスキーが追加されました", detail: CHECK_PASSKEYS, opens: "/settings" },
@@ -249,7 +251,7 @@ export function noticeText(kind: NotificationKind, facts: NoticeFacts): NoticePa
   const { text, named, counted, agentWork } = NOTICE_MESSAGES[kind]
   const { groupName, itemCount } = facts
   if (agentWork) return agentWork.sentence(groupName, soleActor(facts)?.label ?? [ANY_AGENT], itemCount)
-  if (named && groupName) return [named(`「${groupName}」`)]
+  if (named && groupName) return named(quoted(groupName))
   if (counted && itemCount) return [counted(itemCount)]
   return [text]
 }

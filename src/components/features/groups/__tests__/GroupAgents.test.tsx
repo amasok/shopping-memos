@@ -196,9 +196,61 @@ describe("GroupAgents", () => {
     expect(screen.queryByTestId("group-agents-delete")).toBeNull()
   })
 
-  it("オフラインの間は読まない", () => {
-    show("a", { disabled: true })
+  it("オフラインの間は読まず、何も出さない", () => {
+    const { container } = show("a", { disabled: true })
     expect(get).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  describe("状態を読めないとき（#455）", () => {
+    const retry = () => screen.findByTestId("group-agents-load-retry")
+
+    it("欄に、読めなかったことと読み直すボタンだけを出し、読めたら今の状態と操作を出す", async () => {
+      get.mockRejectedValue(new Error("failed"))
+      show()
+      expect(await screen.findByRole("alert")).toHaveTextContent("外部のエージェントの設定を読み込めませんでした")
+      expect(screen.getByRole("region", { name: "外部のエージェント" })).toBeInTheDocument()
+      expect(screen.getAllByRole("button")).toEqual([await retry()])
+      expect(await retry()).toHaveTextContent("もう一度読み込む")
+      expect(screen.queryByTestId("group-agents-state")).toBeNull()
+      expect(screen.queryByRole("switch")).toBeNull()
+
+      viewed(USABLE)
+      await click("group-agents-load-retry")
+      expect(await screen.findByTestId("group-agents-toggle")).toHaveTextContent("オフにする")
+      expect(screen.queryByTestId("group-agents-load-error")).toBeNull()
+    })
+
+    it("読み直している間は欄を残して押せなくし、また読めなければ、もう一度押せる", async () => {
+      get.mockRejectedValue(new Error("failed"))
+      show()
+      await retry()
+      let fail: (error: Error) => void = () => {}
+      get.mockReturnValue(new Promise((_, reject) => (fail = reject)) as never)
+      await click("group-agents-load-retry")
+      await waitFor(async () => expect(await retry()).toBeDisabled())
+      expect(screen.getByTestId("group-agents-load-error")).toBeInTheDocument()
+      fail(new Error("failed"))
+      await waitFor(async () => expect(await retry()).toBeEnabled())
+    })
+
+    it("読めなかった後にオフラインになったら、読み直すボタンを押せない", async () => {
+      get.mockRejectedValue(new Error("failed"))
+      const { rerender } = show()
+      await retry()
+      rerender(<GroupAgents groupId={GROUP} userId="a" members={MEMBERS} disabled />)
+      expect(await retry()).toBeDisabled()
+    })
+
+    it("前に読めていれば、読み直しに失敗しても、前の状態を出し続ける", async () => {
+      viewed(USABLE)
+      const { client } = show()
+      await screen.findByTestId("group-agents-toggle")
+      get.mockRejectedValue(new Error("failed"))
+      await client.refetchQueries()
+      expect(screen.getByTestId("group-agents-state")).toHaveTextContent("使えます")
+      expect(screen.queryByTestId("group-agents-load-error")).toBeNull()
+    })
   })
 })
 

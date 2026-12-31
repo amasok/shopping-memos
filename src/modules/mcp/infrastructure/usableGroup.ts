@@ -2,19 +2,30 @@ import { and, arrayContains, eq, gt } from "drizzle-orm"
 import { mcpTokens } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import { groupAgentsState, type GroupAgents } from "@/modules/e2ee/domain/groupAgents"
-import { readGroupAgents } from "@/modules/e2ee/infrastructure/groupAgents"
+import { readGroupAgents, readGroupAgentsByGroup } from "@/modules/e2ee/infrastructure/groupAgents"
 import type { GroupWriteGuard } from "@/modules/sync/application/services/SyncPushService"
 import type { McpScope } from "@/shared/schemas/mcpTokens"
 import { GROUP_REASONS } from "../domain/groupReasons"
 
-/**
- * 本人が入っていて、今エージェントに使わせてよいグループの設定。使えなければ null。
- * 使えるかの条件は groupAgentsState だけが持つ（#428）
- */
+/** 本人が入っていて、今エージェントに使わせてよいか。使えるかの条件は groupAgentsState だけが持つ（#428） */
+function isUsableBy(agents: GroupAgents, userId: string): boolean {
+  return agents.members.some((member) => member.userId === userId) && groupAgentsState(agents) === "usable"
+}
+
+/** 本人がエージェントで使えるグループの設定。使えなければ null */
 export async function readUsableAgents(tx: DbTransaction, userId: string, groupId: string): Promise<GroupAgents | null> {
   const agents = await readGroupAgents(tx, groupId)
-  if (!agents?.members.some((member) => member.userId === userId)) return null
-  return groupAgentsState(agents) === "usable" ? agents : null
+  return agents && isUsableBy(agents, userId) ? agents : null
+}
+
+/** groupIds のうち、本人がエージェントで使えるもの。グループの数によらず 1 回で読む */
+export async function readUsableGroupIds(
+  tx: DbTransaction,
+  userId: string,
+  groupIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const byGroup = await readGroupAgentsByGroup(tx, groupIds)
+  return new Set([...byGroup].filter(([, agents]) => isUsableBy(agents, userId)).map(([groupId]) => groupId))
 }
 
 /**

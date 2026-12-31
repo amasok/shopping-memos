@@ -2,6 +2,7 @@
 
 import { ChevronRight, X } from "lucide-react"
 import Link from "next/link"
+import { Fragment } from "react"
 import type { NoticeItem } from "@/contexts/NotificationsContext"
 import { cn } from "@/lib/utils"
 import {
@@ -28,7 +29,7 @@ interface NoticeRowProps {
   actors: readonly NoticeActor[] | null
   /** まだ見ていない印を付ける */
   isMarked?: boolean
-  /** 長い内訳を 2 行で切る。ホームが消した商品の名前で埋まらないようにし、全部は一覧で読む */
+  /** 内訳を、何人分あっても全体で 2 行に切る。ホームが消した商品の名前で埋まらないようにし、全部は一覧で読む */
   isCompact?: boolean
   /** 開く先へ移るとき */
   onOpen?: () => void
@@ -65,15 +66,22 @@ export function NoticeRow({
         <span id={textId} className={cn("block font-semibold", isDone ? "text-gray-500" : "text-gray-900")}>
           <Parts parts={text} />
         </span>
-        {breakdown.map((line, i) => (
+        {breakdown.length > 0 && (
           <span
-            key={i}
-            className={cn("mt-1 block text-sm leading-relaxed text-gray-900", isCompact && "line-clamp-2")}
-            data-testid="notice-breakdown"
+            className={cn("block text-sm leading-relaxed text-gray-900", isCompact && "mt-1 line-clamp-2")}
+            data-testid="notice-breakdowns"
           >
-            <Parts parts={line} />
+            {breakdown.map((line, i) => (
+              <Fragment key={i}>
+                {/* line-clamp は、中がブロックだと数え方がブラウザで違うので、改行で分ける */}
+                {isCompact && i > 0 && <br />}
+                <span className={isCompact ? undefined : "mt-1 block"} data-testid="notice-breakdown">
+                  <Parts parts={line} />
+                </span>
+              </Fragment>
+            ))}
           </span>
-        ))}
+        )}
         {detail && <span className="mt-1 block text-sm leading-relaxed text-gray-600">{detail}</span>}
         <span className="mt-1 block text-xs text-gray-500">
           <time dateTime={createdAt.toISOString()}>{formatNoticeDate(createdAt)}</time>

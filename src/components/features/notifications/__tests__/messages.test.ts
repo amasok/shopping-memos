@@ -111,6 +111,15 @@ describe("お知らせの文（#376）", () => {
     expect(noticeHref(kind, GROUP_ID)).toBe(href)
   })
 
+  it("グループの名前を文に入れる種類は全部、名前だけを分けて返す（画面が <bdi> で囲む）", () => {
+    const name = "見本\u202eの家族"
+    for (const [kind, named, unnamed] of TABLE) {
+      const parts = noticeText(kind, { groupName: name, itemCount: null })
+      expect(parts.filter((part) => typeof part !== "string"), kind).toEqual(named === unnamed ? [] : [{ name }])
+      expect(parts.filter((part) => typeof part === "string").join(""), kind).not.toContain("\u202e")
+    }
+  })
+
   it.each<[NotificationKind, string]>([
     ["mcp_items_added", "外部のエージェントが商品を 12 件追加しました"],
     ["mcp_items_updated", "外部のエージェントが商品を 12 回変更しました"],

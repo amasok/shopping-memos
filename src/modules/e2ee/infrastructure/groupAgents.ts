@@ -2,15 +2,25 @@ import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm"
 import { groupMembers, groups } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
-import { planAgentsNotices, withoutMember, type GroupAgents } from "../domain/groupAgents"
+import { planAgentsNotices, withoutMember, type GroupAgentMember, type GroupAgents } from "../domain/groupAgents"
 import type { Reader } from "./encryptedRows"
 
 /** グループを外部のエージェントに使わせる設定と許可の、DB の読み書き（#428 の design D2・D3） */
 
-/** 設定と、今いるメンバーの全員の許可。食い違わないように 1 つの文で読む。グループがなければ null */
+/** 設定と、今いるメンバーの全員の許可。グループがなければ null */
 export async function readGroupAgents(executor: Reader, groupId: string): Promise<GroupAgents | null> {
+  return (await readGroupAgentsByGroup(executor, [groupId])).get(groupId) ?? null
+}
+
+/** グループごとの、設定と今いるメンバーの全員の許可。食い違わないように 1 つの文で読む。ないグループは入らない */
+export async function readGroupAgentsByGroup(
+  executor: Reader,
+  groupIds: readonly string[]
+): Promise<ReadonlyMap<string, GroupAgents>> {
+  if (groupIds.length === 0) return new Map()
   const rows = await executor
     .select({
+      groupId: groups.id,
       migratedAt: groups.migratedAt,
       requestedAt: groups.agentsRequestedAt,
       deleteAllowedAt: groups.agentsDeleteAllowedAt,
@@ -20,18 +30,15 @@ export async function readGroupAgents(executor: Reader, groupId: string): Promis
     })
     .from(groups)
     .leftJoin(groupMembers, eq(groupMembers.groupId, groups.id))
-    .where(eq(groups.id, groupId))
+    .where(inArray(groups.id, [...groupIds]))
     .orderBy(asc(groupMembers.userId))
-  if (rows.length === 0) return null
-  const { migratedAt, requestedAt, deleteAllowedAt } = rows[0]
-  return {
-    migratedAt,
-    requestedAt,
-    deleteAllowedAt,
-    members: rows.flatMap(({ userId, role, allowedAt }) =>
-      userId === null ? [] : { userId, isOwner: role === "owner", allowedAt }
-    ),
+  const byGroup = new Map<string, GroupAgents & { members: GroupAgentMember[] }>()
+  for (const { groupId, migratedAt, requestedAt, deleteAllowedAt, userId, role, allowedAt } of rows) {
+    const agents = byGroup.get(groupId) ?? { migratedAt, requestedAt, deleteAllowedAt, members: [] }
+    if (userId !== null) agents.members.push({ userId, isOwner: role === "owner", allowedAt })
+    byGroup.set(groupId, agents)
   }
+  return byGroup
 }
 
 /** 設定と許可のうち、替わったところだけを書く。グループの行を FOR UPDATE でロックし、お知らせを入れた後に呼ぶ */
