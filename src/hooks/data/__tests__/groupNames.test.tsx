@@ -20,13 +20,15 @@ const state = vi.hoisted(() => ({
   userDb: null as unknown,
   engine: null as unknown,
   isMergeCompleted: true,
+  sync: vi.fn(async () => {}),
+  invalidate: vi.fn(async () => {}),
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "user-1" }, isLoading: false }) }))
 vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: undefined }) }))
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({
-    engine: state.engine, requestSync: () => {}, sync: async () => {}, lastSyncAt: new Date(), groupKeys: state.groupKeys,
+    engine: state.engine, requestSync: () => {}, sync: state.sync, lastSyncAt: new Date(), groupKeys: state.groupKeys,
     groupKeyring: state.groupKeyring,
   }),
 }))
@@ -34,7 +36,7 @@ vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: () => state.userDb }))
 vi.mock("@/infrastructure/trpc/client", () => ({
   trpc: {
-    useUtils: () => ({ identity: { getGroups: { invalidate: async () => {} } } }),
+    useUtils: () => ({ identity: { getGroups: { invalidate: state.invalidate } } }),
     identity: {
       getGroups: { useQuery: () => ({ data: state.serverGroups, isLoading: false, error: null, refetch: async () => {} }) },
       getGroupMembers: { useQuery: () => ({ data: [], isLoading: false, error: null, refetch: async () => {} }) },
@@ -77,9 +79,20 @@ beforeEach(async () => {
   state.groupKeyring = undefined
   state.serverGroups = []
   state.isMergeCompleted = true
+  state.sync.mockClear()
+  state.invalidate.mockClear()
 })
 afterEach(async () => {
   await db.delete()
+})
+
+describe("グループの一覧の取り直し", () => {
+  it("同期が例外を投げても、サーバーのグループの一覧のキャッシュを無効にする（#311）", async () => {
+    const { result } = renderHook(() => useGroups())
+    state.sync.mockRejectedValueOnce(new Error("boom"))
+    await expect(result.current.refetch()).rejects.toThrow("boom")
+    expect(state.invalidate).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe("グループの名前", () => {
