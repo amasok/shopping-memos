@@ -19,6 +19,11 @@ import { clearLastKnownUser, isValidUserId, markSessionEnded, readLastKnownUser 
 
 export { hasResetCopy, syncLockName }
 
+/** ログに出すエラーの種類。メッセージや中身には利用者のデータが入りうるので出さない（#313） */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error
+}
+
 /**
  * 端末の後始末（#62 O9 の D3）。ログアウト・すべての端末からのログアウト・違うユーザーのログイン・
  * セッション切れのときに、そのユーザーの DB・SW のランタイムキャッシュ・lastKnownUser を消す。
@@ -296,7 +301,7 @@ async function cleanupUserData(
       )
     } catch (cause) {
       if (!locks) throw cause
-      console.error("Failed to lock the user DB for cleanup:", cause)
+      console.error(`Failed to lock the user DB for cleanup: ${errorName(cause)}`)
       outcome = await leaveUserDb(userId, timeoutMs, isAborted, options)
     }
   } else if (isAborted()) {
@@ -394,7 +399,7 @@ export async function retryPendingUserDbDeletion(
         if (lock) await retryUserDbDeletion(id, timeoutMs)
       })
     } catch (cause) {
-      console.error("Failed to lock the user DB for deletion:", cause)
+      console.error(`Failed to lock the user DB for deletion: ${errorName(cause)}`)
     }
   }
 }
