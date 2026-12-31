@@ -227,10 +227,6 @@ export function LoginForm({ callbackUrl, reauth = false }: { callbackUrl: string
 
   return (
     <div className="space-y-4">
-      <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900" data-testid="login-migration-notice">
-        {LOGIN_MESSAGES.migration}
-      </p>
-
       {!online && (
         <p role="alert" className="text-sm font-semibold text-red-600" data-testid="login-offline">
           {LOGIN_MESSAGES.offline}

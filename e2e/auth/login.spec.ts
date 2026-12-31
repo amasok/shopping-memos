@@ -89,14 +89,11 @@ test.beforeEach(async ({ page }) => {
   await useOwnIp(page)
 })
 
-test("ログイン画面に Google のボタンがなく、移行の案内が出る", async ({ page }) => {
+test("ログイン画面に Google のボタンも移行の案内もない", async ({ page }) => {
   await page.goto("/login")
   await expect(page.getByTestId("login-email")).toBeVisible()
   await expect(page.getByRole("button", { name: "コードを送信" })).toBeVisible()
-  await expect(page.getByText(/Google\s*でログイン/)).toHaveCount(0)
-  await expect(page.getByTestId("login-migration-notice")).toHaveText(
-    "ログイン方法が変わりました。以前 Google で使っていた Gmail のアドレスを入力してください"
-  )
+  await expect(page.getByText(/Google|ログイン方法が変わりました/)).toHaveCount(0)
 })
 
 test("新しいアドレスでログインすると、ホームに移り、そのアドレスでログインしている", async ({ page }) => {
