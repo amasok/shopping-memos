@@ -20,4 +20,15 @@ test.describe("スモークテスト", () => {
     await page.goto("/history")
     await expect(page.locator("h1")).toBeVisible()
   })
+
+  test("ない URL からホームに戻れる", async ({ page }) => {
+    const response = await page.goto("/no-such-page")
+    expect(response?.status()).toBe(404)
+    await expect(page.getByRole("heading", { name: "ページが見つかりません" })).toBeVisible()
+
+    await page.getByRole("link", { name: "ホームに戻る" }).click()
+
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByTestId("problem-screen")).toHaveCount(0)
+  })
 })
