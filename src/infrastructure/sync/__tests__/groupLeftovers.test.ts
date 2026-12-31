@@ -1,10 +1,11 @@
 // @vitest-environment node
 import "fake-indexeddb/auto"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { updateItem } from "@/infrastructure/local/catalogRepository"
 import { ShoppingMemosDB } from "@/lib/db"
 import { generateGroupKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { groupValue } from "@/test/groupKeyDevice"
 import { openRow } from "@/test/openRow"
 import type { SyncEngine } from "../SyncEngine"
 import { createGroupDevice, TIME } from "./groupDevice"
@@ -51,6 +52,7 @@ beforeEach(() => {
   db = new ShoppingMemosDB(`group-leftovers-${crypto.randomUUID()}`)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await engine.stop()
   await db.delete()
 })
@@ -85,5 +87,23 @@ describe("切り替えの前から開いていない端末", () => {
     const queue = await db.syncQueue.toArray()
     expect(queue).toMatchObject([{ id: before.id, status: "failed", lastError: "conflict" }])
     expect(await openRow(key, "items", ITEM, queue[0].patch!.name as string)).toBe("有精卵")
+  })
+
+  it("グループの名前の写しが平文のままで、一覧の取得に 1 回失敗しても、その同期の中で取り直す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const group = { id: GROUP, createdAt: TIME, updatedAt: TIME, memberCount: 1 }
+    const getGroups = vi.fn(async () => [{ ...group, name: "家族" }])
+    const device = await createGroupDevice(db, { groupWork, getGroups })
+    engine = device.engine
+    device.server.addPlain(GROUP)
+    await device.receive()
+    expect((await db.groups.get(GROUP))?.name).toBe("家族")
+
+    const key = generateGroupKey(GROUP, 1)
+    const name = await groupValue(key, { table: "groups", column: "name", rowId: GROUP }, "家族")
+    await device.server.putKey(key, "sealed")
+    getGroups.mockRejectedValueOnce(new Error("network")).mockResolvedValue([{ ...group, name }])
+    await device.receive()
+    expect((await db.groups.get(GROUP))?.name).toBe(name)
   })
 })

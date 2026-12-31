@@ -49,7 +49,7 @@
 |---|--------|------|--------|
 | 1.3.1 | Drizzleインストール | `drizzle-orm`, `drizzle-kit`, `postgres` | 高 |
 | 1.3.2 | DB接続設定 | `src/infrastructure/db/drizzle/client.ts` | 高 |
-| 1.3.3 | Identityスキーマ定義 | `users`, `accounts`, `sessions`, `groups`, `groupMembers`, `inviteLinks` | 高 |
+| 1.3.3 | Identityスキーマ定義 | `users`, `accounts`, `sessions`, `groups`, `groupMembers` | 高 |
 | 1.3.4 | Catalogスキーマ定義 | `items`, `tags`, `itemTags` | 高 |
 | 1.3.5 | Shoppingスキーマ定義 | `shoppingLists`, `listItems`, `purchaseHistory` | 高 |
 | 1.3.6 | 同期スキーマ定義 | `syncOperations` | 高 |

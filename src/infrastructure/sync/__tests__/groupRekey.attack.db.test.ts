@@ -25,7 +25,7 @@ vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 
 const UNREADABLE = "（読めない値）"
 
-describe.skipIf(!TEST_DB_URL)("鍵の渡し直しと切り替えの続き（実 DB）", () => {
+describe.skipIf(!TEST_DB_URL)("鍵の渡し直し（実 DB）", () => {
   let db: typeof import("@/infrastructure/db/drizzle/client").db
   let schema: typeof import("@/infrastructure/db/drizzle/schema")
   let routers: typeof import("@/infrastructure/trpc/routers").appRouter
