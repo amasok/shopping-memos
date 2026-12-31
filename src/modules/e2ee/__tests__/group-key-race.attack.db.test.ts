@@ -155,7 +155,7 @@ describe.skipIf(!TEST_DB_URL)("グループの鍵の同時の操作の攻撃（�
       const rename = op({ entity: "list", type: "update", entityId: rows[0].list, patch: { name: PLAIN } })
       const [rotated, merged, pushed] = await Promise.all([
         afterRoundTrips(db, (i % 5) * 3).then(() => groups.keys.rotate(a.userId, input)),
-        mergeService.merge(b.userId, { ...EMPTY, listItems: [entry] }, undefined, 4),
+        mergeService.merge(b.userId, { ...EMPTY, listItems: [entry] }, 4),
         pushService.push(b.userId, [rename], 4),
       ])
       expect(rotated.keyId).toBe(input.newKeyId)

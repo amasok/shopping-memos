@@ -114,13 +114,11 @@ export class DataMergeService {
    * ローカルデータをサーバーにマージする。タグ・アイテム・リストは、いつも利用者の個人のデータとして作る
    * @param userId ログインユーザーID
    * @param data ローカルデータ
-   * @param _reserved 使わない（前は取り込み先のグループの ID だった）。渡せるのは undefined だけ
    * @param protocolVersion 端末の同期の版。暗号化したグループに入った利用者の版 3 なら ClientTooOldError（#300）
    */
   async merge(
     userId: string,
     data: MergeData,
-    _reserved?: undefined,
     protocolVersion: number = OLDEST_SYNC_PROTOCOL_VERSION
   ): Promise<MergeResult> {
     const errors: string[] = []

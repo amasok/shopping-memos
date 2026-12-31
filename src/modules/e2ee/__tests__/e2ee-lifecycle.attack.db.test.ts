@@ -289,7 +289,7 @@ describe.skipIf(!TEST_DB_URL)("E2EE の移行・作り直し・グループ削�
           history: [{ id: crypto.randomUUID(), listId: list, location: PLAIN, purchasedAt: createdAt }],
         }
         const [merged, completed] = await Promise.allSettled([
-          mergeService.merge(user, data, undefined, 3),
+          mergeService.merge(user, data, 3),
           migration.complete(user),
         ])
         expect(merged.status).toBe("fulfilled")

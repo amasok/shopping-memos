@@ -48,7 +48,6 @@ describe.skipIf(!TEST_DB_URL)("sync.merge の同期の記録（実 DB）", () =>
     mergeService.merge(
       userId,
       { items: [], tags: [], lists: [], listItems: [], history: [], ...data },
-      undefined,
       PROTOCOL_VERSION
     )
 
@@ -145,7 +144,7 @@ describe.skipIf(!TEST_DB_URL)("sync.merge の同期の記録（実 DB）", () =>
 
       // 上限を 0 にすると、必ず超える
       const service = await limited({ totalMs: 0 })
-      await expect(service.merge(user, data, undefined, PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
+      await expect(service.merge(user, data, PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
       expect(await itemIdsOf(user)).toEqual([])
       expect(await logOf(user)).toEqual([])
 
@@ -166,7 +165,7 @@ describe.skipIf(!TEST_DB_URL)("sync.merge の同期の記録（実 DB）", () =>
         await rolledBack(drizzle(client, { schema }), async (tx) => {
           await tx.insert(schema.items).values({ id: itemId, name: "先客", userId: user })
           const service = await limited({ statementMs: 200 })
-          await expect(service.merge(user, dataOf(tagId, itemId, nextId), undefined, PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
+          await expect(service.merge(user, dataOf(tagId, itemId, nextId), PROTOCOL_VERSION)).rejects.toThrow("取り消しました")
         })
       } finally {
         await client.end()

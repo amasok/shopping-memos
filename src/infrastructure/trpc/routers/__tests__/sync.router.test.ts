@@ -74,7 +74,7 @@ describe("sync.push", () => {
     await expect(caller().pull({ protocolVersion: 3 })).rejects.toMatchObject(tooOld)
     const data = { items: [], tags: [], lists: [], listItems: [], history: [] }
     await expect(caller().merge({ protocolVersion: 3, data })).rejects.toMatchObject(tooOld)
-    expect(merge).toHaveBeenCalledWith("user-1", data, undefined, 3)
+    expect(merge).toHaveBeenCalledWith("user-1", data, 3)
   })
 
   it("退会の実行と重なった push・merge（DepartedUserError）は UNAUTHORIZED にする（#360）", async () => {

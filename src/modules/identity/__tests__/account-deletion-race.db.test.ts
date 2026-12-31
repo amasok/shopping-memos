@@ -342,7 +342,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         createdAt: new Date(), updatedAt: new Date(),
       }
       const data = { items: [item], tags: [], lists: [], listItems: [], history: [] } as never
-      return mergeService.merge(userId, data, undefined, SCHEMA_VERSION)
+      return mergeService.merge(userId, data, SCHEMA_VERSION)
     }
 
     it.each([

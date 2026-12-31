@@ -84,7 +84,7 @@ export const syncRouter = router({
       // 入力は Zod で検証・変換する（型キャストや ?? による補完はしない）
       // 形式が不正な要素は 1 件ずつスキップし、ほかのデータは取り込む
       const { data: validData, errors: validationErrors, skipped, requestIndexOf } = parseMergeData(data)
-      const serviceResult = await dataMergeService.merge(ctx.userId, validData, undefined, input.protocolVersion)
+      const serviceResult = await dataMergeService.merge(ctx.userId, validData, input.protocolVersion)
       // トランザクション全体が失敗したときは何も取り込まれていない。
       // 完了扱いにせず、クライアントに再試行させる（#116）
       if (serviceResult.fatal) {

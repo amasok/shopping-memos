@@ -83,7 +83,7 @@ describe("DataMergeService.merge の認可 (#69)", () => {
       })
 
       const sealed = { ...listItem("list-g"), name: GROUP_VALUE }
-      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [sealed] }, undefined, 4)
+      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [sealed] }, 4)
 
       expect(inserts("list_items")).toHaveLength(1)
       expect(res.success).toBe(true)
@@ -97,7 +97,7 @@ describe("DataMergeService.merge の認可 (#69)", () => {
         members: [`g1:${ME}`],
       })
 
-      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [listItem("list-g")] }, undefined, 4)
+      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [listItem("list-g")] }, 4)
 
       expect(state.fake.writes).toEqual([])
       expect(res.failedRecords).toEqual([{ entity: "listItems", index: 0 }])
@@ -150,7 +150,7 @@ describe("DataMergeService.merge の認可 (#69)", () => {
       })
 
       const sealed = { ...history("list-g"), location: GROUP_VALUE }
-      const res = await new DataMergeService().merge(ME, { ...empty(), history: [sealed] }, undefined, 4)
+      const res = await new DataMergeService().merge(ME, { ...empty(), history: [sealed] }, 4)
 
       expect(res.mergedCounts.history).toBe(0)
       expect(res.errors).toHaveLength(1)
