@@ -89,14 +89,14 @@ async function insertNotices(
       created_at = excluded.created_at,
       item_count = notifications.item_count + excluded.item_count
     RETURNING id, user_id, details`)
-  if (by) {
-    // 上の文で行を押さえたので、コミットまで、ほかの操作は details を読めずに待つ（同時に足しても取りこぼさない）
-    for (const { id, details } of rows) {
-      await tx
-        .update(notifications)
-        .set({ details: addAgentAction(details, by) })
-        .where(eq(notifications.id, id))
-    }
+  if (by && rows.length > 0) {
+    // 上の文で行を押さえたので、コミットまで、ほかの操作は details を読めずに待つ（同時に足しても取りこぼさない）。
+    // 内訳は人ごとに違うが、人数の多いグループでも遅くならないよう 1 文で書く
+    const updates = rows.map(({ id, details }) => ({ id, details: addAgentAction(details, by) }))
+    await tx.execute(sql`
+      UPDATE ${notifications} SET details = updates.details
+      FROM jsonb_to_recordset(${JSON.stringify(updates)}::text::jsonb) AS updates(id text, details jsonb)
+      WHERE ${notifications.id} = updates.id`)
   }
   return rows.map((row) => row.user_id)
 }

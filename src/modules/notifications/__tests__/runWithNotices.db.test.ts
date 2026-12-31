@@ -159,6 +159,19 @@ describe.skipIf(!TEST_DB_URL)("runWithNotices（実 DB）", () => {
       expect(await notices.of(a)).toMatchObject([together, { itemCount: 7, details: [{ userId: b, itemCount: 7 }] }])
     })
 
+    it("受け取る人ごとに前の内訳が違っても、それぞれの行に足し、ほかの人の行と混ぜない", async () => {
+      const [a, b, c] = [await fixture.user(), await fixture.user(), await fixture.user()]
+      const groupId = crypto.randomUUID()
+      await add([a], groupId, { userId: a, itemCount: 5, deleted: deletion(1) }, 1)
+      await add([b], groupId, { userId: b, itemCount: 3 }, 1)
+      await add([a, b, c], groupId, { userId: c, itemCount: 1, deleted: deletion(2) }, 2)
+      const latest = { userId: c, itemCount: 1, deleted: [deletion(2)] }
+      const detailsOf = async (user: string) => (await notices.of(user)).map(({ details }) => details)
+      expect(await detailsOf(a)).toEqual([[{ userId: a, itemCount: 5, deleted: [deletion(1)] }, latest]])
+      expect(await detailsOf(b)).toEqual([[{ userId: b, itemCount: 3, deleted: [] }, latest]])
+      expect(await detailsOf(c)).toEqual([[latest]])
+    })
+
     // Scenario: 多くなっても人ごとの件数は落ちない
     it("25 回消すと、名前は新しい 20 回分だけになり、件数は 25 件のまま", async () => {
       const user = await fixture.user()
