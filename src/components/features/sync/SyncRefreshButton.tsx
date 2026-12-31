@@ -2,9 +2,10 @@
 
 import { RefreshCw } from "lucide-react"
 import { headerIconButtonClass } from "@/components/layouts/headerStyles"
-import { useSync } from "@/contexts/SyncContext"
+import { CONFLICT_TOAST_TEXT, useSync } from "@/contexts/SyncContext"
 import { useToast } from "@/contexts/ToastContext"
 import { useConnectivity } from "@/hooks/useConnectivity"
+import { failureMessage, isOnline } from "@/lib/failureMessage"
 import { cn } from "@/lib/utils"
 
 export const REFRESHED_TOAST_TEXT = "最新の状態です"
@@ -33,7 +34,12 @@ export function SyncRefreshButton() {
       console.error("Refresh failed:", error)
     }
     const after = timeOf(engine.getState().lastSyncAt)
-    if (after !== null && after !== before) showToast({ message: REFRESHED_TOAST_TEXT })
+    const isRefreshed = after !== null && after !== before
+    // 知らせは 1 つしか出せないので、先に出た競合の知らせを上書きせず、続けて書く（#311）
+    if (engine.getLastConflictCount() > 0) {
+      const result = isRefreshed ? REFRESHED_TOAST_TEXT : failureMessage(REFRESH_FAILED_PHRASE, { online: isOnline() })
+      showToast({ message: `${CONFLICT_TOAST_TEXT}。${result}`, tone: isRefreshed ? "info" : "error" })
+    } else if (isRefreshed) showToast({ message: REFRESHED_TOAST_TEXT })
     else showError(REFRESH_FAILED_PHRASE)
   }
 

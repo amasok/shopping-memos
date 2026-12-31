@@ -191,6 +191,8 @@ export class SyncEngine {
   private debounceTimer: unknown = null
   /** 今の sync() の間に置き換えた conflict の件数 */
   private replacedConflicts = 0
+  /** 直前に終わった sync() で置き換えた conflict の件数 */
+  private lastConflictCount = 0
   /** 断られてから、状態と鍵をまだ取り直せていないグループ */
   private unconfirmedGroups = new Set<string>()
   /** 今の push で、グループの鍵が合わずに断られた操作があったか */
@@ -213,6 +215,11 @@ export class SyncEngine {
 
   getClock(): Clock {
     return this.clock
+  }
+
+  /** 直前に終わった sync() で、サーバーの値に置き換えた競合の件数（手動の更新の知らせに使う。#311） */
+  getLastConflictCount(): number {
+    return this.lastConflictCount
   }
 
   private setState(patch: Partial<SyncEngineState>): void {
@@ -285,6 +292,7 @@ export class SyncEngine {
       this.setState({ isSyncing: false })
       const replaced = this.replacedConflicts
       this.replacedConflicts = 0
+      this.lastConflictCount = replaced
       if (replaced > 0) this.options.onConflictBatch?.(replaced)
     }
   }
@@ -640,6 +648,7 @@ export class SyncEngine {
     let retried = 0
     let refetch = false
     const scopeOfRefusal = createRefusalSorter(db)
+    let replaced = 0
     await db.transaction("rw", [db.syncQueue, db.tags, db.items, db.lists, db.listItems, db.meta], async () => {
       if (held) await setMeta(db, "heldPlaintext", true)
       for (const op of batch) {
@@ -673,14 +682,15 @@ export class SyncEngine {
       const opOf = new Map(batch.map((op) => [op.id, op]))
       for (const result of rows) {
         const op = opOf.get(result.opId)!
-        await applyServerChanges(db, { [TABLE_OF[op.entity]]: [result.serverRow!] })
+        const applied = await applyServerChanges(db, { [TABLE_OF[op.entity]]: [result.serverRow!] })
+        if (result.status === "conflict") replaced += applied
       }
     })
     // 再送（duplicate）と拒否（failed）と完了・取り消しの conflict のときは、カーソルを捨てて次の pull を最初から取る。
     // 未送信の間に pull が飛ばした行（applyServerRows）は、push が applied なら updated_at が上がって次の差分で届くが、
     // 再送・拒否ではサーバーの行が変わらず、カーソルの後ろに残ったままになるため（どちらもまれ）
     if (refetch) await deleteMeta(db, "cursor")
-    this.replacedConflicts += rows.filter((result) => result.status === "conflict").length
+    this.replacedConflicts += replaced
     return batch.length - retried
   }
 

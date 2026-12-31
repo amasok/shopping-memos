@@ -1210,6 +1210,40 @@ describe("競合の知らせ（#62 O9 の D9）", () => {
     expect(onConflictBatch).toHaveBeenCalledExactlyOnceWith(3)
   })
 
+  it("送っている間に同じ対象を編集していて、端末の行を置き換えなかった競合は数えない（#311）", async () => {
+    await database.tags.add({ id: uuid(1001), name: "端末", createdAt: new Date(0), updatedAt: new Date(0) })
+    await database.syncQueue.bulkAdd([op(1), op(2)])
+    const onConflictBatch = vi.fn()
+    const push = vi.fn(async (input: SyncPushInput) => {
+      const isFirst = input.operations.some(({ opId }) => opId === uuid(1))
+      if (isFirst) await database.syncQueue.add(op(3, { entityId: uuid(1001) }))
+      return {
+        serverTime: SERVER_TIME,
+        results: input.operations.map(({ opId }) =>
+          isFirst ? conflictWithRow(Number(opId.slice(-12))) : { opId, status: "applied" as const }
+        ),
+      }
+    })
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) }, onConflictBatch })
+    await instance.sync()
+    expect((await database.tags.get(uuid(1001)))?.name).toBe("端末")
+    expect((await database.tags.get(uuid(1002)))?.name).toBe("server2")
+    expect(onConflictBatch).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
+  it("直前の同期で置き換えた件数を読める。次の同期が終わるまで変わらない（#311）", async () => {
+    await database.syncQueue.add(op(1))
+    const push = vi.fn(async () => ({ serverTime: SERVER_TIME, results: [conflictWithRow(1)] }))
+    const { instance } = engine({ transport: { push, pull: vi.fn(async () => pullPage()) } })
+    expect(instance.getLastConflictCount()).toBe(0)
+    await instance.sync()
+    expect(instance.getLastConflictCount()).toBe(1)
+    const next = instance.sync()
+    expect(instance.getLastConflictCount()).toBe(1)
+    await next
+    expect(instance.getLastConflictCount()).toBe(0)
+  })
+
   it("次の同期では件数を数え直す", async () => {
     const onConflictBatch = vi.fn()
     const push = vi.fn(async (input: SyncPushInput) => ({
