@@ -18,6 +18,7 @@ import {
   lockUserDevice,
   readPendingUserDbDeletion,
   retryPendingUserDbDeletion,
+  sweepUnrecordedUserDbs,
   syncLockName,
   UserDbTimeoutError,
   withinUserDbTimeout,
@@ -244,6 +245,116 @@ describe("cleanupUserDevice", () => {
     await getUserDb(A).syncQueue.add(op("q1"))
     await cleanupUserDevice(A, { locks: null })
     expect(await Dexie.exists(userDbName(A))).toBe(false)
+  })
+})
+
+describe("sweepUnrecordedUserDbs（#311）", () => {
+  let locks: FakeLocks
+  const exists = async (name: string) => (await Dexie.getDatabaseNames()).includes(name)
+  const addTag = (id: string) => getUserDb(id).tags.add({ id: "t", name: "野菜", createdAt: new Date(), updatedAt: new Date() })
+  const sweep = (currentUserId: string | null, abortIf = () => false) =>
+    sweepUnrecordedUserDbs(currentUserId, { abortIf, locks, timeoutMs: 200 })
+
+  beforeEach(() => {
+    locks = new FakeLocks()
+  })
+
+  it("どの記録にも載っていないユーザーの DB は、未送信の変更がなければ消す", async () => {
+    await addTag(A)
+    saveLastKnownUser({ id: B, name: "B", email: "b@example.com" })
+    await sweep(B)
+    expect(await exists(userDbName(A))).toBe(false)
+    // 前の人の画面のキャッシュも残さない
+    expect(deletedCaches).toHaveLength(3)
+  })
+
+  it("消すものがなければ、画面のキャッシュは残す", async () => {
+    await getUserDb(A).syncQueue.add(op("q1"))
+    await sweep(null)
+    expect(deletedCaches).toEqual([])
+  })
+
+  it.each([
+    ["ほかのタブが利用者を切り替えている間（前の利用者が消す記録にある）は", B, B, [B]],
+    ["ほかのタブで別の利用者に切り替わっていたら", B, "user-c", []],
+    ["セッションがないと見たあとに、ほかのタブでログインしていたら", null, B, []],
+  ])("%s、新しい利用者の DB かもしれないので消さない", async (_label, current, known, pending) => {
+    await addTag(A)
+    saveLastKnownUser({ id: known, name: "x", email: "x@example.com" })
+    localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(pending))
+    await sweep(current)
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("鍵を消している間にほかのタブが積んだ変更は消さない", async () => {
+    await addTag(A)
+    const clear = deviceKeyStore.clear.bind(deviceKeyStore)
+    const spy = vi.spyOn(deviceKeyStore, "clear").mockImplementation(async (id) => {
+      await clear(id)
+      await getUserDb(A).syncQueue.add(op("q1"))
+    })
+    await sweep(null)
+    spy.mockRestore()
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+  })
+
+  it.each(["pending", "inflight", "failed", "waitingForKey"] as const)(
+    "%s の変更が残っていれば、DB も鍵も残す",
+    async (status) => {
+      await getUserDb(A).syncQueue.add(op("q1", status))
+      await deviceKeyStore.write(A, { generation: 1, method: "prf", dataKey: await importAesKey(generateDataKey()), lastUsedAt: Date.now() })
+      await sweep(null)
+      expect(await getUserDb(A).syncQueue.count()).toBe(1)
+      expect(await deviceKeyStore.read(A)).not.toBeNull()
+    }
+  )
+
+  it("作り直しの写しがあれば残す", async () => {
+    await getUserDb(A).keyStore.put({ id: "resetCopy" } as never)
+    await sweep(null)
+    expect(await exists(userDbName(A))).toBe(true)
+  })
+
+  it("今のユーザーと消す記録のユーザーの DB と、ゲスト DB には触れない", async () => {
+    const guest = new ShoppingMemosDB(GUEST_DB_NAME)
+    await guest.open()
+    for (const id of [A, B]) await addTag(id)
+    saveLastKnownUser({ id: A, name: "A", email: "a@example.com" })
+    localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify([B]))
+    await sweep(A)
+    for (const id of [A, B]) expect(await getUserDb(id).tags.count()).toBe(1)
+    expect(await exists(GUEST_DB_NAME)).toBe(true)
+    guest.close()
+  })
+
+  it("ほかのページが同期のロックを持っていれば、待たずに残す", async () => {
+    await addTag(A)
+    locks.hold(syncLockName(A))
+    await sweep(null)
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("Web Locks がなければ、ほかのページが使っているかわからないので残す", async () => {
+    await addTag(A)
+    await sweepUnrecordedUserDbs(null, { locks: null })
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("やめる合図が出ていれば消さない", async () => {
+    await addTag(A)
+    await sweep(null, () => true)
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("確かめている間に、ほかのタブでそのユーザーがログインしたら消さない", async () => {
+    await addTag(A)
+    const request = locks.request.bind(locks)
+    vi.spyOn(locks, "request").mockImplementation((name, options, callback) => {
+      saveLastKnownUser({ id: A, name: "A", email: "a@example.com" })
+      return request(name, options, callback)
+    })
+    await sweep(null)
+    expect(await getUserDb(A).tags.count()).toBe(1)
   })
 })
 

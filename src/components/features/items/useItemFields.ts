@@ -36,6 +36,8 @@ export function useItemFields(groupId: string | undefined, tags: Tag[] | undefin
     tagInput,
     /** 名前が入っているか */
     hasName: name.trim() !== "",
+    /** 何か入れたか（新しいタグの入力を開いただけでも true） */
+    isTouched: name !== "" || memo !== "" || quantity !== 1 || tagIds.length > 0 || tagInput.isOpen,
     /** 送る前に確かめる。書けない名前・メモなら欄に理由を出して false を返す（両方の理由を一度に出す。#299） */
     check: () => {
       const nameOk = nameRule.check(name.trim())

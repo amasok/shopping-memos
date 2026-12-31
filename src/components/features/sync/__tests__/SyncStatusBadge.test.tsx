@@ -5,6 +5,7 @@ import type { FailedOperationView } from "@/infrastructure/sync/failedOperations
 const state = vi.hoisted(() => ({
   pendingCount: 0,
   failedCount: 0,
+  isSyncing: false,
   isLocalMode: true,
   failed: [] as FailedOperationView[],
   discardFailed: vi.fn(),
@@ -14,7 +15,7 @@ function syncValue() {
   return {
     pendingCount: state.pendingCount,
     failedCount: state.failedCount,
-    isSyncing: false,
+    isSyncing: state.isSyncing,
     lastSyncAt: null,
     sync: vi.fn(),
     discardFailed: state.discardFailed,
@@ -42,6 +43,7 @@ import { Header } from "@/components/layouts/Header"
 beforeEach(() => {
   state.pendingCount = 0
   state.failedCount = 0
+  state.isSyncing = false
   state.isLocalMode = true
   state.failed = []
   state.discardFailed = vi.fn(async () => {
@@ -148,6 +150,35 @@ describe("FailedOperationsSheet（赤いバッジから開く）", () => {
     view.rerender(<SyncStatusBadge />)
     await waitFor(() => expect(screen.queryByTestId("bottom-sheet")).toBeNull())
     expect(screen.queryByRole("button", { name: /送信できない変更/ })).toBeNull()
+  })
+
+  it("別のタブで破棄されていた変更は、破棄を押すと、件数が変わらなくても一覧から消える（#311）", async () => {
+    // もうないので、何も破棄されず、件数も変わらない
+    state.discardFailed = vi.fn(async () => {})
+    state.failedCount = 1
+    state.failed = [{ opId: "op-1", label: "牛乳 を追加", reason: "権限がありません" }]
+    render(<SyncStatusBadge />)
+    fireEvent.click(screen.getByRole("button", { name: "送信できない変更 1" }))
+    await screen.findByText("牛乳 を追加")
+    // 別のタブで op-1 を破棄したあと、別の変更が断られた（件数は 1 のまま）
+    state.failed = [{ opId: "op-2", label: "卵 を変更", reason: "権限がありません" }]
+    fireEvent.click(screen.getByRole("button", { name: "破棄" }))
+    expect(await screen.findByText("卵 を変更")).toBeInTheDocument()
+    expect(screen.queryByText("牛乳 を追加")).toBeNull()
+  })
+
+  it("別のタブで一覧が変わったら、件数が変わらなくても、同期のあとに読み直す（#311）", async () => {
+    state.failedCount = 1
+    state.failed = [{ opId: "op-1", label: "牛乳 を追加", reason: "権限がありません" }]
+    const view = render(<SyncStatusBadge />)
+    fireEvent.click(screen.getByRole("button", { name: "送信できない変更 1" }))
+    await screen.findByText("牛乳 を追加")
+    state.isSyncing = true
+    view.rerender(<SyncStatusBadge />)
+    state.failed = [{ opId: "op-2", label: "卵 を変更", reason: "権限がありません" }]
+    state.isSyncing = false
+    view.rerender(<SyncStatusBadge />)
+    expect(await screen.findByText("卵 を変更")).toBeInTheDocument()
   })
 
   it("まだ残っていればシートは開いたまま", async () => {

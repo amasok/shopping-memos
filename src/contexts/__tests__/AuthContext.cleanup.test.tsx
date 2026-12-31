@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import type { SyncQueueItem } from "@/lib/db"
 import { readResetCopyView, saveResetCopy } from "@/infrastructure/sync/resetCopy"
-import type { CleanupOptions } from "@/lib/auth/deviceCleanup"
+import type { CleanupOptions, SweepOptions } from "@/lib/auth/deviceCleanup"
 import type { LockManagerLike } from "@/lib/db/syncLock"
 import { deviceKeyStore } from "@/modules/e2ee/infrastructure/deviceKeyStore"
 import { FakeLocks } from "@/test/fakeLocks"
@@ -74,6 +74,9 @@ vi.mock("@/lib/auth/deviceCleanup", async (importOriginal) => {
       return actual.cleanupUserDevice(userId, { ...options, locks: state.locks, timeoutMs: 200 })
     }),
     retryPendingUserDbDeletion: work.track(actual.retryPendingUserDbDeletion),
+    sweepUnrecordedUserDbs: work.track((currentUserId: string | null, options: SweepOptions = {}) =>
+      actual.sweepUnrecordedUserDbs(currentUserId, { ...options, locks: state.locks, timeoutMs: 200 })
+    ),
     userDbExists: work.track(actual.userDbExists),
     countQueue: work.track((userId: string) => (state.countQueue ?? actual.countQueue)(userId)),
     // ログアウトの前の確かめだけが使う（判定と後始末の列には入らない）。終わらない読みを試すテストがあるので、数えない
@@ -412,6 +415,95 @@ describe("違うユーザーでのログイン", () => {
 
     await settle()
     expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
+  })
+})
+
+describe("記録から外れたユーザーの DB（#311）", () => {
+  const tag = { id: "t", name: "野菜", createdAt: new Date(), updatedAt: new Date() }
+
+  beforeEach(() => {
+    state.locks = new FakeLocks()
+  })
+
+  it.each([
+    ["違うユーザーがログインしたら", { data: sessionOf(B), isPending: false, error: null }, B],
+    ["セッションがないと確かめたら", { data: null, isPending: false, error: null }, null],
+  ])("lastKnownUser が壊れていても、%s前のユーザーの DB を消す", async (_label, session, known) => {
+    await getUserDb(A).tags.add(tag)
+    localStorage.setItem("lastKnownUser", "{broken")
+    state.session = session
+    renderProbe()
+    await settle()
+    expect(await exists(A)).toBe(false)
+    expect(knownId()).toBe(known)
+  })
+
+  it("lastKnownUser が壊れていても、同じユーザーのログインなら DB を残す", async () => {
+    await getUserDb(A).tags.add(tag)
+    localStorage.setItem("lastKnownUser", "{broken")
+    state.session = { data: sessionOf(A), isPending: false, error: null }
+    renderProbe()
+    await settle()
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it.each([
+    ["取得中", { data: null, isPending: true, error: null }],
+    ["通信のエラー", { data: null, isPending: false, error: new TypeError("Failed to fetch") }],
+  ])("セッションがわからない間（%s）は消さない", async (_label, session) => {
+    await getUserDb(A).tags.add(tag)
+    state.session = session
+    renderProbe()
+    await settle()
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("ストレージに書けなくて今のユーザーを記録できなければ、ほかの DB も消さない", async () => {
+    await getUserDb(A).tags.add(tag)
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError")
+    })
+    state.session = { data: sessionOf(B), isPending: false, error: null }
+    renderProbe()
+    await settle()
+    setItem.mockRestore()
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+})
+
+describe("違うユーザーへの切り替えの途中の、新しいユーザーのログアウト（#311）", () => {
+  /** A の後始末がロックを待つ間に、B がログアウトする */
+  async function logoutDuringSwitch() {
+    const locks = new FakeLocks()
+    const release = locks.hold(syncLockName(A))
+    state.locks = locks
+    storeKnown(A)
+    state.session = { data: sessionOf(B), isPending: false, error: null }
+    const { unmount } = renderProbe()
+    await waitFor(() => expect(locks.requests.length).toBeGreaterThan(0))
+    await act(async () => screen.getByText("logout").click())
+    release()
+    await waitFor(() => expect(outcomes).toEqual(["logout:ok"]))
+    await settle()
+    unmount()
+  }
+
+  it("前のユーザーの DB は、ホームを読み込み直したときに消える", async () => {
+    await getUserDb(A).tags.add({ id: "t", name: "野菜", createdAt: new Date(), updatedAt: new Date() })
+    await logoutDuringSwitch()
+    renderProbe()
+    await settle()
+    expect(await exists(A)).toBe(false)
+    expect(knownId()).toBeNull()
+    expect(localStorage.getItem(PENDING_USER_DB_DELETION_KEY)).toBeNull()
+  })
+
+  it("前のユーザーに未送信の変更があれば残し、セッション切れとして知らせる", async () => {
+    await getUserDb(A).syncQueue.add(op("q1"))
+    await logoutDuringSwitch()
+    renderProbe()
+    await waitFor(() => expect(screen.getByTestId("expired")).toHaveTextContent(A))
     expect(await getUserDb(A).syncQueue.count()).toBe(1)
   })
 })

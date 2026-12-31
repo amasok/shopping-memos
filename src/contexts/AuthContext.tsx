@@ -13,6 +13,7 @@ import {
   readPendingUserDbDeletion,
   ResetCopyLeftError,
   retryPendingUserDbDeletion,
+  sweepUnrecordedUserDbs,
   UnsentChangesError,
   userDbExists,
   withinUserDbTimeout,
@@ -165,6 +166,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void enqueue(() => retryPendingUserDbDeletion())
   }, [enqueue])
 
+  // どの記録にも載っていないユーザー DB を、読み込みごとに 1 回だけ片付ける（#311）
+  const hasSwept = useRef(false)
+  const sweepOnce = useCallback(async (currentUserId: string | null) => {
+    if (hasSwept.current) return
+    hasSwept.current = true
+    await sweepUnrecordedUserDbs(currentUserId, {
+      abortIf: (id) => loggingOut.current || sessionIdRef.current === id,
+    })
+  }, [])
+
   // ログイン中だと確かめたら、lastKnownUser を保存する（取り直しのたびに verifiedAt を書き直す。D1）。
   // 前と違うユーザーなら、前のユーザーの端末の後始末を終えてから保存する（D2）
   useEffect(() => {
@@ -173,8 +184,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (loggingOut.current) return
     const known = readLastKnownUser()
     if (!known || known.id === next.id) {
-      saveLastKnownUser(next)
+      const isSaved = saveLastKnownUser(next)
       forgetPendingUserDbDeletion(next.id)
+      // 今のユーザーを記録できない端末では、ほかのタブのユーザーの DB も見分けられないので、消さない
+      if (isSaved) void enqueue(() => sweepOnce(next.id))
       return
     }
     // 先に消す記録（pendingUserDbDeletion）に入れる。後始末の途中で閉じても次の起動で消し直し、
@@ -197,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       saveLastKnownUser(next)
       forgetPendingUserDbDeletion(next.id)
     })
-  }, [data, enqueue])
+  }, [data, enqueue, sweepOnce])
 
   // セッションがないと確かめたら（正常な応答でユーザーなし・401）、前のユーザーの端末のデータを見る（D2）。
   // 送っていない変更がなければ後始末をし、あれば残して知らせる
@@ -209,6 +222,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const prev = readLastKnownUser()
       if (!prev) {
         setExpiredId(null)
+        await sweepOnce(null)
         return
       }
       // ほかのタブで入り直していたら（lastKnownUser が新しくなる）、その人のデータと鍵には触れない（#354）
@@ -244,7 +258,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [status, sessionKnown, enqueue])
+  }, [status, sessionKnown, enqueue, sweepOnce])
 
   // ログイン中・offline の間は、前のユーザーのセッション切れの知らせを出さない
   const expiredUserId = status === "unauthenticated" ? expiredId : null

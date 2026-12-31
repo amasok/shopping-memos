@@ -75,6 +75,21 @@ describe("ItemSelector: 初めの選択", () => {
     expect(screen.getByLabelText("商品名")).toHaveValue("バター")
   })
 
+  it.each([
+    ["数量を変えて", () => fireEvent.click(screen.getByLabelText("数量を増やす"))],
+    ["タグを選んで", () => fireEvent.click(screen.getByRole("button", { name: "野菜" }))],
+  ])("新規入力で%sいたら、一覧が届いてもタブを変えない（#311）", (_label, change) => {
+    const tags = [{ id: "t1", name: "野菜", createdAt: at, updatedAt: at }]
+    const selector = (items: ShoppingItem[]) => (
+      <ItemSelector existingItems={items} tags={tags} onSubmit={onSubmit} submitLabel="作成" />
+    )
+    const view = render(selector([]))
+    change()
+    view.rerender(selector([A, B]))
+    expect(screen.queryByTestId("existing-items-list")).toBeNull()
+    expect(screen.getByLabelText("商品名")).toBeInTheDocument()
+  })
+
   it("一覧が変わると、一覧にない商品は選んだ状態から外れる", () => {
     const view = renderSelector([A, B], ["a", "b"])
     view.rerender(<ItemSelector existingItems={[B, C]} tags={[]} onSubmit={onSubmit} submitLabel="作成" initialSelectedIds={["a", "b"]} />)

@@ -17,15 +17,18 @@ const EMPTY: FailedOperationView[] = []
  * 名前は React の文字として描く（HTML として入れない）
  */
 export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  const { engine, failedCount, discardFailed } = useSync()
+  const { engine, failedCount, isSyncing, discardFailed } = useSync()
   const { showError } = useToast()
   const [discarding, setDiscarding] = useState<string | null>(null)
   const [operations, setOperations] = useState<FailedOperationView[]>(EMPTY)
+  /** 破棄を終えた回数 */
+  const [discardCount, setDiscardCount] = useState(0)
 
   // 暗号化した名前を解く個人の鍵（閉じていれば「（読めない値）」と出る。#299）
   const openKey = useSyncExternalStore(keyVault.subscribe, keyVault.getSnapshot, keyVault.getServerSnapshot).open
 
-  // 開いている間、件数が変わるたびに読み直す（破棄・同期で failed が増減したとき）。鍵が開閉したときも読み直す
+  // 開いている間、件数が変わるたびに読み直す（破棄・同期で failed が増減したとき）。鍵が開閉したときも読み直す。
+  // 別のタブの破棄と新しい拒否が重なると件数は変わらないので、破棄のあとと、同期の始まりと終わりにも読み直す（#311）
   useEffect(() => {
     if (!engine || !isOpen) return
     let cancelled = false
@@ -38,12 +41,13 @@ export function FailedOperationsSheet({ isOpen, onClose }: { isOpen: boolean; on
     return () => {
       cancelled = true
     }
-  }, [engine, isOpen, failedCount, openKey])
+  }, [engine, isOpen, failedCount, openKey, isSyncing, discardCount])
 
   const handleDiscard = async (opId: string) => {
     setDiscarding(opId)
     try {
       await discardFailed(opId)
+      setDiscardCount((count) => count + 1)
       if (engine && engine.getState().failedCount === 0) onClose()
     } catch (error) {
       console.error("Discard failed:", error)

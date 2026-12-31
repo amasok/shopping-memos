@@ -99,11 +99,15 @@ async function unsentKeys(database: ShoppingMemosDB): Promise<Set<string>> {
   return new Set(ops.map((op) => `${TABLE_OF[op.entity]}:${op.entityId}`))
 }
 
-/** 反映する。呼び出し元のトランザクションの中でも外でも使える（外なら、ここで 1 つのトランザクションにする） */
-export async function applyServerChanges(database: ShoppingMemosDB, changes: Partial<ServerChanges>): Promise<void> {
+/**
+ * 反映する。呼び出し元のトランザクションの中でも外でも使える（外なら、ここで 1 つのトランザクションにする）。
+ * 戻り値は反映した行の数（未送信の操作があって飛ばした行は数えない）
+ */
+export async function applyServerChanges(database: ShoppingMemosDB, changes: Partial<ServerChanges>): Promise<number> {
   const tables = [database.tags, database.items, database.lists, database.listItems, database.syncQueue]
-  await database.transaction("rw", tables, async () => {
+  return database.transaction("rw", tables, async () => {
     const unsent = await unsentKeys(database)
+    let applied = 0
     for (const table of ["tags", "items", "lists", "listItems"] as const) {
       const rows = (changes[table] ?? []).filter((row) => !unsent.has(`${table}:${String(row.id)}`))
       const deleted = rows.filter(isTombstone).map((row) => String(row.id))
@@ -113,7 +117,9 @@ export async function applyServerChanges(database: ShoppingMemosDB, changes: Par
         await database.table(table).bulkDelete(deleted)
         if (table === "lists") await database.listItems.where("listId").anyOf(deleted).delete()
       }
+      applied += rows.length
     }
+    return applied
   })
 }
 

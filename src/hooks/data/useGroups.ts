@@ -39,8 +39,12 @@ export function useGroups() {
   // 作成・参加などの後: 同期して所属グループのキャッシュを新しくし、identity.getGroups のキャッシュも無効にする
   // （グループの詳細・GroupContext は getGroups を読むので、古いままだと作ったグループが「見つかりません」になる。#62 O9）
   const refetchCache = useCallback(async () => {
-    await sync()
-    await utils.identity.getGroups.invalidate()
+    try {
+      await sync()
+    } finally {
+      // 同期が例外を投げても、サーバーでは作成・参加が済んでいる（#311）
+      await utils.identity.getGroups.invalidate()
+    }
   }, [sync, utils])
 
   // ローカル（Dexie）クエリ - 未ログイン時はグループなし、merge 済みならユーザー DB のキャッシュ

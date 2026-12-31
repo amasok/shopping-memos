@@ -7,14 +7,18 @@ const state = vi.hoisted(() => ({
   isLocalMode: true,
   hasEngine: true,
   lastSyncAt: null as Date | null,
+  conflicts: 0,
   sync: vi.fn(),
 }))
 
 vi.mock("@/contexts/SyncContext", () => ({
+  CONFLICT_TOAST_TEXT: "他の端末の変更を反映しました",
   useSync: () => ({
     isSyncing: state.isSyncing,
     sync: state.sync,
-    engine: state.hasEngine ? { getState: () => ({ lastSyncAt: state.lastSyncAt }) } : null,
+    engine: state.hasEngine
+      ? { getState: () => ({ lastSyncAt: state.lastSyncAt }), getLastConflictCount: () => state.conflicts }
+      : null,
   }),
 }))
 vi.mock("@/hooks/useConnectivity", () => ({
@@ -32,6 +36,7 @@ beforeEach(() => {
   state.isOffline = false
   state.isLocalMode = true
   state.hasEngine = true
+  state.conflicts = 0
   state.lastSyncAt = new Date("2026-12-01T00:00:00Z")
   state.sync = vi.fn(async () => {
     state.lastSyncAt = new Date("2026-12-01T00:01:00Z")
@@ -91,6 +96,27 @@ describe("SyncRefreshButton", () => {
     renderButton()
     fireEvent.click(button())
     expect(await screen.findByText(/最新の状態にできませんでした/)).toBeInTheDocument()
+  })
+
+  it("競合をサーバーの値にした更新では、競合の知らせも「最新の状態です」と一緒に出す（#311）", async () => {
+    state.sync = vi.fn(async () => {
+      state.conflicts = 1
+      state.lastSyncAt = new Date("2026-12-01T00:01:00Z")
+    })
+    renderButton()
+    fireEvent.click(button())
+    expect(await screen.findByText("他の端末の変更を反映しました。最新の状態です")).toBeInTheDocument()
+  })
+
+  it("競合をサーバーの値にしたあとで更新に失敗したら、競合の知らせも失敗と一緒に出す（#311）", async () => {
+    state.sync = vi.fn(async () => {
+      state.conflicts = 1
+    })
+    renderButton()
+    fireEvent.click(button())
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "他の端末の変更を反映しました。最新の状態にできませんでした。もう一度お試しください"
+    )
   })
 
   it("サーバーファーストでは出さない", () => {
