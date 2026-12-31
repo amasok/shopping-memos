@@ -434,9 +434,15 @@ export async function sweepUnrecordedUserDbs(
   { abortIf = () => false, locks = defaultLocks(), timeoutMs = USER_DB_DELETE_TIMEOUT_MS }: SweepOptions = {}
 ): Promise<void> {
   if (!locks || typeof indexedDB === "undefined") return
-  // ほかのタブでログインしたときもわかるよう、毎回読む
-  const isKept = (id: string) =>
-    id === currentUserId || readLastKnownUser()?.id === id || readPendingUserDbDeletion().includes(id) || abortIf(id)
+  // ほかのタブでログインしたときもわかるよう、毎回読む。ほかのタブが利用者を切り替えている間は、新しい利用者がまだ
+  // lastKnownUser に載っていないので、このタブが見ている利用者と記録が合うときだけ消す
+  const isKept = (id: string) => {
+    const pending = readPendingUserDbDeletion()
+    const isSettled =
+      (readLastKnownUser()?.id ?? null) === currentUserId && (currentUserId === null || !pending.includes(currentUserId))
+    return !isSettled || id === currentUserId || pending.includes(id) || abortIf(id)
+  }
+  let hasDeleted = false
   const prefix = userDbName("")
   const ids = (await Dexie.getDatabaseNames())
     .filter((name) => name.startsWith(prefix))
@@ -449,12 +455,16 @@ export async function sweepUnrecordedUserDbs(
         if (!lock || isKept(id)) return
         if ((await mayHaveResetCopy(id, timeoutMs)) || (await mayHaveUnsentChanges(id, timeoutMs)) || isKept(id)) return
         await dropKeys(id, timeoutMs)
-        if (!isKept(id)) await deleteUserDbWithin(id, timeoutMs)
+        // 鍵を消している間に、開いたままのほかのタブが積んだ変更も消さない
+        if ((await mayHaveUnsentChanges(id, timeoutMs)) || isKept(id)) return
+        if (await deleteUserDbWithin(id, timeoutMs)) hasDeleted = true
       })
     } catch (cause) {
       console.error("Failed to lock an unrecorded user DB:", cause)
     }
   }
+  // 違うユーザーへの切り替えと同じく、前の人の画面のキャッシュも残さない
+  if (hasDeleted) await clearRuntimeCaches()
 }
 
 /**

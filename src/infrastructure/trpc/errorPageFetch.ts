@@ -16,5 +16,10 @@ function isServerErrorPage({ status, headers }: Response): boolean {
 export async function errorPageFetch(input: RequestInfo | URL | string, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init)
   if (!isServerErrorPage(response)) return response
-  return Response.json({}, { status: response.status, statusText: response.statusText })
+  // Response.json() は Safari 16 にない
+  return new Response("{}", {
+    status: response.status,
+    statusText: response.statusText,
+    headers: { "content-type": "application/json" },
+  })
 }

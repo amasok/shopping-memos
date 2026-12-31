@@ -261,8 +261,41 @@ describe("sweepUnrecordedUserDbs（#311）", () => {
 
   it("どの記録にも載っていないユーザーの DB は、未送信の変更がなければ消す", async () => {
     await addTag(A)
+    saveLastKnownUser({ id: B, name: "B", email: "b@example.com" })
     await sweep(B)
     expect(await exists(userDbName(A))).toBe(false)
+    // 前の人の画面のキャッシュも残さない
+    expect(deletedCaches).toHaveLength(3)
+  })
+
+  it("消すものがなければ、画面のキャッシュは残す", async () => {
+    await getUserDb(A).syncQueue.add(op("q1"))
+    await sweep(null)
+    expect(deletedCaches).toEqual([])
+  })
+
+  it.each([
+    ["ほかのタブが利用者を切り替えている間（前の利用者が消す記録にある）は", B, B, [B]],
+    ["ほかのタブで別の利用者に切り替わっていたら", B, "user-c", []],
+    ["セッションがないと見たあとに、ほかのタブでログインしていたら", null, B, []],
+  ])("%s、新しい利用者の DB かもしれないので消さない", async (_label, current, known, pending) => {
+    await addTag(A)
+    saveLastKnownUser({ id: known, name: "x", email: "x@example.com" })
+    localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify(pending))
+    await sweep(current)
+    expect(await getUserDb(A).tags.count()).toBe(1)
+  })
+
+  it("鍵を消している間にほかのタブが積んだ変更は消さない", async () => {
+    await addTag(A)
+    const clear = deviceKeyStore.clear.bind(deviceKeyStore)
+    const spy = vi.spyOn(deviceKeyStore, "clear").mockImplementation(async (id) => {
+      await clear(id)
+      await getUserDb(A).syncQueue.add(op("q1"))
+    })
+    await sweep(null)
+    spy.mockRestore()
+    expect(await getUserDb(A).syncQueue.count()).toBe(1)
   })
 
   it.each(["pending", "inflight", "failed", "waitingForKey"] as const)(
@@ -282,17 +315,15 @@ describe("sweepUnrecordedUserDbs（#311）", () => {
     expect(await exists(userDbName(A))).toBe(true)
   })
 
-  it("今のユーザー・lastKnownUser・消す記録のユーザーの DB と、ゲスト DB には触れない", async () => {
-    const C = "user-c"
+  it("今のユーザーと消す記録のユーザーの DB と、ゲスト DB には触れない", async () => {
     const guest = new ShoppingMemosDB(GUEST_DB_NAME)
     await guest.open()
-    for (const id of [A, B, C]) await addTag(id)
-    saveLastKnownUser({ id: B, name: "B", email: "b@example.com" })
-    localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify([C]))
+    for (const id of [A, B]) await addTag(id)
+    saveLastKnownUser({ id: A, name: "A", email: "a@example.com" })
+    localStorage.setItem(PENDING_USER_DB_DELETION_KEY, JSON.stringify([B]))
     await sweep(A)
-    for (const id of [A, B, C]) expect(await getUserDb(id).tags.count()).toBe(1)
+    for (const id of [A, B]) expect(await getUserDb(id).tags.count()).toBe(1)
     expect(await exists(GUEST_DB_NAME)).toBe(true)
-    await deleteUserDb(C)
     guest.close()
   })
 
