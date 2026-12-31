@@ -127,7 +127,9 @@ describe("GroupAgents", () => {
     expect(within(sheet()).getByText(/消した商品は元に戻せません/)).toBeInTheDocument()
     viewed({ ...USABLE, deleteAllowed: true })
     await click("group-agents-confirm")
-    expect(setDelete).toHaveBeenLastCalledWith({ ...(await accessOf()), allowed: true })
+    // 鍵の証しを作ってから送るので、押した直後にはまだ届いていないことがある
+    const access = await accessOf()
+    await waitFor(() => expect(setDelete).toHaveBeenLastCalledWith({ ...access, allowed: true }))
     await waitFor(() => expect(screen.getByTestId("group-agents-delete")).toBeChecked())
     viewed(USABLE)
     await click("group-agents-delete")
