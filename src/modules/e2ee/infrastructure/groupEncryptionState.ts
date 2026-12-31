@@ -85,7 +85,7 @@ export async function readGroupStates(
   executor: Reader,
   userId: string,
   now: Date
-): Promise<{ group: GroupEncryption; output: SyncGroupState }[]> {
+): Promise<SyncGroupState[]> {
   const rows = await executor
     .select(groupEncryptionColumns)
     .from(groups)
@@ -97,14 +97,11 @@ export async function readGroupStates(
       ? await countApprovableRequests(executor, userId, encryptedIds, now)
       : new Map<string, number>()
   return rows.map((group) => ({
-    group,
-    output: {
-      id: group.id,
-      state: groupEncryptionState(group),
-      currentKeyId: group.currentKeyId,
-      rotationNeeded: group.rotationNeededAt !== null,
-      approvableRequests: counts.get(group.id) ?? 0,
-    },
+    id: group.id,
+    state: groupEncryptionState(group),
+    currentKeyId: group.currentKeyId,
+    rotationNeeded: group.rotationNeededAt !== null,
+    approvableRequests: counts.get(group.id) ?? 0,
   }))
 }
 

@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", () => ({ lockKeySetForWrite: async () => null }))
 vi.mock(
   "@/modules/e2ee/infrastructure/groupEncryptionState",
-  async () => (await import("@/modules/sync/__tests__/helpers/plainGroups")).plainGroups
+  async () => (await import("@/modules/sync/__tests__/helpers/encryptedGroups")).encryptedGroups
 )
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: new Proxy({}, { get: (_t, prop) => (state.fake.db as never)[prop] }),

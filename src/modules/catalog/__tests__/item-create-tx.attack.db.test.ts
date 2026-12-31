@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { e1g } from "@/test/e2eeDb"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -15,6 +16,9 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 }
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
+
+const GROUP_KEY_ID = "AAAAAAAAAAAAAAA1"
+const ENCRYPTED = { currentKeyId: GROUP_KEY_ID, encryptionStartedAt: new Date(), migratedAt: new Date() }
 
 describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻撃（実 DB）", () => {
   const owner = crypto.randomUUID()
@@ -45,8 +49,8 @@ describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻�
     const { db, schema } = ctx
     await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
-      { id: group, name: "g" },
-      { id: otherGroup, name: "o" },
+      { id: group, name: "g", ...ENCRYPTED },
+      { id: otherGroup, name: "o", ...ENCRYPTED },
     ])
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner },
@@ -108,11 +112,11 @@ describe.skipIf(!TEST_DB_URL)("商品の作成のトランザクション: 攻�
         type: "create",
         entityId,
         clientTime: "2026-01-01T00:00:00.000Z",
-        patch: { name: "牛乳", groupId: group, tagIds: [otherGroupTag] },
+        patch: { name: e1g(GROUP_KEY_ID), groupId: group, tagIds: [otherGroupTag] },
       },
-    ])
+    ], 4)
 
-    expect(results[0]).toMatchObject({ status: "rejected" })
+    expect(results[0]).toMatchObject({ status: "rejected", reason: "invalid_reference" })
     expect(await rawItem(entityId)).toBeUndefined()
   })
 

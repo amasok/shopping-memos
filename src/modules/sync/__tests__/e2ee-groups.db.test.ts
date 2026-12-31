@@ -4,7 +4,7 @@ import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { createE2eeFixture, e1g } from "@/test/e2eeDb"
 
 /**
- * 切り替えの始まったグループの同期の受け付けと、pull で返すグループの状態（#300 の 1.5）を実 DB で確かめる
+ * グループの同期の受け付け（#300 の 1.5。#438）と、pull で返すグループの状態を実 DB で確かめる
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -60,7 +60,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
   /** 版 1 の鍵で書かれた行のある、切り替えの始まったグループ */
   async function encryptedGroup(state: "switching" | "encrypted" = "encrypted") {
     const [user, member] = [await fixture.user("migrated"), await fixture.user("migrated")]
-    const groupId = await fixture.group(user, member)
+    const groupId = await fixture.plainGroup(user, member)
     const keyId = newKeyId()
     const rows = await fixture.rows(user, groupId, e1g(keyId))
     const now = new Date()
@@ -116,14 +116,53 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
       expect((await itemRow(rows.item)).name).toBe(e1g(next))
     })
 
-    it("切り替え中は、平文も今の鍵の値も書けるが、記録に中身は残らない", async () => {
+    // Scenario: グループに平文は書けない。前の版が残した切り替え中のグループにも、平文は増えない
+    it("切り替え中のグループにも、平文は書けず、今の鍵の値は書ける。記録に中身は残らない（#438）", async () => {
       const { user, groupId, keyId } = await encryptedGroup("switching")
-      for (const name of [PLAIN, e1g(keyId)]) {
+      for (const [name, expected] of [
+        [PLAIN, { status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" }],
+        [e1g(keyId), { status: "applied" }],
+      ] as const) {
         const create = op({ entity: "item", type: "create", patch: { name, groupId } })
-        expect(await push1(user, create)).toMatchObject({ status: "applied" })
+        expect(await push1(user, create)).toMatchObject(expected)
         expect(await logOf(create.opId)).not.toContain(name)
       }
     })
+
+    // Scenario: グループに平文は書けない
+    it.each(["noKeys", "ready", "encrypting", "migrated"] as const)(
+      "DB に直接入れた平文のグループにも、%s の利用者は平文を書けず、操作の記録に中身が残らない（#438）",
+      async (state) => {
+        const user = await fixture.user(state)
+        const groupId = await fixture.plainGroup(user)
+        const rows = await fixture.rows(user, groupId, "元の値")
+        const created = crypto.randomUUID()
+        const operations = [
+          op({ entity: "item", type: "create", entityId: created, patch: { name: PLAIN, groupId } }),
+          // 断られた作成に続く更新。行がないので、グループのものかは分からない
+          op({ entity: "item", type: "update", entityId: created, patch: { memo: PLAIN } }),
+          op({ entity: "item", type: "update", entityId: rows.item, patch: { name: PLAIN } }),
+          op({ entity: "tag", type: "create", patch: { name: PLAIN, groupId } }),
+          op({ entity: "tag", type: "update", entityId: rows.tag, patch: { name: PLAIN } }),
+          op({ entity: "list", type: "create", patch: { name: PLAIN, groupId } }),
+          op({ entity: "list", type: "update", entityId: rows.list, patch: { location: PLAIN } }),
+          op({ entity: "listItem", type: "create", patch: { name: PLAIN, listId: rows.list } }),
+          op({ entity: "listItem", type: "update", entityId: rows.listItem, patch: { memo: PLAIN } }),
+          op({ entity: "list", type: "finishShopping", entityId: rows.list, patch: { location: PLAIN, itemIds: [], checkedEntryIds: [] } }),
+        ]
+        const { results } = await pushService.push(user, operations, 4)
+        expect(results.map(({ status }) => status)).toEqual(operations.map(() => "rejected"))
+        expect(results[0].reason).toBe("E2EE_PLAINTEXT_REJECTED")
+        const logs = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))
+        expect(logs).toHaveLength(operations.length)
+        expect(JSON.stringify(logs)).not.toContain(PLAIN)
+        for (const table of [schema.items, schema.tags, schema.shoppingLists, schema.listItems]) {
+          const saved = await db.select().from(table).where(eq(table.groupId, groupId))
+          expect(saved).toHaveLength(1)
+          expect(JSON.stringify(saved)).not.toContain(PLAIN)
+        }
+      }
+    )
 
     it("鍵の入れ替えを待っている間は、値のない操作（削除・チェック）も断る。個人の行には書ける", async () => {
       const { user, groupId, keyId, rows } = await encryptedGroup()
@@ -143,7 +182,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
     it("メンバーでない人には、グループが暗号化されているかどうかがわからない", async () => {
       const encrypted = await encryptedGroup()
       const outsider = await fixture.user()
-      const plainGroup = await fixture.group(encrypted.user)
+      const plainGroup = await fixture.plainGroup(encrypted.user)
       const plainRows = await fixture.rows(encrypted.user, plainGroup, PLAIN)
       const results = []
       for (const [groupId, item] of [
@@ -183,14 +222,17 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
       await expect(pushService.push(user, [], 4)).resolves.toBeDefined()
     })
 
-    it("平文のグループだけの人は、版 3 のまま読み書きできる", async () => {
+    // Scenario: 古いアプリは更新に進む。どのグループの状態でも、メンバーの版 3 は断る
+    it("DB に直接入れた平文のグループのメンバーも、版 3 では断り、何も書かない。版 4 は状態を受け取れる（#438）", async () => {
       const user = await fixture.user()
-      const groupId = await fixture.group(user)
+      const groupId = await fixture.plainGroup(user)
+      const rows = await fixture.rows(user, groupId, "元の値")
       const create = op({ entity: "item", type: "create", patch: { name: PLAIN, groupId } })
-      expect(await push1(user, create, 3)).toMatchObject({ status: "applied" })
-      expect(await logOf(create.opId)).toContain(PLAIN)
-      const page = await pullService.pull(user, undefined, 3)
-      expect(page.changes.items.map((item) => item.id)).toEqual([create.entityId])
+      await expect(push1(user, create, 3)).rejects.toThrow(ClientTooOldError)
+      await expect(pullService.pull(user, undefined, 3)).rejects.toThrow(ClientTooOldError)
+      expect(await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))).toEqual([])
+      const page = await pullService.pull(user, undefined, 4)
+      expect(page.changes.items.map((item) => item.id)).toEqual([rows.item])
       expect(page.groupStates).toEqual([
         { id: groupId, state: "plain", currentKeyId: null, rotationNeeded: false, approvableRequests: 0 },
       ])

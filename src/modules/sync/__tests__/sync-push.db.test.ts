@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import postgres from "postgres"
 import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { waitUntilBlocked } from "@/test/dbRace"
+import { e1g } from "@/test/e2eeDb"
 import { withEmailHash } from "@/test/userRows"
 
 /**
@@ -19,6 +20,10 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 const T1 = "2026-01-01T00:00:00.000Z"
 const T2 = "2026-01-02T00:00:00.000Z"
 const T3 = "2026-01-03T00:00:00.000Z"
+/** グループの行の値と、その鍵を今の鍵にしたグループの列（グループの行は、版 4 で、今の鍵の値だけを書ける。#438） */
+const GROUP_KEY_ID = "AAAAAAAAAAAAAAA1"
+const SEALED = e1g(GROUP_KEY_ID)
+const ENCRYPTED = { currentKeyId: GROUP_KEY_ID, encryptionStartedAt: new Date(T1), migratedAt: new Date(T1) }
 
 describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
   const owner = crypto.randomUUID()
@@ -45,8 +50,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     const { db, schema } = ctx
     await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
-      { id: group, name: "g" },
-      { id: otherGroup, name: "o" },
+      { id: group, name: "g", ...ENCRYPTED },
+      { id: otherGroup, name: "o", ...ENCRYPTED },
     ])
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner },
@@ -70,7 +75,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
   })
 
   const push1 = async (userId: string, operation: SyncPushOperation) => {
-    const { results } = await ctx.service.push(userId, [operation])
+    const { results } = await ctx.service.push(userId, [operation], 4)
     return results[0]
   }
 
@@ -93,7 +98,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
   }
 
   async function createTag(userId = owner, groupId?: string) {
-    const create = op({ entity: "tag", type: "create", patch: { name: "食品", ...(groupId ? { groupId } : {}) } })
+    const create = op({ entity: "tag", type: "create", patch: groupId ? { name: SEALED, groupId } : { name: "食品" } })
     expect(await push1(userId, create)).toMatchObject({ status: "applied" })
     return create.entityId
   }
@@ -200,7 +205,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("所属しているグループに作れる", async () => {
-      const result = await push1(owner, op({ entity: "tag", type: "create", patch: { name: "g", groupId: group } }))
+      const result = await push1(owner, op({ entity: "tag", type: "create", patch: { name: SEALED, groupId: group } }))
       expect(result).toMatchObject({ status: "applied" })
     })
 
@@ -211,21 +216,21 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
 
     it("リストのアイテムは、リストのグループで作る。完了したリスト・使えないリストには作れない", async () => {
-      const list = op({ entity: "list", type: "create", patch: { name: "週末", groupId: group } })
+      const list = op({ entity: "list", type: "create", patch: { name: SEALED, groupId: group } })
       await push1(owner, list)
-      const li = op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: "パン" } })
+      const li = op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: SEALED } })
       expect(await push1(owner, li)).toMatchObject({ status: "applied" })
       const { db, schema, drizzle } = ctx
       const [row] = await db.select().from(schema.listItems).where(drizzle.eq(schema.listItems.id, li.entityId))
       expect(row).toMatchObject({ groupId: group, userId: owner, checked: false })
 
       expect(
-        await push1(stranger, op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: "x" } }))
+        await push1(stranger, op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: SEALED } }))
       ).toMatchObject({ status: "rejected", reason: "invalid_reference" })
 
       await db.update(schema.shoppingLists).set({ status: "completed" }).where(drizzle.eq(schema.shoppingLists.id, list.entityId))
       expect(
-        await push1(owner, op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: "x" } }))
+        await push1(owner, op({ entity: "listItem", type: "create", patch: { listId: list.entityId, name: SEALED } }))
       ).toMatchObject({ status: "rejected", reason: "list_completed" })
       expect(
         await push1(owner, op({ entity: "listItem", type: "update", entityId: li.entityId, patch: { checked: true } }))
@@ -316,13 +321,15 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
 
     it("同じグループのメンバーは、グループの行を更新できる", async () => {
       const id = crypto.randomUUID()
-      await push1(stranger, op({ entity: "tag", type: "create", entityId: id, patch: { name: "外", groupId: otherGroup } }))
+      await push1(stranger, op({ entity: "tag", type: "create", entityId: id, patch: { name: SEALED, groupId: otherGroup } }))
       const tag = await createTag(owner, group)
+      const renamed = e1g(GROUP_KEY_ID, 41)
       expect(
-        await push1(owner, op({ entity: "tag", type: "update", entityId: tag, patch: { name: "改名" }, clientTime: T2 }))
+        await push1(owner, op({ entity: "tag", type: "update", entityId: tag, patch: { name: renamed }, clientTime: T2 }))
       ).toMatchObject({ status: "applied" })
-      expect(await push1(owner, op({ entity: "tag", type: "update", entityId: id, patch: { name: "x" } }))).toMatchObject({
+      expect(await push1(owner, op({ entity: "tag", type: "update", entityId: id, patch: { name: renamed } }))).toMatchObject({
         status: "rejected",
+        reason: "not_found",
       })
     })
   })
@@ -332,7 +339,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       const { db, schema, drizzle } = ctx
       const leaveGroup = crypto.randomUUID()
       const membershipId = crypto.randomUUID()
-      await db.insert(schema.groups).values({ id: leaveGroup, name: "抜ける" })
+      await db.insert(schema.groups).values({ id: leaveGroup, name: "抜ける", ...ENCRYPTED })
       await db.insert(schema.groupMembers).values({ id: membershipId, groupId: leaveGroup, userId: owner })
       const tag = await createTag(owner, leaveGroup)
       await db.delete(schema.groupMembers).where(drizzle.eq(schema.groupMembers.id, membershipId))
@@ -346,7 +353,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
         reason: "not_found",
       })
       const [row] = await db.select().from(schema.tags).where(drizzle.eq(schema.tags.id, tag))
-      expect(row).toMatchObject({ name: "食品", deletedAt: null })
+      expect(row).toMatchObject({ name: SEALED, deletedAt: null })
       await db.delete(schema.groups).where(drizzle.eq(schema.groups.id, leaveGroup))
     })
   })
@@ -491,13 +498,16 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
     })
   })
 
-  it("処理の結果を sync_operations に記録する", async () => {
+  // 断った操作の行は、グループのものだったかもしれない（読めない・もうない）ので、中身は残さない（#438）
+  it("処理の結果を sync_operations に記録する。断った操作の中身は残さない", async () => {
     const bad = op({ entity: "item", type: "update", patch: { name: "x" } })
     await push1(owner, bad)
     const { db, schema, drizzle } = ctx
     const [row] = await db.select().from(schema.syncOperations).where(drizzle.eq(schema.syncOperations.id, bad.opId))
     expect(row).toMatchObject({ userId: owner, entity: "item", entityId: bad.entityId, operation: "update" })
-    expect(JSON.parse(row.payload)).toMatchObject({ status: "rejected", reason: "not_found", patch: { name: "x" } })
+    const payload = JSON.parse(row.payload)
+    expect(payload).toMatchObject({ status: "rejected", reason: "not_found" })
+    expect(payload).not.toHaveProperty("patch")
   })
 
   // カタログの商品は patch の itemIds で当てる（#298）。状態の確かめ（使えない・削除済み・完了済み・
@@ -612,9 +622,9 @@ describe.skipIf(!TEST_DB_URL)("sync.push（実 DB）", () => {
       expect((await rawListItem(eggLi)).deletedAt).toBeNull()
     })
 
-    it("個人のリストの完了は、同じ名前のグループの商品を購入済みにしない", async () => {
+    it("個人のリストの完了は、ID が混ざったグループの商品を購入済みにしない", async () => {
       const { listId, catalogMilk, milkLi } = await shoppingSetup()
-      const groupMilk = await createItem(owner, { name: "牛乳", groupId: group })
+      const groupMilk = await createItem(owner, { name: SEALED, groupId: group })
       // グループの商品の ID が混ざっていても、リストのスコープ（個人）の外なので書かない
       const ids = { itemIds: [catalogMilk, groupMilk], checkedEntryIds: [milkLi] }
       expect(await push1(owner, finish(listId, T2, {}, ids))).toMatchObject({ status: "applied" })

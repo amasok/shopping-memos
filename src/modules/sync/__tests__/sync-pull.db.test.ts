@@ -73,7 +73,7 @@ describe.skipIf(!TEST_DB_URL)("sync.pull（実 DB）", () => {
     const pages = []
     let next = cursor
     for (let i = 0; i < 20; i++) {
-      const page = await ctx.pull.syncPullService.pull(userId, next)
+      const page = await ctx.pull.syncPullService.pull(userId, next, 4)
       pages.push(page)
       next = page.nextCursor
       if (!page.hasMore) break

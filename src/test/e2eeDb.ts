@@ -50,6 +50,18 @@ export type KeyState = keyof typeof KEY_STATES
 export function createE2eeFixture(db: DrizzleDB) {
   const userIds: string[] = []
   const groupIds: string[] = []
+
+  /** 前の版が作った平文のグループ。今は作れないので、DB に直接入れる（#438）。1 人目がオーナー */
+  async function plainGroup(...members: string[]): Promise<string> {
+    const id = crypto.randomUUID()
+    groupIds.push(id)
+    await db.insert(schema.groups).values({ id, name: "家族" })
+    await db
+      .insert(schema.groupMembers)
+      .values(members.map((userId, i) => ({ id: crypto.randomUUID(), groupId: id, userId, role: i ? "member" : "owner" })))
+    return id
+  }
+
   return {
     async user(state: KeyState = "noKeys", generation = 1): Promise<string> {
       const id = crypto.randomUUID()
@@ -63,15 +75,8 @@ export function createE2eeFixture(db: DrizzleDB) {
     trackGroup(id: string): void {
       groupIds.push(id)
     },
-    async group(...members: string[]): Promise<string> {
-      const id = crypto.randomUUID()
-      groupIds.push(id)
-      await db.insert(schema.groups).values({ id, name: "家族" })
-      await db
-        .insert(schema.groupMembers)
-        .values(members.map((userId, i) => ({ id: crypto.randomUUID(), groupId: id, userId, role: i ? "member" : "owner" })))
-      return id
-    },
+    plainGroup,
+    group: plainGroup,
     /** 1 つのスコープに、商品・タグ・リスト・リストの商品を 1 件ずつ作る。updated_at は昔の時刻 */
     async rows(userId: string, groupId: string | null, name: string) {
       const old = new Date("2026-01-01T00:00:00Z")

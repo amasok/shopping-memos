@@ -95,7 +95,7 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
   return { db: { ...tx, transaction: async (cb: (t: unknown) => unknown) => cb(tx) } }
 })
 
-vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/plainGroups")).plainGroups)
+vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/encryptedGroups")).encryptedGroups)
 vi.mock("@/infrastructure/db/ownership", () => ({
   canAccessScope: async (_tx: unknown, scope: { userId: string | null; groupId: string | null }, userId: string) =>
     scope.groupId ? state.members.has(`${scope.groupId}:${userId}`) : scope.userId === userId,
@@ -131,6 +131,7 @@ vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepos
 
 import { SyncWriteTimedOutError } from "../application/errors"
 import { syncPushService, type GroupWriteGuard } from "../application/services/SyncPushService"
+import { GROUP_VALUE } from "./helpers/encryptedGroups"
 
 const SERVER = "2026-06-01T00:00:00.000Z"
 const T1 = "2026-01-01T00:00:00.000Z"
@@ -144,8 +145,8 @@ const op = (over: Partial<SyncPushOperation> & Pick<SyncPushOperation, "entity" 
   clientTime: T1,
   ...over,
 })
-const push1 = async (operation: SyncPushOperation, userId = ME) =>
-  (await syncPushService.push(userId, [operation])).results[0]
+const push1 = async (operation: SyncPushOperation, userId = ME, version?: number) =>
+  (await syncPushService.push(userId, [operation], version)).results[0]
 const rows = (name: string) => {
   if (!state.tables.has(name)) state.tables.set(name, new Map())
   return state.tables.get(name)!
@@ -226,8 +227,8 @@ describe("SyncPushService: グループに書くときの確かめ（#428）", (
   const groupId = crypto.randomUUID()
   const refuse = vi.fn<GroupWriteGuard["refuse"]>()
   const pushGuarded = async (...operations: SyncPushOperation[]) =>
-    (await syncPushService.push(ME, operations, undefined, { groupId, refuse })).results.map(({ status, reason }) => [status, reason])
-  const create = () => op({ entity: "tag", type: "create", patch: { name: "食品", groupId } })
+    (await syncPushService.push(ME, operations, 4, { groupId, refuse })).results.map(({ status, reason }) => [status, reason])
+  const create = () => op({ entity: "tag", type: "create", patch: { name: GROUP_VALUE, groupId } })
 
   beforeEach(() => {
     state.members.add(`${groupId}:${ME}`)
@@ -279,10 +280,34 @@ describe("SyncPushService: 作成", () => {
   it("所属しているグループのタグ・リストを作れる", async () => {
     const group = crypto.randomUUID()
     state.members.add(`${group}:${ME}`)
-    const tag = op({ entity: "tag", type: "create", patch: { name: "g", groupId: group } })
-    const list = op({ entity: "list", type: "create", patch: { name: "l", groupId: group } })
-    expect((await syncPushService.push(ME, [tag, list])).results.map((r) => r.status)).toEqual(["applied", "applied"])
+    const tag = op({ entity: "tag", type: "create", patch: { name: GROUP_VALUE, groupId: group } })
+    const list = op({ entity: "list", type: "create", patch: { name: GROUP_VALUE, groupId: group } })
+    expect((await syncPushService.push(ME, [tag, list], 4)).results.map((r) => r.status)).toEqual(["applied", "applied"])
     expect(rows("shopping_lists").get(list.entityId)).toMatchObject({ groupId: group, status: "in_progress" })
+  })
+
+  it("移行がまだの人がグループに送った平文は断り、続く更新も含めて、操作の記録に中身を残さない（#438）", async () => {
+    const groupId = crypto.randomUUID()
+    state.members.add(`${groupId}:${ME}`)
+    const create = op({ entity: "item", type: "create", patch: { name: "平文の牛乳", groupId } })
+    // 作成を断られた行への更新は、どのグループのものか分からない
+    const update = op({ entity: "item", type: "update", entityId: create.entityId, patch: { name: "平文の豆乳" } })
+    expect((await syncPushService.push(ME, [create, update], 4)).results).toMatchObject([
+      { status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" },
+      { status: "rejected", reason: "not_found" },
+    ])
+    expect(rows("items").size).toBe(0)
+    expect(rows("sync_operations").size).toBe(2)
+    expect(JSON.stringify([...rows("sync_operations").values()])).not.toContain("平文の")
+  })
+
+  it("グループの行に当てた操作の中身も、操作の記録に残さない（#438）", async () => {
+    const groupId = crypto.randomUUID()
+    state.members.add(`${groupId}:${ME}`)
+    const create = op({ entity: "tag", type: "create", patch: { name: GROUP_VALUE, groupId } })
+    expect((await syncPushService.push(ME, [create], 4)).results).toMatchObject([{ status: "applied" }])
+    const { payload } = rows("sync_operations").get(create.opId)!
+    expect(JSON.parse(String(payload))).toEqual({ clientTime: T1, status: "applied" })
   })
 
   it("リストのアイテムは、使える進行中のリストにだけ、リストのグループで作る", async () => {
@@ -290,8 +315,8 @@ describe("SyncPushService: 作成", () => {
     const group = crypto.randomUUID()
     state.members.add(`${group}:${ME}`)
     rows("shopping_lists").set(listId, { id: listId, userId: OTHER, groupId: group, status: "in_progress", deletedAt: null })
-    const li = op({ entity: "listItem", type: "create", patch: { listId, name: "パン" } })
-    expect(await push1(li)).toMatchObject({ status: "applied" })
+    const li = op({ entity: "listItem", type: "create", patch: { listId, name: GROUP_VALUE } })
+    expect(await push1(li, ME, 4)).toMatchObject({ status: "applied" })
     expect(rows("list_items").get(li.entityId)).toMatchObject({ groupId: group, userId: ME, listId })
 
     expect(await push1(op({ entity: "listItem", type: "create", patch: { listId, name: "x" } }), OTHER)).toMatchObject({
@@ -301,11 +326,12 @@ describe("SyncPushService: 作成", () => {
       reason: "invalid_reference",
     })
     state.tagsInScope = false
-    expect(await push1(op({ entity: "listItem", type: "create", patch: { listId, name: "x", tagIds: [crypto.randomUUID()] } }))).toMatchObject({
+    const tagged = op({ entity: "listItem", type: "create", patch: { listId, name: GROUP_VALUE, tagIds: [crypto.randomUUID()] } })
+    expect(await push1(tagged, ME, 4)).toMatchObject({
       reason: "invalid_reference",
     })
     rows("shopping_lists").get(listId)!.status = "completed"
-    expect(await push1(op({ entity: "listItem", type: "create", patch: { listId, name: "x" } }))).toMatchObject({
+    expect(await push1(op({ entity: "listItem", type: "create", patch: { listId, name: GROUP_VALUE } }), ME, 4)).toMatchObject({
       reason: "list_completed",
     })
   })

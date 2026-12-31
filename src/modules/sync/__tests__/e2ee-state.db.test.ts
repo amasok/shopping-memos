@@ -75,15 +75,16 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
     })
 
     it.each<KeyState>(["noKeys", "ready", "encrypting", "migrated"])(
-      "%s の利用者も、グループの行には平文だけを書ける（グループの行の e1 の値は断る）",
+      "%s の利用者も、グループの行には平文も個人の鍵の値も書けない（#438）",
       async (state) => {
         const user = await fixture.user(state)
-        const group = await fixture.group(user)
-        expect(await push1(user, createItem(PLAIN, group))).toMatchObject({ status: "applied" })
-        expect(await push1(user, createItem(e1(), group))).toMatchObject({
-          status: "rejected",
-          reason: "E2EE_NOT_ALLOWED_IN_GROUP",
-        })
+        const group = await fixture.plainGroup(user)
+        for (const [name, reason] of [[PLAIN, "E2EE_PLAINTEXT_REJECTED"], [e1(), "E2EE_NOT_ALLOWED_IN_GROUP"]]) {
+          const create = createItem(name, group)
+          expect(await push1(user, create, 4)).toMatchObject({ status: "rejected", reason })
+          expect(await itemRow(create.entityId)).toBeUndefined()
+          expect(await logOf(create.opId)).not.toContain(name)
+        }
       }
     )
 
@@ -91,14 +92,14 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       "%s の利用者の個人の行にも平文のグループの行にも、グループの鍵の e1.g の値は入らない（#300）",
       async (state) => {
         const user = await fixture.user(state)
-        const group = await fixture.group(user)
+        const group = await fixture.plainGroup(user)
         const own = await fixture.rows(user, null, e1())
         for (const create of [createItem(e1g()), createItem(e1g(), group)]) {
-          expect(await push1(user, create)).toMatchObject({ status: "rejected" })
+          expect(await push1(user, create, 4)).toMatchObject({ status: "rejected" })
           expect(await itemRow(create.entityId)).toBeUndefined()
         }
         const update = op({ entity: "item", type: "update", entityId: own.item, patch: { memo: e1g() } })
-        expect(await push1(user, update)).toMatchObject({ status: "rejected" })
+        expect(await push1(user, update, 4)).toMatchObject({ status: "rejected" })
         expect((await itemRow(own.item)).memo).toBe(e1())
       }
     )
@@ -163,13 +164,13 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       expect((await itemRow(item.entityId)).purchasedAt).toBeNull()
     })
 
-    it("リストの商品は、親のリストがグループのものなら e1 を断る", async () => {
+    it("リストの商品は、親のリストがグループのものなら e1 も平文も断る", async () => {
       const user = await fixture.user("migrated")
-      const group = await fixture.group(user)
+      const group = await fixture.plainGroup(user)
       const { list } = await fixture.rows(user, group, PLAIN)
-      const add = (name: string) => push1(user, op({ entity: "listItem", type: "create", patch: { listId: list, name } }))
+      const add = (name: string) => push1(user, op({ entity: "listItem", type: "create", patch: { listId: list, name } }), 4)
       expect(await add(e1())).toMatchObject({ status: "rejected", reason: "E2EE_NOT_ALLOWED_IN_GROUP" })
-      expect(await add(PLAIN)).toMatchObject({ status: "applied" })
+      expect(await add(PLAIN)).toMatchObject({ status: "rejected", reason: "E2EE_PLAINTEXT_REJECTED" })
     })
 
     it("今の世代でない e1 の値は断り、ほかの操作は止めない（作り直した後の、鍵の準備の前も）", async () => {
@@ -264,15 +265,21 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       log.mockRestore()
     })
 
-    it("グループのリストへの e1 の取り込みは断り、平文は取り込む", async () => {
+    it("グループのリストへの e1 と平文の取り込みは断る（#438）", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
       const user = await fixture.user("migrated")
-      const { list } = await fixture.rows(user, await fixture.group(user), PLAIN)
+      const { list } = await fixture.rows(user, await fixture.plainGroup(user), PLAIN)
       const base = { listId: list, quantity: 1, tagIds: [], checked: false, createdAt: new Date() }
       const listItems = [e1(), PLAIN].map((name) => ({ ...base, id: crypto.randomUUID(), name }))
       const history = [{ id: crypto.randomUUID(), listId: list, location: e1(), purchasedAt: new Date() }]
-      const result = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 3)
-      expect(result.failedRecords).toEqual([{ entity: "listItems", index: 0 }, { entity: "history", index: 0 }])
-      expect(result.mergedCounts.listItems).toBe(1)
+      const result = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 4)
+      expect(result.failedRecords).toEqual([
+        { entity: "listItems", index: 0 },
+        { entity: "listItems", index: 1 },
+        { entity: "history", index: 0 },
+      ])
+      expect(result.mergedCounts.listItems).toBe(0)
+      vi.restoreAllMocks()
     })
 
     it("前に平文で取り込んだものを移行の後に送り直しても、失敗に数えない", async () => {

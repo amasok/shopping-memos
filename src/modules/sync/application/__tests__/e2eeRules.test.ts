@@ -57,9 +57,11 @@ describe("見る列（#388）", () => {
     ["groups", "name"],
   ] as const
 
-  it.each(cells)("%s の %s の平文は、切り替え済みのグループでも移行済みの利用者でも断る", (table, column) => {
+  it.each(cells)("%s の %s の平文は、どの状態のグループでも移行済みの利用者でも断る", (table, column) => {
     const row: Record<string, unknown> = { id: "x", [column]: "平文" }
-    expect(rejectEncryptedColumns(null, encrypted, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
+    for (const group of [plain, switching, encrypted]) {
+      expect(rejectEncryptedColumns(null, group, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
+    }
     expect(rejectEncryptedColumns(keySet({ migratedAt: AT }), null, table, row)).toBe("E2EE_PLAINTEXT_REJECTED")
   })
 
@@ -89,10 +91,11 @@ describe("見る列（#388）", () => {
 
 describe("グループの行の値の受け付け（design-migration.md の「グループの状態」）", () => {
   it.each([
-    ["平文のグループ", plain, "牛乳", null],
-    ["平文のグループ", plain, GROUP_VALUE, "E2EE_NOT_ALLOWED_IN_GROUP"],
+    // 平文と切り替え中のグループは、もう作れない。万一残っていても、平文を増やさない（#438）
+    ["平文のグループ", plain, "牛乳", "E2EE_PLAINTEXT_REJECTED"],
+    ["平文のグループ", plain, GROUP_VALUE, "E2EE_GROUP_KEY_OUTDATED"],
     ["平文のグループ", plain, PERSONAL_VALUE, "E2EE_NOT_ALLOWED_IN_GROUP"],
-    ["切り替え中", switching, "牛乳", null],
+    ["切り替え中", switching, "牛乳", "E2EE_PLAINTEXT_REJECTED"],
     ["切り替え中", switching, GROUP_VALUE, null],
     ["切り替え中", switching, OTHER_KEY_VALUE, "E2EE_GROUP_KEY_OUTDATED"],
     ["切り替え中", switching, PERSONAL_VALUE, "E2EE_NOT_ALLOWED_IN_GROUP"],
@@ -116,7 +119,7 @@ describe("グループの行の値の受け付け（design-migration.md の「�
   })
 
   it("鍵の入れ替えを待っている間は、今の鍵の値も、値のない書き込みも断る", () => {
-    for (const group of [switching, encrypted]) {
+    for (const group of [plain, switching, encrypted]) {
       const waiting = { ...group, rotationNeededAt: AT }
       for (const row of [{ name: GROUP_VALUE }, { name: "牛乳" }, {}]) {
         expect(rejectEncryptedColumns(keySet(), waiting, "items", row)).toBe("E2EE_GROUP_KEY_OUTDATED")
@@ -140,11 +143,8 @@ describe("端末の版", () => {
     if (oldest > 3) expect(() => assertClientVersion(state, oldest - 1)).toThrow(ClientTooOldError)
   })
 
-  it("切り替えの始まったグループは版 4 から、平文のグループは今のまま", () => {
-    expect(() => assertGroupClientVersion(plain, 3)).not.toThrow()
-    for (const group of [switching, encrypted]) {
-      expect(() => assertGroupClientVersion(group, 3)).toThrow(ClientTooOldError)
-      expect(() => assertGroupClientVersion(group, 4)).not.toThrow()
-    }
+  it("グループの行は、グループの状態によらず版 4 から（#438）", () => {
+    expect(() => assertGroupClientVersion(3)).toThrow(ClientTooOldError)
+    expect(() => assertGroupClientVersion(4)).not.toThrow()
   })
 })

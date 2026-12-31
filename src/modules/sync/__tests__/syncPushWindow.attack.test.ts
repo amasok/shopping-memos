@@ -81,12 +81,12 @@ vi.mock("@/infrastructure/db/drizzle/client", async () => {
 })
 
 vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => {
-  const { plainGroups } = await import("./helpers/plainGroups")
+  const { encryptedGroups } = await import("./helpers/encryptedGroups")
   return {
-    ...plainGroups,
-    lockGroupsForWrite: async () => {
-      const groups = await plainGroups.lockGroupsForWrite()
-      return { ...groups, get: (id: string) => (state.unlockedReads-- > 0 ? undefined : groups.get(id)) }
+    ...encryptedGroups,
+    lockGroupsForWrite: async (tx: unknown, ids: readonly string[]) => {
+      const groups = await encryptedGroups.lockGroupsForWrite(tx, ids)
+      return { size: groups.size, get: (id: string) => (state.unlockedReads-- > 0 ? undefined : groups.get(id)) }
     },
   }
 })
@@ -95,6 +95,7 @@ vi.mock("@/infrastructure/db/ownership", () => ({ canAccessScope: async () => tr
 import { toClientError } from "@/infrastructure/trpc/error-format"
 import { SyncWriteTimedOutError } from "../application/errors"
 import { syncPushService } from "../application/services/SyncPushService"
+import { GROUP_VALUE } from "./helpers/encryptedGroups"
 
 const ME = "user-me"
 const createTag = (patch: Record<string, unknown> = {}): SyncPushOperation => ({
@@ -152,11 +153,11 @@ describe("sync.push の時間切れと再送（#388）", () => {
   })
 
   it("グループが替わってやり直した回にも上限がかかり、時間切れはやり直さない", async () => {
-    const op = createTag({ groupId: crypto.randomUUID() })
+    const op = createTag({ name: GROUP_VALUE, groupId: crypto.randomUUID() })
     state.unlockedReads = 1
     state.elapsed = [45_001]
 
-    await expect(syncPushService.push(ME, [op])).rejects.toBeInstanceOf(SyncWriteTimedOutError)
+    await expect(syncPushService.push(ME, [op], 4)).rejects.toBeInstanceOf(SyncWriteTimedOutError)
     expect(state.transactions).toBe(2)
     expect(rows("tags").size).toBe(0)
     expect(rows("sync_operations").size).toBe(0)

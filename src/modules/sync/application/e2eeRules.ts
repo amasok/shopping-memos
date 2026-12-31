@@ -5,9 +5,8 @@ import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { KeySet } from "@/modules/e2ee/domain/repositories/KeySetRepository"
 
 /**
- * 利用者の鍵の状態と、グループの状態ごとの、同期の受け付けの規則（#299・#300。design-migration.md の
- * 「利用者ごとの状態」「グループの状態」）。状態は、書き込みと同じトランザクションの中で、鍵の組の行と
- * グループの行をロックして読んだものを渡す
+ * 利用者の鍵の状態と、グループの今の鍵による、同期の受け付けの規則（#299・#300。#438）。状態は、書き込みと同じ
+ * トランザクションの中で、鍵の組の行とグループの行をロックして読んだものを渡す
  */
 
 /** 端末の版が古い（tRPC のミドルウェアで CLIENT_TOO_OLD にする） */
@@ -29,26 +28,23 @@ export function assertClientVersion(
   if (keySet?.groupEncryptedAt && protocolVersion < GROUP_E2EE_SYNC_PROTOCOL_VERSION) throw new ClientTooOldError()
 }
 
-/** 切り替えの始まったグループの行を、`e1.g` を知らない版に読み書きさせない。メンバーだとわかったグループにだけ使う */
-export function assertGroupClientVersion(
-  group: Pick<GroupEncryption, "encryptionStartedAt">,
-  protocolVersion: number
-): void {
-  if (group.encryptionStartedAt && protocolVersion < GROUP_E2EE_SYNC_PROTOCOL_VERSION) throw new ClientTooOldError()
+/** グループの行を、`e1.g` を知らない版に読み書きさせない。メンバーだとわかったグループにだけ使う */
+export function assertGroupClientVersion(protocolVersion: number): void {
+  if (protocolVersion < GROUP_E2EE_SYNC_PROTOCOL_VERSION) throw new ClientTooOldError()
 }
 
-/** グループの行に書いてよい値か。別のグループの鍵の値も、前の版の鍵の値と区別せずに断る（鍵の有無を漏らさない） */
+/**
+ * グループの行に書いてよい値か。別のグループの鍵の値も、前の版の鍵の値と区別せずに断る（鍵の有無を漏らさない）。
+ * 平文のグループが万一残っていても平文が増えないように、グループが暗号化してあるかは見ない（#438）
+ */
 function rejectGroupColumns(group: GroupEncryption, values: readonly unknown[]): E2eeWriteRejection | null {
   // 抜けた人の知る鍵で、新しい中身を書かない
   if (group.rotationNeededAt) return E2EE_WRITE_REJECTIONS.groupKeyOutdated
   for (const value of values) {
     if (typeof value !== "string") continue
     const envelope = parseE1Envelope(value)
-    if (!envelope) {
-      if (group.migratedAt) return E2EE_WRITE_REJECTIONS.plaintextRejected
-      continue
-    }
-    if (!group.encryptionStartedAt || envelope.scope === "personal") return E2EE_WRITE_REJECTIONS.notAllowedInGroup
+    if (!envelope) return E2EE_WRITE_REJECTIONS.plaintextRejected
+    if (envelope.scope === "personal") return E2EE_WRITE_REJECTIONS.notAllowedInGroup
     if (envelope.keyId !== group.currentKeyId) return E2EE_WRITE_REJECTIONS.groupKeyOutdated
   }
   return null

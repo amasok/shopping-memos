@@ -7,13 +7,14 @@ const state = vi.hoisted(() => ({
 
 // 鍵の組のない利用者として動かす（#299。鍵の状態ごとの受け付けは実 DB のテストで確かめる）
 vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", () => ({ lockKeySetForWrite: async () => null }))
-vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/plainGroups")).plainGroups)
+vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/encryptedGroups")).encryptedGroups)
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: { transaction: (cb: never) => state.fake.db.transaction(cb) },
 }))
 
 import { DataMergeService } from "../application/services/DataMergeService"
 import type { MergeData } from "@/shared/schemas/sync"
+import { GROUP_VALUE } from "./helpers/encryptedGroups"
 
 const ME = "user-me"
 const OTHER_LIST = "list-other"
@@ -81,10 +82,25 @@ describe("DataMergeService.merge の認可 (#69)", () => {
         members: [`g1:${ME}`],
       })
 
-      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [listItem("list-g")] })
+      const sealed = { ...listItem("list-g"), name: GROUP_VALUE }
+      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [sealed] }, undefined, 4)
 
       expect(inserts("list_items")).toHaveLength(1)
       expect(res.success).toBe(true)
+      // グループの行の中身は、操作の記録に残さない（#438）
+      expect(inserts("sync_operations")).toMatchObject([{ values: { payload: JSON.stringify({ groupId: "g1" }) } }])
+    })
+
+    it("メンバーであるグループの既存リストにも、平文のリストアイテムは追加しない（#438）", async () => {
+      state.fake = createFakeTx({
+        lists: { "list-g": { userId: "someone", groupId: "g1" } },
+        members: [`g1:${ME}`],
+      })
+
+      const res = await new DataMergeService().merge(ME, { ...empty(), listItems: [listItem("list-g")] }, undefined, 4)
+
+      expect(state.fake.writes).toEqual([])
+      expect(res.failedRecords).toEqual([{ entity: "listItems", index: 0 }])
     })
 
     it("今回のマージで作成したリストには追加できる", async () => {
@@ -133,7 +149,8 @@ describe("DataMergeService.merge の認可 (#69)", () => {
         updateReturnsRows: 0,
       })
 
-      const res = await new DataMergeService().merge(ME, { ...empty(), history: [history("list-g")] })
+      const sealed = { ...history("list-g"), location: GROUP_VALUE }
+      const res = await new DataMergeService().merge(ME, { ...empty(), history: [sealed] }, undefined, 4)
 
       expect(res.mergedCounts.history).toBe(0)
       expect(res.errors).toHaveLength(1)

@@ -5,7 +5,8 @@ import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { createE2eeFixture, e1, e1g } from "@/test/e2eeDb"
 
 /**
- * 暗号化したグループの同期の受け付け（#300 の 1.5）を壊しにいく。平文のグループが今までどおりかも確かめる
+ * 暗号化したグループの同期の受け付け（#300 の 1.5）を壊しにいく。平文のグループが残っていても、平文が
+ * 増えないこと（#438）も確かめる
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -62,7 +63,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
 
   async function encryptedGroup(state: "switching" | "encrypted" = "encrypted") {
     const [user, member] = [await fixture.user("migrated"), await fixture.user("migrated")]
-    const groupId = await fixture.group(user, member)
+    const groupId = await fixture.plainGroup(user, member)
     const keyId = newKeyId()
     const rows = await fixture.rows(user, groupId, e1g(keyId))
     const now = new Date()
@@ -121,41 +122,48 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
     }
   })
 
-  it("切り替え中の merge で取り込んだ行の中身は、記録に残らない", async () => {
-    const { user, rows } = await encryptedGroup("switching")
-    const entry = guestListItem(rows.list, PLAIN)
-    const merged = await mergeService.merge(
-      user,
-      { ...EMPTY, listItems: [entry], history: [{ id: crypto.randomUUID(), listId: rows.list, purchasedAt: new Date(), location: PLAIN }] as never },
-      undefined,
-      4
-    )
-    expect(merged.failedCount).toBe(0)
-    const logs = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))
-    expect(logs).toHaveLength(2)
-    expect(JSON.stringify(logs)).not.toContain(PLAIN)
-  })
-
-  it("平文のグループは、版 3・4 の push・merge・pull が今までどおりで、e1. の値は断る", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    for (const version of [3, 4]) {
-      const user = await fixture.user()
-      const groupId = await fixture.group(user)
-      const rows = await fixture.rows(user, groupId, PLAIN)
-      const update = op({ entity: "item", type: "update", entityId: rows.item, patch: { name: "卵" } })
-      expect(await push1(user, update, version)).toMatchObject({ status: "applied" })
-      expect(await logOf(update.opId)).toContain("卵")
-      const create = op({ entity: "listItem", type: "create", patch: { name: "米", listId: rows.list } })
-      expect(await push1(user, create, version)).toMatchObject({ status: "applied" })
-      for (const name of [e1(), e1g()]) {
-        const sealed = op({ entity: "item", type: "update", entityId: rows.item, patch: { name } })
-        expect(await push1(user, sealed, version)).toMatchObject({ reason: "E2EE_NOT_ALLOWED_IN_GROUP" })
-      }
-      const merged = await mergeService.merge(user, { ...EMPTY, listItems: [guestListItem(rows.list, "塩")] }, undefined, version)
-      expect(merged).toMatchObject({ failedCount: 0, fatal: false })
-      expect((await listItemsOf(rows.list)).map((r) => r.name).sort()).toEqual(["塩", "米", PLAIN].sort())
-      expect((await pullService.pull(user, undefined, version)).changes.listItems).toHaveLength(3)
+  it.each(["switching", "encrypted"] as const)(
+    "%s のグループの merge は、今の鍵の値だけを取り込み、断った平文も取り込んだ値も記録に残さない",
+    async (state) => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const { user, keyId, rows } = await encryptedGroup(state)
+      const sealed = guestListItem(rows.list, e1g(keyId))
+      const history = [{ id: crypto.randomUUID(), listId: rows.list, purchasedAt: new Date(), location: PLAIN }] as never
+      const listItems = [guestListItem(rows.list, PLAIN), sealed]
+      const merged = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 4)
+      expect(merged).toMatchObject({ failedCount: 2, fatal: false })
+      expect((await listItemsOf(rows.list)).map((row) => row.id).sort()).toEqual([rows.listItem, sealed.id].sort())
+      const logs = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))
+      expect(logs.length).toBeGreaterThan(0)
+      expect(JSON.stringify(logs)).not.toContain(PLAIN)
+      expect(JSON.stringify(logs)).not.toContain(keyId)
+      vi.restoreAllMocks()
     }
+  )
+
+  // Scenario: グループの行に個人の鍵の値は書けない
+  it("DB に直接入れた平文のグループには、平文も e1. の値も、push でも merge でも書けない（#438）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const user = await fixture.user()
+    const groupId = await fixture.plainGroup(user)
+    const rows = await fixture.rows(user, groupId, PLAIN)
+    const merge = (names: string[], version: number) =>
+      mergeService.merge(user, { ...EMPTY, listItems: names.map((name) => guestListItem(rows.list, name)) }, undefined, version)
+    for (const [name, reason] of [
+      ["卵", "E2EE_PLAINTEXT_REJECTED"],
+      [e1(), "E2EE_NOT_ALLOWED_IN_GROUP"],
+      [e1g(), "E2EE_GROUP_KEY_OUTDATED"],
+    ]) {
+      const update = op({ entity: "item", type: "update", entityId: rows.item, patch: { name } })
+      expect(await push1(user, update)).toMatchObject({ status: "rejected", reason })
+      expect(await logOf(update.opId)).not.toContain(name)
+    }
+    await expect(merge(["塩"], 3)).rejects.toThrow()
+    expect(await merge(["塩", e1(), e1g()], 4)).toMatchObject({ failedCount: 3, fatal: false })
+    expect((await itemRow(rows.item)).name).toBe(PLAIN)
+    expect((await listItemsOf(rows.list)).map((row) => row.name)).toEqual([PLAIN])
+    const logs = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))
+    expect(JSON.stringify(logs)).not.toContain("塩")
     vi.restoreAllMocks()
   })
 })

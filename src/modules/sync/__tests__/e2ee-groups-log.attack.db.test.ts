@@ -12,9 +12,9 @@ describe.skipIf(!process.env.DB_TEST_URL)("暗号化したグループの操作�
     const fixture = createE2eeFixture(db)
     // 別のグループの削除で、移行済みでなくなったメンバー
     const user = await fixture.user("encrypting")
-    const groupId = await fixture.group(user)
+    const groupId = await fixture.plainGroup(user)
     await db.update(schema.groups).set({ currentKeyId: "AAAAAAAAAAAAAAA1", encryptionStartedAt: new Date(), migratedAt: new Date() }).where(eq(schema.groups.id, groupId))
-    // 切り替えを始めると、メンバーの全員に付く印（groupKeys.start）
+    // 暗号化したグループに入った人に付く印
     await db.update(schema.e2eeKeySets).set({ groupEncryptedAt: new Date() }).where(eq(schema.e2eeKeySets.userId, user))
     const id = crypto.randomUUID()
     const base = { entity: "item" as const, entityId: id, clientTime: new Date().toISOString() }

@@ -15,6 +15,7 @@ if (TEST_DB_URL && !["localhost", "127.0.0.1"].includes(new URL(TEST_DB_URL).hos
 const T1 = "2026-01-01T00:00:00.000Z"
 const T2 = "2026-01-02T00:00:00.000Z"
 const T3 = "2026-01-03T00:00:00.000Z"
+const ENCRYPTED = { currentKeyId: "AAAAAAAAAAAAAAA1", encryptionStartedAt: new Date(T1), migratedAt: new Date(T1) }
 
 describe.skipIf(!TEST_DB_URL)("sync.push の完了・取り消し（実 DB・攻撃側）", () => {
   const owner = crypto.randomUUID()
@@ -41,8 +42,8 @@ describe.skipIf(!TEST_DB_URL)("sync.push の完了・取り消し（実 DB・攻
     const { db, schema } = ctx
     await db.insert(schema.users).values(withEmailHash([owner, stranger].map((u) => ({ id: u, email: `${u}@example.com` }))))
     await db.insert(schema.groups).values([
-      { id: group, name: "g" },
-      { id: otherGroup, name: "o" },
+      { id: group, name: "g", ...ENCRYPTED },
+      { id: otherGroup, name: "o", ...ENCRYPTED },
     ])
     await db.insert(schema.groupMembers).values([
       { id: crypto.randomUUID(), groupId: group, userId: owner },
@@ -65,7 +66,7 @@ describe.skipIf(!TEST_DB_URL)("sync.push の完了・取り消し（実 DB・攻
     ...over,
   })
   const push = async (userId: string, operation: SyncPushOperation) =>
-    (await ctx.service.push(userId, [operation])).results[0]
+    (await ctx.service.push(userId, [operation], 4)).results[0]
 
   const uniqueName = () => `品-${crypto.randomUUID()}`
 

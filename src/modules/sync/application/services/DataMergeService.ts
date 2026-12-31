@@ -164,13 +164,13 @@ export class DataMergeService {
       if (scope === null || !(await canAccessScope(executor, scope, userId))) return null
       const group = lockedGroup(scope.groupId)
       if (group === undefined) return null
-      if (group) assertGroupClientVersion(group, protocolVersion)
+      if (group) assertGroupClientVersion(protocolVersion)
       return scope
     }
 
-    /** 操作の記録に入れる中身。切り替えの始まったグループの分には、中身を残さない（#300） */
+    /** 操作の記録に入れる中身。グループの分には、中身を残さない（#300・#438） */
     const payloadToLog = (scopeGroupId: string | null | undefined, content: Record<string, unknown>): string =>
-      JSON.stringify(lockedGroup(scopeGroupId)?.encryptionStartedAt ? { groupId: scopeGroupId } : content)
+      JSON.stringify(scopeGroupId ? { groupId: scopeGroupId } : content)
 
     /**
      * INSERT に失敗したレコードが、同じユーザーが前回までに取り込んだもの（同じ ID・個人のデータ）か。
@@ -293,7 +293,7 @@ export class DataMergeService {
         // 同じ利用者の書き込みと移行済みの判定を順に並べる（sync.push と同じ）
         keySet = await lockKeySetForWrite(tx, userId)
         assertClientVersion(keySet, protocolVersion)
-        // 切り替えの完了・鍵の入れ替えと並べる（sync.push と同じ順。#300）
+        // 鍵の入れ替えと並べる（sync.push と同じ順。#300）
         const listIds = [...data.listItems, ...data.history].map((entry) => entry.listId)
         groupStates = await lockGroupsForWrite(tx, await findListGroupIds(tx, [...new Set(listIds)]))
 
