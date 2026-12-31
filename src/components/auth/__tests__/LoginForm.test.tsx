@@ -97,11 +97,9 @@ describe("ログイン画面", () => {
     expect(screen.getByRole("button", { name: "コードを送信" })).toBeInTheDocument()
   })
 
-  it("ログイン画面に移行の案内が出る", () => {
-    render(<LoginForm callbackUrl={null} />)
-    expect(
-      screen.getByText("ログイン方法が変わりました。以前 Google で使っていた Gmail のアドレスを入力してください")
-    ).toBeInTheDocument()
+  it("ログイン画面に移行の案内を出さない", () => {
+    const { container } = render(<LoginForm callbackUrl={null} />)
+    expect(container).not.toHaveTextContent(/ログイン方法が変わりました|Google/)
   })
 
   it("正規化したアドレスに、Turnstile のトークンを付けてコードを送り、コードの入力に切り替わる", async () => {
@@ -324,14 +322,12 @@ describe("ログイン画面のパスキー（#61 A5b 5.1。design の D7）", (
     expect(state.signInPasskey).not.toHaveBeenCalled()
   })
 
-  it("有効なときは、移行の案内とメールの入力欄の間に「パスキーでログイン」が出る", async () => {
+  it("有効なときは、メールの入力欄の前に「パスキーでログイン」が出る", async () => {
     await renderForm()
     const button = screen.getByTestId("passkey-login")
     expect(button).toHaveTextContent("パスキーでログイン")
     expect(button).toBeEnabled()
-    const notice = screen.getByTestId("login-migration-notice")
     const input = screen.getByTestId("login-email")
-    expect(notice.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(button.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 

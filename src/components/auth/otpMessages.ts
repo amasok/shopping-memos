@@ -13,7 +13,6 @@ export const LOGIN_MESSAGES = {
   challenge: "確認のため、下の確認を完了してから送信してください",
   invalidEmail: "メールアドレスの形式が正しくありません",
   unknown: "エラーが発生しました。もう一度お試しください",
-  migration: "ログイン方法が変わりました。以前 Google で使っていた Gmail のアドレスを入力してください",
   /** パスキー（#61 A5b。design の D7） */
   passkeyLogin: "パスキーでログイン",
   passkeyCancelled: "パスキーでのログインを中止しました。メールでログインできます",
