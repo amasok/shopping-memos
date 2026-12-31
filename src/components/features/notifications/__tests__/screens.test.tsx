@@ -374,8 +374,39 @@ describe("グループの商品への、エージェントの操作（#428）", 
       renderWithQuery(inApp(screenOf()))
       const item = await shown("deleted")
       await waitFor(() => expect(breakdown(item)).toEqual([names.join("、")]))
-      expect(within(item).getByTestId("notice-breakdown").classList.contains("line-clamp-2")).toBe(isCut)
+      expect(item.querySelectorAll(".line-clamp-2")).toHaveLength(isCut ? 1 : 0)
       cleanup()
+    }
+  })
+
+  it("操作した人が多くても、ホームでは内訳の全体を 1 つにまとめて 2 行で切り、一覧では人ごとに全部出す", async () => {
+    const userIds = Array.from({ length: 10 }, (_, i) => `u${i + 1}`)
+    h.getGroupMembers.mockResolvedValue(userIds.map((id) => member(id, `${id}番`)))
+    h.rows = [work("deleted", userIds.map((id) => byUser(id, 1)))]
+    for (const [screenOf, isCut] of [
+      [() => <Home />, true],
+      [() => <NotificationsPage />, false],
+    ] as const) {
+      renderWithQuery(inApp(screenOf()))
+      const item = await shown("deleted")
+      await waitFor(() => expect(breakdown(item)).toHaveLength(10))
+      const cut = [...item.querySelectorAll(".line-clamp-2")]
+      expect(cut.map((element) => within(element as HTMLElement).getAllByTestId("notice-breakdown").length)).toEqual(
+        isCut ? [10] : []
+      )
+      // 文・止め方の案内・日時は、切る範囲に入れない
+      expect(cut.every((element) => !/件消しました|止めたいときは|12月/.test(element.textContent ?? ""))).toBe(true)
+      expect(item).toHaveTextContent("止めたいときは")
+      cleanup()
+    }
+  })
+
+  it("参加の申し込みなどの文でも、グループの名前だけを <bdi> で囲む", async () => {
+    h.rows = [row("n1", { kind: "join_requested" }), row("n2", { kind: "group_agents_enabled" })]
+    renderWithQuery(inApp(<Home />))
+    for (const kind of ["join_requested", "group_agents_enabled"]) {
+      const item = await screen.findByTestId(`notice-${kind}`)
+      expect([...item.querySelectorAll("bdi")].map((each) => each.textContent)).toEqual(["見本の家族"])
     }
   })
 
