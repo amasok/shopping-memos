@@ -3,6 +3,7 @@ import Dexie from "dexie"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deleteUserDb, getUserDb, userDbName } from "@/lib/db/userDb"
 import type { SyncQueueItem } from "@/lib/db"
+import type { LockManagerLike } from "@/lib/db/syncLock"
 import { saveLastKnownUser, readLastKnownUser, LAST_KNOWN_USER_KEY } from "../lastKnownUser"
 import {
   PENDING_USER_DB_DELETION_KEY,
@@ -110,6 +111,24 @@ describe("Web Lock の待ち・失敗", () => {
     if (await Dexie.exists(userDbName(A))) {
       expect(readPendingUserDbDeletion()).toContain(A)
     }
+  })
+
+  it.each([
+    ["後始末", (locks: LockManagerLike) => cleanupUserDevice(A, { locks })],
+    [
+      "次の起動での消去",
+      async (locks: LockManagerLike) => {
+        await getUserDb(A).open()
+        addPendingUserDbDeletion(A)
+        await retryPendingUserDbDeletion(200, locks)
+      },
+    ],
+  ])("%sでロックの取得が失敗したら、エラーの種類だけをログに出す（オブジェクトも params も出さない。#313）", async (_label, run) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const cause = Object.assign(new Error("Failed query: secret-value"), { name: "DrizzleQueryError", params: ["secret-value"] })
+    await run({ request: () => Promise.reject(cause) })
+    const lines = log.mock.calls.filter(([first]) => String(first).startsWith("Failed to lock the user DB"))
+    expect(lines).toEqual([[expect.stringMatching(/: DrizzleQueryError$/)]])
   })
 })
 
