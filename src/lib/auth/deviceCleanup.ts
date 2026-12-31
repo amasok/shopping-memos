@@ -465,7 +465,7 @@ export async function sweepUnrecordedUserDbs(
         if (await deleteUserDbWithin(id, timeoutMs)) hasDeleted = true
       })
     } catch (cause) {
-      console.error("Failed to lock an unrecorded user DB:", cause)
+      console.error(`Failed to lock an unrecorded user DB: ${errorName(cause)}`)
     }
   }
   // 違うユーザーへの切り替えと同じく、前の人の画面のキャッシュも残さない
