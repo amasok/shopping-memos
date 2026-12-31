@@ -114,7 +114,7 @@ export function ItemSelector({
     if (!initialApplied && existingItems.length > 0) {
       setInitialApplied(true)
       setSelectedIds(pickExisting(initialSelectedIds ?? [], existingItems))
-      if (!modeChosen && mode === "new" && fields.name === "" && fields.memo === "" && newItems.length === 0) {
+      if (!modeChosen && mode === "new" && !fields.isTouched && newItems.length === 0) {
         setMode("select")
       }
     } else {
