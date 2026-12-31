@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月28日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月31日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -182,8 +182,7 @@ export default function PrivacyPolicyPage() {
                 前からあるデータは、鍵が開いている間に順に暗号化します。
               </p>
               <p className="text-gray-700 leading-relaxed mb-3">
-                グループのデータの暗号化は、メンバー全員の準備がそろったグループから、順に始めます。
-                始まると、メンバーだけが持つグループの鍵で暗号化します。暗号化されるまでは、サーバーで読める形で保存します。
+                グループのデータは、いつも、メンバーだけが持つグループの鍵で暗号化します。
               </p>
               <h3 className="font-bold text-gray-900 mb-2">守られるもの</h3>
               <ul className="list-disc list-inside text-gray-700 space-y-2 mb-3">

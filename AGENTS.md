@@ -173,7 +173,7 @@ openspec/                   # OpenSpec。specs/ は今の振る舞いの正、ch
 
 - **users / authSessions / authAccounts / authVerifications / passkeys / rateLimits**: 利用者と Better Auth 用（DB の表の名前は `auth_sessions` など）
 - **otpEvents / loginEvents / authRecordViews / accountDeletions / emailChanges**: 認証の記録・その閲覧の記録・退会の申し込み・ログイン用のアドレスを変えた記録
-- **groups / groupMembers**: グループ、メンバー（DB には、使わなくなった招待コードの列 3 つと表 2 つがまだある。#438 のリリース B で消す）
+- **groups / groupMembers**: グループ、メンバー
 - **e2eeKeySets / e2eeKeyWraps / e2eeIdentityKeys / e2eeGroupKeys / e2eeGroupKeyWraps**: E2EE の鍵の状態と包み（鍵そのものは置かない）
 - **groupQrInvites / groupEmailInvites / groupJoinRequests**: グループの招待と申し込み
 - **dormantPurgeNotices**: 来なくなった利用者の平文の個人のデータを、期限で消す前の知らせの記録

@@ -104,7 +104,7 @@ flowchart TB
 | shopping | 買い物リスト（status: in_progress / completed）、リストの商品（カタログのスナップショット）、購入履歴（`purchasedAt` が入ったリスト） | `src/modules/shopping/`（サーバーでは `sync.push` から呼ぶ。専用の router はない） |
 | identity | グループ、メンバー（owner / member）、退会（#360）、ログイン用のメールアドレスの変更（#462）、認証の記録（#306） | `src/modules/identity/`、`routers/identity.ts`・`routers/accountDeletion.ts`・`routers/emailChange.ts` |
 | sync | 同期操作の記録（`sync_operations`）、push・pull・ゲストのデータの merge | `src/modules/sync/`、`routers/sync.ts`、`src/infrastructure/sync/` |
-| e2ee | 個人の鍵の組と包み（#299）、グループの鍵・切り替え・入れ替え、暗号化したグループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵と、許可されたグループの鍵を開く。#304・#428）。グループを外部のエージェントに使わせる設定と、メンバーの許可（#428） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites,groupAgents}.ts` |
+| e2ee | 個人の鍵の組と包み（#299）、グループの鍵と入れ替え、グループの招待（メール・QR コード。#300）。鍵を扱う処理は端末（`application/client/`・`domain/crypto/`）にあり、サーバーは鍵の包みだけを持つ（外部のエージェントをつないだ人の要求の間だけ、個人のデータの鍵と、許可されたグループの鍵を開く。#304・#428）。グループを外部のエージェントに使わせる設定と、メンバーの許可（#428） | `src/modules/e2ee/`、`routers/{e2ee,groupKeys,groupInvites,groupAgents}.ts` |
 | mcp | 外部のエージェントのトークン（発行・取り消し）と、エージェントが使う道具（#304・#428。個人と、許可されたグループの商品の一覧・追加・更新・削除と、買い物リストの作成。書くには「追加と変更」、消すには「削除」の許可が要る。書く前に、種類と件数をお知らせに残す。進行中のリストに入っている商品は消さない。#433）。要求の間だけ、トークンから導いた鍵で個人のデータの鍵を開く。グループの鍵は、使えるグループを選んだときだけ開く。`MCP_SERVER` が on のときだけ動く | `src/modules/mcp/`、`src/app/api/mcp/`、`routers/mcpTokens.ts` |
 | notifications | お知らせ（#376）。identity と e2ee と mcp の出来事を、出来事と同じトランザクションで記録する（`runWithNotices.ts`）。ほかのコンテキストは呼ばない。「対応が済んだか」は router が e2ee と identity の読み取りを組み合わせて調べる。コミットの後に、応答と切り離してプッシュを送る（`dispatchPush.ts`） | `src/modules/notifications/`、`routers/notifications.ts` |
 
@@ -225,10 +225,10 @@ sequenceDiagram
 |----|------|
 | users | 利用者 |
 | auth_sessions / auth_accounts / auth_verifications / passkeys / rate_limits | Better Auth（ログイン）。前の Auth.js の表 accounts / sessions / verification_tokens は migration 0014 で消した（#61） |
-| groups / group_members | グループ・メンバー。DB には、使わなくなった招待コードの列 3 つと表 2 つ（invite_links / invite_code_attempts）がまだあり、#438 のリリース B で消す |
+| groups / group_members | グループ・メンバー |
 | e2ee_key_sets / e2ee_key_wraps | 個人の鍵の組の状態と、鍵の包み（#299） |
 | e2ee_identity_keys / e2ee_group_keys / e2ee_group_key_wraps | グループの鍵を受け取る公開鍵の組・グループの鍵の版・メンバーごとの包み（#300） |
-| group_qr_invites / group_email_invites / group_join_requests | 暗号化したグループの招待（QR コード 10 分・メール 7 日）と、参加・鍵の渡し直しの申し込み（#300） |
+| group_qr_invites / group_email_invites / group_join_requests | グループの招待（QR コード 10 分・メール 7 日）と、参加・鍵の渡し直しの申し込み（#300） |
 | items / tags / item_tags | カタログ。`groupId` が null なら個人用 |
 | shopping_lists / list_items | 買い物リストとリストの商品（カタログのスナップショット）。`purchasedAt` の入ったリストが購入履歴 |
 | account_deletions | 退会の申し込み（1 人に 1 行。期限・オーナーのグループの行き先・知らせ済みのグループ・受けた環境。取り消すと消え、実行すると利用者と一緒に消える。#360） |
