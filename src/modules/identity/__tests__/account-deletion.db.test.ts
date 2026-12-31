@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { SYNC_WRITE_LIMITS } from "@/infrastructure/db/syncWriteWindow"
 import { decryptValue, importGroupValueKey, memberProof, openSealedGroupKey, sealGroupKey } from "@/modules/e2ee/domain/crypto"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
 import { createE2eeFixture, rolledBack } from "@/test/e2eeDb"
@@ -550,16 +551,25 @@ describe.skipIf(!TEST_DB_URL)("退会の実行（実 DB）", () => {
       }
     )
 
-    it("45 秒を超えたら、コミットせずに戻す", async () => {
-      const user = await fixture.user()
-      await deletions.request(user)
-      const clock = (elapsed: number) => {
-        const times = [1000, 1000 + elapsed]
-        return () => times.shift()!
-      }
-      await expect(deletions.execute(user, new Date(), clock(45_001))).rejects.toThrow("時間がかかりすぎた")
-      expect(await deletions.exists(user)).toBe(true)
-      expect(await deletions.execute(user, new Date(), clock(45_000))).toMatchObject({ status: "executed" })
+    it("時間の上限を超えたら、消すグループの行も申し込みも元のまま戻し、次の回でやり直せる", async () => {
+      const [owner, member] = [await fixture.user(), await fixture.user()]
+      const group = await fixture.group(owner, member)
+      const ids = await fixture.rows(member, group, "牛乳")
+      const before = await deletions.read(ids)
+      await deletions.request(owner, [remove(group)])
+
+      // 上限を 0 にすると、必ず超える
+      const limits = { ...SYNC_WRITE_LIMITS, totalMs: 0 }
+      await expect(deletions.execute(owner, new Date(), limits)).rejects.toThrow("時間がかかりすぎた")
+      expect(await deletions.exists(owner)).toBe(true)
+      expect(await deletions.requestOf(owner)).toBeDefined()
+      expect(await deletions.rolesOf(group)).toEqual({ [owner]: "owner", [member]: "member" })
+      expect(await deletions.read(ids)).toEqual(before)
+
+      expect(await deletions.execute(owner)).toMatchObject({ status: "executed" })
+      const { item } = await deletions.read(ids)
+      expect(item).toMatchObject({ groupId: null, userId: member })
+      expect(item!.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
     })
   })
 

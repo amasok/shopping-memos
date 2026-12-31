@@ -1,6 +1,13 @@
 import { and, eq } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { DepartedUserError, describeDbError, formatDbErrorKind, type DbErrorKind } from "@/infrastructure/db/errors"
+import {
+  DepartedUserError,
+  SyncWriteTimedOutError,
+  describeDbError,
+  formatDbErrorKind,
+  type DbErrorKind,
+} from "@/infrastructure/db/errors"
+import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "@/infrastructure/db/syncWriteWindow"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { canAccessScope, type DbExecutor } from "@/infrastructure/db/ownership"
 import { createdFieldTimes, notDeleted, touchFields } from "@/infrastructure/db/syncColumns"
@@ -24,8 +31,7 @@ import {
   assertGroupClientVersion,
   rejectEncryptedColumns,
 } from "../e2eeRules"
-import { MergeTimedOutError, SyncWriteTimedOutError } from "../errors"
-import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "../../infrastructure/syncWriteWindow"
+import { MergeTimedOutError } from "../errors"
 import { CREATED_FIELDS } from "../pushPatches"
 import {
   items,

@@ -96,7 +96,8 @@ export interface LockedKeySet {
   startEncryption(now: Date): Promise<void>
   /**
    * 本人の個人の行で、updated_at が baseUpdatedAt と同じで、送られた列の今の値がどれも平文の行だけを書き換え、
-   * 書いた件数を返す。field_modified_at は変えず（LWW を動かさない）、updated_at を進める
+   * 書いた件数を返す。field_modified_at は変えず（LWW を動かさない）、updated_at を進める。
+   * withLock に writesSyncRows を渡したときだけ呼ぶ
    */
   reencryptRows(rows: readonly ReencryptedRow[]): Promise<number>
   /** 平文の値が残っている個人の行があるか */
@@ -120,6 +121,8 @@ export interface LockOptions {
   create: boolean
   /** 鍵の組の行がないときに始まった書き込み（lockKeySetForWrite）が終わるのも待つ */
   waitForKeylessWrites?: boolean
+  /** work が同期の行の updated_at を進める（reencryptRows）。sync.pull が取りこぼさないよう、時間の上限を超えたら全部戻す */
+  writesSyncRows?: boolean
 }
 
 export interface KeySetRepository {

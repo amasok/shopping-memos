@@ -9,6 +9,7 @@ import {
   tags,
 } from "@/infrastructure/db/drizzle/schema"
 import { canAccessScope, type DbExecutor, type DbTransaction } from "@/infrastructure/db/ownership"
+import { withinSyncWriteWindow } from "@/infrastructure/db/syncWriteWindow"
 import type { OwnerScope } from "@/shared/domain/ownerScope"
 import {
   applyFinishPlanByIds,
@@ -36,7 +37,6 @@ import { findListGroupIds, lockGroupsForWrite } from "@/modules/e2ee/infrastruct
 import { E2EE_WRITE_REJECTIONS } from "@/shared/schemas/e2ee"
 import { idSchema } from "@/shared/schemas/common"
 import { assertClientVersion, assertGroupClientVersion, rejectEncryptedColumns } from "../e2eeRules"
-import { withinSyncWriteWindow } from "../../infrastructure/syncWriteWindow"
 import { areTagsInScope } from "@/modules/catalog/application/services/ownership"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
@@ -372,7 +372,7 @@ export class SyncPushService {
   }
 
   private async apply(
-    tx: DbExecutor,
+    tx: DbTransaction,
     userId: string,
     op: SyncPushOperation,
     serverMs: number,
@@ -673,7 +673,7 @@ export class SyncPushService {
     return { status: "applied" }
   }
 
-  private async delete(tx: DbExecutor, userId: string, entity: SyncPushEntity, row: Row): Promise<Outcome> {
+  private async delete(tx: DbTransaction, userId: string, entity: SyncPushEntity, row: Row): Promise<Outcome> {
     switch (entity) {
       case "item":
         await itemRepository.delete(row.id, userId, tx)

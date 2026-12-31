@@ -41,7 +41,7 @@ export class MigrationService {
    * skipped は飛ばした行の数（理由は返さない。残っていれば次の pendingRows にまた出る）
    */
   async reencrypt(userId: string, rows: readonly E2eeReencryptRow[]): Promise<{ updated: number; skipped: number }> {
-    return this.deps.repository.withLock(userId, { create: false }, async (locked) => {
+    return this.deps.repository.withLock(userId, { create: false, writesSyncRows: true }, async (locked) => {
       const { generation } = requireStarted(locked)
       const updated = await locked.reencryptRows(rows.filter((row) => hasOnlyCurrentValues(row, generation)))
       return { updated, skipped: rows.length - updated }

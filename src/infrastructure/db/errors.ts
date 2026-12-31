@@ -51,6 +51,18 @@ export class DepartedUserError extends Error {
 }
 
 /**
+ * 同期の行の書き込みが時間の上限を超えたので、トランザクションを取り消した（withinSyncWriteWindow）。
+ * tRPC では予期しないエラー（500）のまま返り、sync.push と個人の行の暗号化し直しは端末の次の同期が、グループの削除は
+ * 利用者がやり直す。退会の実行は次の掃除がやり直す。sync.merge は MergeTimedOutError に変える
+ */
+export class SyncWriteTimedOutError extends Error {
+  constructor() {
+    super("同期の書き込みに時間がかかりすぎたため、取り消しました")
+    this.name = "SyncWriteTimedOutError"
+  }
+}
+
+/**
  * 作成時に指定された ID（クライアントで採番した ID）が、すでに使われている（#62 O3b）。
  * 論理削除済みの行の ID も含む。tRPC のミドルウェアで CONFLICT にする
  */

@@ -129,7 +129,7 @@ vi.mock("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepos
   shoppingListRepository: { delete: recordDelete("list"), removeItem: recordDelete("listItem") },
 }))
 
-import { SyncWriteTimedOutError } from "../application/errors"
+import { SyncWriteTimedOutError } from "@/infrastructure/db/errors"
 import { syncPushService, type GroupWriteGuard } from "../application/services/SyncPushService"
 import { GROUP_VALUE } from "./helpers/encryptedGroups"
 

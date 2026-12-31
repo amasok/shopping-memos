@@ -1,6 +1,7 @@
 import { eq, inArray, sql } from "drizzle-orm"
 import type { DrizzleDB } from "@/infrastructure/db/drizzle/client"
 import * as schema from "@/infrastructure/db/drizzle/schema"
+import type { SyncWriteLimits } from "@/infrastructure/db/syncWriteWindow"
 import { executeAccountDeletion } from "@/modules/identity/infrastructure/accountDeletionExecution"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
 
@@ -34,8 +35,8 @@ export function createAccountDeletions(db: DrizzleDB, environment = TEST_ENVIRON
         ...over,
       })
     },
-    execute: (userId: string, now = new Date(), clock?: () => number) =>
-      executeAccountDeletion(db, userId, { now, environment, clock }),
+    execute: (userId: string, now = new Date(), limits?: SyncWriteLimits) =>
+      executeAccountDeletion(db, userId, { now, environment, limits }),
     requestOf: (userId: string) =>
       one(db.select().from(schema.accountDeletions).where(eq(schema.accountDeletions.userId, userId))),
     async exists(userId: string): Promise<boolean> {

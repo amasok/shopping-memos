@@ -15,6 +15,7 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
+import { withinSyncWriteWindow, type SyncWriteLimits } from "@/infrastructure/db/syncWriteWindow"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import { clearDepartingUserInvites } from "@/modules/e2ee/infrastructure/DrizzleGroupInviteRepository"
 import { lockOutWrites, readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
@@ -42,18 +43,13 @@ import { findRowOwners, releaseAndDeleteGroup } from "./repositories/DrizzleGrou
 
 /** ロックする利用者かグループが、ロックを待つ間に増えたらやり直す回数 */
 const MAX_ATTEMPTS = 5
-/**
- * 始めてからこれより長くかかったら、コミットせずに戻す。消したグループの行の updated_at は始めた時刻になり、
- * pull がさかのぼるのは 60 秒までなので、遅れてコミットすると、受け取った人の端末に行の変化が届かない
- */
-const MAX_DURATION_MS = 45 * 1000
 
 export interface AccountDeletionOptions {
   now: Date
   /** 今の環境（accountDeletionEnvironment）。違う環境で受けた申し込みは実行しない */
   environment: string
-  /** 経過時間を計る時計（ミリ秒）。テストで差し替える */
-  clock?: () => number
+  /** 時間の上限。テストで差し替える */
+  limits?: SyncWriteLimits
 }
 
 /** コミットした結果。メールは、これを受け取った後に送る */
@@ -86,14 +82,11 @@ export async function executeAccountDeletion(
   userId: string,
   options: AccountDeletionOptions
 ): Promise<AccountDeletionResult> {
-  const clock = options.clock ?? Date.now
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const startedAt = clock()
-    const result = await runWithNotices(db, async (tx, notices) => {
-      const outcome = await executeInTransaction(tx, notices, userId, options)
-      if (clock() - startedAt > MAX_DURATION_MS) throw new Error("退会の実行に時間がかかりすぎたため、取りやめました")
-      return outcome
-    })
+    // 消したグループの行の updated_at が進むので、受け取った人の端末に届くよう、時間の上限の中で流す
+    const result = await runWithNotices(db, (tx, notices) =>
+      withinSyncWriteWindow(tx, () => executeInTransaction(tx, notices, userId, options), options.limits)
+    )
     if (result !== "changed") return result
   }
   throw new Error("グループやメンバーが続けて増えたため、退会を実行できませんでした")
@@ -106,7 +99,6 @@ async function executeInTransaction(
   userId: string,
   { now, environment }: AccountDeletionOptions
 ): Promise<AccountDeletionResult | "changed"> {
-  await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
   const [request] = await tx
     .select({ groupChoices: accountDeletions.groupChoices, warnedGroupIds: accountDeletions.warnedGroupIds })
     .from(accountDeletions)

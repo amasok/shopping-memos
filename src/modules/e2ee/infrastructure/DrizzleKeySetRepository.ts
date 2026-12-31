@@ -14,6 +14,7 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import { DepartedUserError } from "@/infrastructure/db/errors"
+import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "@/infrastructure/db/syncWriteWindow"
 import { runWithNotices, type NoticeWriter } from "@/modules/notifications/infrastructure/runWithNotices"
 import type {
   KeyNoticeKind,
@@ -275,7 +276,11 @@ class LockedDrizzleKeySet implements LockedKeySet {
 }
 
 export class DrizzleKeySetRepository implements KeySetRepository {
-  constructor(private readonly db: Db) {}
+  /** @param limits 同期の行を書くときの時間の上限（テストで差し込む） */
+  constructor(
+    private readonly db: Db,
+    private readonly limits: SyncWriteLimits = SYNC_WRITE_LIMITS
+  ) {}
 
   async find(userId: string): Promise<{ keySet: KeySet; wraps: StoredKeyWrap[] } | null> {
     // 鍵の組と包みを別々の時点で読むと、間に作り直しが入ったときに合わない組を返すので、同じスナップショットで読む
@@ -294,16 +299,20 @@ export class DrizzleKeySetRepository implements KeySetRepository {
 
   async withLock<T>(
     userId: string,
-    { create, waitForKeylessWrites = false }: LockOptions,
+    { create, waitForKeylessWrites = false, writesSyncRows = false }: LockOptions,
     work: (locked: LockedKeySet) => Promise<T>
   ): Promise<T> {
     return runWithNotices(this.db, async (tx, notices) => {
-      // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
+      const run = async () => {
+        if (waitForKeylessWrites) await waitForKeylessWriters(tx, userId)
+        // 同時に来た 2 つ目は、1 つ目のトランザクションが終わるまでここで待つ
+        if (create) await tx.insert(e2eeKeySets).values({ userId }).onConflictDoNothing()
+        return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId), notices))
+      }
+      if (writesSyncRows) return withinSyncWriteWindow(tx, run, this.limits)
+      // 鍵の組をロックしたままにして、同じ利用者の同期の書き込みを長く待たせない
       await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
-      if (waitForKeylessWrites) await waitForKeylessWriters(tx, userId)
-      // 同時に来た 2 つ目は、1 つ目のトランザクションが終わるまでここで待つ
-      if (create) await tx.insert(e2eeKeySets).values({ userId }).onConflictDoNothing()
-      return work(new LockedDrizzleKeySet(tx, userId, await lockKeySet(tx, userId), notices))
+      return run()
     })
   }
 }

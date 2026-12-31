@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm"
-import type { DbTransaction } from "@/infrastructure/db/ownership"
-import { SyncWriteTimedOutError } from "../application/errors"
+import { SyncWriteTimedOutError } from "./errors"
+import type { DbTransaction } from "./ownership"
 
 /**
  * sync.pull がカーソルの時刻からさかのぼる長さ（秒）。行の updated_at は書いたトランザクションの開始時刻なので、
@@ -27,6 +27,7 @@ export const SYNC_WRITE_LIMITS: SyncWriteLimits = { totalMs: 45_000, statementMs
 /**
  * 同期で配る行を書く work を、時間の上限の中で流す。同期の行を書くトランザクションは、全体をこれで包む:
  * `db.transaction((tx) => withinSyncWriteWindow(tx, async () => { … }))`
+ * updated_at を進めない書き込み（行の物理的な削除など）だけのトランザクションは、pull が時刻で拾うものがないので、包まなくてよい
  *
  * 上限はこのトランザクションだけに付く。確定の直前に、始まってからの時間を DB の時計で確かめ、超えていたら
  * SyncWriteTimedOutError を投げて全部を取り消す。この後に SQL を足さない

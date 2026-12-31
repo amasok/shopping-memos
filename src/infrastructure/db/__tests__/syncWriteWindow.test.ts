@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest"
 import type { SQL } from "drizzle-orm"
 import { PgDialect } from "drizzle-orm/pg-core"
-import { SyncWriteTimedOutError } from "../application/errors"
-import { PULL_LOOKBACK_SECONDS, SYNC_WRITE_LIMITS, withinSyncWriteWindow } from "../infrastructure/syncWriteWindow"
+import { SyncWriteTimedOutError } from "../errors"
+import { PULL_LOOKBACK_SECONDS, SYNC_WRITE_LIMITS, withinSyncWriteWindow } from "../syncWriteWindow"
 
 const dialect = new PgDialect()
 
