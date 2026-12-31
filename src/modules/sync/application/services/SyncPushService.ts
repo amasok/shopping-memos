@@ -68,8 +68,8 @@ import {
  * - 使えない行（他人・所属外のグループ）は、ないのと同じに扱い rejected にする。serverRow は返さない（#69）
  * - 未来の操作時刻は serverTime に丸める
  * - 操作ごとに、最初に利用者の鍵の組の行をロックし、その状態で版と `e1.`・平文の受け付けを決める（#299。e2eeRules）
- * - 続けて、行のグループの行を共有でロックする（#300）。切り替えの完了・鍵の入れ替えは FOR UPDATE で取るので、
- *   間に平文や古い鍵の値が入らない。ロックの順は「鍵の組 → グループの行 → データの行」
+ * - 続けて、行のグループの行を共有でロックする（#300）。鍵の入れ替えは FOR UPDATE で取るので、
+ *   間に古い鍵の値が入らない。ロックの順は「鍵の組 → グループの行 → データの行」
  *
  * DB のエラーなど予期しない失敗は、そのまま投げる（リクエスト全体が 500 になり、クライアントがまとめて再送する。
  * 適用済みの操作は再送で duplicate になる）
@@ -114,17 +114,17 @@ class LockedState {
     private readonly protocolVersion: number
   ) {}
 
-  /** 操作の記録に中身を残さない。移行済みの利用者（#299）と、切り替えの始まったグループへの操作（#300） */
+  /** 操作の記録に中身を残さない。移行済みの利用者（#299）と、グループの行への操作（#300・#438） */
   get hidesPatch(): boolean {
-    return !!this.keySet?.migratedAt || [...this.groups.values()].some((group) => group.encryptionStartedAt !== null)
+    return !!this.keySet?.migratedAt || this.groups.size > 0
   }
 
-  /** 使えるとわかったスコープの、グループの状態。古い版の端末には、切り替えの始まったグループを読み書きさせない */
+  /** 使えるとわかったスコープの、グループの状態。古い版の端末には、グループの行を読み書きさせない */
   groupOf({ groupId }: OwnerScope): GroupEncryption | null {
     if (!groupId) return null
     const group = this.groups.get(groupId)
     if (!group) throw new ScopeChangedError()
-    assertGroupClientVersion(group, this.protocolVersion)
+    assertGroupClientVersion(this.protocolVersion)
     return group
   }
 }
@@ -352,10 +352,9 @@ export class SyncPushService {
       }
 
       // 結果を記録する（rejected / conflict の件数を後から数えられるように）。
-      // 暗号化したグループに入ったことのある人の、当てなかった操作は、そのグループの平文かもしれないので中身を残さない（#300）。
-      // 断る理由は問わない（断ったリストに続く商品は、親がないので、not_found ではなく別の理由になる）
-      const mayBeGroupPlaintext =
-        (outcome.status === "rejected" || outcome.status === "conflict") && !!keySet?.groupEncryptedAt
+      // 当てなかった操作は、グループの平文かもしれないので、だれの操作でも中身を残さない（#300・#438）。行がなければ
+      // グループのものか分からず、断ったリストに続く商品は、親がないので、not_found ではなく別の理由になる
+      const mayBeGroupPlaintext = outcome.status === "rejected" || outcome.status === "conflict"
       await tx
         .update(syncOperations)
         .set({

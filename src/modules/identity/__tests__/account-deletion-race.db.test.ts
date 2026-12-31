@@ -11,7 +11,7 @@ import {
 } from "@/modules/e2ee/domain/crypto"
 import type { createAccountDeletions } from "@/test/accountDeletionDb"
 import { waitUntilBlocked } from "@/test/dbRace"
-import { createE2eeFixture, type KeyState } from "@/test/e2eeDb"
+import { createE2eeFixture, groupE1, groupKeyIdOf, type KeyState } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
 import { accessOf, applicant, distribution, groupValue, type TestDevice } from "@/test/groupKeyDevice"
 import type { GroupChoice } from "@/shared/schemas/accountDeletion"
@@ -258,6 +258,9 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
       const held = await hold(async (tx) => {
         await tx.execute(drizzle.sql`SELECT id FROM groups WHERE id = ${group} FOR UPDATE`)
         await tx.insert(schema.groupMembers).values(memberRow(group, joining))
+        await tx
+          .insert(schema.e2eeGroupKeyWraps)
+          .values({ keyId: groupKeyIdOf(group), userId: joining, selfWrapped: "w1.x", memberProof: "x" })
       })
       expect(await executeBehind(owner, held)).toMatchObject({ status: "executed" })
       expect(await deletions.rolesOf(group)).toEqual({ [joining]: "owner" })
@@ -326,7 +329,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
   describe("本人の書き込みとの重なり", () => {
     const pushed = (userId: string, groupId: string | null = null) => {
       const entityId = crypto.randomUUID()
-      const patch = { name: "牛乳", ...(groupId && { groupId }) }
+      const patch = groupId ? { name: groupE1(groupId), groupId } : { name: "牛乳" }
       const operation = {
         opId: crypto.randomUUID(), entity: "item" as const, entityId, type: "create" as const,
         patch, clientTime: new Date().toISOString(),
@@ -417,7 +420,7 @@ describe.skipIf(!TEST_DB_URL)("退会の実行と同時の操作（実 DB、複�
         expect(result.status).toBe("executed")
         const rows = await db.select().from(schema.items).where(eq(schema.items.userId, member))
         // 先に入れば個人の行になり、後なら消えたグループとして断られる
-        if (push.results[0].status === "applied") expect(rows).toMatchObject([{ groupId: null, name: "牛乳" }])
+        if (push.results[0].status === "applied") expect(rows).toMatchObject([{ groupId: null, name: groupE1(group) }])
         else expect(rows).toEqual([])
       }
     })

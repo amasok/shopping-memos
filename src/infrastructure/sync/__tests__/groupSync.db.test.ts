@@ -112,12 +112,9 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
 
   // Scenario: グループの商品は e1.g の形で送られ、メンバーの画面には名前が出る
   it("A が足した「卵」は、サーバーでは e1.g の形で、B の画面には「卵」と出る", async () => {
-    const devices = [await groups.device(), await groups.device()]
-    const groupId = await fixture.group(devices[0].userId, devices[1].userId)
-    // B は平文のころに同期しているので、届いた版 1 の鍵を信じてよい（design.md の D6）
-    const b = await openApp(devices[1])
-    const key = await groups.switchOver(groupId, devices)
-    const a = await openApp(devices[0])
+    const { devices, groupId, key } = await groups.encrypted(2)
+    await groups.openApp(devices[1], key)
+    const [a, b] = [await openApp(devices[0]), await openApp(devices[1])]
     const item = await createItem(a.store, { name: "卵", quantity: 1, tagIds: [], groupId })
     await a.engine.sync()
     expect(await a.local.syncQueue.count()).toBe(0)
@@ -171,17 +168,18 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
   })
 
   // Scenario: 切り替えの前に積んだ平文の変更は失われない
-  it("平文のまま積んだ「有精卵」は、切り替え済みになった後、今の鍵の値で保存される", async () => {
-    const [owner, member] = [await groups.device(), await groups.device()]
-    const groupId = await fixture.group(owner.userId, member.userId)
-    const { item } = await fixture.rows(owner.userId, groupId, "卵")
-    const a = await openApp(member)
-    expect((await a.local.items.get(item))?.name).toBe("卵")
-    await updateItem(a.store, { id: item, name: "有精卵" })
-    expect(await a.local.syncQueue.toArray()).toMatchObject([{ patch: { name: "有精卵" } }])
-    const key = await groups.switchOver(groupId, [owner, member])
+  it("平文のまま積んであった「有精卵」は、平文を一度も送らずに、今の鍵の値で保存される", async () => {
+    const { devices, groupId, key } = await groups.encrypted(1)
+    const a = await openApp(devices[0])
+    const { id } = await createItem(a.store, { name: "卵", quantity: 1, tagIds: [], groupId })
     await a.engine.sync()
-    expect(await openServerName(key, item)).toBe("有精卵")
+    await updateItem(a.store, { id, name: "有精卵" })
+    // 切り替えの前のアプリが積んだ形にする
+    await a.local.syncQueue.toCollection().modify({ patch: { name: "有精卵" } })
+    a.push.mockClear()
+    await a.engine.sync()
+    expect(await openServerName(key, id)).toBe("有精卵")
+    expect(JSON.stringify(a.push.mock.calls)).not.toContain("有精卵")
     expect(await a.local.syncQueue.count()).toBe(0)
   })
 

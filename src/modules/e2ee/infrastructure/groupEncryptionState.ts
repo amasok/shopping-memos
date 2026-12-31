@@ -37,7 +37,7 @@ export async function findListGroupIds(executor: Reader, listIds: readonly strin
 
 /**
  * グループの行を共有でロックして読む。行を書く処理は、鍵の組の後・データの行の前に呼ぶ。
- * 切り替え・鍵の入れ替え・グループの削除は同じ行を FOR UPDATE で取るので、コミットまで状態が変わらない
+ * 鍵の入れ替え・グループの削除は同じ行を FOR UPDATE で取るので、コミットまで状態が変わらない
  */
 export async function lockGroupsForWrite(
   tx: DbTransaction,
@@ -85,7 +85,7 @@ export async function readGroupStates(
   executor: Reader,
   userId: string,
   now: Date
-): Promise<{ group: GroupEncryption; output: SyncGroupState }[]> {
+): Promise<SyncGroupState[]> {
   const rows = await executor
     .select(groupEncryptionColumns)
     .from(groups)
@@ -97,14 +97,11 @@ export async function readGroupStates(
       ? await countApprovableRequests(executor, userId, encryptedIds, now)
       : new Map<string, number>()
   return rows.map((group) => ({
-    group,
-    output: {
-      id: group.id,
-      state: groupEncryptionState(group),
-      currentKeyId: group.currentKeyId,
-      rotationNeeded: group.rotationNeededAt !== null,
-      approvableRequests: counts.get(group.id) ?? 0,
-    },
+    id: group.id,
+    state: groupEncryptionState(group),
+    currentKeyId: group.currentKeyId,
+    rotationNeeded: group.rotationNeededAt !== null,
+    approvableRequests: counts.get(group.id) ?? 0,
   }))
 }
 

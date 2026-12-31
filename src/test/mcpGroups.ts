@@ -66,7 +66,7 @@ export function createMcpGroups(db: DrizzleDB, fixture: ReturnType<typeof create
 
     /** 全員が許可した、使えるグループ。1 人目がオーナー。「削除も許す」はオフ */
     async usableGroup(name: string, ...members: McpMember[]) {
-      const groupId = await fixture.group(...members.map(({ userId }) => userId))
+      const groupId = await fixture.plainGroup(...members.map(({ userId }) => userId))
       groupIds.push(groupId)
       const key = generateGroupKey(groupId, 1)
       const now = new Date()

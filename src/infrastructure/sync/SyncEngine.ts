@@ -34,7 +34,6 @@ import {
   sealGroupQueue,
   type QueueKeys,
 } from "./groupQueue"
-import type { GroupMigration } from "./groupMigration"
 import { hasPersonalPlaintext, sealGroupRows, sealLocalRows, sealQueue, toStoredChanges } from "./personalValues"
 
 /**
@@ -50,7 +49,7 @@ import { hasPersonalPlaintext, sealGroupRows, sealLocalRows, sealQueue, toStored
  * - 鍵が閉じている間も push と pull を続ける。暗号の処理が要る操作は、鍵が開くまで送らずに待つ。受けた個人の行の平文は
  *   入れずに飛ばし、カーソルと同じトランザクションで印（heldPlaintext）を付け、鍵が開いた最初の同期で取り直す
  * - グループの鍵が合わない操作は、そのグループの分だけを待たせ、鍵がそろったら包み直して送る（#300。groupQueue.ts）
- * - メンバーが抜けたグループの鍵は push の前に入れ替え、平文のグループの切り替えは最後に進める（#300）
+ * - メンバーが抜けたグループの鍵は push の前に入れ替え、端末に残ったグループの平文は最後に書き換える（#300）
  */
 
 /** 所属グループのキャッシュの行（identity.getGroups の結果。#62 O7） */
@@ -87,8 +86,8 @@ export type SyncE2ee = Pick<E2eeSession, "begin" | "recheck" | "isMigrated" | "m
 /** グループのデータの鍵束（#300） */
 export type SyncGroupKeys = Pick<GroupKeyring, "load" | "getView" | "memberGroups" | "observe" | "noteKeys" | "refresh">
 
-/** 退出の後の鍵の入れ替え（groupRotation.ts）と、平文のグループの切り替え（groupMigration.ts）。#300 */
-export interface SyncGroupWork extends GroupMigration {
+/** 退出の後の鍵の入れ替え（groupRotation.ts。#300） */
+export interface SyncGroupWork {
   rotate(shouldStop: () => boolean): Promise<void>
 }
 
@@ -114,7 +113,7 @@ export interface SyncEngineOptions {
   }
   /** グループの鍵束（#300）。なければ、暗号化したグループの値は「（読めない値）」のまま */
   groupKeys?: SyncGroupKeys
-  /** なければ、鍵の入れ替えと切り替えはしない（ほかの端末がしたものは受け取る） */
+  /** なければ、鍵の入れ替えと、端末に残ったグループの平文の書き換えはしない（ほかの端末が入れ替えた鍵は受け取る） */
   groupWork?: SyncGroupWork
   /** Web Locks の名前（ユーザーごと） */
   lockName: string
@@ -383,9 +382,9 @@ export class SyncEngine {
       if (key && !this.stopped) await resetCopy?.refresh(key).catch(keepLocalError)
       let migration: { error: unknown } | null = null
       if (e2ee && key && cipher?.sealing && !this.stopped) {
-        // 個人のデータの移行が進まなくても、始まっているグループの切り替えは続ける
+        // 個人のデータの移行が進まなくても、グループの平文の片づけは続ける
         migration = await e2ee.migrate(() => this.stopped).then(() => null, (error: unknown) => ({ error }))
-        await this.switchGroups(e2ee, cipher, keepLocalError)
+        await this.sealGroupLeftovers(cipher, keepLocalError)
       }
       await this.refreshPlainGroupNames().catch(keepLocalError)
       if (migration) throw migration.error
@@ -486,22 +485,18 @@ export class SyncEngine {
     if (cipher?.key && !this.stopped) await this.options.groupWork?.rotate(() => this.stopped)
   }
 
-  /** 平文のグループを、暗号化したグループに切り替える（groupMigration.ts）。どの段も、失敗してもほかを止めない */
-  private async switchGroups(
-    e2ee: SyncE2ee,
-    cipher: SyncCipher,
-    keepError: (error: unknown) => void
-  ): Promise<void> {
+  /**
+   * グループが暗号化される前から開いていなかった端末に残った、グループの平文の行と未送信の変更を、グループの鍵で書き換える
+   * （#300。#438 の design.md の D4）。どちらも、失敗してもほかを止めない
+   */
+  private async sealGroupLeftovers(cipher: SyncCipher, keepError: (error: unknown) => void): Promise<void> {
     const { db, groupKeys, groupWork } = this.options
     if (!groupKeys || !groupWork) return
-    const shouldStop = () => this.stopped
-    if (e2ee.isMigrated() && !this.stopped) await groupWork.startGroups(shouldStop).catch(keepError)
-    // ほかのタブやほかの端末が始めた後に積まれた平文もあるので、始まっているグループは毎回見る
-    const isStarted = groupKeys.memberGroups().some(({ state }) => state !== "plain")
-    if (!isStarted || this.stopped) return
-    await sealGroupRows(db, groupKeys.getView(), shouldStop).catch(keepError)
+    // ほかのタブが後から積んだ平文もあるので、毎回見る
+    const hasEncrypted = groupKeys.memberGroups().some(({ state }) => state !== "plain")
+    if (!hasEncrypted || this.stopped) return
+    await sealGroupRows(db, groupKeys.getView(), () => this.stopped).catch(keepError)
     if (!this.stopped) await sealGroupQueue(db, this.queueKeys(cipher)).catch(keepError)
-    if (!this.stopped) await groupWork.finishGroups(shouldStop, () => this.refreshGroupCache()).catch(keepError)
   }
 
   /** 送れる操作が残っているか */
@@ -783,7 +778,7 @@ export class SyncEngine {
 
   /**
    * 切り替え済みと知ったグループの名前が、写しでは平文のままなら取り直す（そのままだと「読めない値」と出る。#300）。
-   * 自分で切り替えたときも、pull の後にほかの端末が切り替えたと知ったときも、ここで直る。取れなければ失敗にして再試行させる
+   * 取れなければ失敗にして再試行させる
    */
   private async refreshPlainGroupNames(): Promise<void> {
     const { db, transport, groupKeys } = this.options

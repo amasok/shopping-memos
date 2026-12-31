@@ -4,7 +4,7 @@ import * as schema from "@/infrastructure/db/drizzle/schema"
 import { GroupKeyService } from "@/modules/e2ee/application/services/GroupKeyService"
 import { IdentityKeyService } from "@/modules/e2ee/application/services/IdentityKeyService"
 import { generateGroupKey, wrapForSelf, type GroupKey } from "@/modules/e2ee/domain/crypto"
-import { E2EE_ROW_TABLES, type E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { E2EE_ROW_TABLES } from "@/modules/e2ee/domain/encryptedColumns"
 import { DrizzleGroupKeyRepository } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import { scanPlaintext, TABLES } from "@/modules/e2ee/infrastructure/encryptedRows"
 import { groupCondition } from "@/modules/e2ee/infrastructure/groupRows"
@@ -31,9 +31,9 @@ export function createEncryptedGroups(db: DrizzleDB, fixture: ReturnType<typeof 
   }
 
   /** DB に平文で直接入れた行を、グループの鍵の値にする */
-  async function encryptPlainRows(key: GroupKey, tables: readonly E2eeTable[]): Promise<void> {
+  async function encryptPlainRows(key: GroupKey): Promise<void> {
     const isPlain = (value: string) => parseE1Envelope(value)?.scope !== "group"
-    for (const table of tables) {
+    for (const table of E2EE_ROW_TABLES) {
       const found = await scanPlaintext(db, table, groupCondition(db, table, key.groupId), isPlain, Infinity)
       for (const { id, values } of await encryptRows(key, found.map((row) => ({ table, ...row })))) {
         await db.update(TABLES[table]).set({ ...values, updatedAt: sql`now()` }).where(eq(TABLES[table].id, id))
@@ -42,8 +42,9 @@ export function createEncryptedGroups(db: DrizzleDB, fixture: ReturnType<typeof 
   }
 
   /** 1 人目がオーナーの暗号化したグループを作り、2 人目からを、鍵の包みと一緒に足す（お知らせは出さない） */
-  async function create(count: number) {
-    const devices = await Promise.all(Array.from({ length: count }, () => device()))
+  async function create(members: number | TestDevice[]) {
+    const devices =
+      typeof members === "number" ? await Promise.all(Array.from({ length: members }, () => device())) : members
     const [owner, ...others] = devices
     const groupId = crypto.randomUUID()
     fixture.trackGroup(groupId)
@@ -69,41 +70,15 @@ export function createEncryptedGroups(db: DrizzleDB, fixture: ReturnType<typeof 
     keys,
     identities,
     device,
-    /** 切り替え中のグループ（名前と、prepare で入れた行は平文のまま） */
-    async switching(count: number, prepare: Prepare = async () => {}) {
-      const group = await create(count)
-      await db.update(schema.groups).set({ migratedAt: null, name: GROUP_NAME }).where(eq(schema.groups.id, group.groupId))
-      await prepare(group.groupId, group.devices)
-      return group
-    },
     /**
-     * 切り替え済みのグループ。1 人目がオーナーで、2 人目からは、まだアプリを開いていない（本人の鍵で包んだ包みがない）。
-     * prepare で平文のまま入れた行は、グループの鍵の値にする
+     * 暗号化したグループ。members は人数か端末。1 人目がオーナーで、2 人目からは、まだアプリを開いていない
+     * （本人の鍵で包んだ包みがない）。prepare で平文のまま入れた行は、グループの鍵の値にする
      */
-    async encrypted(count: number, prepare: Prepare = async () => {}) {
-      const group = await create(count)
+    async encrypted(members: number | TestDevice[], prepare: Prepare = async () => {}) {
+      const group = await create(members)
       await prepare(group.groupId, group.devices)
-      await encryptPlainRows(group.key, E2EE_ROW_TABLES)
+      await encryptPlainRows(group.key)
       return group
-    },
-    /** fixture.group で作った平文のグループを、前の版のアプリが切り替えた後の形にする。devices は今のメンバーの全員 */
-    async switchOver(groupId: string, [by, ...others]: readonly TestDevice[]): Promise<GroupKey> {
-      const key = generateGroupKey(groupId, 1)
-      const { accessHash, self, others: wraps } = await distribution(key, by, others)
-      const done = await repository.withGroupLock(by.userId, groupId, { keySets: "all", group: "update" }, async (locked) => {
-        const { keyId: id, version } = key
-        const { selfWrapped, memberProof } = self
-        await locked.installKey({ id, groupId, version, previousWrapped: null, accessHash, createdBy: by.userId }, [
-          { userId: by.userId, sealed: null, selfWrapped, memberProof },
-          ...wraps.map((wrap) => ({ userId: wrap.userId, sealed: wrap.sealed, selfWrapped: null, memberProof: wrap.memberProof })),
-        ])
-        const now = new Date()
-        await locked.startEncryption(now)
-        await locked.completeMigration(now)
-      })
-      if (!done) throw new Error("メンバーでない端末では切り替えられません")
-      await encryptPlainRows(key, ["groups", ...E2EE_ROW_TABLES])
-      return key
     },
     /** 受け取った鍵を、本人の鍵で包んで置く（鍵を持つ人になる） */
     async openApp(by: TestDevice, key: GroupKey): Promise<void> {

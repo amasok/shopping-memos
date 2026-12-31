@@ -33,22 +33,13 @@ const forbidden = () => NextResponse.json({ error: "Forbidden" }, { status: 403 
 
 const id = z.string().min(1).max(100)
 
-const seedGroupSchema = z.object({
-  groupId: id,
-  groupName: z.string().min(1).max(100),
-  ownerUserId: id,
-})
-
-const addGroupMemberSchema = z.object({ groupId: id, userId: id })
-
 const seedItemsSchema = z.object({
   userId: id,
-  groupId: id.optional(),
   items: z
     .array(
       z.object({
         id,
-        // 個人の行は暗号化した値（`e1.`。#299）で渡すので、平文の上限より長い
+        // 暗号化した値（`e1.`。#299）で渡すので、平文の上限より長い
         name: z.string().min(1).max(1000),
         quantity: z.number().int().optional(),
         memo: z.string().max(8000).optional(),
@@ -95,11 +86,6 @@ async function filterE2EGroupIds(groupIds: string[]): Promise<string[]> {
     allE2E.set(o.groupId, (allE2E.get(o.groupId) ?? true) && isE2EEmail(o.email))
   }
   return groupIds.filter((id) => allE2E.get(id) === true)
-}
-
-/** オーナーが E2E 用ドメインのユーザーであるグループか */
-async function isE2EGroup(groupId: string): Promise<boolean> {
-  return (await filterE2EGroupIds([groupId])).length === 1
 }
 
 export async function POST(request: Request) {
@@ -265,52 +251,11 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: true })
       }
 
-      case "seed-group": {
-        const parsed = seedGroupSchema.safeParse(data)
-        if (!parsed.success) return badRequest()
-        const { groupId, groupName, ownerUserId } = parsed.data
-        if (!(await isE2EUserId(ownerUserId))) return forbidden()
-
-        await db.insert(groups).values({ id: groupId, name: groupName })
-
-        await db.insert(groupMembers).values({
-          id: crypto.randomUUID(),
-          groupId,
-          userId: ownerUserId,
-          role: "owner",
-        })
-
-        return NextResponse.json({ success: true, groupId })
-      }
-
-      case "add-group-member": {
-        const parsed = addGroupMemberSchema.safeParse(data)
-        if (!parsed.success) return badRequest()
-        const { groupId: memberGroupId, userId: memberUserId } = parsed.data
-        if (!(await isE2EUserId(memberUserId)) || !(await isE2EGroup(memberGroupId))) {
-          return forbidden()
-        }
-
-        await db.insert(groupMembers).values({
-          id: crypto.randomUUID(),
-          groupId: memberGroupId,
-          userId: memberUserId,
-          role: "member",
-        })
-
-        return NextResponse.json({ success: true })
-      }
-
       case "seed-items": {
         const parsed = seedItemsSchema.safeParse(data)
         if (!parsed.success) return badRequest()
-        const { userId: itemUserId, groupId: itemGroupId, items: itemList } = parsed.data
-        if (
-          !(await isE2EUserId(itemUserId)) ||
-          (itemGroupId !== undefined && !(await isE2EGroup(itemGroupId)))
-        ) {
-          return forbidden()
-        }
+        const { userId: itemUserId, items: itemList } = parsed.data
+        if (!(await isE2EUserId(itemUserId))) return forbidden()
 
         for (const item of itemList) {
           await db.insert(items).values({
@@ -319,7 +264,7 @@ export async function POST(request: Request) {
             quantity: item.quantity ?? 1,
             memo: item.memo ?? null,
             userId: itemUserId,
-            groupId: itemGroupId ?? null,
+            groupId: null,
           })
         }
 

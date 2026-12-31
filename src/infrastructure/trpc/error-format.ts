@@ -74,7 +74,6 @@ const E2EE_CODES: Record<E2eeErrorCode, Code> = {
   [E2EE_ERRORS.identityProofInvalid]: "FORBIDDEN",
   [E2EE_ERRORS.groupNotMember]: "FORBIDDEN",
   [E2EE_ERRORS.groupNotReady]: "PRECONDITION_FAILED",
-  [E2EE_ERRORS.groupAlreadyStarted]: "CONFLICT",
   [E2EE_ERRORS.groupNotStarted]: "PRECONDITION_FAILED",
   [E2EE_ERRORS.groupMembersChanged]: "CONFLICT",
   [E2EE_ERRORS.groupKeyOutdated]: "CONFLICT",
@@ -130,7 +129,7 @@ const CLIENT_ERRORS: readonly Rule[] = [
   rule(E2eeError, (error) => E2EE_CODES[error.code]),
   // 外部のエージェントのトークンの発行（#304）
   rule(McpTokenError, "PRECONDITION_FAILED"),
-  // 切り替え済みのグループへの平文の名前など（#300）
+  // グループへの平文の名前など（#300）
   rule(GroupNameRejectedError, "CONFLICT"),
   rule(GroupOwnerRemovalError, "BAD_REQUEST"),
   // 退会の申し込みの内容の誤り（#360）

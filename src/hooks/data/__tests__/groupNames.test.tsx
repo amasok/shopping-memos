@@ -20,14 +20,13 @@ const state = vi.hoisted(() => ({
   userDb: null as unknown,
   engine: null as unknown,
   isMergeCompleted: true,
-  lastSyncAt: null as Date | null,
 }))
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "user-1" }, isLoading: false }) }))
 vi.mock("@/contexts/GroupContext", () => ({ useGroup: () => ({ selectedGroupId: undefined }) }))
 vi.mock("@/contexts/DataMergeContext", () => ({ useDataMerge: () => ({ isMergeCompleted: state.isMergeCompleted }) }))
 vi.mock("@/contexts/SyncContext", () => ({
   useSync: () => ({
-    engine: state.engine, requestSync: () => {}, sync: async () => {}, lastSyncAt: state.lastSyncAt, groupKeys: state.groupKeys,
+    engine: state.engine, requestSync: () => {}, sync: async () => {}, lastSyncAt: new Date(), groupKeys: state.groupKeys,
     groupKeyring: state.groupKeyring,
   }),
 }))
@@ -70,7 +69,6 @@ const nameValue = () => groupValue(key, { table: "groups", column: "name", rowId
 const useOwnGroup = () => useGroup({ groupId: GROUP })
 
 beforeEach(async () => {
-  state.lastSyncAt = at
   db = new ShoppingMemosDB(`group-names-${crypto.randomUUID()}`)
   key = generateGroupKey(GROUP, 1)
   state.userDb = db
@@ -108,28 +106,6 @@ describe("グループの名前", () => {
     expect(seen.filter((text) => text.startsWith("e1."))).toEqual([])
   })
 
-  it("端末の写しを読み終えるか、最初の同期が済むまでは、コードを使えるグループと決めない", async () => {
-    state.serverGroups = [{ id: GROUP, name: "家族" }, { id: PLAIN, name: "友だち" }]
-    const check = (groupId: string) => {
-      const { result, unmount } = renderHook(() => useGroup({ groupId }))
-      const { isCheckingEncryption } = result.current
-      unmount()
-      return isCheckingEncryption
-    }
-    // 読み終える前
-    state.groupKeys = null
-    expect(check(GROUP)).toBe(true)
-    // 読み終えたが、一度も同期していない端末の知らないグループ
-    state.lastSyncAt = null
-    state.groupKeys = { ...(await viewOf(true)), isPlain: () => true, isKnown: (id: string) => id === PLAIN }
-    expect([check(GROUP), check(PLAIN)]).toEqual([true, false])
-    state.lastSyncAt = at
-    expect(check(GROUP)).toBe(false)
-    // 端末の DB を使わない間（merge の前）は、今までどおり
-    state.groupKeys = undefined
-    expect(check(GROUP)).toBe(false)
-  })
-
   it("鍵を持つか、鍵待ちか、どちらでもないかを返す", async () => {
     state.serverGroups = [{ id: GROUP, name: "家族" }, { id: PLAIN, name: "友だち" }]
     const statusOf = (groupId: string) => {
@@ -147,7 +123,7 @@ describe("グループの名前", () => {
     expect(statusOf(GROUP)).toBe("none")
   })
 
-  it("切り替えの始まったグループだけを、コードを使えない暗号化したグループとする", async () => {
+  it("名前が暗号文か、端末が鍵の状態を知っているグループだけを、暗号化したグループとする", async () => {
     const isEncrypted = async (groupId: string) => {
       const { result, unmount } = renderHook(() => useGroup({ groupId }))
       await waitFor(() => expect(result.current.isLoading).toBe(false))
@@ -155,10 +131,10 @@ describe("グループの名前", () => {
       unmount()
       return value
     }
-    // 端末がまだ切り替えを知らなくても、サーバーの名前が暗号文なら
+    // 端末がまだグループの状態を知らなくても、サーバーの名前が暗号文なら
     state.serverGroups = [{ id: GROUP, name: await nameValue() }, { id: PLAIN, name: "友だち" }]
     expect([await isEncrypted(GROUP), await isEncrypted(PLAIN)]).toEqual([true, false])
-    // 切り替えの途中で、名前がまだ平文でも
+    // サーバーが平文の名前を返しても
     state.groupKeys = await viewOf(true)
     state.serverGroups = [{ id: GROUP, name: "家族" }, { id: PLAIN, name: "友だち" }]
     expect([await isEncrypted(GROUP), await isEncrypted(PLAIN)]).toEqual([true, false])

@@ -152,7 +152,7 @@ describe.skipIf(!TEST_DB_URL)("groupInvites ルーター（実 DB）", () => {
       const input = { groupId, email: emailOf(outsider.userId) }
       await expect(caller(devices[1].userId).invite(input)).rejects.toMatchObject({ message: "E2EE_GROUP_NOT_OWNER" })
       await expect(caller(outsider.userId).invite(input)).rejects.toMatchObject({ message: "E2EE_GROUP_NOT_MEMBER" })
-      const plain = await fixture.group(devices[0].userId)
+      const plain = await fixture.plainGroup(devices[0].userId)
       await expect(caller(devices[0].userId).invite({ ...input, groupId: plain })).rejects.toMatchObject({
         message: "E2EE_GROUP_NOT_STARTED",
       })

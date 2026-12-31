@@ -4,8 +4,8 @@ import type { SyncPushOperation } from "@/shared/schemas/sync"
 import { createE2eeFixture, e1, e1g, type KeyState } from "@/test/e2eeDb"
 
 /**
- * グループの鍵の値（`e1.g`）が、個人の行と、切り替えの始まっていないグループの行に、どの経路・どの列からも
- * 入らないこと（#300 の 1.5）
+ * グループの鍵の値（`e1.g`）が、個人の行と、DB に直接入れた平文のグループの行に、どの経路・どの列からも
+ * 入らないこと（#300 の 1.5。#438）
  *
  * DB_TEST_URL があるときだけ流す（なければスキップ）。流し方: npm run test:db
  */
@@ -67,7 +67,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
   describe.each(STATES)("%s の利用者", (state) => {
     it.each(["個人", "グループ"])("sync.push は、%sのどの表の名前・メモ・購入場所にも e1.g を入れない", async (scope) => {
       const user = await fixture.user(state)
-      const groupId = scope === "グループ" ? await fixture.group(user) : undefined
+      const groupId = scope === "グループ" ? await fixture.plainGroup(user) : undefined
       const name = state === "migrated" && !groupId ? e1() : "牛乳"
       const own = await fixture.rows(user, groupId ?? null, name)
       const operations = [
@@ -91,7 +91,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
         }),
       ]
       for (const operation of operations) {
-        const [result] = (await pushService.push(user, [operation], 3)).results
+        const [result] = (await pushService.push(user, [operation], groupId ? 4 : 3)).results
         expect(result.status, `${operation.entity} ${operation.type} ${Object.keys(operation.patch!)}`).not.toBe(
           "applied"
         )
@@ -101,7 +101,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
 
     it.each(["個人", "グループ"])("sync.merge は、%sのリストがあっても、どの種類の値にも e1.g を入れない", async (scope) => {
       const user = await fixture.user(state)
-      const groupId = scope === "グループ" ? await fixture.group(user) : null
+      const groupId = scope === "グループ" ? await fixture.plainGroup(user) : null
       // 商品・タグ・リストは個人の行になり、リストの商品・履歴は、指しているリストのスコープで決まる
       const personalName = state === "migrated" ? e1() : "牛乳"
       const name = groupId ? "牛乳" : personalName
@@ -119,7 +119,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
         ],
         history: [{ id: id(), listId: own.list, location: G, purchasedAt: NOW }],
       }
-      const result = await mergeService.merge(user, data, undefined, 3)
+      const result = await mergeService.merge(user, data, undefined, groupId ? 4 : 3)
       expect(result.fatal).toBe(false)
       expect(result.mergedCounts).toEqual({ items: 0, tags: 0, lists: 0, listItems: 0, history: 0 })
       expect(result.failedCount).toBe(8)

@@ -561,7 +561,7 @@ export function createGroupKeyring(params: {
     getRequestCounts: (): ReadonlyMap<string, number> => requestCounts,
 
     /**
-     * 今のグループの鍵（生）を開いて work に渡し、終わったら 0 で埋める（鍵の入れ替え・切り替え・招待だけで使う。
+     * 今のグループの鍵（生）を開いて work に渡し、終わったら 0 で埋める（鍵の入れ替え・招待だけで使う。
      * work の外に持ち出さない）。今の鍵を持っていない・閉じているなら、work を呼ばずに null
      */
     async withCurrentKey<T>(groupId: string, work: (key: GroupKey, own: ValueKey) => Promise<T>): Promise<T | null> {

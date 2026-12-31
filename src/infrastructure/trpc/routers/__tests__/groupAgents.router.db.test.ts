@@ -156,9 +156,11 @@ describe.skipIf(!TEST_DB_URL)("外部のエージェントの設定と許可（�
 
     // Scenario: 暗号化の済んでいないグループではオンにできない
     it("平文のグループと、切り替えの途中のグループでは、オンにできず、何も変わらない", async () => {
-      const { devices: [a], groupId, key } = await encrypted.switching(1)
+      // どちらも今は作れないので、DB に直接作る
+      const { devices: [a], groupId, key } = await encrypted.encrypted(1)
+      await db.update(schema.groups).set({ migratedAt: null }).where(eq(schema.groups.id, groupId))
       await expect(agents(a).enable(await accessOf(key))).rejects.toMatchObject({ message: "E2EE_GROUP_NOT_MIGRATED" })
-      const plain = await fixture.group(a.userId)
+      const plain = await fixture.plainGroup(a.userId)
       await expect(agents(a).enable({ ...(await accessOf(key)), groupId: plain })).rejects.toThrow()
       for (const id of [groupId, plain]) {
         expect((await rowsOf(id)).group.agentsRequestedAt).toBeNull()

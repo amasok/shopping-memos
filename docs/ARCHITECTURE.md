@@ -488,7 +488,6 @@ export const groupMembers = pgTable('group_members', {
 }))
 
 // 招待の表（group_email_invites・group_qr_invites・group_join_requests。#300）は schema.ts を見る。
-// DB には、使わなくなった招待コードの列 3 つと表 2 つ（invite_links・invite_code_attempts）がまだある。#438 のリリース B で消す
 
 // === Catalog コンテキスト ===
 

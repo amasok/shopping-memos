@@ -44,7 +44,7 @@ export function decideGroupOutcome({
 export interface SuccessorCandidate {
   userId: string
   joinedAt: Date
-  /** 鍵を持つ人か（平文のグループでは全員 true） */
+  /** 鍵を持つ人か */
   holdsKey: boolean
 }
 

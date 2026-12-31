@@ -233,7 +233,7 @@ describe.skipIf(!TEST_DB_URL)("accountDeletion ルーター（実 DB）", () => 
       await db.update(schema.users).set({ name: "はなこ" }).where(drizzle.eq(schema.users.id, member))
       const preview = await caller(owner).preview()
       expect(preview.groups).toEqual([{
-        groupId: group, role: "owner", isEncrypted: false, isLastKeyHolder: false,
+        groupId: group, role: "owner", isEncrypted: true, isLastKeyHolder: false,
         members: [{ userId: member, name: "はなこ", holdsKey: true }],
       }])
       const text = JSON.stringify(preview)

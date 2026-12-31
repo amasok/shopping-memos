@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm"
+import { and, eq, isNotNull, isNull, lt, sql } from "drizzle-orm"
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
 import type * as schema from "@/infrastructure/db/drizzle/schema"
 import {
@@ -97,15 +97,6 @@ async function waitForKeylessWriters(tx: Tx, userId: string): Promise<void> {
 export async function lockOutWrites(tx: Tx, userId: string): Promise<KeySet | null> {
   await waitForKeylessWriters(tx, userId)
   return lockKeySet(tx, userId)
-}
-
-/** 移行済みの利用者を、移行の途中に戻す（平文の個人の行ができたとき。鍵の組の行をロックしてから呼ぶ） */
-export async function reopenMigration(tx: Tx, userIds: readonly string[]): Promise<void> {
-  if (userIds.length === 0) return
-  await tx
-    .update(e2eeKeySets)
-    .set({ migratedAt: null })
-    .where(and(inArray(e2eeKeySets.userId, [...userIds]), isNotNull(e2eeKeySets.migratedAt)))
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000

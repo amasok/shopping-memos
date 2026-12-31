@@ -17,11 +17,11 @@ import {
 export interface DeletionPreviewGroup {
   groupId: string
   role: string
-  /** 暗号化したグループか（切り替え中を含む） */
-  isEncrypted: boolean
+  /** いつも true。前の版（#438 のリリース A）の画面が、消えるものの説明を選ぶのに見る */
+  isEncrypted: true
   /** 本人が鍵を持つ最後の人で、残すとほかのメンバーが読めなくなりうる */
   isLastKeyHolder: boolean
-  /** 本人を除いた今のメンバー（鍵を持つ人、参加の古い人の順）。平文のグループでは holdsKey は全員 true */
+  /** 本人を除いた今のメンバー（鍵を持つ人、参加の古い人の順） */
   members: { userId: string; name: string; holdsKey: boolean }[]
 }
 
@@ -46,7 +46,6 @@ export interface GroupDepartureNotice {
 
 interface MemberGroup extends DepartingGroup {
   role: string
-  isEncrypted: boolean
   others: { userId: string; joinedAt: Date; holdsKey: boolean }[]
 }
 
@@ -71,10 +70,10 @@ export class DrizzleAccountDeletionRepository {
         ? await this.db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, memberIds))
         : []
     const names = new Map(rows.map(({ id, name }) => [id, name ?? ""]))
-    return memberGroups.map(({ groupId, role, isEncrypted, isLastKeyHolder, others }) => ({
+    return memberGroups.map(({ groupId, role, isLastKeyHolder, others }) => ({
       groupId,
       role,
-      isEncrypted,
+      isEncrypted: true,
       isLastKeyHolder: isLastKeyHolder && others.length > 0,
       members: [...others]
         .sort((a, b) => Number(b.holdsKey) - Number(a.holdsKey) || a.joinedAt.getTime() - b.joinedAt.getTime())
@@ -226,14 +225,13 @@ export class DrizzleAccountDeletionRepository {
     )
   }
 
-  /** 暗号化したグループのうち、鍵を持つ人が 1 人だけのものと、その人 */
+  /** 鍵を持つ人が 1 人だけのグループと、その人 */
   private async findLastKeyHolders(groupIds: readonly string[]): Promise<Map<string, string>> {
     if (groupIds.length === 0) return new Map()
     return this.snapshot(async (tx) => {
       const states = await tx.select(groupEncryptionColumns).from(groups).where(inArray(groups.id, [...groupIds]))
       const lastHolders = new Map<string, string>()
       for (const state of states) {
-        if (!state.encryptionStartedAt) continue
         const [holder, ...rest] = await findKeyHolders(tx, state)
         if (holder !== undefined && rest.length === 0) lastHolders.set(state.id, holder)
       }
@@ -262,20 +260,19 @@ export class DrizzleAccountDeletionRepository {
         )
       const result: MemberGroup[] = []
       for (const { role, state } of mine) {
-        const holders = state.encryptionStartedAt ? await findKeyHolders(tx, state) : null
+        const holders = await findKeyHolders(tx, state)
         const others = members
           .filter(({ groupId }) => groupId === state.id)
           .map((member) => ({
             userId: member.userId,
             joinedAt: member.joinedAt,
-            holdsKey: holders?.has(member.userId) ?? true,
+            holdsKey: holders.has(member.userId),
           }))
         result.push({
           groupId: state.id,
           role,
           isOwner: role === "owner",
-          isEncrypted: holders !== null,
-          isLastKeyHolder: holders?.size === 1 && holders.has(userId),
+          isLastKeyHolder: holders.size === 1 && holders.has(userId),
           otherMemberIds: others.map((member) => member.userId),
           others,
         })

@@ -1,4 +1,3 @@
-import type { E2eeTable } from "../encryptedColumns"
 import type { GroupEncryption } from "../groupEncryption"
 import type { KeySet } from "./KeySetRepository"
 
@@ -46,8 +45,6 @@ export interface MemberKeyState {
   publicKey: string | null
   /** 今の鍵の包みに付いた、公開鍵の証し */
   memberProof: string | null
-  /** 公開鍵を登録し、個人のデータの移行を終えた（切り替えを始める条件） */
-  ready: boolean
   /** 今の鍵の包みがある */
   hasWrap: boolean
   /** 鍵を持つ人（どれかの版の self と、今の鍵の包みがある） */
@@ -65,21 +62,6 @@ export interface MyGroupWraps {
   identity: Pick<StoredIdentity, "generation" | "publicKey" | "wrappedPrivateKey"> | null
   /** 本人の包みのあるグループ（消えたグループも含む） */
   groups: { groupId: string; chain: OwnChainKey[] }[]
-}
-
-/** 平文の値が残っているグループの行（グループの名前も含む）。values は平文の列だけ */
-export interface GroupPlaintextRow {
-  table: E2eeTable
-  id: string
-  updatedAt: string
-  values: Record<string, string>
-}
-
-export interface GroupReencryptedRow {
-  table: E2eeTable
-  id: string
-  baseUpdatedAt: string
-  values: Record<string, string | undefined>
 }
 
 /** 自分の鍵の組をロックした状態での、公開鍵の登録 */
@@ -105,16 +87,13 @@ export interface LockedGroup {
   wrappedMemberIds(keyId: string): Promise<string[]>
   /** 鍵と包みを入れて、今の鍵にする。入れ替えの印と、有効な QR の招待を消す。同じ ID の鍵があれば false */
   installKey(key: StoredGroupKey & { createdBy: string }, wraps: readonly GroupKeyWrap[]): Promise<boolean>
-  /** 切り替えを始め、メンバーに「暗号化したグループに入った」印を付ける */
+  /** 暗号化を始めた印を付け、メンバーに「暗号化したグループに入った」印を付ける */
   startEncryption(now: Date): Promise<void>
   /** 本人の包みの self を置く。包みの行がなければ false */
   saveSelfWrap(keyId: string, userId: string, selfWrapped: string): Promise<boolean>
   /** 本人の包みを、self だけの新しいものに置き換え、本人の申し込みを消す */
   replaceWrap(keyId: string, wrap: { userId: string; selfWrapped: string; memberProof: string }): Promise<void>
-  findPlaintextRows(limit: number): Promise<GroupPlaintextRow[]>
-  /** 読んだときのままで、今の値が平文の行だけに書き、書いた件数を返す */
-  reencryptRows(rows: readonly GroupReencryptedRow[]): Promise<number>
-  /** 切り替え済みにし、グループの行の操作の記録を消す */
+  /** 暗号化済みの印を付ける（行のない、作ったばかりのグループで呼ぶ） */
   completeMigration(now: Date): Promise<void>
 }
 

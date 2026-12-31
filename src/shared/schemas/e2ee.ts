@@ -208,10 +208,10 @@ export const e2eePendingRowsInputSchema = z
   })
   .strict()
 
-export const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
+const encryptedValue = z.string().max(E1_MAX_LENGTH).optional()
 
 /** 1 つのテーブルの行。values は暗号化する列だけ（ほかの列は strict で断る）で、1 つ以上 */
-export function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, columns: S) {
+function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T, columns: S) {
   return z
     .object({
       table: z.literal(table),
@@ -226,8 +226,7 @@ export function reencryptRow<T extends string, S extends z.ZodRawShape>(table: T
     .strict()
 }
 
-/** 個人とグループの両方にある表の行 */
-export const reencryptRowOptions = [
+const reencryptRowOptions = [
   reencryptRow("items", { name: encryptedValue, memo: encryptedValue }),
   reencryptRow("tags", { name: encryptedValue }),
   reencryptRow("shopping_lists", { name: encryptedValue, location: encryptedValue }),
@@ -257,7 +256,7 @@ export const e2eeCancelResetInputSchema = z
 
 /** 暗号化する列の値を断る理由（sync.push の rejected の reason） */
 export const E2EE_WRITE_REJECTIONS = {
-  /** 平文のグループの行に `e1.` の値、またはグループの行に個人の鍵の値 */
+  /** グループの行に個人の鍵の値 */
   notAllowedInGroup: "E2EE_NOT_ALLOWED_IN_GROUP",
   /** 今のグループの鍵でない `e1.g` の値、または鍵の入れ替えを待っているグループへの書き込み（#300） */
   groupKeyOutdated: "E2EE_GROUP_KEY_OUTDATED",
@@ -265,7 +264,7 @@ export const E2EE_WRITE_REJECTIONS = {
   noKeys: "E2EE_NO_KEYS",
   /** 今の世代でない `e1.` の値 */
   keyOutdated: "E2EE_KEY_OUTDATED",
-  /** 移行済みの利用者の個人の行か、切り替え済みのグループの行に平文 */
+  /** 移行済みの利用者の個人の行か、グループの行に平文 */
   plaintextRejected: "E2EE_PLAINTEXT_REJECTED",
 } as const
 
@@ -305,11 +304,9 @@ export const E2EE_ERRORS = {
   identityProofInvalid: "E2EE_IDENTITY_PROOF_INVALID",
   /** グループがないか、メンバーでない（どちらかは区別しない） */
   groupNotMember: "E2EE_GROUP_NOT_MEMBER",
-  /** 準備がまだのメンバーがいる */
+  /** 作る人の、個人のデータの移行が済んでいない */
   groupNotReady: "E2EE_GROUP_NOT_READY",
-  /** ほかの端末が先に切り替えを始めた */
-  groupAlreadyStarted: "E2EE_GROUP_ALREADY_STARTED",
-  /** 平文のグループ */
+  /** 暗号化の始まっていないグループ */
   groupNotStarted: "E2EE_GROUP_NOT_STARTED",
   /** 包みの相手か公開鍵が、今のメンバーと違う（読み直してやり直す） */
   groupMembersChanged: "E2EE_GROUP_MEMBERS_CHANGED",
@@ -341,7 +338,7 @@ export const E2EE_ERRORS = {
   groupDeleteLosesData: "E2EE_GROUP_DELETE_LOSES_DATA",
 
   // グループの商品を外部のエージェントに使わせる設定（#428。groupAgents ルーター）
-  /** 暗号化への切り替えが済んでいない */
+  /** 暗号化が済んでいない */
   groupNotMigrated: "E2EE_GROUP_NOT_MIGRATED",
   /** 設定がオフ */
   groupAgentsOff: "E2EE_GROUP_AGENTS_OFF",

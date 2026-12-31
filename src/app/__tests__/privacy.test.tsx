@@ -26,10 +26,11 @@ describe("プライバシーの説明", () => {
   it("グループのデータの暗号化と、招待先のアドレスの扱い（目的・暗号化・7 日の期限・送った記録）が書いてある（#300）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     const section = screen.getByTestId("privacy-encryption")
-    // スイッチを入れるまでは、準備がそろっても始まらない
-    expect(section).toHaveTextContent("グループのデータの暗号化は、メンバー全員の準備がそろったグループから、順に始めます")
-    expect(section).toHaveTextContent("始まると、メンバーだけが持つグループの鍵で暗号化します")
-    expect(section).toHaveTextContent("まだ暗号化していないグループのデータ")
+    expect(container).toHaveTextContent("最終更新日: 2026年12月31日")
+    expect(section).toHaveTextContent("グループのデータは、いつも、メンバーだけが持つグループの鍵で暗号化します")
+    // 平文のグループはもうないので、順に切り替えることと、それまでの保存のしかたは書かない（#438）
+    expect(section).not.toHaveTextContent(/準備がそろったグループ|暗号化されるまでは/)
+    expect(section).not.toHaveTextContent("まだ暗号化していないグループのデータ")
     expect(section).toHaveTextContent("鍵を持つメンバーがだれもいなくなると、運営にも戻せません")
     expect(container).toHaveTextContent("招待先のメールアドレスは、暗号化して保存し")
     expect(container).toHaveTextContent("招待は 7 日で期限が切れ、期限を過ぎたものは順に削除します")

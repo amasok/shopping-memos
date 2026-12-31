@@ -12,7 +12,6 @@ import { GroupEncryptionSetup } from "@/components/features/groups/GroupEncrypti
 import { GroupKeyHandover } from "@/components/features/groups/GroupKeyHandover"
 import { GROUP_KEY_WAITING_ID, GroupKeyWaiting } from "@/components/features/groups/GroupKeyWaiting"
 import { GroupLoginPrompt } from "@/components/features/groups/GroupLoginPrompt"
-import { GroupReadiness } from "@/components/features/groups/GroupReadiness"
 import { JoinRequests } from "@/components/features/groups/JoinRequests"
 import { ConnectionBanner } from "@/components/features/sync/ConnectionBanner"
 import { OnlineOnlyHint } from "@/components/features/sync/OnlineOnlyHint"
@@ -89,7 +88,6 @@ export default function GroupDetailPage() {
     syncNow,
     sealName,
     isEncrypted,
-    isCheckingEncryption,
     keyStatus,
   } = useGroup({ groupId })
 
@@ -101,7 +99,7 @@ export default function GroupDetailPage() {
     userId: member.userId,
     name: memberNameOf(member as GroupMember),
   }))
-  // 招待できるのは、暗号化したグループのオーナーだけ（#300）。残っている平文のグループには招待を出さない（#438）
+  // 招待できるのは、暗号化したグループのオーナーだけ（#300）。端末の写しが古くて平文と見えている間は、招待を出さない（#438）
   const canInvite = isEncrypted && isOwner
 
   // tRPC mutations
@@ -370,15 +368,7 @@ export default function GroupDetailPage() {
         <div className="space-y-6">
           <OnlineOnlyHint id={ONLINE_ONLY_HINT_ID} hint={onlineOnly.hint} />
           {user && <GroupDepartureNotice groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
-          {user && <GroupEncryptionSetup groupId={groupId} userId={user.id} disabled={offlineDisabled} />}
-          {user && !isEncrypted && !isCheckingEncryption && (
-            <GroupReadiness
-              groupId={groupId}
-              userId={user.id}
-              members={memberNames}
-              disabled={offlineDisabled}
-            />
-          )}
+          {user && <GroupEncryptionSetup userId={user.id} disabled={offlineDisabled} />}
           {user && isEncrypted && (
             <GroupKeyWaiting groupId={groupId} userId={user.id} disabled={offlineDisabled} onReceived={refetchGroup} />
           )}

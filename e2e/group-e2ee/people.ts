@@ -44,7 +44,7 @@ export async function storedNames(person: Person, groupId: string): Promise<stri
   ]
 }
 
-/** アプリを開く。個人のデータの暗号化が済むと、グループの切り替えの条件の 1 つを満たす */
+/** アプリを開いて、個人のデータの暗号化が済むのを待つ。グループを作る・グループに入るのに要る */
 export async function openApp({ page }: Person): Promise<void> {
   await page.goto("/")
   await waitForEncryption(page.request)
@@ -62,7 +62,7 @@ export async function prepare(page: Page): Promise<void> {
 }
 
 /** 「グループの暗号化の準備をする」が出ていれば済ませる */
-export async function prepareIfAsked(page: Page): Promise<void> {
+async function prepareIfAsked(page: Page): Promise<void> {
   const button = page.getByTestId("group-encryption-prepare")
   if (!(await button.waitFor({ timeout: 3_000 }).then(() => true, () => false))) return
   await prepare(page)

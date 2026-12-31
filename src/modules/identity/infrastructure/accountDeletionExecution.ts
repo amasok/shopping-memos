@@ -127,14 +127,12 @@ async function executeInTransaction(
 
   const holdersOf = new Map<string, Set<string>>()
   for (const plan of plans) {
-    const state = stateOf(states, plan.groupId)
-    if (state.encryptionStartedAt && plan.outcome !== "delete") {
-      holdersOf.set(plan.groupId, await findKeyHolders(tx, state))
-    }
+    holdersOf.set(plan.groupId, await findKeyHolders(tx, stateOf(states, plan.groupId)))
   }
+  const holdersIn = (groupId: string): ReadonlySet<string> => holdersOf.get(groupId) ?? new Set()
   const unwarned = plans.filter(({ groupId, outcome }) => {
-    const holders = holdersOf.get(groupId)
-    const isLastKeyHolder = holders?.size === 1 && holders.has(userId)
+    const holders = holdersIn(groupId)
+    const isLastKeyHolder = holders.size === 1 && holders.has(userId)
     return shouldPostpone({ groupId, outcome, isLastKeyHolder }, request.warnedGroupIds)
   })
   if (unwarned.length > 0) return postpone(tx, notices, userId, now, request.warnedGroupIds, unwarned)
@@ -148,7 +146,7 @@ async function executeInTransaction(
       await releaseAndDeleteGroup(tx, state, userId, { confirmDataLoss: true, recipients: "wrap-owners" })
     } else {
       if (plan.isMember) await noticeAgentsOnLeave(tx, notices, { groupId, leavingId: userId, actorId: userId }, now)
-      const newOwner = await leaveGroup(tx, userId, plan, state, holdersOf.get(groupId), now)
+      const newOwner = await leaveGroup(tx, userId, plan, state, holdersIn(groupId), now)
       if (outcome === "transfer") await notices.add([newOwner], { kind: "group_ownership_received", groupId }, now)
     }
   }
@@ -285,10 +283,10 @@ async function leaveGroup(
   userId: string,
   { groupId, outcome, isMember, choice, others }: GroupPlan,
   state: GroupEncryption,
-  holders: ReadonlySet<string> | undefined,
+  holders: ReadonlySet<string>,
   now: Date
 ): Promise<string> {
-  const candidates = others.map((member) => ({ ...member, holdsKey: holders?.has(member.userId) ?? true }))
+  const candidates = others.map((member) => ({ ...member, holdsKey: holders.has(member.userId) }))
   // オーナーのいない壊れたグループでは、参加が一番古い人に付け替える
   const owners = candidates.filter(({ role }) => role === "owner")
   const newOwner =
@@ -310,13 +308,9 @@ async function leaveGroup(
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, newOwner)))
   }
   if (!isMember) return newOwner
-  if (state.encryptionStartedAt) {
-    const memberIds = [userId, ...others.map((member) => member.userId)]
-    // 最後の人であることは、知らせて 7 日たっている（shouldPostpone）
-    await expelMember(tx, state, memberIds, userId, now, { allowLastKeyHolder: true })
-  } else {
-    await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
-  }
+  const memberIds = [userId, ...others.map((member) => member.userId)]
+  // 最後の人であることは、知らせて 7 日たっている（shouldPostpone）
+  await expelMember(tx, state, memberIds, userId, now, { allowLastKeyHolder: true })
   return newOwner
 }
 

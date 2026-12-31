@@ -16,14 +16,12 @@ import { E2eeError } from "../application/services/keySetGuards"
 import type { E2eeRowTable } from "../domain/encryptedColumns"
 import type { GroupEncryption } from "../domain/groupEncryption"
 import { clearInvitesAndRequests } from "./DrizzleGroupInviteRepository"
-import { reopenMigration } from "./DrizzleKeySetRepository"
 import { scanPlaintext } from "./encryptedRows"
 import { findKeyHolders } from "./groupEncryptionState"
-import { deleteGroupOperations, groupCondition } from "./groupRows"
-import { findPlaintextRows } from "./personalRows"
+import { groupCondition } from "./groupRows"
 
 /**
- * 切り替えの始まったグループの、メンバーが抜けたとき・グループを消したときの DB の処理（#300。design.md の D5・D7）。
+ * グループの、メンバーが抜けたとき・グループを消したときの DB の処理（#300。design.md の D5・D7）。
  * どれも「鍵の組（ID の順）→ グループの行（FOR UPDATE）」のロックの後に呼ぶ
  */
 
@@ -110,9 +108,6 @@ export async function releaseGroupRows(
   const ownerReads = holders.has(ownerId)
   if (!ownerReads && !confirmDataLoss) throw new E2eeError(E2EE_ERRORS.groupDeleteLosesData)
 
-  // 切り替え中は、平文の中身を持つ操作の記録が残っている。だれの操作でも、行がグループのものであるうちに消す
-  if (!group.migratedAt) await deleteGroupOperations(tx, group.id)
-
   // 読める人のいない行。行がグループのものであるうちに探す
   const unreadable: Record<E2eeRowTable, string[]> = { items: [], tags: [], shopping_lists: [], list_items: [] }
   if (!ownerReads) {
@@ -122,7 +117,6 @@ export async function releaseGroupRows(
   }
 
   const personal = { groupId: null, updatedAt: sql`now()` }
-  const recipients = new Set<string>()
   const keepers = [...(receivers === "wrap-owners" ? await findCurrentWrapOwners(tx, group) : holders)]
   const movesToOwner = (table: typeof items | typeof tags | typeof shoppingLists) =>
     or(isNull(table.userId), notInArray(table.userId, keepers))
@@ -153,7 +147,6 @@ export async function releaseGroupRows(
       userId: sql`coalesce((SELECT ${shoppingLists.userId} FROM ${shoppingLists} WHERE ${shoppingLists.id} = ${listItems.listId}), ${listItems.userId})`,
     })
     .where(or(eq(listItems.groupId, group.id), inArray(listItems.listId, lists.map((list) => list.id))))
-  for (const { userId } of [...lists, ...movedTags, ...movedItems]) if (userId) recipients.add(userId)
 
   if (!ownerReads) {
     const lost = (rows: readonly { id: string; userId: string | null }[], ids: readonly string[]) => {
@@ -183,12 +176,4 @@ export async function releaseGroupRows(
         )
       )
   }
-
-  if (group.migratedAt) return
-  // 切り替え中に消したときだけ平文が残る。受け取った人の端末が、もう一度移行を流せるようにする
-  const withPlaintext: string[] = []
-  for (const userId of [...recipients].sort()) {
-    if ((await findPlaintextRows(tx, userId, 1)).length > 0) withPlaintext.push(userId)
-  }
-  await reopenMigration(tx, withPlaintext)
 }

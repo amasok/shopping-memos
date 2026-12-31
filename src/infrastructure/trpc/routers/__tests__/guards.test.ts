@@ -36,8 +36,6 @@ const GUARDS: Record<string, Guards> = {
   "identity.updateGroup": ["login", null, null],
   "identity.deleteGroup": ["login", null, null],
   "identity.getGroupMembers": ["login", null, null],
-  // いつも断るだけで何も調べないので、回数を数えない（#438）
-  "identity.joinByInviteCode": ["login", null, null],
   "identity.removeMember": ["login", null, null],
 
   "catalog.getTags": ["login", null, null],
@@ -63,10 +61,6 @@ const GUARDS: Record<string, Guards> = {
   "groupKeys.registerIdentity": ["login", "optional", "e2eeGroupKeys/user"],
   "groupKeys.getState": ["login", "optional", null],
   "groupKeys.listMyWraps": ["login", "optional", null],
-  "groupKeys.start": ["login", "optional", "e2eeGroupKeys/user"],
-  "groupKeys.pendingRows": ["login", "optional", "e2eeMigration/user"],
-  "groupKeys.reencrypt": ["login", "optional", "e2eeMigration/user"],
-  "groupKeys.complete": ["login", "optional", "e2eeMigration/user"],
   "groupKeys.rotate": ["login", "optional", "e2eeGroupKeys/user"],
   "groupKeys.saveSelfWrap": ["login", "optional", "e2eeGroupKeys/user"],
   "groupKeys.rewrapAfterReset": ["login", "optional", "e2eeGroupKeys/user"],

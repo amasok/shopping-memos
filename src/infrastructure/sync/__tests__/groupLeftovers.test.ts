@@ -1,26 +1,26 @@
 // @vitest-environment node
 import "fake-indexeddb/auto"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { updateItem } from "@/infrastructure/local/catalogRepository"
 import { ShoppingMemosDB } from "@/lib/db"
 import { generateGroupKey } from "@/modules/e2ee/domain/crypto"
 import type { E2eeTable } from "@/modules/e2ee/domain/encryptedColumns"
+import { groupValue } from "@/test/groupKeyDevice"
 import { openRow } from "@/test/openRow"
 import type { SyncEngine } from "../SyncEngine"
 import { createGroupDevice, TIME } from "./groupDevice"
 
 /**
  * 切り替えの前から開いていない端末に残った、グループの平文の行と変更（#438 の design.md の D4「消さないもの」）。
- * 切り替えを始める・終える処理を消した後も要るので、それには頼らずに確かめる。
+ * 切り替えを始める・終える処理は消したが、切り替えの済んだグループの端末にはまだ残っていることがある。
  * 未送信の変更は groupQueue.test.ts、版 1 の鍵の受け取りは groupKeyring.test.ts
  */
 const GROUP = "22222222-2222-4222-8222-222222222222"
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const [ITEM, TAG, LIST, LIST_ITEM] = [1, 2, 3, 4].map(uuid)
 
-/** 何も始めず、何も終えない */
-const idle = async () => {}
-const groupWork = { rotate: idle, startGroups: idle, finishGroups: idle }
+/** 鍵の入れ替えはしない */
+const groupWork = { rotate: async () => {} }
 
 let db: ShoppingMemosDB
 let engine: SyncEngine
@@ -52,6 +52,7 @@ beforeEach(() => {
   db = new ShoppingMemosDB(`group-leftovers-${crypto.randomUUID()}`)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await engine.stop()
   await db.delete()
 })
@@ -86,5 +87,23 @@ describe("切り替えの前から開いていない端末", () => {
     const queue = await db.syncQueue.toArray()
     expect(queue).toMatchObject([{ id: before.id, status: "failed", lastError: "conflict" }])
     expect(await openRow(key, "items", ITEM, queue[0].patch!.name as string)).toBe("有精卵")
+  })
+
+  it("グループの名前の写しが平文のままで、一覧の取得に 1 回失敗しても、その同期の中で取り直す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const group = { id: GROUP, createdAt: TIME, updatedAt: TIME, memberCount: 1 }
+    const getGroups = vi.fn(async () => [{ ...group, name: "家族" }])
+    const device = await createGroupDevice(db, { groupWork, getGroups })
+    engine = device.engine
+    device.server.addPlain(GROUP)
+    await device.receive()
+    expect((await db.groups.get(GROUP))?.name).toBe("家族")
+
+    const key = generateGroupKey(GROUP, 1)
+    const name = await groupValue(key, { table: "groups", column: "name", rowId: GROUP }, "家族")
+    await device.server.putKey(key, "sealed")
+    getGroups.mockRejectedValueOnce(new Error("network")).mockResolvedValue([{ ...group, name }])
+    await device.receive()
+    expect((await db.groups.get(GROUP))?.name).toBe(name)
   })
 })

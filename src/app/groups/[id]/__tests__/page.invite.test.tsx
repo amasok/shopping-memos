@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /** グループの詳細で、暗号化したグループはメールと QR コードで招待し、平文のグループには招待を出さない（#300 の 2.6・#438） */
 const h = vi.hoisted(() => ({
-  userId: "owner-1", isEncrypted: true, isChecking: false, keyStatus: "held" as "none" | "held" | "waiting", deleteGroup: vi.fn(),
+  userId: "owner-1", isEncrypted: true, keyStatus: "held" as "none" | "held" | "waiting", deleteGroup: vi.fn(),
   removeMember: vi.fn(), isAlone: false, isOffline: false,
 }))
 // 前の版のサーバーや端末に残っている、招待のコードの値も入れておく（画面に出さない）
@@ -26,9 +26,6 @@ vi.mock("@/components/features/groups/JoinRequests", () => ({ JoinRequests: () =
 vi.mock("@/components/features/groups/GroupAgents", () => ({
   GroupAgents: ({ members }: { members: { name: string }[] }) => <p>エージェントの設定 {members.map((m) => m.name).join()}</p>,
   GroupAgentsLeaveNotice: () => <p>商品が残る知らせ</p>,
-}))
-vi.mock("@/components/features/groups/GroupReadiness", () => ({
-  GroupReadiness: ({ members }: { members: { name: string }[] }) => <p>準備の表示 {members.map((m) => m.name).join()}</p>,
 }))
 vi.mock("@/components/features/groups/GroupKeyWaiting", () => ({
   GROUP_KEY_WAITING_ID: "waiting-heading",
@@ -54,7 +51,7 @@ vi.mock("@/hooks/data", () => ({
       { id: "m2", groupId: "g1", userId: "member-1", role: "member", userName: "メンバー" },
     ].slice(0, h.isAlone ? 1 : 2),
     isLoading: false, refetch: vi.fn(), syncGroups: vi.fn(), syncNow: vi.fn(), sealName: vi.fn(),
-    isEncrypted: h.isEncrypted, isCheckingEncryption: h.isChecking, keyStatus: h.keyStatus,
+    isEncrypted: h.isEncrypted, keyStatus: h.keyStatus,
   }),
 }))
 vi.mock("@/infrastructure/trpc/client", () => {
@@ -80,7 +77,6 @@ beforeEach(() => {
   h.removeMember.mockReset()
   h.userId = "owner-1"
   h.isEncrypted = true
-  h.isChecking = false
   h.keyStatus = "held"
   h.deleteGroup.mockReset()
 })
@@ -162,7 +158,7 @@ describe("グループの招待の画面", () => {
     expect(screen.getByRole("button", { name: "暗号化したグループの招待" })).toBeDisabled()
   })
 
-  it("平文のグループには招待を出さず、切り替えのための準備の表示は出す（#438）", () => {
+  it("暗号化したグループと分かるまでは、招待も、コードも出さない（#438）", () => {
     h.isEncrypted = false
     render(<GroupDetailPage />)
     expect(document.body).not.toHaveTextContent("ABCDEFGH")
@@ -170,20 +166,8 @@ describe("グループの招待の画面", () => {
     expect(screen.queryByTestId("group-invite-button")).toBeNull()
     fireEvent.click(screen.getByTestId("group-menu-button"))
     expect(screen.queryByTestId("group-menu-invite")).toBeNull()
-    expect(screen.getByText("準備の表示 オーナー,メンバー")).toBeInTheDocument()
     expect(screen.queryByText("鍵待ちの表示")).toBeNull()
     expect(screen.queryByText("承認待ち")).toBeNull()
-  })
-
-  it("どちらのグループか分かるまでは、使えないコードも、招待も、準備の表示も出さない", () => {
-    h.isEncrypted = false
-    h.isChecking = true
-    render(<GroupDetailPage />)
-    expect(screen.queryByText("ABCDEFGH")).toBeNull()
-    expect(screen.queryByTestId("group-invite-button")).toBeNull()
-    expect(screen.queryByText(/準備の表示/)).toBeNull()
-    fireEvent.click(screen.getByTestId("group-menu-button"))
-    expect(screen.queryByTestId("group-menu-invite")).toBeNull()
   })
 })
 

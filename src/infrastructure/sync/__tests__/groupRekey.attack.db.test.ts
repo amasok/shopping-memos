@@ -4,7 +4,6 @@ import { and, eq } from "drizzle-orm"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { createItem, updateItem } from "@/infrastructure/local/catalogRepository"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
-import { MAX_FINISH_ROUNDS } from "@/infrastructure/sync/groupMigration"
 import { approveRequest, requestRekey, withConfirmationNumbers } from "@/modules/e2ee/application/client/groupInvites"
 import { createE2eeFixture } from "@/test/e2eeDb"
 import { createEncryptedGroups } from "@/test/encryptedGroupDb"
@@ -26,7 +25,7 @@ vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 
 const UNREADABLE = "（読めない値）"
 
-describe.skipIf(!TEST_DB_URL)("鍵の渡し直しと切り替えの続き（実 DB）", () => {
+describe.skipIf(!TEST_DB_URL)("鍵の渡し直し（実 DB）", () => {
   let db: typeof import("@/infrastructure/db/drizzle/client").db
   let schema: typeof import("@/infrastructure/db/drizzle/schema")
   let routers: typeof import("@/infrastructure/trpc/routers").appRouter
@@ -190,32 +189,4 @@ describe.skipIf(!TEST_DB_URL)("鍵の渡し直しと切り替えの続き（実 
     await owner.engine.sync()
     expect(await owner.names(groupId)).toEqual(["有精卵"])
   })
-
-  it("暗号化し直しが 1 回の同期の上限に当たっても、行は残り、次の同期で切り替えを終える", async () => {
-    const device = await groups.device()
-    const groupId = await fixture.group(device.userId)
-    const names = Array.from({ length: MAX_FINISH_ROUNDS + 5 }, (_, i) => `商品${i}`)
-    await db.insert(schema.items).values(names.map((name) => ({ id: crypto.randomUUID(), name, userId: device.userId, groupId })))
-    const caller = routers.createCaller({ userId: device.userId })
-    // 1 回に 1 行だけ返す。呼び出しの回数の制限は、ここで確かめる対象ではないので戻す
-    const reencrypt = vi.fn((input: Parameters<typeof caller.groupKeys.reencrypt>[0]) => {
-      resetRateLimiters()
-      return caller.groupKeys.reencrypt(input)
-    })
-    const app = await apps.open(device, {
-      api: { pendingRows: (input) => caller.groupKeys.pendingRows({ ...input, limit: 1 }), reencrypt },
-    })
-    const groupRow = async () => (await db.select().from(schema.groups).where(eq(schema.groups.id, groupId)))[0]
-    expect(reencrypt).toHaveBeenCalledTimes(MAX_FINISH_ROUNDS)
-    expect((await groupRow()).migratedAt).toBeNull()
-    expect((await app.names(groupId)).sort()).toEqual([...names].sort())
-
-    resetRateLimiters()
-    await app.engine.sync()
-    expect((await groupRow()).migratedAt).not.toBeNull()
-    expect((await app.names(groupId)).sort()).toEqual([...names].sort())
-    const rows = await db.select().from(schema.items).where(eq(schema.items.groupId, groupId))
-    expect(rows).toHaveLength(names.length)
-    expect(rows.every(({ name }) => name.startsWith("e1.g"))).toBe(true)
-  }, 120_000)
 })

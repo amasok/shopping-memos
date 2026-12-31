@@ -79,13 +79,7 @@ export function useE2eeApi(userId: string | null) {
           client.groupKeys.saveSelfWrap.mutate({ ...input, expectedUserId }),
         rewrapAfterReset: (input: GroupInputs["rewrapAfterReset"]) =>
           client.groupKeys.rewrapAfterReset.mutate({ ...input, expectedUserId }),
-        start: (input: GroupInputs["start"]) => client.groupKeys.start.mutate({ ...input, expectedUserId }),
         rotate: (input: GroupInputs["rotate"]) => client.groupKeys.rotate.mutate({ ...input, expectedUserId }),
-        pendingRows: (input: GroupInputs["pendingRows"]) =>
-          client.groupKeys.pendingRows.mutate({ ...input, expectedUserId }),
-        reencrypt: (input: GroupInputs["reencrypt"]) =>
-          client.groupKeys.reencrypt.mutate({ ...input, expectedUserId }),
-        complete: (input: GroupInputs["complete"]) => client.groupKeys.complete.mutate({ ...input, expectedUserId }),
         listReceivedInvites: () => client.groupInvites.listReceived.query({ expectedUserId }),
       },
       /** グループの招待と参加（#300）。入力に鍵を持つことの証しが入るので、ここも useMutation を使わない */

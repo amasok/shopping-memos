@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/infrastructure/auth/server", () => ({ getAuth: vi.fn() }))
 vi.mock("@/modules/e2ee/infrastructure/DrizzleKeySetRepository", () => ({ lockKeySetForWrite: async () => null }))
-vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/plainGroups")).plainGroups)
+vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => (await import("./helpers/encryptedGroups")).encryptedGroups)
 vi.mock("@/infrastructure/db/drizzle/client", () => ({
   db: { transaction: (cb: never) => state.fake.db.transaction(cb) },
 }))

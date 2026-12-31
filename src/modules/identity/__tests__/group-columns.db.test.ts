@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createE2eeFixture } from "@/test/e2eeDb"
+import { createE2eeFixture, groupE1 } from "@/test/e2eeDb"
 
 /**
  * グループの読み書きが返す列（#300 の 1.3）を実 DB で確かめる
@@ -31,12 +31,13 @@ describe.skipIf(!TEST_DB_URL)("グループの列（実 DB）", () => {
     await fixture?.cleanup()
   })
 
-  it("暗号化の状態の列と、使わなくなった招待の列は、画面への応答に混ざらない", async () => {
+  it("暗号化の状態の列は、画面への応答に混ざらない", async () => {
     const user = await fixture.user()
     const id = await fixture.group(user)
     const created = await repository.createEncrypted({ id: crypto.randomUUID(), name: "友だち", ownerId: user }, async () => {})
-    const updated = await repository.update({ id, name: "家族 2" })
-    await repository.delete(created!.id)
+    fixture.trackGroup(created!.id)
+    const updated = await repository.update({ id, name: groupE1(id) })
+    await repository.delete(created!.id, { confirmDataLoss: true })
     for (const group of [created, updated]) expect(Object.keys(group!).sort()).toEqual(COLUMNS)
     const [listed] = await repository.findByUserId(user)
     expect(Object.keys(listed).sort()).toEqual([...COLUMNS, "memberCount"].sort())

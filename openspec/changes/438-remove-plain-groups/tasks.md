@@ -27,11 +27,11 @@
 
 始める条件は design.md の D5。触るファイル: `GroupMigrationService.ts`・`GroupKeyService.ts`・`DrizzleGroupKeyRepository.ts`・`groupRows.ts`・`encryptedGroup.ts`、`groupMigration.ts`・`SyncEngine.ts`・`SyncContext.tsx`・`useE2eeApi.ts`、`DrizzleGroupRepository.ts`・`accountDeletionExecution.ts`・`DrizzleAccountDeletionRepository.ts`、`e2eeRules.ts`・`SyncPushService.ts`・`DataMergeService.ts`、`routers/groupKeys.ts`・`identity.ts`、`src/shared/schemas/groupKeys.ts`、`GroupReadiness.tsx`・`GroupEncryptionSetup.tsx`、`accountDeletionPolicy.ts`（説明）、`privacy/page.tsx`、`route.e2e.ts`・`db-helpers.ts`、`src/test/`、`migrations/`
 
-- [ ] 3.1 本番のリリース A で、グループの作成・メールと QR の招待・参加ができることを確かめ、Issue に控える。そのうえで、本番と develop の `status` で、`plain` と `switching` がどちらも 0 なのを確かめる。0 でなければ始めない
+- [x] 3.1 本番のリリース A で、グループの作成と削除ができることを確かめ、Issue に控える（招待と参加は、同じコミットの Preview で確かめた分で足りるとした。2026-12-31 に作者が了承）。そのうえで、本番と develop の `status` で、`plain` と `switching` がどちらも 0 なのを確かめる。0 でなければ始めない
 - [x] 3.2 先に、消さないものを守るテストがあるのを確かめ、なければ足す（「切り替えの前に積んだ平文の変更は失われない」、平文として同期した記録のある端末が、版 1 の鍵を受け取れること）。`src/test/encryptedGroupDb.ts` を `createEncrypted` で組み立てる形に替える
-- [ ] 3.3 受け付けの規則を、いつも断る側にする（「グループに平文は書けない」「古いアプリは更新に進む」、e2ee「グループの行に個人の鍵の値は書けない」）。DB に直接入れた平文のグループにも、平文を書けず、移行がまだの人が送っても `sync_operations` に中身が残らないことを確かめる
-- [ ] 3.4 切り替えの処理と、平文・切り替え中の分岐を消す（「グループを消しても作った人は読める」「鍵が届いてから一度も開いていない人の行はオーナーに移る」、account-deletion「選んだ人が抜けていたら別の人に引き継ぐ」、notifications「グループの名前とメンバーの名前が行に入らない」）。`joinByInviteCode` を消す。切り替えの E2E と、使わなくなった E2E 用の入り口（`seed-group`・`add-group-member`）を消す
-- [ ] 3.5 `drizzle-kit generate --custom` で、表 2 つと列 3 つを消す migration を書く（design.md の D3）。当てた DB で、作成・名前の変更・退会・同期が通ることを確かめる。当てた DB で A のコードが動くことも、手元で確かめて PR に書く
-- [ ] 3.6 プライバシーポリシーの「8. データの暗号化」から、順に切り替えることと、暗号化されるまでの説明を消す。`rollback.md` の 1.7（B の行）、`encryption-keys.md` の平文のグループの説明（11 と 12）、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` の表の説明。archive のときに、`group-e2ee` の Purpose の「今あるグループの切り替え」も直す
+- [x] 3.3 受け付けの規則を、いつも断る側にする（「グループに平文は書けない」「古いアプリは更新に進む」、e2ee「グループの行に個人の鍵の値は書けない」）。DB に直接入れた平文のグループにも、平文を書けず、移行がまだの人が送っても `sync_operations` に中身が残らないことを確かめる
+- [x] 3.4 切り替えの処理と、平文・切り替え中の分岐を消す（「グループを消しても作った人は読める」「鍵が届いてから一度も開いていない人の行はオーナーに移る」、account-deletion「選んだ人が抜けていたら別の人に引き継ぐ」、notifications「グループの名前とメンバーの名前が行に入らない」）。`joinByInviteCode` を消す。切り替えの E2E と、使わなくなった E2E 用の入り口（`seed-group`・`add-group-member`）を消す
+- [ ] 3.5 `drizzle-kit generate --custom` で、表 2 つと列 3 つを消す migration を書く（design.md の D3）。当てた DB で、作成・名前の変更・退会・同期が通ることを確かめる。当てた DB で A のコードが動くことも、A のコードにこの migration だけを足した確認用のブランチを CI で流して確かめ、PR に書く（手元の Docker は使わない）
+- [x] 3.6 プライバシーポリシーの「8. データの暗号化」から、順に切り替えることと、暗号化されるまでの説明を消す。`rollback.md` の 1.7（B の行）、`encryption-keys.md` の平文のグループの説明（11 と 12）、`docs/ARCHITECTURE.md`・`docs/design-doc.md`・`AGENTS.md` の表の説明。archive のときに、`group-e2ee` の Purpose の「今あるグループの切り替え」も直す
 - [ ] 3.7 lint・build・関係するテストと、関係する spec の `test:e2e:local`。レビューは 2.7 と同じ観点
 - [ ] 3.8 出す直前に main に入れる → Preview で確かめる → 本番の `status` をもう一度見る（0 と 0）→ `MIN_CLIENT_RELEASE` を A の `buildTime` にする（ユーザーの確認）→ リリース（ユーザーの確認の後にタグ。承認の前に、本番で動いているのが A 以降なのを確かめる）→ `status` と作成・参加を確かめる → 落ち着いたら Vercel の `E2EE_GROUP_ENCRYPTION` を消す

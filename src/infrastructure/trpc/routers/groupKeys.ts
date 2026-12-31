@@ -1,20 +1,15 @@
 import { db } from "@/infrastructure/db/drizzle/client"
 import { policies } from "@/infrastructure/rate-limit/policies"
 import { GroupKeyService } from "@/modules/e2ee/application/services/GroupKeyService"
-import { GroupMigrationService } from "@/modules/e2ee/application/services/GroupMigrationService"
 import { IdentityKeyService } from "@/modules/e2ee/application/services/IdentityKeyService"
 import { DrizzleGroupKeyRepository } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
 import {
-  completeGroupEncryptionInputSchema,
   groupKeysExpectedUserInputSchema,
   groupKeysGetStateInputSchema,
-  groupPendingRowsInputSchema,
-  groupReencryptInputSchema,
   registerIdentityInputSchema,
   rewrapAfterResetInputSchema,
   rotateGroupKeyInputSchema,
   saveSelfWrapInputSchema,
-  startGroupEncryptionInputSchema,
 } from "@/shared/schemas/groupKeys"
 import { rateLimit } from "../middleware/rateLimit"
 import { protectedProcedure, router } from "../server"
@@ -22,15 +17,13 @@ import { protectedProcedure, router } from "../server"
 const repository = new DrizzleGroupKeyRepository(db)
 const identityKeyService = new IdentityKeyService({ repository })
 const groupKeyService = new GroupKeyService({ repository })
-const groupMigrationService = new GroupMigrationService({ repository })
 
 const keyProcedure = protectedProcedure.use(rateLimit(policies.e2eeGroupKeys, "user"))
-const migrationProcedure = protectedProcedure.use(rateLimit(policies.e2eeMigration, "user"))
 
 /**
  * グループの鍵のルーター（#300）。利用者は ctx で決め、グループのメンバーかどうかは、サービスがロックの中で確かめる。
- * 入力の authKey・identityProof・accessValue は鍵を持つことの証しなので、ログ・エラーに出さない。
- * query は入力が URL に載るので、証しを受け取る手続きは、読むだけの pendingRows も mutation にする
+ * 入力の authKey・accessValue は鍵を持つことの証しなので、ログ・エラーに出さない。
+ * query は入力が URL に載るので、証しを受け取る手続きは mutation にする
  */
 export const groupKeysRouter = router({
   /** 公開鍵の組の登録（authKey が要る） */
@@ -46,26 +39,6 @@ export const groupKeysRouter = router({
   /** 自分の公開鍵の組と、自分の包み。消えたグループの分も返す */
   listMyWraps: protectedProcedure.input(groupKeysExpectedUserInputSchema).query(({ ctx }) => {
     return identityKeyService.listMyWraps(ctx.userId)
-  }),
-
-  /** 平文のグループの切り替えを始める */
-  start: keyProcedure.input(startGroupEncryptionInputSchema).mutation(({ input, ctx }) => {
-    return groupKeyService.start(ctx.userId, input)
-  }),
-
-  /** まだ平文の、グループの行と名前 */
-  pendingRows: migrationProcedure.input(groupPendingRowsInputSchema).mutation(({ input, ctx }) => {
-    return groupMigrationService.pendingRows(ctx.userId, input, input.limit)
-  }),
-
-  /** 端末が暗号化した値で、平文の行を書き換える。書けない行は飛ばして件数で返す */
-  reencrypt: migrationProcedure.input(groupReencryptInputSchema).mutation(({ input, ctx }) => {
-    return groupMigrationService.reencrypt(ctx.userId, input, input.rows)
-  }),
-
-  /** 平文の行が 0 件なら切り替え済みにする。残っていれば E2EE_MIGRATION_INCOMPLETE */
-  complete: migrationProcedure.input(completeGroupEncryptionInputSchema).mutation(({ input, ctx }) => {
-    return groupMigrationService.complete(ctx.userId, input)
   }),
 
   /** 鍵の入れ替え */

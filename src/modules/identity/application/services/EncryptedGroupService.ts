@@ -6,7 +6,7 @@ import type { NewGroupEncryption } from "@/shared/schemas/group"
 import type { Group } from "../../domain/entities/Group"
 import type { GroupRepository } from "../../domain/repositories/GroupRepository"
 
-/** 最初から切り替え済みのグループを作る（#300。design-migration.md の「新しいグループ」） */
+/** 最初から暗号化したグループを作る（#300。design-migration.md の「新しいグループ」） */
 export class EncryptedGroupService {
   constructor(
     private readonly deps: { repository: Pick<GroupRepository, "createEncrypted"> }
@@ -19,7 +19,7 @@ export class EncryptedGroupService {
     const group = await this.deps.repository.createEncrypted(input, async (locked, created) => {
       const identity = requireIdentityProof((await locked.identities([userId])).get(userId), identityProof)
       if (!created) {
-        // 応答を受け取れなかった端末の送り直し。前からあるグループは、ここからは切り替えない（groupKeys.start で行う）
+        // 応答を受け取れなかった端末の送り直し。前からあるグループには、鍵を入れない
         if (await isInstalled(locked, keyId, 1, accessHash)) return
         throw new E2eeError(E2EE_ERRORS.groupKeyExists)
       }

@@ -7,7 +7,7 @@ import type { DbTransaction } from "@/infrastructure/db/ownership"
 import { E2EE_COLUMNS, type E2eeTable } from "../domain/encryptedColumns"
 
 /**
- * 端末が暗号化する列の、平文の行の読み出しと書き換え（個人の行は personalRows、グループの行は groupRows）。
+ * 端末が暗号化する列の、平文の行の読み出しと書き換え（書き換えは個人の行だけ。personalRows）。
  * 値は `s1.` を解かないと分からないので、平文かどうかは、読んでからアプリで判定する
  */
 

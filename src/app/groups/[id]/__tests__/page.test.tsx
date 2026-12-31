@@ -35,7 +35,6 @@ vi.mock("@/components/features/groups/GroupDepartureNotice", () => ({
     <p>{`退会の知らせ ${groupId} ${userId} ${disabled ? "尋ねない" : "尋ねる"}`}</p>
   ),
 }))
-vi.mock("@/components/features/groups/GroupReadiness", () => ({ GroupReadiness: () => null }))
 vi.mock("@/components/features/sync/ConnectionBanner", () => ({ ConnectionBanner: () => null }))
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "g1" }),

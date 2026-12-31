@@ -22,7 +22,6 @@ async function setup() {
     state: "encrypted",
     currentKeyId: key.keyId,
     rotationNeeded: true,
-    startAllowed: true,
     members,
   }
   const local = { hasKey: true }
@@ -47,7 +46,6 @@ async function setup() {
     userId,
     publicKey,
     memberProof: await proof,
-    ready: true,
     hasWrap: true,
   })
   return { own, other, key, members, server, local, api, keyring, rotate, member, handed }
