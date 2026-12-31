@@ -6,58 +6,6 @@
 
 ## Requirements
 
-### Requirement: 回数の制限の対象と上限
-
-サーバーは次の呼び出しの回数を、決めた単位と窓（固定の時間の区切り）ごとに数え、上限を超えた呼び出しを断る SHALL。
-
-| 対象 | 単位 | 上限 | 数える場所 |
-|------|------|------|-----------|
-| `GET /api/ogp` | 送信元 IP | 60 回 / 1 分 | いつもメモリ（インスタンスごと。今と同じ） |
-| `identity.joinByInviteCode` | 送信元 IP | 30 回 / 1 時間 | 下の「回数を数える場所」 |
-| `sync.merge` | ユーザー | 20 回 / 1 時間 | 同上 |
-| `sync.push` | ユーザー | 60 回 / 1 分 | 同上 |
-
-tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあるときは、呼び出しごとに 1 回と数える。
-
-#### Scenario: OGP の取得は同じ IP から 1 分に 60 回まで通し、61 回目を 429 で断る
-- **WHEN** 同じ送信元 IP から 1 分の窓の中で `GET /api/ogp` を 61 回呼ぶ
-- **THEN** 60 回目までは今どおりに処理される
-- **AND** 61 回目は外のサイトに接続せず、ステータス 429、本文 `{"error":"Too many requests"}`、`Retry-After` に窓が明けるまでの秒数（1 以上の整数）を返す
-
-#### Scenario: OGP の制限は IP ごとに別に数える
-- **WHEN** IP A が上限に達したあとで、IP B が `GET /api/ogp` を呼ぶ
-- **THEN** IP B の呼び出しは処理される
-
-#### Scenario: 招待コードでの参加は同じ IP から 1 時間に 30 回を超えると断る
-- **WHEN** 同じ送信元 IP から、別々のユーザーで 1 時間の窓の中に `identity.joinByInviteCode` を 31 回呼ぶ
-- **THEN** 31 回目は招待コードを調べずに `TOO_MANY_REQUESTS` で断られる
-- **AND** ユーザー単位の試行の記録（`recordInviteCodeAttempt`）は増えない
-
-#### Scenario: 招待コードのユーザー単位の制限は今どおり残る
-- **WHEN** 1 人のユーザーが 1 時間に `identity.joinByInviteCode` を 11 回呼ぶ（IP の上限には届かない）
-- **THEN** 11 回目は今どおり「試行回数が上限に達しました。しばらくしてからお試しください」の `TOO_MANY_REQUESTS` で断られる
-
-#### Scenario: マージはユーザーごとに 1 時間 20 回を超えると断る
-- **WHEN** 1 人のユーザーが 1 時間の窓の中で `sync.merge` を 21 回呼ぶ
-- **THEN** 21 回目は DB に書かずに `TOO_MANY_REQUESTS` で断られる
-- **AND** ほかのユーザーの `sync.merge` は断られない
-
-#### Scenario: push はユーザーごとに 1 分 60 回を超えると断る
-- **WHEN** 1 人のユーザーが 1 分の窓の中で `sync.push` を 61 回呼ぶ
-- **THEN** 61 回目は操作を適用せずに `TOO_MANY_REQUESTS` で断られる
-
-#### Scenario: バッチの中の呼び出しは 1 つずつ数える
-- **WHEN** 1 つの HTTP バッチに `sync.push` の呼び出しを 2 つ入れて送る
-- **THEN** `sync.push` の回数は 2 増える
-
-#### Scenario: ログインしていない呼び出しは数えない
-- **WHEN** ログインしていない状態で `sync.push` を呼ぶ
-- **THEN** 今どおり `UNAUTHORIZED` で断られ、回数の記録（Redis・メモリ）には触れない
-
-#### Scenario: 断る応答の文言
-- **WHEN** tRPC の呼び出しが回数の上限で断られる
-- **THEN** エラーのコードは `TOO_MANY_REQUESTS`、メッセージは「リクエストが多すぎます。しばらくしてからお試しください」
-
 ### Requirement: 回数を数える場所
 
 `GET /api/ogp` のほかの対象の回数は、環境変数 `UPSTASH_REDIS_REST_URL` と `UPSTASH_REDIS_REST_TOKEN` の両方があるときは Upstash Redis で数え、どちらかが無いときはプロセスのメモリで数える SHALL。`GET /api/ogp` は環境変数に関わらずメモリで数え、Redis を使わない SHALL。Redis のキーは、環境の前置き（`VERCEL_ENV` の値。無ければ `local`）と対象の名前を含み、本番と Preview の回数が混ざらない SHALL。
@@ -129,7 +77,7 @@ Redis への問い合わせがエラーになったとき、または決めた�
 - **THEN** どちらも `unknown` になり、同じ 1 つの枠で数えられる
 
 #### Scenario: 同じ /64 の IPv6 アドレスは同じ回数として数える
-- **WHEN** `2001:db8:1:2::1` と `2001:db8:1:2:ffff::9` から、それぞれ `identity.joinByInviteCode` を呼ぶ
+- **WHEN** `2001:db8:1:2::1` と `2001:db8:1:2:ffff::9` から、それぞれグループの QR コードの読み取り（`groupInvites.openQr`）を呼ぶ
 - **THEN** 2 つは同じキーで数えられる
 - **AND** `2001:db8:1:3::1` は別のキーで数えられる
 
@@ -177,3 +125,45 @@ Redis への問い合わせがエラーになったとき、または決めた�
 #### Scenario: 違う authKey の包みの変更は回数に数えない
 - **WHEN** 違う `authKey` で `e2ee.addWrap` を 10 回呼んだ後、正しい `authKey` で呼ぶ
 - **THEN** 最後の呼び出しは回数の上限では断られない（セッションだけを持つ他人が、鍵を持つ本人の回数を使い切れない）
+
+### Requirement: 回数の制限をかける呼び出しと上限
+
+サーバーは次の呼び出しの回数を、決めた単位と窓（固定の時間の区切り）ごとに数え、上限を超えた呼び出しを断る SHALL。
+
+| 対象 | 単位 | 上限 | 数える場所 |
+|------|------|------|-----------|
+| `GET /api/ogp` | 送信元 IP | 60 回 / 1 分 | いつもメモリ（インスタンスごと。今と同じ） |
+| `sync.merge` | ユーザー | 20 回 / 1 時間 | 下の「回数を数える場所」 |
+| `sync.push` | ユーザー | 60 回 / 1 分 | 同上 |
+
+tRPC の HTTP バッチで 1 つのリクエストに複数の呼び出しがあるときは、呼び出しごとに 1 回と数える。
+
+#### Scenario: OGP の取得は同じ IP から 1 分に 60 回まで通し、61 回目を 429 で断る
+- **WHEN** 同じ送信元 IP から 1 分の窓の中で `GET /api/ogp` を 61 回呼ぶ
+- **THEN** 60 回目までは今どおりに処理される
+- **AND** 61 回目は外のサイトに接続せず、ステータス 429、本文 `{"error":"Too many requests"}`、`Retry-After` に窓が明けるまでの秒数（1 以上の整数）を返す
+
+#### Scenario: OGP の制限は IP ごとに別に数える
+- **WHEN** IP A が上限に達したあとで、IP B が `GET /api/ogp` を呼ぶ
+- **THEN** IP B の呼び出しは処理される
+
+#### Scenario: マージはユーザーごとに 1 時間 20 回を超えると断る
+- **WHEN** 1 人のユーザーが 1 時間の窓の中で `sync.merge` を 21 回呼ぶ
+- **THEN** 21 回目は DB に書かずに `TOO_MANY_REQUESTS` で断られる
+- **AND** ほかのユーザーの `sync.merge` は断られない
+
+#### Scenario: push はユーザーごとに 1 分 60 回を超えると断る
+- **WHEN** 1 人のユーザーが 1 分の窓の中で `sync.push` を 61 回呼ぶ
+- **THEN** 61 回目は操作を適用せずに `TOO_MANY_REQUESTS` で断られる
+
+#### Scenario: バッチの中の呼び出しは 1 つずつ数える
+- **WHEN** 1 つの HTTP バッチに `sync.push` の呼び出しを 2 つ入れて送る
+- **THEN** `sync.push` の回数は 2 増える
+
+#### Scenario: ログインしていない呼び出しは数えない
+- **WHEN** ログインしていない状態で `sync.push` を呼ぶ
+- **THEN** 今どおり `UNAUTHORIZED` で断られ、回数の記録（Redis・メモリ）には触れない
+
+#### Scenario: 断る応答の文言
+- **WHEN** tRPC の呼び出しが回数の上限で断られる
+- **THEN** エラーのコードは `TOO_MANY_REQUESTS`、メッセージは「リクエストが多すぎます。しばらくしてからお試しください」
