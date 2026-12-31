@@ -30,7 +30,7 @@ describe("プライバシーの説明", () => {
     expect(section).toHaveTextContent("グループのデータは、いつも、メンバーだけが持つグループの鍵で暗号化します")
     // 平文のグループはもうないので、順に切り替えることと、それまでの保存のしかたは書かない（#438）
     expect(section).not.toHaveTextContent(/準備がそろったグループ|暗号化されるまでは/)
-    expect(section).toHaveTextContent("まだ暗号化していないグループのデータ")
+    expect(section).not.toHaveTextContent("まだ暗号化していないグループのデータ")
     expect(section).toHaveTextContent("鍵を持つメンバーがだれもいなくなると、運営にも戻せません")
     expect(container).toHaveTextContent("招待先のメールアドレスは、暗号化して保存し")
     expect(container).toHaveTextContent("招待は 7 日で期限が切れ、期限を過ぎたものは順に削除します")

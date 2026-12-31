@@ -302,7 +302,7 @@ describe("消して作り直す", () => {
   it("暗号化の説明に、グループの分が書いてある（#300）", async () => {
     await renderSection()
     expect(screen.getByText(/読めるのは、グループの鍵を持つメンバーだけです/)).toBeInTheDocument()
-    expect(screen.getByText("まだ暗号化していないグループのデータ")).toBeInTheDocument()
+    expect(screen.queryByText("まだ暗号化していないグループのデータ")).toBeNull()
     expect(screen.getByText(/鍵を持つメンバーがだれもいなくなると、運営にも戻せません/)).toBeInTheDocument()
   })
 
