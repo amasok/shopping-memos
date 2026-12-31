@@ -92,8 +92,8 @@ vi.mock("@/modules/e2ee/infrastructure/groupEncryptionState", async () => {
 })
 vi.mock("@/infrastructure/db/ownership", () => ({ canAccessScope: async () => true }))
 
+import { SyncWriteTimedOutError } from "@/infrastructure/db/errors"
 import { toClientError } from "@/infrastructure/trpc/error-format"
-import { SyncWriteTimedOutError } from "../application/errors"
 import { syncPushService } from "../application/services/SyncPushService"
 import { GROUP_VALUE } from "./helpers/encryptedGroups"
 

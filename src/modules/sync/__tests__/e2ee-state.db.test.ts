@@ -218,7 +218,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       const pulled = await pullService.pull(user, undefined, 3)
       expect(pulled.e2eeGeneration).toBe(generation)
       expect(pulled.changes.items).toMatchObject([{ id: create.entityId, name: PLAIN }])
-      expect((await mergeService.merge(user, EMPTY, undefined, 3)).success).toBe(true)
+      expect((await mergeService.merge(user, EMPTY, 3)).success).toBe(true)
     })
 
     it("端末で暗号化した値は s1 で包んで保存し e1 のまま返す", async () => {
@@ -251,7 +251,6 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
           listItems: [{ ...item, id: crypto.randomUUID(), listId: list, name: PLAIN, checked: false }],
           history: [{ id: crypto.randomUUID(), listId: list, location: PLAIN, purchasedAt: new Date() }],
         },
-        undefined,
         3
       )
       expect(result.mergedCounts).toEqual({ tags: 1, items: 0, lists: 1, listItems: 0, history: 0 })
@@ -272,7 +271,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       const base = { listId: list, quantity: 1, tagIds: [], checked: false, createdAt: new Date() }
       const listItems = [e1(), PLAIN].map((name) => ({ ...base, id: crypto.randomUUID(), name }))
       const history = [{ id: crypto.randomUUID(), listId: list, location: e1(), purchasedAt: new Date() }]
-      const result = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 4)
+      const result = await mergeService.merge(user, { ...EMPTY, listItems, history }, 4)
       expect(result.failedRecords).toEqual([
         { entity: "listItems", index: 0 },
         { entity: "listItems", index: 1 },
@@ -290,7 +289,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
         .update(schema.e2eeKeySets)
         .set({ encryptionStartedAt: new Date(), migratedAt: new Date() })
         .where(drizzle.eq(schema.e2eeKeySets.userId, user))
-      const again = await mergeService.merge(user, { ...EMPTY, tags }, undefined, 3)
+      const again = await mergeService.merge(user, { ...EMPTY, tags }, 3)
       expect(again).toMatchObject({ alreadyMergedCount: 1, failedCount: 0 })
     })
 
@@ -308,7 +307,7 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
           id: crypto.randomUUID(), listId, name: e1(), quantity: 1, tagIds: [], checked: true, createdAt: at,
         })),
       }
-      expect(await mergeService.merge(user, data, undefined, 3)).toMatchObject({ failedCount: 0 })
+      expect(await mergeService.merge(user, data, 3)).toMatchObject({ failedCount: 0 })
       // 取り込みより後の操作にする（前の時刻だと、項目ごとの時刻の比べで負ける）
       const later = () => ({ clientTime: new Date(Date.now() + 1000).toISOString() })
       for (const operation of [
@@ -318,12 +317,12 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
         expect(await push1(user, operation)).toMatchObject({ status: "applied" })
       }
 
-      expect(await mergeService.merge(user, data, undefined, 3)).toMatchObject({ failedCount: 0, alreadyMergedCount: 4 })
+      expect(await mergeService.merge(user, data, 3)).toMatchObject({ failedCount: 0, alreadyMergedCount: 4 })
       const rows = await db.select().from(schema.shoppingLists).where(drizzle.eq(schema.shoppingLists.userId, user))
       expect(rows.find((row) => row.id === reverted)).toMatchObject({ purchasedAt: null, location: null })
       expect(rows.find((row) => row.id === removed)?.deletedAt).not.toBeNull()
 
-      expect(await mergeService.merge(other, { ...EMPTY, listItems: data.listItems }, undefined, 3)).toMatchObject({
+      expect(await mergeService.merge(other, { ...EMPTY, listItems: data.listItems }, 3)).toMatchObject({
         failedCount: 2,
         alreadyMergedCount: 0,
       })
@@ -337,7 +336,6 @@ describe.skipIf(!TEST_DB_URL)("鍵の状態ごとの同期（実 DB）", () => {
       const result = await mergeService.merge(
         user,
         { ...EMPTY, tags: [{ id: tag, name: e1(), createdAt: new Date() }] },
-        undefined,
         3
       )
       expect(result).toMatchObject({ idMappings: [], failedCount: 1 })

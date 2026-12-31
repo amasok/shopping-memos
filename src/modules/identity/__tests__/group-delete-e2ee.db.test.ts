@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { SYNC_WRITE_LIMITS } from "@/infrastructure/db/syncWriteWindow"
 import { createE2eeFixture, e1, groupE1 } from "@/test/e2eeDb"
 
 /**
@@ -103,6 +104,24 @@ describe.skipIf(!TEST_DB_URL)("グループの削除と E2EE（実 DB）", () =>
       expect(row).toMatchObject({ groupId: null, deletedAt: null })
       expect(row.updatedAt.getTime()).toBeGreaterThan(OLD.getTime())
     }
+  })
+
+  it("時間の上限を超えたら、グループも行も元のまま戻し、もう一度消せる", async () => {
+    const [owner, member] = [await fixture.user(), await fixture.user()]
+    const group = await fixture.group(owner, member)
+    const rows = await fixture.rows(member, group, "牛乳")
+    const before = await read(rows)
+    const { DrizzleGroupRepository } = await import("../infrastructure/repositories/DrizzleGroupRepository")
+
+    // 上限を 0 にすると、必ず超える
+    const limited = new DrizzleGroupRepository({ ...SYNC_WRITE_LIMITS, totalMs: 0 })
+    await expect(limited.delete(group)).rejects.toThrow("取り消しました")
+    expect(await db.select().from(schema.groups).where(eq(schema.groups.id, group))).toHaveLength(1)
+    expect(await db.select().from(schema.groupMembers).where(eq(schema.groupMembers.groupId, group))).toHaveLength(2)
+    expect(await read(rows)).toEqual(before)
+
+    await groups.delete(group)
+    for (const row of await read(rows)) expect(row).toMatchObject({ groupId: null, userId: member })
   })
 
   it("ないグループを消してもエラーにならない", async () => {

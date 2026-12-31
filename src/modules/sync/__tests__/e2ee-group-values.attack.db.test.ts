@@ -119,7 +119,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
         ],
         history: [{ id: id(), listId: own.list, location: G, purchasedAt: NOW }],
       }
-      const result = await mergeService.merge(user, data, undefined, groupId ? 4 : 3)
+      const result = await mergeService.merge(user, data, groupId ? 4 : 3)
       expect(result.fatal).toBe(false)
       expect(result.mergedCounts).toEqual({ items: 0, tags: 0, lists: 0, listItems: 0, history: 0 })
       expect(result.failedCount).toBe(8)
@@ -131,7 +131,7 @@ describe.skipIf(!TEST_DB_URL)("e1.g の値の持ち込み（実 DB）", () => {
     const [victim, attacker] = [await fixture.user(), await fixture.user()]
     const theirs = await fixture.rows(victim, null, "牛乳")
     const data = { items: [], lists: [], listItems: [], history: [], tags: [{ id: theirs.tag, name: G, createdAt: NOW }] }
-    const result = await mergeService.merge(attacker, data, undefined, 3)
+    const result = await mergeService.merge(attacker, data, 3)
     expect(result.idMappings).toEqual([])
     await expectNoGroupValue(attacker)
     await expectNoGroupValue(victim)

@@ -1,4 +1,4 @@
-import type { DbExecutor } from "@/infrastructure/db/ownership"
+import type { DbTransaction } from "@/infrastructure/db/ownership"
 import type { GetTagsQuery, TagWithUsageCount } from "../entities/Tag"
 
 /**
@@ -11,7 +11,7 @@ export interface TagRepository {
   findMany(query: GetTagsQuery): Promise<TagWithUsageCount[]>
 
   /**
-   * タグを削除
+   * タグを削除。tx は、時間の上限（withinSyncWriteWindow）の中のトランザクション
    */
-  delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void>
+  delete(id: string, actorUserId: string, tx: DbTransaction): Promise<void>
 }

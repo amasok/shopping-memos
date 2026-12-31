@@ -1,6 +1,6 @@
 import { eq, and, inArray } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { accessibleByUser, type DbExecutor } from "@/infrastructure/db/ownership"
+import { accessibleByUser, type DbTransaction } from "@/infrastructure/db/ownership"
 import { RowNotFoundError } from "@/infrastructure/db/errors"
 import { notDeleted, softDeleteValues } from "@/infrastructure/db/syncColumns"
 import { shoppingLists, listItems } from "@/infrastructure/db/drizzle/schema"
@@ -36,17 +36,9 @@ function writableListItem(id: string, actorUserId: string) {
  * 削除は論理削除（deleted_at）で、WHERE に操作したユーザーのスコープを付ける（#62 O3b）
  */
 export class DrizzleShoppingListRepository implements ShoppingListRepository {
-  async delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void> {
-    // リストとリストのアイテムを論理削除する（物理削除の cascade の代わり）。
-    // executor を渡すと、そのトランザクションの中で行う（sync.push の 1 操作 1 トランザクション。#62 O4）
-    if (executor) {
-      return this.softDeleteWithItems(executor, id, actorUserId)
-    }
-    await db.transaction((tx) => this.softDeleteWithItems(tx, id, actorUserId))
-  }
-
-  private async softDeleteWithItems(executor: DbExecutor, id: string, actorUserId: string): Promise<void> {
-    const deleted = await executor
+  async delete(id: string, actorUserId: string, tx: DbTransaction): Promise<void> {
+    // リストとリストのアイテムを論理削除する（物理削除の cascade の代わり）
+    const deleted = await tx
       .update(shoppingLists)
       .set(softDeleteValues())
       .where(writableList(id, actorUserId))
@@ -54,14 +46,14 @@ export class DrizzleShoppingListRepository implements ShoppingListRepository {
     if (deleted.length === 0) {
       throw new RowNotFoundError("リスト")
     }
-    await executor
+    await tx
       .update(listItems)
       .set(softDeleteValues())
       .where(and(eq(listItems.listId, id), notDeleted(listItems)))
   }
 
-  async removeItem(id: string, actorUserId: string, executor: DbExecutor = db): Promise<void> {
-    const removed = await executor
+  async removeItem(id: string, actorUserId: string, tx: DbTransaction): Promise<void> {
+    const removed = await tx
       .update(listItems)
       .set(softDeleteValues())
       .where(writableListItem(id, actorUserId))

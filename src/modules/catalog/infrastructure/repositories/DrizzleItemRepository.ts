@@ -1,6 +1,5 @@
 import { eq, and } from "drizzle-orm"
-import { db } from "@/infrastructure/db/drizzle/client"
-import { accessibleByUser, type DbExecutor } from "@/infrastructure/db/ownership"
+import { accessibleByUser, type DbTransaction } from "@/infrastructure/db/ownership"
 import { RowNotFoundError } from "@/infrastructure/db/errors"
 import { notDeleted, softDeleteValues } from "@/infrastructure/db/syncColumns"
 import { items, itemTags } from "@/infrastructure/db/drizzle/schema"
@@ -18,17 +17,9 @@ function writableItem(id: string, actorUserId: string) {
  * 削除は論理削除（deleted_at）で、WHERE に操作したユーザーのスコープを付ける（#62 O3b）
  */
 export class DrizzleItemRepository implements ItemRepository {
-  async delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void> {
+  async delete(id: string, actorUserId: string, tx: DbTransaction): Promise<void> {
     // 論理削除。tombstone にタグは要らないので、タグの関連は消す（タグの使用数にも数えない）
-    // executor を渡すと、そのトランザクションの中で行う（sync.push の 1 操作 1 トランザクション。#62 O4）
-    if (executor) {
-      return this.softDelete(executor, id, actorUserId)
-    }
-    await db.transaction((tx) => this.softDelete(tx, id, actorUserId))
-  }
-
-  private async softDelete(executor: DbExecutor, id: string, actorUserId: string): Promise<void> {
-    const deleted = await executor
+    const deleted = await tx
       .update(items)
       .set(softDeleteValues())
       .where(writableItem(id, actorUserId))
@@ -36,7 +27,7 @@ export class DrizzleItemRepository implements ItemRepository {
     if (deleted.length === 0) {
       throw new RowNotFoundError("アイテム")
     }
-    await executor.delete(itemTags).where(eq(itemTags.itemId, id))
+    await tx.delete(itemTags).where(eq(itemTags.itemId, id))
   }
 }
 

@@ -209,7 +209,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
         const update = op({ entity: "item", type: "update", entityId: rows.item, patch: { name: PLAIN } })
         await expect(pushService.push(user, [update], 3)).rejects.toThrow(ClientTooOldError)
         const entry = { id: crypto.randomUUID(), listId: rows.list, name: PLAIN, quantity: 1, tagIds: [], checked: false, createdAt: new Date() }
-        await expect(mergeService.merge(user, { ...EMPTY, listItems: [entry] }, undefined, 3)).rejects.toThrow(ClientTooOldError)
+        await expect(mergeService.merge(user, { ...EMPTY, listItems: [entry] }, 3)).rejects.toThrow(ClientTooOldError)
         await expect(pullService.pull(user, undefined, 4)).resolves.toBeDefined()
       }
     })
@@ -247,7 +247,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期（実 DB）"
         id: crypto.randomUUID(), listId: rows.list, name, quantity: 1, tagIds: [], checked: false, createdAt: new Date(),
       })
       const [plain, sealed] = [row(PLAIN), row(e1g(keyId))]
-      const result = await mergeService.merge(user, { ...EMPTY, listItems: [plain, sealed] }, undefined, 4)
+      const result = await mergeService.merge(user, { ...EMPTY, listItems: [plain, sealed] }, 4)
       expect(result.failedCount).toBe(1)
       const saved = await db.select().from(schema.listItems).where(eq(schema.listItems.listId, rows.list))
       expect(saved.map((r) => r.id).sort()).toEqual([rows.listItem, sealed.id].sort())

@@ -10,6 +10,7 @@ import {
   users,
 } from "@/infrastructure/db/drizzle/schema"
 import type { DbTransaction } from "@/infrastructure/db/ownership"
+import { SYNC_WRITE_LIMITS, withinSyncWriteWindow, type SyncWriteLimits } from "@/infrastructure/db/syncWriteWindow"
 import type { GroupEncryption } from "@/modules/e2ee/domain/groupEncryption"
 import type { LockedGroup } from "@/modules/e2ee/domain/repositories/GroupKeyRepository"
 import { LockedDrizzleGroup, readMemberIds } from "@/modules/e2ee/infrastructure/DrizzleGroupKeyRepository"
@@ -87,6 +88,9 @@ export async function releaseAndDeleteGroup(
  * Drizzleを使用したグループリポジトリ実装
  */
 export class DrizzleGroupRepository implements GroupRepository {
+  /** @param limits グループの削除の時間の上限（テストで差し込む） */
+  constructor(private readonly limits: SyncWriteLimits = SYNC_WRITE_LIMITS) {}
+
   // === グループ ===
 
   async createEncrypted(
@@ -178,7 +182,10 @@ export class DrizzleGroupRepository implements GroupRepository {
    */
   async delete(id: string, options: { confirmDataLoss: boolean } = { confirmDataLoss: false }): Promise<void> {
     for (let attempt = 1; attempt <= DELETE_GROUP_MAX_ATTEMPTS; attempt++) {
-      if (await runWithNotices(db, (tx, notices) => this.deleteInTransaction(tx, notices, id, options))) return
+      const isDone = await runWithNotices(db, (tx, notices) =>
+        withinSyncWriteWindow(tx, () => this.deleteInTransaction(tx, notices, id, options), this.limits)
+      )
+      if (isDone) return
     }
     throw new Error("グループの持ち主やメンバーが続けて増えたため、グループを削除できませんでした")
   }
@@ -190,8 +197,6 @@ export class DrizzleGroupRepository implements GroupRepository {
     id: string,
     options: { confirmDataLoss: boolean }
   ): Promise<boolean> {
-    // 長いトランザクションを作らない（pull のカーソルの 60 秒のさかのぼりの前提。sync.push と同じ）
-    await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     // sync.push と同じく「鍵の組 → グループ → 行」の順にロックする。書き込めるのはメンバーだけなので、メンバーも止める
     const locked = new Set([...(await this.findMemberIds(tx, id)), ...(await findRowOwners(tx, id))])
     for (const userId of [...locked].sort()) await lockOutWrites(tx, userId)

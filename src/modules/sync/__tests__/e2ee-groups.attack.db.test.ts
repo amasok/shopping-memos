@@ -89,7 +89,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
     ]) {
       expect((await push1(member, operation)).status).toBe("rejected")
     }
-    const merged = await mergeService.merge(member, { ...EMPTY, listItems: [guestListItem(rows.list, e1g(keyId))] }, undefined, 4)
+    const merged = await mergeService.merge(member, { ...EMPTY, listItems: [guestListItem(rows.list, e1g(keyId))] }, 4)
     expect(merged.failedCount).toBe(1)
     expect(await itemRow(rows.item)).toMatchObject({ name: e1g(keyId), deletedAt: null })
     expect(await listItemsOf(rows.list)).toHaveLength(1)
@@ -130,7 +130,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
       const sealed = guestListItem(rows.list, e1g(keyId))
       const history = [{ id: crypto.randomUUID(), listId: rows.list, purchasedAt: new Date(), location: PLAIN }] as never
       const listItems = [guestListItem(rows.list, PLAIN), sealed]
-      const merged = await mergeService.merge(user, { ...EMPTY, listItems, history }, undefined, 4)
+      const merged = await mergeService.merge(user, { ...EMPTY, listItems, history }, 4)
       expect(merged).toMatchObject({ failedCount: 2, fatal: false })
       expect((await listItemsOf(rows.list)).map((row) => row.id).sort()).toEqual([rows.listItem, sealed.id].sort())
       const logs = await db.select().from(schema.syncOperations).where(eq(schema.syncOperations.userId, user))
@@ -148,7 +148,7 @@ describe.skipIf(!TEST_DB_URL)("暗号化したグループの同期の攻撃（�
     const groupId = await fixture.plainGroup(user)
     const rows = await fixture.rows(user, groupId, PLAIN)
     const merge = (names: string[], version: number) =>
-      mergeService.merge(user, { ...EMPTY, listItems: names.map((name) => guestListItem(rows.list, name)) }, undefined, version)
+      mergeService.merge(user, { ...EMPTY, listItems: names.map((name) => guestListItem(rows.list, name)) }, version)
     for (const [name, reason] of [
       ["卵", "E2EE_PLAINTEXT_REJECTED"],
       [e1(), "E2EE_NOT_ALLOWED_IN_GROUP"],

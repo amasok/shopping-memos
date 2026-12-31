@@ -9,13 +9,13 @@ import {
   tags,
 } from "@/infrastructure/db/drizzle/schema"
 import { ownedOrInGroups, type DbExecutor } from "@/infrastructure/db/ownership"
+import { PULL_LOOKBACK_SECONDS } from "@/infrastructure/db/syncWriteWindow"
 import { z } from "@/shared/schemas/z"
 import { OLDEST_SYNC_PROTOCOL_VERSION, type SyncPullEntity, type SyncPullOutput } from "@/shared/schemas/sync"
 import { readKeySet } from "@/modules/e2ee/infrastructure/DrizzleKeySetRepository"
 import { readGroupStates } from "@/modules/e2ee/infrastructure/groupEncryptionState"
 import { assertClientVersion, assertGroupClientVersion } from "../e2eeRules"
 import { InvalidCursorError } from "../errors"
-import { PULL_LOOKBACK_SECONDS } from "../../infrastructure/syncWriteWindow"
 
 /**
  * sync.pull（#62 O5）: 前回からの差分を、カーソルで少しずつ返す

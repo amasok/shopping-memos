@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { SYNC_WRITE_LIMITS } from "@/infrastructure/db/syncWriteWindow"
 import { hashAuthKey, toBase64Url } from "@/modules/e2ee/domain/crypto"
 import { resetRateLimiters } from "@/infrastructure/rate-limit/policies"
 import { createE2eeFixture, e1, type KeyState } from "@/test/e2eeDb"
@@ -121,6 +122,24 @@ describe.skipIf(!TEST_DB_URL)("e2ee ルーターの移行と作り直し（実 D
       expect(rows.map((r) => r.id)).toEqual([inMine])
       const forged = { ...encrypted(rows)[0], id: inShared }
       expect(await caller(user).reencrypt({ rows: [forged] })).toEqual({ updated: 0, skipped: 1 })
+    })
+
+    it("時間の上限を超えたら、暗号化し直した行を全部元に戻し、もう一度送れる", async () => {
+      const user = await fixture.user("encrypting")
+      const { item } = await fixture.rows(user, null, PLAIN)
+      const before = await itemOf(item)
+      const { rows } = await caller(user).pendingRows({})
+      const sealed = encrypted(rows)
+      const { DrizzleKeySetRepository } = await import("@/modules/e2ee/infrastructure/DrizzleKeySetRepository")
+      const { MigrationService } = await import("@/modules/e2ee/application/services/MigrationService")
+
+      // 上限を 0 にすると、必ず超える
+      const repository = new DrizzleKeySetRepository(db, { ...SYNC_WRITE_LIMITS, totalMs: 0 })
+      await expect(new MigrationService({ repository }).reencrypt(user, sealed)).rejects.toThrow("取り消しました")
+      expect(await itemOf(item)).toEqual(before)
+      expect((await caller(user).pendingRows({})).rows).toHaveLength(rows.length)
+
+      expect(await caller(user).reencrypt({ rows: sealed })).toEqual({ updated: rows.length, skipped: 0 })
     })
 
     it("読んだ後に書き換えられた行は上書きせず、次の pendingRows にまた出る", async () => {

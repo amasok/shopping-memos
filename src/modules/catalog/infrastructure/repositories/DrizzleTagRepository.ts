@@ -1,6 +1,6 @@
 import { eq, and, sql, isNull, inArray } from "drizzle-orm"
 import { db } from "@/infrastructure/db/drizzle/client"
-import { accessibleByUser, type DbExecutor } from "@/infrastructure/db/ownership"
+import { accessibleByUser, type DbTransaction } from "@/infrastructure/db/ownership"
 import { RowNotFoundError } from "@/infrastructure/db/errors"
 import { notDeleted, softDeleteValues, touchFields } from "@/infrastructure/db/syncColumns"
 import { items, tags, itemTags } from "@/infrastructure/db/drizzle/schema"
@@ -60,17 +60,9 @@ export class DrizzleTagRepository implements TagRepository {
     return result
   }
 
-  async delete(id: string, actorUserId: string, executor?: DbExecutor): Promise<void> {
+  async delete(id: string, actorUserId: string, tx: DbTransaction): Promise<void> {
     // 論理削除。タグの関連は消し、関連を外したアイテムの updated_at / tagIds のキーを更新する
     // （中間テーブルの削除は pull で伝わらないので、アイテムの変更として伝える）
-    // executor を渡すと、そのトランザクションの中で行う（sync.push の 1 操作 1 トランザクション。#62 O4）
-    if (executor) {
-      return this.softDelete(executor, id, actorUserId)
-    }
-    await db.transaction((tx) => this.softDelete(tx, id, actorUserId))
-  }
-
-  private async softDelete(tx: DbExecutor, id: string, actorUserId: string): Promise<void> {
     const deleted = await tx
       .update(tags)
       .set(softDeleteValues())
