@@ -24,14 +24,20 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
   const stranger = id("stranger")
   const group = id("group")
 
+  /** repository の削除を、1 つのトランザクションで流す */
+  type Remove = (id: string, actorUserId: string) => Promise<void>
+
   type Ctx = {
     db: typeof import("@/infrastructure/db/drizzle/client").db
     schema: typeof import("@/infrastructure/db/drizzle/schema")
     drizzle: typeof import("drizzle-orm")
     errors: typeof import("@/infrastructure/db/errors")
-    items: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository").itemRepository
-    tags: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository").tagRepository
-    lists: typeof import("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository").shoppingListRepository
+    items: { delete: Remove }
+    tags: {
+      delete: Remove
+      findMany: typeof import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository").tagRepository.findMany
+    }
+    lists: { delete: Remove; removeItem: Remove }
     scope: typeof import("@/modules/shopping/application/services/catalogItemScope")
     areTagsInScope: typeof import("@/modules/catalog/application/services/ownership").areTagsInScope
     entityAccess: typeof import("@/modules/sync/infrastructure/entityAccess")
@@ -41,18 +47,26 @@ describe.skipIf(!TEST_DB_URL)("論理削除と同期用の列（実 DB）", () =
 
   beforeAll(async () => {
     process.env.DATABASE_URL = TEST_DB_URL
+    const { db: client } = await import("@/infrastructure/db/drizzle/client")
+    const { itemRepository } = await import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository")
+    const { tagRepository } = await import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository")
+    const { shoppingListRepository } = await import(
+      "@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository"
+    )
     ctx = {
-      db: (await import("@/infrastructure/db/drizzle/client")).db,
+      db: client,
       schema: await import("@/infrastructure/db/drizzle/schema"),
       drizzle: await import("drizzle-orm"),
       errors: await import("@/infrastructure/db/errors"),
-      items: (await import("@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"))
-        .itemRepository,
-      tags: (await import("@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"))
-        .tagRepository,
-      lists: (
-        await import("@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository")
-      ).shoppingListRepository,
+      items: { delete: (rowId, actor) => client.transaction((tx) => itemRepository.delete(rowId, actor, tx)) },
+      tags: {
+        delete: (rowId, actor) => client.transaction((tx) => tagRepository.delete(rowId, actor, tx)),
+        findMany: tagRepository.findMany.bind(tagRepository),
+      },
+      lists: {
+        delete: (rowId, actor) => client.transaction((tx) => shoppingListRepository.delete(rowId, actor, tx)),
+        removeItem: (rowId, actor) => client.transaction((tx) => shoppingListRepository.removeItem(rowId, actor, tx)),
+      },
       scope: await import("@/modules/shopping/application/services/catalogItemScope"),
       areTagsInScope: (await import("@/modules/catalog/application/services/ownership")).areTagsInScope,
       entityAccess: await import("@/modules/sync/infrastructure/entityAccess"),

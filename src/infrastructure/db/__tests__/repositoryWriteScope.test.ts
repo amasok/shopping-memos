@@ -33,7 +33,9 @@ vi.mock("@/infrastructure/db/drizzle/client", () => {
   return { db: chain }
 })
 
+import { db } from "../drizzle/client"
 import { RowNotFoundError } from "../errors"
+import type { DbTransaction } from "../ownership"
 import { itemRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleItemRepository"
 import { tagRepository } from "@/modules/catalog/infrastructure/repositories/DrizzleTagRepository"
 import { shoppingListRepository } from "@/modules/shopping/infrastructure/repositories/DrizzleShoppingListRepository"
@@ -47,16 +49,17 @@ beforeEach(() => {
 })
 
 const ACTOR = "actor-1"
+const tx = db as unknown as DbTransaction
 
 const cases: Array<[string, string, () => Promise<unknown>]> = [
-  ["アイテムの削除", "items", () => itemRepository.delete("i1", ACTOR)],
-  ["タグの削除", "tags", () => tagRepository.delete("t1", ACTOR)],
-  ["リストの削除", "shopping_lists", () => shoppingListRepository.delete("l1", ACTOR)],
+  ["アイテムの削除", "items", () => itemRepository.delete("i1", ACTOR, tx)],
+  ["タグの削除", "tags", () => tagRepository.delete("t1", ACTOR, tx)],
+  ["リストの削除", "shopping_lists", () => shoppingListRepository.delete("l1", ACTOR, tx)],
 ]
 
 // リストのアイテムは親のリストのサブクエリで判定する（モックのサブクエリは SQL にできないので、別に確かめる）
 const listItemCases: Array<[string, () => Promise<unknown>]> = [
-  ["リストのアイテムを外す", () => shoppingListRepository.removeItem("li1", ACTOR)],
+  ["リストのアイテムを外す", () => shoppingListRepository.removeItem("li1", ACTOR, tx)],
 ]
 
 describe("リポジトリの削除のスコープ", () => {
