@@ -80,7 +80,7 @@ export async function POST(req: Request): Promise<Response> {
     return jsonResponse(200, { ...result, e2ee, dormant: await readDormantStatus(db, { config: dormantPurgeConfig() }) })
   } catch (error) {
     if (error instanceof BackfillRefusedError) {
-      // 書き込みの暗号化が無効なときの encrypt など。文言に値は入らない
+      // limit の範囲外か、知らない action（ふつうは上の本文の確認で 400 になる）。文言に値は入らない
       return jsonResponse(409, { error: "refused", message: error.message })
     }
     if (error instanceof BackfillError) {
