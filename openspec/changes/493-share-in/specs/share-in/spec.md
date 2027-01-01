@@ -7,15 +7,15 @@
 
 ### Requirement: 共有の送り先としての登録
 
-manifest は `share_target` を、`action` が `/share`、`method` が `POST`、`enctype` が `application/x-www-form-urlencoded`、`params` が `text` だけの形で持つ SHALL。文が URL に入る `GET` は使ってはならない（MUST NOT）。Service Worker を止めているビルド（kill switch）の manifest には、`share_target` を入れない SHALL。
+manifest は `share_target` を、`action` が `/share`、`method` が `POST`、`enctype` が `application/x-www-form-urlencoded`、`params` が `text` だけの形で持つ SHALL。文が URL に入る `GET` は使ってはならない（MUST NOT）。Service Worker を止めているビルド（`NEXT_PUBLIC_SW_ENABLED=false` か `SW_KILL_SWITCH=true` のどちらか一方でも）の manifest には、`share_target` を入れない SHALL。
 
 #### Scenario: manifest の share_target は POST で文だけを受け取る
 - **WHEN** manifest を読む
 - **THEN** `share_target` の `action` は `/share`、`method` は `POST`、`enctype` は `application/x-www-form-urlencoded` で、`params` には `text` だけがある
 
 #### Scenario: Service Worker を止めたビルドは共有の送り先にならない
-- **WHEN** kill switch を入れたビルドの manifest を読む
-- **THEN** `share_target` がない
+- **WHEN** `NEXT_PUBLIC_SW_ENABLED=false` だけのビルドと、`SW_KILL_SWITCH=true` だけのビルドの manifest を読む
+- **THEN** どちらにも `share_target` がない
 
 ### Requirement: 共有した文を端末の中で受け取る
 
@@ -39,7 +39,7 @@ Service Worker は、`/share` への画面の移動の POST を自分で受け�
 
 ### Requirement: 受け取った文を画面に 1 回だけ渡す
 
-Service Worker は、受け取った文を、画面から尋ねられたときに 1 回だけ渡し、渡したらメモリから消す SHALL。受け取ってから 1 分を過ぎた文は渡さない SHALL。次の共有が先に届いたら、前の文は捨てる。画面は、`from=share` で開いたときだけ尋ね、答えを受けたら URL から `from` を外す SHALL。文を受け取れなければ（文がない、Service Worker がない、答えがない）、「共有された文を受け取れませんでした。もう一度共有するか、ここに貼り付けてください」と出し、貼り付けの欄を使えるようにする SHALL。
+Service Worker は、受け取った文を、画面から尋ねられたときに 1 回だけ渡し、渡したらメモリから消す SHALL。受け取ってから 1 分を過ぎた文は渡さない SHALL。次の共有が先に届いたら、前の文は捨てる。画面は、`from=share` で開いたときだけ尋ね、答えを受けるか諦めたら URL から `from` を外す SHALL。答えを待つ間（長くて 3 秒）は読み込み中を出す。文を受け取れなければ（文がない・空、Service Worker がない、答えがない）、「共有された文を受け取れませんでした。もう一度共有するか、ここに貼り付けてください」と出し、貼り付けの欄を使えるようにする SHALL。
 
 #### Scenario: 2 回目に尋ねても渡さない
 - **WHEN** 画面が受け取った後に、もう一度尋ねる

@@ -6,7 +6,7 @@
 
 - [ ] 1.1 `src/shared/schemas/limits.ts` に上限、`src/modules/shopping/domain/services/pastedItems.ts` に行に分ける関数（文を商品の行に分ける・行の文字を整える・追加できない行）
 - [ ] 1.2 `src/infrastructure/local/shoppingRepository.ts` の `addNamesToList` と `src/hooks/data/useListMutations.ts`（選んだ行をまとめてリストに入れる。ゲスト・個人の暗号化・グループの暗号化）
-- [ ] 1.3 `src/app/lists/paste/page.tsx` と部品（追加先を選ぶ、ログインと鍵の状態ごとのまとめて追加、二重押し、失敗で行が残る、行は文字としてだけ出す）
+- [ ] 1.3 `src/app/lists/paste/page.tsx` と部品（追加先を選ぶ、リストが 0 件で鍵が閉じているとき、取り込み中、ログインと鍵の状態ごとのまとめて追加、二重押し、失敗で行が残る、行は文字としてだけ出す）
 - [ ] 1.4 `src/app/lists/page.tsx` の入口、`src/lib/sw/config.ts` のプリキャッシュ（まとめて追加の画面を開く）
 
 ## 2. 共有で受け取る
@@ -14,7 +14,7 @@
 - [ ] 2.1 `src/lib/sw/shareInbox.ts` と `src/app/sw.ts`（共有した文を端末の中で受け取る、受け取った文を画面に 1 回だけ渡す）
 - [ ] 2.2 `src/lib/routes.ts` の `from` と、画面で受け取る処理。React の StrictMode で 2 回動いても、1 回だけ尋ねる
 - [ ] 2.3 `src/app/share/route.ts`（サーバーに届いた共有は読まずに画面へ移す。本文を読むと失敗する `Request` で試す）
-- [ ] 2.4 `src/app/manifest.ts`（共有の送り先としての登録。kill switch の間は `share_target` を出さない）
+- [ ] 2.4 `src/app/manifest.ts`（共有の送り先としての登録。2 つの環境変数のどちらでも `share_target` を出さない。判定は `src/lib/sw/kill-switch.ts` に出し、`src/app/serwist/[path]/route.ts` と共用する）
 - [ ] 2.5 `src/app/privacy/page.tsx` の 1 段落
 
 ## 3. 確認

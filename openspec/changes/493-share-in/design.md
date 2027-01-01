@@ -46,12 +46,15 @@
 | 文を行に分ける（純粋な関数） | `src/modules/shopping/domain/services/pastedItems.ts`。名前の決まりは今の `fieldRules` を使う |
 | 共有の受け箱（1 件・1 分・1 回だけ。純粋に試せる形） | `src/lib/sw/shareInbox.ts` |
 | fetch と message の登録 | `src/app/sw.ts`（`serwist.addEventListeners()` より前） |
-| 画面から尋ねる | 今の `src/lib/sw/ask.ts` を使う（3 秒で諦める） |
+| 画面から尋ねる | 今の `src/lib/sw/ask.ts` で `navigator.serviceWorker.controller` に尋ねる（3 秒で諦める。`controller` がなければすぐ諦める） |
 | サーバーの入口 | `src/app/share/route.ts`（POST だけ） |
 | まとめて書く | `shoppingRepository.ts` の `addNamesToList`。今の `createList`・`createItem`・`addSnapshot` を 1 つの `writeLocal` の中で呼ぶ。暗号の処理のやり直しは今のしくみのまま |
 | 画面 | `src/app/lists/paste/page.tsx` と部品 |
 
 - 画面側の名前の照合（「リストにあります」）は、読んだリストの商品で行う。カタログとの照合は、書くトランザクションの中で行う（`useItems` は進行中のリストにある商品を除くので使えない）。比べ方は今の買い物の完了と同じ、名前の完全一致
+- **「追加」を押せるか**: 今の `isStoreLoading` だけでは足りない。進行中のリストが 0 件だと、鍵が閉じていても解く値がないので、読み終えた扱いになる。追加先を読むクエリの中で、0 件のときもスコープの鍵が使えるかを確かめる（`useLists.ts` の `useList` が `sealingKey` を呼ぶのと同じ。グループは `groupSealingKey`）。取り込みが終わったかは `useCatalogSource` の `awaitingMerge` で見る。終わる前はゲストの DB に書くことになり、取り込みがすでに読んだ後の分は、ログイン中の画面から見えなくなるため
+- **追加先の選択**: `useStoreQuery` は、グループや store が変わった直後に前の答えを返す。読んだ一覧の `groupId` が今のスコープと合うときだけ初めの選択を決め、選択は今の一覧にあるものだけを有効にする。`addNamesToList` には画面のスコープも渡し、リストの `groupId` と違えば断る
+- **Service Worker を止めているか**の判定は、`src/app/serwist/[path]/route.ts` にある式（2 つの環境変数）を `src/lib/sw/kill-switch.ts` の関数に出し、manifest と共用する。今の `isSwEnabled()` は片方しか見ない
 - 上限（文 20,000 文字・100 行）は `src/shared/schemas/limits.ts` に置く。100 行は、キューで多くても 201 の操作になり、今の分割送信（100 件ずつ）で送れる
 - 画面のクエリ `from` は `PAGE_QUERY` に足す（プリキャッシュの HTML を返すため）。文は入れない
 
@@ -67,7 +70,7 @@
 ## D4. 文が残る時間
 
 - SW のメモリ: 画面が受け取るまで。長くて 1 分（期限のタイマーと、渡すときの時刻の両方で見る。SW が止まればその時点で消える）
-- 画面: 開いている間だけ。移る・読み込み直す・ログインし直すと消える。ゲストのデータの取り込みの後の読み込み直しでも消えるが、ログインの直後にしか起きないので受け入れる
+- 画面: 開いている間だけ。移る・読み込み直す・ログインし直すと消える。ゲストのデータの取り込みの後や、アプリの更新（［更新］・強制更新）の読み込み直しでも消えるが、まれなので受け入れる（共有か貼り付けをやり直す）
 - 追加した商品は、ほかの商品と同じ（ゲストは平文、ログイン中は暗号化）
 
 ## D5. ログインが切れているとき
