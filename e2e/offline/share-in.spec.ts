@@ -95,3 +95,15 @@ test("本文を読み取れない共有でも、サーバーへ流さずに画�
   await expect(page.getByText("共有された文を受け取れませんでした")).toBeVisible()
   await expect(page).toHaveURL(/\/lists\/paste$/)
 })
+
+test("オフラインでも、まとめて追加を直に開いて、貼り付けた行を追加できる", async ({ page, context }) => {
+  await waitForControl(page)
+  await context.setOffline(true)
+  await page.goto("/lists/paste")
+  await page.getByTestId("paste-text").fill("牛乳\n卵")
+  await page.getByTestId("paste-parse").click()
+  await page.getByTestId("paste-submit").click()
+  await expect(page).toHaveURL(/\/lists\/detail\?id=/)
+  await expect(page.getByTestId("unchecked-section")).toContainText("牛乳")
+  await expect(page.getByTestId("unchecked-section")).toContainText("卵")
+})

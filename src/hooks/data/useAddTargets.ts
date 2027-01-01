@@ -46,19 +46,26 @@ export interface AddTargets {
 /** まとめて追加（#493）の追加先。groupId のスコープの進行中のリストと、その商品の名前を読む */
 export function useAddTargets({ groupId }: { groupId: string | undefined }): AddTargets {
   const source = useCatalogSource()
-  const { store, awaitingMerge } = source
+  const { store, awaitingMerge, awaitingFirstSync } = source
   const scopeKey = store ? scopeKeyOf(store, groupId) : ""
 
   const answer = useStoreQuery(
     store,
     async (reader) => {
       const lists = await queryLists(reader, { groupId, status: "in_progress" })
-      return { store: reader, scopeKey: scopeKeyOf(reader, groupId), lists, canWrite: canWriteTo(reader, groupId) }
+      return {
+        store: reader,
+        scopeKey: scopeKeyOf(reader, groupId),
+        awaitingFirstSync,
+        lists,
+        canWrite: canWriteTo(reader, groupId),
+      }
     },
-    [groupId]
+    [groupId, awaitingFirstSync]
   )
-  // useStoreQuery は、条件が替わった直後に前の答えを返す。前のグループのリストを追加先に出さない
-  const current = answer?.scopeKey === scopeKey ? answer : undefined
+  // useStoreQuery は、条件が替わった直後に前の答えを返す。前のグループのリストや、最初の同期の前の空の一覧を使わない
+  const current =
+    answer?.scopeKey === scopeKey && answer.awaitingFirstSync === awaitingFirstSync ? answer : undefined
   const lists = current?.lists
 
   const entries = useStoreQuery(

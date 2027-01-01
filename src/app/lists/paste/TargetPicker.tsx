@@ -19,10 +19,10 @@ export function TargetPicker({ targets, value, onChange, newListField }: TargetP
     <fieldset className="min-w-0" data-testid="paste-targets">
       <legend className="mb-2 text-base font-semibold text-gray-900">追加先</legend>
       {targets.isLoading ? (
-        <p role="status" className="flex items-center gap-3 rounded-xl bg-white p-4 text-gray-600 shadow-sm">
+        <div role="status" className="flex items-center gap-3 rounded-xl bg-white p-4 text-gray-600 shadow-sm">
           <LoadingSpinner size="sm" />
           追加先を読み込み中...
-        </p>
+        </div>
       ) : targets.isWaitingForGroupKey ? (
         <p role="status" className="rounded-xl bg-white p-4 text-gray-600 shadow-sm">
           このグループの鍵がまだ届いていないので、追加できません

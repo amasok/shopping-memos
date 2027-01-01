@@ -60,7 +60,7 @@ function PastePageContent() {
   const isAsking = useSharedText(isShared, (shared) => {
     setShareResult(shared ? "received" : "missed")
     if (!shared) return
-    setText(withoutCutLine(shared) || shared.text)
+    setText(withoutCutLine(shared))
     show(shared)
   })
 
@@ -73,7 +73,12 @@ function PastePageContent() {
   const targets = useAddTargets({ groupId })
   const isTargetsLoading = targets.isLoading || isCheckingGroup
   const isReviewing = !isAsking && !isEditing && parsed !== null
-  const [target, setTarget] = useTargetChoice({ ...targets, isLoading: isTargetsLoading }, isReviewing)
+  /** 利用者がこの画面で最後に選んだグループ（個人は undefined）。まだ選んでいなければ null */
+  const [pickedGroup, setPickedGroup] = useState<{ id: string | undefined } | null>(null)
+  const [target, setTarget] = useTargetChoice(
+    { ...targets, isLoading: isTargetsLoading },
+    { isActive: isReviewing, isScopePicked: pickedGroup !== null && pickedGroup.id === groupId }
+  )
   const isNewList = target === NEW_LIST
   const namesInTarget = target !== null && !isNewList ? targets.namesIn(target) : null
 
@@ -193,7 +198,10 @@ function PastePageContent() {
           <GroupSelector
             selectedGroupId={groupId}
             groups={groups}
-            onGroupChange={setSelectedGroupId}
+            onGroupChange={(id) => {
+              setPickedGroup({ id })
+              setSelectedGroupId(id)
+            }}
             label="共有先グループ"
             size="md"
           />

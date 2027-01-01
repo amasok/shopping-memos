@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   isMergeCompleted: false,
   selectedGroupId: undefined as string | undefined,
   groups: [] as { id: string; name: string }[],
+  isGroupsLoading: false,
   engine: null as null | { getClock: () => unknown },
   sealingKey: undefined as undefined | (() => unknown),
   groupKeys: undefined as unknown,
@@ -53,7 +54,7 @@ vi.mock("@/contexts/SyncContext", () => ({
 vi.mock("@/lib/db/provider", () => ({ useDB: () => ({ isReady: true }) }))
 vi.mock("@/lib/db/userDb", () => ({ getUserDb: () => state.userDb }))
 vi.mock("@/hooks/data/useGroups", () => ({
-  useGroups: () => ({ groups: state.groups, isLoading: false, isUnknown: false }),
+  useGroups: () => ({ groups: state.groups, isLoading: state.isGroupsLoading, isUnknown: false }),
   useGroup: vi.fn(),
 }))
 
@@ -100,7 +101,7 @@ function openShared(answer: ClippedText | null) {
 
 beforeEach(async () => {
   Object.assign(state, {
-    user: null, isMergeCompleted: false, selectedGroupId: undefined, groups: [], engine: null,
+    user: null, isMergeCompleted: false, selectedGroupId: undefined, groups: [], isGroupsLoading: false, engine: null,
     sealingKey: undefined, groupKeys: undefined, lastSyncAt: null, query: "",
   })
   for (const fn of [state.replace, state.showToast, state.showError, state.takeSharedText, state.setGroup]) fn.mockReset()
@@ -211,6 +212,13 @@ describe("共有で受け取る", () => {
     expect(textarea().value).toBe("牛乳")
   })
 
+  it("1 行だけで長すぎる文は、切れた行を欄に戻さない（並べ直しても商品にならない）", async () => {
+    openShared(clipPastedText("あ".repeat(50) + " ".repeat(PASTE_LIMITS.textLength)))
+    render(<PastePage />)
+    expect(await screen.findByText("追加できる行がありません")).toBeInTheDocument()
+    expect(textarea().value).toBe("")
+  })
+
   it("待っている間にほかの画面へ移ったら、その画面の URL を変えない", async () => {
     openShared(null)
     let answer: (shared: null) => void = () => {}
@@ -286,6 +294,61 @@ describe("追加先", () => {
     render(<PastePage />)
     paste("牛乳")
     expect((await target(mine.id)).checked).toBe(true)
+  })
+})
+
+describe("グループと同期の変わり目", () => {
+  it("並べた後にグループから外れたら、個人のリストを自動で選ばない", async () => {
+    login()
+    state.groups = [G]
+    state.selectedGroupId = G.id
+    const mine = await addList(userDb, "個人")
+    const ours = await addList(userDb, "家族の買い物", { groupId: G.id })
+    const view = render(<PastePage />)
+    paste("牛乳")
+    expect((await target(ours.id)).checked).toBe(true)
+    // GroupContext は、外れたグループの選択を個人に戻す
+    state.groups = []
+    state.selectedGroupId = undefined
+    view.rerender(<PastePage />)
+    expect((await target(mine.id)).checked).toBe(false)
+    expect(submit()).toHaveTextContent("追加先を選んでください")
+    expect(submit()).toBeDisabled()
+  })
+
+  it("グループの一覧を読み終えるまでは追加できず、読み終えたらそのグループのリストを選ぶ", async () => {
+    login()
+    state.selectedGroupId = G.id
+    state.isGroupsLoading = true
+    await addList(userDb, "個人")
+    const ours = await addList(userDb, "家族の買い物", { groupId: G.id })
+    // 商品の名前を読み始めたら、リストの一覧は読み終えて画面に届いている
+    const readNames = vi.spyOn(userDb.listItems, "where")
+    const view = render(<PastePage />)
+    paste("牛乳")
+    await waitFor(() => expect(readNames).toHaveBeenCalled())
+    expect(screen.getByText("追加先を読み込み中...")).toBeInTheDocument()
+    expect(submit()).toBeDisabled()
+    state.groups = [G]
+    state.isGroupsLoading = false
+    view.rerender(<PastePage />)
+    expect((await target(ours.id)).checked).toBe(true)
+  })
+
+  it("最初の同期で届いたリストを、同期の前の空の一覧で「新しいリスト」に決めずに選ぶ", async () => {
+    login()
+    state.lastSyncAt = null
+    const view = render(<PastePage />)
+    paste("牛乳")
+    // 同期の前の空の一覧を読み終えさせる
+    await act(async () => new Promise((resolve) => void userDb.lists.toArray().then(() => setImmediate(resolve))))
+    // 届いたリストの知らせが画面に着く前に、最初の同期が終わる
+    const list: ShoppingList = { id: crypto.randomUUID(), name: "週末", status: "in_progress", createdAt: new Date(++lastTime) }
+    const saved = userDb.lists.add(list)
+    state.lastSyncAt = new Date()
+    view.rerender(<PastePage />)
+    await act(async () => void (await saved))
+    expect((await target(list.id)).checked).toBe(true)
   })
 })
 
