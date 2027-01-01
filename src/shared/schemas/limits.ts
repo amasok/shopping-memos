@@ -8,7 +8,9 @@ import { z } from "./z"
  * - MERGE_LIMITS: sync.merge でサーバーが受け取る件数（#86）。端末が 1 回に送る件数は MERGE_SEND_LIMITS（#404）
  * - REQUEST_LIMITS: 1 リクエストで発生させられる DB の処理量とデータの大きさ（#72）。
  *   レート制限の主な防御は WAF（#104）に任せる。push とパッチの値は offline-support.md「#72」に合わせる
+ * - PASTE_LIMITS: まとめて追加の文の長さと行の数（#493）。Service Worker も使うので、Zod のない pasteLimits.ts に置く
  */
+export { PASTE_LIMITS } from "./pasteLimits"
 
 export const TEXT_LIMITS = {
   itemName: 100,

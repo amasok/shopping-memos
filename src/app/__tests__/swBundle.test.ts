@@ -37,4 +37,11 @@ describe("組み立てた Service Worker", () => {
     expect(code).toContain("notificationclick")
     expect(code).not.toContain("process.env")
   })
+
+  // 受け箱は上限の値だけを使う。limits.ts を読み込むと Zod が入り、10 倍以上の大きさになる（#493）
+  it("Zod を含まない", async () => {
+    const code = await bundle("")
+    expect(code).toContain("TAKE_SHARED_TEXT")
+    expect(code).not.toContain("ZodError")
+  })
 })

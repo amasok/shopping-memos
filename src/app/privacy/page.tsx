@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage() {
       <PageContainer>
         <div className="selectable prose prose-sm max-w-none">
           <div className="rounded-xl bg-white p-6 shadow-sm">
-            <p className="text-sm text-gray-500 mb-6">最終更新日: 2026年12月31日</p>
+            <p className="text-sm text-gray-500 mb-6">最終更新日: 2027年1月1日</p>
 
             <section className="mb-8">
               <h2 className="text-lg font-bold text-gray-900 mb-3">1. はじめに</h2>
@@ -119,6 +119,11 @@ export default function PrivacyPolicyPage() {
               <p className="text-gray-700 leading-relaxed">
                 ゲストモード（未ログイン）では、データはお使いのデバイスにのみ保存されます。
                 ログイン後は、データはサーバーに安全に保存され、複数デバイス間で同期されます。
+              </p>
+              <p className="text-gray-700 leading-relaxed mt-3" data-testid="privacy-share">
+                ほかのアプリの「共有」で本アプリに送った文は、ふつう、お使いの端末の中だけで受け取ります。
+                ブラウザのデータを消した直後など、アプリの準備ができていないときは、文がサーバーに届く場合があります（通信は HTTPS で暗号化されますが、「8. データの暗号化」の、お使いの端末だけが開ける鍵では暗号化されません）。
+                届いた文を、本アプリは読まず、保存も記録もしません。
               </p>
               <p className="text-gray-700 leading-relaxed mt-3">
                 ログインの記録のうち、IP アドレスとブラウザの情報は、暗号化して保存します。ログインの履歴は 90 日、ログインコードの送信と入力・パスキーの登録の記録は 30 日、ログイン中の端末の情報は、ログアウトするか期限が切れるまで残し、期限を過ぎたものは順に削除します。運営者がこれらの内容を見るのは、不正ログインの調査に必要なときだけです。

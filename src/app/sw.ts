@@ -4,6 +4,7 @@ import { Serwist, type PrecacheEntry, type SerwistGlobalConfig } from "serwist"
 import { CLIENT_ONLY_QUERY_NAMES } from "@/lib/routes"
 import { isStaleAppCache } from "@/lib/sw/config"
 import { handlePush, openNotices, PUSH_SUPPORT_MESSAGE, type PushScope } from "@/lib/sw/pushMessages"
+import { createShareInbox, isShareNavigation, TAKE_SHARED_TEXT_MESSAGE } from "@/lib/sw/shareInbox"
 import { SKIP_WAITING_MESSAGE, USER_DB_VERSION, USER_DB_VERSION_MESSAGE } from "@/lib/sw/version"
 import { runtimeCaching } from "@/lib/sw/runtime-caching"
 
@@ -55,6 +56,19 @@ self.addEventListener("message", (event) => {
   }
   if (event.data?.type === USER_DB_VERSION_MESSAGE) event.ports[0]?.postMessage(USER_DB_VERSION)
   if (event.data?.type === PUSH_SUPPORT_MESSAGE) event.ports[0]?.postMessage(true)
+})
+
+// ほかのアプリの「共有」（#493）。Serwist より先に登録し、サーバーに送らずにここで受ける
+const shareInbox = createShareInbox(self.location.origin)
+
+self.addEventListener("fetch", (event) => {
+  if (isShareNavigation(event.request, self.location.origin)) event.respondWith(shareInbox.receive(event.request))
+})
+
+self.addEventListener("message", (event) => {
+  // 返す先がなければ渡せないので、文を消さない
+  const port = event.data?.type === TAKE_SHARED_TEXT_MESSAGE ? event.ports[0] : undefined
+  port?.postMessage(shareInbox.take())
 })
 
 const pushScope: PushScope = {

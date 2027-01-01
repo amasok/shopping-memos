@@ -178,6 +178,7 @@ sequenceDiagram
 - ログアウトすると merge 済みの印を消し、空のゲストに戻る（offline-support.md「4b」）
 - グループの選択は `GroupContext`（`selectedGroupId`）。グループの一覧は、merge の前は `identity.getGroups`、merge の後はユーザー DB のキャッシュ（pull のたびに上書き）から読む（ゲストはグループなし）
 - お知らせは `NotificationsContext` が 1 つだけ持ち、ホーム・ヘッダーのベル・`/notifications` が同じものを見る。取り直すのは起動・画面に戻ったとき（前から 30 秒以上）・プッシュの合図が来たときだけ。端末の DB には置かず、利用者が替わったらメモリからも消す。グループの名前はサーバーに尋ねず、端末が持つ名前を ID で引く（#376）
+- まとめて追加（`/lists/paste`。#493）は、貼り付けた文か、ほかのアプリの「共有」で受け取った文を並べ、選んだ行を 1 つのトランザクションでリストに入れる（`addNamesToList`）。共有の POST（manifest の `share_target` → `/share`）は Service Worker がメモリで受け（`src/lib/sw/shareInbox.ts`）、画面が 1 回だけ尋ねて受け取る。平文を端末に置かないため、Cache Storage・IndexedDB・URL は通さない。Service Worker がないとサーバーの `src/app/share/route.ts` に届くが、本文を読まずに同じ画面へ移すだけにする
 - プッシュ通知は端末ごと。`PushContext` が、起動とセッションの入れ替わりのたびに購読と登録を確かめ直す。だれがオンにしたかを localStorage の `pushOwner` に置き、ログアウト・違う人のログインでは `releaseDevicePush`（`src/lib/push/pushSubscription.ts`）が前の人の購読を解く（#376）
 
 ## 5. 同期の仕組み（要約）

@@ -9,6 +9,7 @@ AI コーディングエージェント向けのプロジェクトガイド。`C
 ### 主な機能
 - アイテム（買いたいもの）とタグの管理、タグでの絞り込み
 - 買い物リストの作成・チェック・完了、購入履歴
+- まとめて追加: 貼り付けた文か、ほかのアプリの「共有」（Android の Chrome など）で受け取った文を、1 行を 1 つの商品としてリストに入れる（#493）
 - グループ（家族）の作成・招待（メールか QR コード）・グループ内でのデータ共有
 - 個人とグループのデータの端末での暗号化（E2EE。#299・#300）、アプリの中のお知らせとプッシュ通知（#376）、退会（#360）、ログイン用のメールアドレスの変更（#462）
 - URL の OGP プレビュー（`/api/ogp`）
@@ -93,8 +94,9 @@ CI（`.github/workflows/ci.yml`）は、main 向けの PR と `v*` のタグで�
 src/
 ├── app/                    # Next.js App Router（ページはクライアントコンポーネント中心）
 │   ├── page.tsx            # ホーム（アイテム一覧）
-│   ├── lists/, lists/new, lists/detail（lists/[id] は前の URL の転送だけ）, history/, tags/, groups/, groups/[id],
+│   ├── lists/, lists/new, lists/paste（まとめて追加。#493）, lists/detail（lists/[id] は前の URL の転送だけ）, history/, tags/, groups/, groups/[id],
 │   │   notifications/, settings/, settings/delete-account, settings/change-email, login/, onboarding/, privacy/, terms/
+│   ├── share/              # 共有（share_target）の POST が Service Worker を通らずに届いたときの入口（読まずに lists/paste へ移す。#493）
 │   ├── manifest.ts         # Web App Manifest
 │   ├── providers.tsx       # Theme → TRPC → Auth → DataMerge → Toast → Sync → Group → DB → AccountDeletion → Notifications → Push の Provider 構成
 │   └── api/

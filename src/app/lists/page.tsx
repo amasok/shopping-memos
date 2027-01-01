@@ -1,6 +1,6 @@
 "use client"
 
-import { listDetailHref, newListHref } from "@/lib/routes"
+import { listDetailHref, newListHref, PASTE_PATH } from "@/lib/routes"
 import { GroupSelector } from "@/components/features/groups/GroupSelector"
 import { AppLayout } from "@/components/layouts/AppLayout"
 import { Header } from "@/components/layouts/Header"
@@ -9,7 +9,7 @@ import { Button, EmptyState, LoadingPage, PageContainer } from "@/components/ui"
 import { useAuth } from "@/contexts/AuthContext"
 import { useGroup } from "@/contexts/GroupContext"
 import { cn } from "@/lib/utils"
-import { ChevronRight, ClipboardList, Plus, ShoppingBag } from "lucide-react"
+import { ChevronRight, ClipboardList, ListPlus, Plus, ShoppingBag } from "lucide-react"
 import Link from "next/link"
 import { useGroups, useListsWithItems } from "@/hooks/data"
 
@@ -47,6 +47,16 @@ export default function ListsPage() {
 
   const hasActiveLists = (lists?.length ?? 0) > 0
 
+  // 貼り付けた文から、1 行を 1 つの商品としてまとめて入れる（#493）
+  const pasteLink = (
+    <Link href={PASTE_PATH} className="block">
+      <Button variant="secondary" className="w-full" data-testid="lists-paste-button">
+        <ListPlus className="mr-2 h-5 w-5" />
+        まとめて追加
+      </Button>
+    </Link>
+  )
+
   return (
     <AppLayout>
       <Header title="買い物リスト" rightAction={<SyncHeaderActions />} />
@@ -69,23 +79,28 @@ export default function ListsPage() {
             title="進行中のリストがありません"
             description="買い物に行く時はリストを作成しましょう"
             action={
-              <Link href={newListHref({ groupId: selectedGroupId })}>
-                <Button data-testid="lists-create-button">
-                  <Plus className="mr-2 h-5 w-5" />
-                  リストを作成
-                </Button>
-              </Link>
+              <div className="space-y-3">
+                <Link href={newListHref({ groupId: selectedGroupId })} className="block">
+                  <Button className="w-full" data-testid="lists-create-button">
+                    <Plus className="mr-2 h-5 w-5" />
+                    リストを作成
+                  </Button>
+                </Link>
+                {pasteLink}
+              </div>
             }
           />
         ) : (
           <div className="space-y-4">
             {/* 新規作成ボタン */}
-            <Link href={newListHref({ groupId: selectedGroupId })}>
+            <Link href={newListHref({ groupId: selectedGroupId })} className="block">
               <Button className="w-full" data-testid="lists-create-button">
                 <Plus className="mr-2 h-5 w-5" />
                 新しいリストを作成
               </Button>
             </Link>
+
+            {pasteLink}
 
             {/* 進行中のリスト */}
             <section>

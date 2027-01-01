@@ -55,7 +55,7 @@
 - **「追加」を押せるか**: 今の `isStoreLoading` だけでは足りない。進行中のリストが 0 件だと、鍵が閉じていても解く値がないので、読み終えた扱いになる。追加先を読むクエリの中で、0 件のときもスコープの鍵が使えるかを確かめる（`useLists.ts` の `useList` が `sealingKey` を呼ぶのと同じ。グループは `groupSealingKey`。鍵を待っているグループで投げる `GroupKeyWaitingError` は `useStoreQuery` が受け止めないので、クエリの中で捕まえて「押せない」にする）。取り込みが終わったかは `useCatalogSource` の `awaitingMerge` で見る。終わる前はゲストの DB に書くことになり、取り込みがすでに読んだ後の分は、ログイン中の画面から見えなくなるため
 - **追加先の選択**: `useStoreQuery` は、グループや store が変わった直後に前の答えを返す。読んだ一覧の `groupId` が今のスコープと合うときだけ初めの選択を決め、選択は今の一覧にあるものだけを有効にする。`addNamesToList` には画面のスコープも渡し、リストの `groupId` と違えば断る
 - **Service Worker を止めているか**の判定は、`src/app/serwist/[path]/route.ts` にある式（2 つの環境変数）を `src/lib/sw/kill-switch.ts` の関数に出し、manifest と共用する。今の `isSwEnabled()` は片方しか見ない
-- 上限（文 20,000 文字・100 行）は `src/shared/schemas/limits.ts` に置く。100 行は、キューで多くても 201 の操作になり、今の分割送信（100 件ずつ）で送れる
+- 上限（文 20,000 文字・100 行）は `src/shared/schemas/pasteLimits.ts` に置き、`limits.ts` からも読めるようにする（Service Worker が `limits.ts` を読み込むと、Zod が入って 10 倍以上の大きさになるため）。100 行は、キューで多くても 201 の操作になり、今の分割送信（100 件ずつ）で送れる
 - 画面のクエリ `from` は `PAGE_QUERY` に足す（プリキャッシュの HTML を返すため）。文は入れない
 
 ## D3. 守り

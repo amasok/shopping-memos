@@ -84,6 +84,16 @@ export function useListMutations() {
     [source]
   )
 
+  // 名前をまとめてリストに入れる（まとめて追加。#493）
+  const addNamesToList = useCallback(
+    async (input: shoppingRepository.AddNamesToListInput) => {
+      const result = await shoppingRepository.addNamesToList(requireStore(source), input)
+      source.afterWrite()
+      return result
+    },
+    [source]
+  )
+
   // リストからアイテム削除
   const removeItemFromList = useCallback(
     async (listItemId: string) => {
@@ -121,6 +131,7 @@ export function useListMutations() {
     deleteList,
     addItemToList,
     addNewItemToList,
+    addNamesToList,
     removeItemFromList,
     checkItem,
     finishShopping,

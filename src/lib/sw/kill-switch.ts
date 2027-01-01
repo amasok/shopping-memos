@@ -4,6 +4,14 @@ export function isSwEnabled(): boolean {
   return process.env.NEXT_PUBLIC_SW_ENABLED !== "false"
 }
 
+/**
+ * Service Worker を止めているビルドか（段階 1 の NEXT_PUBLIC_SW_ENABLED=false か、段階 2 の SW_KILL_SWITCH=true）。
+ * 段階 2 の変数はブラウザの側では読めないので、サーバーとビルドだけで使う
+ */
+export function isServiceWorkerStopped(): boolean {
+  return process.env.SW_KILL_SWITCH === "true" || !isSwEnabled()
+}
+
 /** kill switch 段階 1: 既存の登録をすべて解除し、sm- / serwist- のキャッシュを削除する */
 export async function unregisterAllServiceWorkers(): Promise<void> {
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
