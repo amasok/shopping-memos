@@ -205,6 +205,51 @@ export async function addNewItemToList(store: LocalStore, input: AddNewItemToLis
   })
 }
 
+/** 追加先のリストに入れられない（端末にない・完了した・画面のグループと違う）。message は利用者に出せる文 */
+export class ListNotOpenError extends Error {
+  constructor() {
+    super("このリストには追加できません。追加先を選び直してください")
+    this.name = "ListNotOpenError"
+  }
+}
+
+export interface AddNamesToListInput {
+  names: readonly string[]
+  /** 画面で選んでいるグループ（個人なら付けない）。追加先のリストのグループと違えば断る */
+  groupId?: string
+  /** 進行中のリストか、新しく作るリスト */
+  target: { listId: string } | { newListName: string }
+}
+
+/**
+ * 名前をまとめてリストに入れる（#493。shopping「選んだ行をまとめてリストに入れる」）。1 つでも失敗したら何も書かない。
+ * リストと同じグループに、同じ名前の未購入のカタログの商品があれば、それを入れる（二重に作らない）。
+ * 2 つ以上あれば、いちばん前に作ったもの。なければカタログにも作る（addNewItemToList と同じ）
+ */
+export async function addNamesToList(store: LocalStore, input: AddNamesToListInput): Promise<{ listId: string }> {
+  const { names, groupId, target } = input
+  for (const name of names) assertField("itemName", name)
+  return writeLocal(store, tables(store), async (store) => {
+    const list =
+      "listId" in target
+        ? await store.db.lists.get(target.listId)
+        : await createList(store, { name: target.newListName, groupId })
+    if (!list || list.status !== "in_progress" || list.groupId !== groupId) throw new ListNotOpenError()
+
+    const rows = await store.db.items.filter((i) => i.groupId === groupId && !i.purchasedAt).toArray()
+    const catalog = new Map<string, ShoppingItem>()
+    // 後に作ったものから入れて、前に作ったもので上書きする
+    rows.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    for (const item of openIn(store, "items", rows).filter(isReadable)) catalog.set(item.name, item)
+
+    for (const name of new Set(names)) {
+      const item = catalog.get(name) ?? (await createItem(store, { name, quantity: 1, tagIds: [], groupId }))
+      await addSnapshot(store, list, item)
+    }
+    return { listId: list.id }
+  })
+}
+
 export async function removeItemFromList(store: LocalStore, listItemId: string): Promise<void> {
   await writeLocal(store, tables(store), async (store) => {
     const entry = await store.db.listItems.get(listItemId)

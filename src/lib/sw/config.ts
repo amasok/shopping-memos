@@ -19,6 +19,7 @@ export const APP_SHELL_URLS = [
   "/lists",
   "/lists/new",
   "/lists/detail",
+  "/lists/paste",
   "/history",
   "/tags",
   "/settings",

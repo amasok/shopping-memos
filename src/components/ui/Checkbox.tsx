@@ -25,7 +25,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
           className
         )}
       >
-        <div className="relative">
+        <div className="relative shrink-0">
           <input
             ref={ref}
             type="checkbox"
@@ -53,7 +53,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
         {label && (
           <span
             className={cn(
-              "text-base font-medium text-gray-900",
+              "min-w-0 text-base font-medium text-gray-900 [overflow-wrap:anywhere]",
               strikethrough && checked && "text-gray-400 line-through"
             )}
           >

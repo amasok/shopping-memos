@@ -38,3 +38,14 @@ describe("買い物リストの一覧の件数（#264）", () => {
     expect(row).not.toHaveTextContent("完了")
   })
 })
+
+// Scenario: リストの一覧からまとめて追加を開く（#493）
+describe("まとめて追加の入口", () => {
+  it.each([["ある", [{ id: "l1", name: "週末" }]], ["ない", []]])("進行中のリストが%sときに、まとめて追加の画面へのボタンが出る", (_, lists) => {
+    h.lists = lists
+    h.listItems = []
+    render(<ListsPage />)
+    expect(screen.getByTestId("lists-paste-button")).toHaveTextContent("まとめて追加")
+    expect(screen.getByTestId("lists-paste-button").closest("a")).toHaveAttribute("href", "/lists/paste")
+  })
+})

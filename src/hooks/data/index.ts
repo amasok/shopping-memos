@@ -13,6 +13,7 @@ export { useTagMutations } from "./useTagMutations"
 // リスト（クエリ + ミューテーション）
 export { useLists, useList, useListsWithItems } from "./useLists"
 export { useListMutations } from "./useListMutations"
+export { useAddTargets, type AddTargets } from "./useAddTargets"
 
 // 履歴（クエリ + ミューテーション）
 export { useHistory } from "./useHistory"

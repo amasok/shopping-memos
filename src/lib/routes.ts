@@ -8,6 +8,7 @@ export const PAGE_QUERY = {
   listDetail: { id: "id" },
   newList: { itemIds: "itemIds", itemId: "itemId", groupId: "groupId" },
   history: { completed: "completed" },
+  paste: { from: "from" },
 } as const
 
 /** Service Worker が無視するクエリ名の一覧 */
@@ -15,6 +16,15 @@ export const CLIENT_ONLY_QUERY_NAMES: readonly string[] = Object.values(PAGE_QUE
 
 /** お知らせの画面。プッシュ通知を押したときに、Service Worker と画面の両方が使う（#376） */
 export const NOTICES_PATH = "/notifications"
+
+/** まとめて追加の画面（#493） */
+export const PASTE_PATH = "/lists/paste"
+
+/** 共有で受け取ったときのまとめて追加の URL。受け取った文は入れない。Service Worker・サーバー・画面が使う */
+export const SHARED_PASTE_HREF = `${PASTE_PATH}?${PAGE_QUERY.paste.from}=share`
+
+/** ほかのアプリの「共有」の送り先（manifest の share_target。POST だけ） */
+export const SHARE_PATH = "/share"
 
 /** リスト詳細の URL。静的ルート（プリキャッシュできる）に ID をクエリで渡す */
 export function listDetailHref(listId: string): string {

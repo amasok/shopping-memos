@@ -26,7 +26,7 @@ describe("プライバシーの説明", () => {
   it("グループのデータの暗号化と、招待先のアドレスの扱い（目的・暗号化・7 日の期限・送った記録）が書いてある（#300）", () => {
     const { container } = render(<PrivacyPolicyPage />)
     const section = screen.getByTestId("privacy-encryption")
-    expect(container).toHaveTextContent("最終更新日: 2026年12月31日")
+    expect(container).toHaveTextContent("最終更新日: 2027年1月1日")
     expect(section).toHaveTextContent("グループのデータは、いつも、メンバーだけが持つグループの鍵で暗号化します")
     // 平文のグループはもうないので、順に切り替えることと、それまでの保存のしかたは書かない（#438）
     expect(section).not.toHaveTextContent(/準備がそろったグループ|暗号化されるまでは/)
@@ -64,6 +64,15 @@ describe("プライバシーの説明", () => {
     expect(container).toHaveTextContent("ログインの履歴は 90 日")
     expect(container).toHaveTextContent("ログインコードの送信と入力・パスキーの登録の記録は 30 日")
     expect(container).toHaveTextContent("ログアウトするか期限が切れるまで残し")
+  })
+
+  // Scenario: プライバシーポリシーに共有の扱いが出る（#493）
+  it("共有した文は端末の中で受け取ることと、サーバーに届く場合があり、届いても読まず残さないことが書いてある", () => {
+    render(<PrivacyPolicyPage />)
+    const section = screen.getByTestId("privacy-share")
+    expect(section).toHaveTextContent("ふつう、お使いの端末の中だけで受け取ります")
+    expect(section).toHaveTextContent("アプリの準備ができていないときは、文がサーバーに届く場合があります")
+    expect(section).toHaveTextContent("届いた文を、本アプリは読まず、保存も記録もしません")
   })
 
   // Scenario: 変えた記録がプライバシーポリシーに出る（#462）
