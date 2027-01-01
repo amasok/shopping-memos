@@ -22,4 +22,4 @@
 - [x] 3.1 E2E: `e2e/bulk-add.spec.ts`（貼り付け → 外す → 追加、URL の行で通信が出ない）、`e2e/offline/share-in.spec.ts`（ページから `/share` へのフォームの POST で共有を再現し、オフラインで並ぶ・URL と保存場所に文が残らない）
 - [x] 3.2 lint・typecheck・build・関係するテストと、3.1 の E2E（全体の test:run と E2E は PR の CI）
 - [x] 3.3 `docs/design-doc.md` と `AGENTS.md` の画面の一覧に `lists/paste` と `share` を足す
-- [ ] 3.4 リリースの前に人が確かめることを PR に書く: Preview を Android の Chrome でホーム画面に追加し、ほかのアプリから複数行の文を共有する。iPhone で貼り付ける
+- [x] 3.4 リリースの前に人が確かめることを PR に書く: Preview を Android の Chrome でホーム画面に追加し、ほかのアプリから複数行の文を共有する。iPhone で貼り付ける
