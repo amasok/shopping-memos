@@ -35,6 +35,8 @@ main から Preview へ、`v*` のタグから本番へ出す (#460)。ブラン
 5. Actions の `Release` で、`Check Tag` の Summary に出る migration の一覧を見る。「要確認」の印があれば、**1 つ前のリリースのコードが、消す・変える表や列をもう使っていないこと**を確かめる
 6. CI が通ると `Migrate Production DB` が承認待ちになる。承認すると、migrate → production を進める → 新しい版が本番で動いていることの確認、まで進む
 
+設定の画面の「アプリ情報」に出る版は、本番のビルドのときに、そのコミットのタグから自動で入る (`src/infrastructure/env/releaseVersion.ts`)。手で書き換えない。タグを読めなかったときは、コミットの先頭 7 文字が出る。Preview はいつもコミットの先頭。
+
 失敗したとき:
 
 - migrate が失敗したら、production は進まず、本番のコードは前のまま。原因を直せるなら `gh run rerun <run id> --failed` (もう一度承認する)
