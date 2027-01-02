@@ -1,6 +1,7 @@
 import type { NextConfig } from "next"
 import { withSerwist } from "@serwist/turbopack"
 import { getPageExtensions } from "./src/lib/e2e/guard"
+import { readReleaseTag } from "./src/infrastructure/env/releaseVersion"
 import { buildSecurityHeaders } from "./src/lib/security/headers"
 
 const noStore = [{ key: "Cache-Control", value: "private, no-store" }]
@@ -17,6 +18,8 @@ const nextConfig: NextConfig = {
     // 強制更新（MIN_CLIENT_RELEASE）のリリース番号。新しいデプロイほど必ず大きい
     NEXT_PUBLIC_BUILD_TIME: String(Date.now()),
     NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_GIT_COMMIT_SHA ?? "dev",
+    // 設定の画面に出す版。本番のビルドのときだけ、コミットに付いたタグ（v1.5.0 など）が入る
+    NEXT_PUBLIC_RELEASE_TAG: readReleaseTag(process.env),
     // Preview のデプロイかどうかをビルド時に固定する。アイコン・名前・札の使い分けに使う（#366。src/lib/appEnv.ts）
     NEXT_PUBLIC_APP_ENV: process.env.VERCEL_ENV === "preview" ? "preview" : "",
   },

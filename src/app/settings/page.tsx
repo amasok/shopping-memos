@@ -16,6 +16,7 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useOnlineOnly } from "@/hooks/useOnlineOnly"
 import { useTheme, THEMES, type ThemeType } from "@/contexts/ThemeContext"
 import { InstallPrompt } from "@/components/pwa/InstallPrompt"
+import { appVersionLabel } from "@/lib/appEnv"
 import { cn } from "@/lib/utils"
 import { Check, ChevronRight, FileText, LogIn, LogOut, Palette, Shield, Tag, User, Users, UserX } from "lucide-react"
 import Link from "next/link"
@@ -324,7 +325,7 @@ export default function SettingsPage() {
               </li>
               <li className="p-4">
                 <p className="text-sm text-gray-600">
-                  買い物メモ v0.1.0
+                  買い物メモ {appVersionLabel()}
                 </p>
               </li>
             </ul>

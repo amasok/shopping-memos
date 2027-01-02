@@ -34,3 +34,15 @@ const PREVIEW: AppBranding = {
 export function getAppBranding(): AppBranding {
   return isPreviewDeploy() ? PREVIEW : PRODUCTION
 }
+
+/**
+ * 設定の画面に出す版。本番はリリースのタグ (v1.5.0 など)、タグのない Preview はコミットの先頭。
+ * どちらも next.config.ts がビルド時に埋め込む
+ */
+export function appVersionLabel(
+  tag: string | undefined = process.env.NEXT_PUBLIC_RELEASE_TAG,
+  commit: string | undefined = process.env.NEXT_PUBLIC_APP_VERSION
+): string {
+  if (tag) return tag
+  return commit && commit !== "dev" ? commit.slice(0, 7) : "開発版"
+}

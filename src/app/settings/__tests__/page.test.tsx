@@ -146,3 +146,13 @@ describe("設定画面のログアウト（#62 O9 の D6）", () => {
     expect(logout).not.toHaveAttribute("aria-describedby")
   })
 })
+
+describe("アプリ情報の版", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("ビルドのときに入れたリリースのタグを出す", () => {
+    vi.stubEnv("NEXT_PUBLIC_RELEASE_TAG", "v9.8.7")
+    render(<SettingsPage />)
+    expect(screen.getByText("買い物メモ v9.8.7")).toBeInTheDocument()
+  })
+})
